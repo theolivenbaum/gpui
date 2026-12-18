@@ -18,6 +18,8 @@ Gpui.slnx                       solution (all projects)
 src/Gpui.Util                   SharedString, pooled collections, hashing, small helpers
 src/Gpui.Scheduler              executors, dispatchers, deterministic test scheduler
 src/Gpui.Layout                 flexbox/block/grid layout engine (port of the subset of Taffy GPUI uses)
+src/Gpui.Imaging                PNG/JPEG/GIF/BMP decoders to premultiplied BGRA (no native libs)
+src/Gpui.Svg                    SVG parser and renderer (alpha masks for icons, BGRA for images)
 src/Gpui.Text                   IPlatformTextSystem over HarfBuzz.Net (font matching, fallback)
 packages/                       local NuGet feed (nuget.config) for packages not yet published
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input

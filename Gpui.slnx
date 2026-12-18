@@ -29,5 +29,7 @@
   </Folder>
   <Folder Name="/examples/">
     <Project Path="examples/HelloWorld/HelloWorld.csproj" />
+    <Project Path="examples/Image/Image.csproj" />
+    <Project Path="examples/Svg/Svg.csproj" />
   </Folder>
 </Solution>

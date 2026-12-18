@@ -116,7 +116,12 @@ public sealed class Img : Div
                 {
                     // With one dimension and an explicit ratio, leave the other automatic so layout resolves it.
                     bool useIntrinsic = style.AspectRatio is null || (style.Size.Width.Kind == LengthKind.Auto && style.Size.Height.Kind == LengthKind.Auto);
-                    style.AspectRatio ??= imageSize.Width.Value / imageSize.Height.Value;
+                    // Taffy ignores the ratio when both sizes are definite; our block layout doesn't, so only
+                    // set it when a dimension is left to it.
+                    if (style.Size.Width.Kind == LengthKind.Auto || style.Size.Height.Kind == LengthKind.Auto)
+                    {
+                        style.AspectRatio ??= imageSize.Width.Value / imageSize.Height.Value;
+                    }
                     Pixels rem = window.RemSize;
                     if (useIntrinsic && style.Size.Width.Kind == LengthKind.Auto)
                     {

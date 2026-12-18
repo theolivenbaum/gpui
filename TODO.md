@@ -45,6 +45,8 @@ Last updated: 2026-12-18 (Linux container session).
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
+| `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP → premultiplied BGRA, SIMD conversions) | 🟡 WebP ⬜ |
+| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA) | 🟡 text/filters/patterns ⬜ |
 | `gpui_visual_tests` | — | ⬜ |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
@@ -76,7 +78,12 @@ Last updated: 2026-12-18 (Linux container session).
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
   flip), drag & drop (`OnDrag`/`OnDrop`/`DragOver`/`CanDrop`, 2 px threshold, preview overlay), `Group`/`GroupHover`/
   `GroupActive` (innermost-group stack, paint-time style like GPUI). Tests: `ListTests`, `InteractionTests`.
-- ⬜ Elements: `Img`/`Svg` (in progress), `Surface`, spring animations, `repeat_synced`, hoverable tooltips,
+- ✅ Elements: `Img` (asset/file/`file://`/`RenderImage`/`Image`/custom sources, `ObjectFit`, rounded corners, grayscale,
+  loading (200 ms delay)/fallback, animated GIFs via `RequestAnimationFrame`, `RetainAllImageCache` entities) and
+  `SvgElement` (`Elements.Svg()`: asset path/file/bytes, text-color tint, `Transformation`), `Window.PaintImage`/`PaintSvg`/
+  `UseAsset`/`GetAsset` (`Window.Images.cs`). Tests: `ImageTests`. ⬜ `ImageCacheElement` (cache for a subtree),
+  HTTP image loading (no HTTP client), timed (animated) SVG transformations, re-rasterizing SVG images at paint size.
+- ⬜ Elements: `Surface`, spring animations, `repeat_synced`, hoverable tooltips,
   external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
 - 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition on
   every backend remains.
@@ -89,7 +96,9 @@ Last updated: 2026-12-18 (Linux container session).
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
 - ⬜ Context menus, system notifications, file dialogs.
 - ⬜ Window: decorations (client-side), resize edges, window positioning on displays, appearance (dark mode), blurred background.
-- ⬜ Asset system (`AssetSource`), `ImageCache`, hot reload, inspector, profiler/frame records, debug overlay.
+- ✅ Asset system: `IAssetSource` (filesystem, embedded resources, composite), `cx.SetAssetSource`, `AssetCache` global
+  (`IAsset<TSource, TOutput>`, one shared load per source, waiting views notified on completion), `RetainAllImageCache`.
+- ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Spring/easing animations, gestures (pinch, touch, long press).
 - ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.
 - ⬜ `SharedString`/`SharedUri` decision: currently plain `string`.
@@ -126,6 +135,7 @@ Last updated: 2026-12-18 (Linux container session).
 ## Renderers
 - ✅ Software: quads (SDF corners, solid/dashed borders, gradients, patterns), blurred shadows (Levien's approximation),
   underlines (straight/wavy), monochrome/polychrome sprites, paths (signed-area accumulation), SIMD row blending, PNG output.
+- ✅ Software: monochrome sprites scale (box filter) when the tile size differs from the bounds (2× SVG masks).
 - ⬜ Software: sprite transformations, subpixel (LCD) sprites, multi-threaded tile rendering on the background executor.
 - 🟡 **Vulkan** (`src/Gpui.Renderer.Vulkan`): hand-written P/Invoke over libvulkan (function pointers via
   `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`), device selection (discrete > integrated > virtual > CPU;
@@ -187,4 +197,8 @@ Last updated: 2026-12-18 (Linux container session).
   glyph rasterization 1.4×.
 - ⬜ Add the benchmarks to CI and track regressions; add scroll/hover/input-latency scenarios.
 - ⬜ NuGet packaging.
+- ✅ `examples/Image`, `examples/Svg` (headless `--screenshot`). The image example uses a `file://` URI instead of HTTP.
 - ⬜ More examples ported from `crates/gpui/examples` (input, scrollable, uniform_list, animation, painting...).
+- ⬜ Imaging: WebP (lossless VP8L, then lossy VP8 + alpha + animation), APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
+  CMYK JPEG ICC handling. SVG: `<text>` (via HarfBuzz.Net outlines), `<image>`, filters, patterns, markers,
+  `@media`/attribute/pseudo-class selectors.

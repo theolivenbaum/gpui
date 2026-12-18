@@ -8,7 +8,7 @@ public class RenderTests
     private static string Dir => Path.Combine(AppContext.BaseDirectory, "Fixtures");
 
     public static TheoryData<string> Fixtures() =>
-        [.. Directory.EnumerateFiles(Dir, "*.svg").Select(Path.GetFileNameWithoutExtension).Order()!];
+        [.. Directory.EnumerateFiles(Dir, "*.svg").Select(f => Path.GetFileNameWithoutExtension(f)!).Order()];
 
     private static (ImageFrame Reference, SvgDocument Document) Load(string name)
     {

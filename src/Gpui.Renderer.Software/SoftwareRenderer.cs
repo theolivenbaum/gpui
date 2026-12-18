@@ -206,6 +206,13 @@ public sealed class SoftwareRenderer
         int ty = sprite.Tile.Bounds.Origin.Y.Value;
         int tw = sprite.Tile.Bounds.Size.Width.Value;
         int th = sprite.Tile.Bounds.Size.Height.Value;
+        float bw = sprite.Bounds.Size.Width.Value;
+        float bh = sprite.Bounds.Size.Height.Value;
+        if (MathF.Abs(bw - tw) > 0.5f || MathF.Abs(bh - th) > 0.5f)
+        {
+            DrawScaledMonochrome(sprite, texture, alpha, color, target, x0, y0, x1, y1);
+            return;
+        }
         x1 = Math.Min(x1, ox + tw);
         y1 = Math.Min(y1, oy + th);
         x0 = Math.Max(x0, ox);
@@ -218,6 +225,54 @@ public sealed class SoftwareRenderer
         {
             ReadOnlySpan<byte> coverage = alpha.AsSpan(((ty + y - oy) * texture.Size) + tx + (x0 - ox), x1 - x0);
             Blend.OverRowWithCoverage(target.Row(y).Slice(x0, x1 - x0), coverage, color);
+        }
+    }
+
+    /// <summary>
+    /// Draws a mask whose tile size differs from its bounds (SVGs rasterize at 2× and scale
+    /// down), box-filtering the texels each destination pixel covers.
+    /// </summary>
+    private static void DrawScaledMonochrome(in MonochromeSprite sprite, AtlasTexture texture, byte[] alpha, ColorF color, Framebuffer target, int x0, int y0, int x1, int y1)
+    {
+        float bx = sprite.Bounds.Origin.X.Value, by = sprite.Bounds.Origin.Y.Value;
+        float bw = sprite.Bounds.Size.Width.Value, bh = sprite.Bounds.Size.Height.Value;
+        if (bw <= 0 || bh <= 0)
+        {
+            return;
+        }
+        int tx = sprite.Tile.Bounds.Origin.X.Value, ty = sprite.Tile.Bounds.Origin.Y.Value;
+        int tw = sprite.Tile.Bounds.Size.Width.Value, th = sprite.Tile.Bounds.Size.Height.Value;
+        float sx = tw / bw, sy = th / bh;
+        int width = x1 - x0;
+        byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(width);
+        Span<byte> coverage = rented.AsSpan(0, width);
+        try
+        {
+            for (int y = y0; y < y1; y++)
+            {
+                int v0 = Math.Clamp((int)MathF.Floor((y - by) * sy), 0, th - 1);
+                int v1 = Math.Clamp((int)MathF.Ceiling((y + 1 - by) * sy), v0 + 1, th);
+                for (int x = x0; x < x1; x++)
+                {
+                    int u0 = Math.Clamp((int)MathF.Floor((x - bx) * sx), 0, tw - 1);
+                    int u1 = Math.Clamp((int)MathF.Ceiling((x + 1 - bx) * sx), u0 + 1, tw);
+                    int sum = 0;
+                    for (int v = v0; v < v1; v++)
+                    {
+                        int row = ((ty + v) * texture.Size) + tx;
+                        for (int u = u0; u < u1; u++)
+                        {
+                            sum += alpha[row + u];
+                        }
+                    }
+                    coverage[x - x0] = (byte)(sum / ((v1 - v0) * (u1 - u0)));
+                }
+                Blend.OverRowWithCoverage(target.Row(y).Slice(x0, width), coverage, color);
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rented);
         }
     }
 
