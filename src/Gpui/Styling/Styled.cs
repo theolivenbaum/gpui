@@ -1,0 +1,166 @@
+namespace Gpui;
+
+/// <summary>An element whose style can be refined with the fluent, Tailwind-like API.</summary>
+public interface IStyled
+{
+    StyleRefinement Style { get; }
+}
+
+/// <summary>
+/// Fluent style methods. Generic so each call returns the receiver's own type:
+/// <c>Div().Flex().FlexCol().Gap3().Bg(Rgb(0x505050))</c>. The prefix×suffix matrix
+/// (<c>W4</c>, <c>P2</c>, <c>RoundedMd</c>, <c>Border1</c>, ...) is in Styled.Generated.cs.
+/// </summary>
+public static partial class StyledExtensions
+{
+    private static readonly BoxShadow[] s_noShadow = [];
+
+    // Display, visibility, position
+    public static T Block<T>(this T s) where T : IStyled { s.Style.Display = Display.Block; return s; }
+    public static T Flex<T>(this T s) where T : IStyled { s.Style.Display = Display.Flex; return s; }
+    public static T Grid<T>(this T s) where T : IStyled { s.Style.Display = Display.Grid; return s; }
+    public static T Hidden<T>(this T s) where T : IStyled { s.Style.Display = Display.None; return s; }
+    public static T Visible<T>(this T s) where T : IStyled { s.Style.Visibility = Visibility.Visible; return s; }
+    public static T Invisible<T>(this T s) where T : IStyled { s.Style.Visibility = Visibility.Hidden; return s; }
+    public static T Relative<T>(this T s) where T : IStyled { s.Style.Position = Position.Relative; return s; }
+    public static T Absolute<T>(this T s) where T : IStyled { s.Style.Position = Position.Absolute; return s; }
+
+    // Overflow
+    public static T OverflowHidden<T>(this T s) where T : IStyled { s.Style.OverflowX = Overflow.Hidden; s.Style.OverflowY = Overflow.Hidden; return s; }
+    public static T OverflowXHidden<T>(this T s) where T : IStyled { s.Style.OverflowX = Overflow.Hidden; return s; }
+    public static T OverflowYHidden<T>(this T s) where T : IStyled { s.Style.OverflowY = Overflow.Hidden; return s; }
+    public static T OverflowScroll<T>(this T s) where T : IStyled { s.Style.OverflowX = Overflow.Scroll; s.Style.OverflowY = Overflow.Scroll; return s; }
+    public static T OverflowXScroll<T>(this T s) where T : IStyled { s.Style.OverflowX = Overflow.Scroll; return s; }
+    public static T OverflowYScroll<T>(this T s) where T : IStyled { s.Style.OverflowY = Overflow.Scroll; return s; }
+
+    // Flexbox
+    public static T FlexRow<T>(this T s) where T : IStyled { s.Style.FlexDirection = FlexDirection.Row; return s; }
+    public static T FlexRowReverse<T>(this T s) where T : IStyled { s.Style.FlexDirection = FlexDirection.RowReverse; return s; }
+    public static T FlexCol<T>(this T s) where T : IStyled { s.Style.FlexDirection = FlexDirection.Column; return s; }
+    public static T FlexColReverse<T>(this T s) where T : IStyled { s.Style.FlexDirection = FlexDirection.ColumnReverse; return s; }
+    public static T FlexWrap<T>(this T s) where T : IStyled { s.Style.FlexWrap = Gpui.FlexWrap.Wrap; return s; }
+    public static T FlexWrapReverse<T>(this T s) where T : IStyled { s.Style.FlexWrap = Gpui.FlexWrap.WrapReverse; return s; }
+    public static T FlexNoWrap<T>(this T s) where T : IStyled { s.Style.FlexWrap = Gpui.FlexWrap.NoWrap; return s; }
+
+    /// <summary>Grow and shrink, ignoring the initial size (<c>flex: 1 1 0%</c>).</summary>
+    public static T Flex1<T>(this T s) where T : IStyled
+    {
+        s.Style.FlexGrow = 1;
+        s.Style.FlexShrink = 1;
+        s.Style.FlexBasis = DefiniteLength.Fraction(0);
+        return s;
+    }
+
+    public static T FlexAuto<T>(this T s) where T : IStyled { s.Style.FlexGrow = 1; s.Style.FlexShrink = 1; s.Style.FlexBasis = Length.Auto; return s; }
+    public static T FlexInitial<T>(this T s) where T : IStyled { s.Style.FlexGrow = 0; s.Style.FlexShrink = 1; s.Style.FlexBasis = Length.Auto; return s; }
+    public static T FlexNone<T>(this T s) where T : IStyled { s.Style.FlexGrow = 0; s.Style.FlexShrink = 0; return s; }
+    public static T FlexGrow<T>(this T s) where T : IStyled { s.Style.FlexGrow = 1; return s; }
+    public static T FlexGrow<T>(this T s, float grow) where T : IStyled { s.Style.FlexGrow = grow; return s; }
+    public static T FlexShrink<T>(this T s) where T : IStyled { s.Style.FlexShrink = 1; return s; }
+    public static T FlexShrink0<T>(this T s) where T : IStyled { s.Style.FlexShrink = 0; return s; }
+    public static T FlexBasis<T>(this T s, Length basis) where T : IStyled { s.Style.FlexBasis = basis; return s; }
+
+    public static T ItemsStart<T>(this T s) where T : IStyled { s.Style.AlignItems = AlignItems.FlexStart; return s; }
+    public static T ItemsEnd<T>(this T s) where T : IStyled { s.Style.AlignItems = AlignItems.FlexEnd; return s; }
+    public static T ItemsCenter<T>(this T s) where T : IStyled { s.Style.AlignItems = AlignItems.Center; return s; }
+    public static T ItemsBaseline<T>(this T s) where T : IStyled { s.Style.AlignItems = AlignItems.Baseline; return s; }
+    public static T ItemsStretch<T>(this T s) where T : IStyled { s.Style.AlignItems = AlignItems.Stretch; return s; }
+    public static T SelfStart<T>(this T s) where T : IStyled { s.Style.AlignSelf = AlignItems.FlexStart; return s; }
+    public static T SelfEnd<T>(this T s) where T : IStyled { s.Style.AlignSelf = AlignItems.FlexEnd; return s; }
+    public static T SelfCenter<T>(this T s) where T : IStyled { s.Style.AlignSelf = AlignItems.Center; return s; }
+    public static T SelfStretch<T>(this T s) where T : IStyled { s.Style.AlignSelf = AlignItems.Stretch; return s; }
+    public static T JustifyStart<T>(this T s) where T : IStyled { s.Style.JustifyContent = AlignContent.Start; return s; }
+    public static T JustifyEnd<T>(this T s) where T : IStyled { s.Style.JustifyContent = AlignContent.End; return s; }
+    public static T JustifyCenter<T>(this T s) where T : IStyled { s.Style.JustifyContent = AlignContent.Center; return s; }
+    public static T JustifyBetween<T>(this T s) where T : IStyled { s.Style.JustifyContent = AlignContent.SpaceBetween; return s; }
+    public static T JustifyAround<T>(this T s) where T : IStyled { s.Style.JustifyContent = AlignContent.SpaceAround; return s; }
+    public static T JustifyEvenly<T>(this T s) where T : IStyled { s.Style.JustifyContent = AlignContent.SpaceEvenly; return s; }
+    public static T ContentStart<T>(this T s) where T : IStyled { s.Style.AlignContent = AlignContent.FlexStart; return s; }
+    public static T ContentEnd<T>(this T s) where T : IStyled { s.Style.AlignContent = AlignContent.FlexEnd; return s; }
+    public static T ContentCenter<T>(this T s) where T : IStyled { s.Style.AlignContent = AlignContent.Center; return s; }
+    public static T ContentBetween<T>(this T s) where T : IStyled { s.Style.AlignContent = AlignContent.SpaceBetween; return s; }
+    public static T ContentAround<T>(this T s) where T : IStyled { s.Style.AlignContent = AlignContent.SpaceAround; return s; }
+    public static T ContentEvenly<T>(this T s) where T : IStyled { s.Style.AlignContent = AlignContent.SpaceEvenly; return s; }
+    public static T ContentStretch<T>(this T s) where T : IStyled { s.Style.AlignContent = AlignContent.Stretch; return s; }
+    public static T AspectRatio<T>(this T s, float ratio) where T : IStyled { s.Style.AspectRatio = ratio; return s; }
+    public static T AspectSquare<T>(this T s) where T : IStyled { s.Style.AspectRatio = 1; return s; }
+
+    public static T GridCols<T>(this T s, int columns) where T : IStyled { s.Style.GridCols = columns; return s; }
+    public static T GridRows<T>(this T s, int rows) where T : IStyled { s.Style.GridRows = rows; return s; }
+
+    // Paint
+    public static T Bg<T>(this T s, Background background) where T : IStyled { s.Style.Background = background; return s; }
+    public static T Bg<T>(this T s, Hsla color) where T : IStyled { s.Style.Background = color; return s; }
+    public static T Bg<T>(this T s, Rgba color) where T : IStyled { s.Style.Background = color; return s; }
+    public static T BorderColor<T>(this T s, Hsla color) where T : IStyled { s.Style.BorderColor = color; return s; }
+    public static T BorderColor<T>(this T s, Rgba color) where T : IStyled { s.Style.BorderColor = color; return s; }
+    public static T BorderDashed<T>(this T s) where T : IStyled { s.Style.BorderStyle = Gpui.BorderStyle.Dashed; return s; }
+    public static T BorderSolid<T>(this T s) where T : IStyled { s.Style.BorderStyle = Gpui.BorderStyle.Solid; return s; }
+    public static T Opacity<T>(this T s, float opacity) where T : IStyled { s.Style.Opacity = opacity; return s; }
+    public static T Cursor<T>(this T s, CursorStyle cursor) where T : IStyled { s.Style.MouseCursor = cursor; return s; }
+    public static T CursorDefault<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.Arrow);
+    public static T CursorPointer<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.PointingHand);
+    public static T CursorText<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.IBeam);
+    public static T CursorMove<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.ClosedHand);
+    public static T CursorNotAllowed<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.OperationNotAllowed);
+    public static T DebugOutline<T>(this T s) where T : IStyled { s.Style.Debug = true; return s; }
+
+    // Shadows (values from gpui_macros, matching Tailwind)
+    public static T Shadow<T>(this T s, params BoxShadow[] shadows) where T : IStyled { s.Style.BoxShadow = shadows; return s; }
+    public static T ShadowNone<T>(this T s) where T : IStyled { s.Style.BoxShadow = s_noShadow; return s; }
+    public static T Shadow2xs<T>(this T s) where T : IStyled => s.Shadow(Shadows.TwoXs);
+    public static T ShadowXs<T>(this T s) where T : IStyled => s.Shadow(Shadows.Xs);
+    public static T ShadowSm<T>(this T s) where T : IStyled => s.Shadow(Shadows.Sm);
+    public static T ShadowMd<T>(this T s) where T : IStyled => s.Shadow(Shadows.Md);
+    public static T ShadowLg<T>(this T s) where T : IStyled => s.Shadow(Shadows.Lg);
+    public static T ShadowXl<T>(this T s) where T : IStyled => s.Shadow(Shadows.Xl);
+    public static T Shadow2xl<T>(this T s) where T : IStyled => s.Shadow(Shadows.TwoXl);
+
+    // Text
+    public static T TextColor<T>(this T s, Hsla color) where T : IStyled { s.Style.TextMut.Color = color; return s; }
+    public static T TextColor<T>(this T s, Rgba color) where T : IStyled { s.Style.TextMut.Color = color; return s; }
+    public static T TextBg<T>(this T s, Hsla color) where T : IStyled { s.Style.TextMut.BackgroundColor = color; return s; }
+    public static T TextSize<T>(this T s, AbsoluteLength size) where T : IStyled { s.Style.TextMut.FontSize = size; return s; }
+    public static T TextXs<T>(this T s) where T : IStyled => s.TextSize(new Rems(0.75f));
+    public static T TextSm<T>(this T s) where T : IStyled => s.TextSize(new Rems(0.875f));
+    public static T TextBase<T>(this T s) where T : IStyled => s.TextSize(new Rems(1f));
+    public static T TextLg<T>(this T s) where T : IStyled => s.TextSize(new Rems(1.125f));
+    public static T TextXl<T>(this T s) where T : IStyled => s.TextSize(new Rems(1.25f));
+    public static T Text2xl<T>(this T s) where T : IStyled => s.TextSize(new Rems(1.5f));
+    public static T Text3xl<T>(this T s) where T : IStyled => s.TextSize(new Rems(1.875f));
+    public static T FontFamily<T>(this T s, string family) where T : IStyled { s.Style.TextMut.FontFamily = family; return s; }
+    public static T FontWeight<T>(this T s, FontWeight weight) where T : IStyled { s.Style.TextMut.FontWeight = weight; return s; }
+    public static T FontBold<T>(this T s) where T : IStyled => s.FontWeight(Gpui.FontWeight.Bold);
+    public static T Italic<T>(this T s) where T : IStyled { s.Style.TextMut.FontStyle = FontStyle.Italic; return s; }
+    public static T NotItalic<T>(this T s) where T : IStyled { s.Style.TextMut.FontStyle = FontStyle.Normal; return s; }
+    public static T LineHeight<T>(this T s, DefiniteLength height) where T : IStyled { s.Style.TextMut.LineHeight = height; return s; }
+    public static T Underline<T>(this T s) where T : IStyled { s.Style.TextMut.Underline = new UnderlineStyle(Units.Px(1), null, false); return s; }
+    public static T LineThrough<T>(this T s) where T : IStyled { s.Style.TextMut.Strikethrough = new StrikethroughStyle(Units.Px(1), null); return s; }
+    public static T WhitespaceNormal<T>(this T s) where T : IStyled { s.Style.TextMut.WhiteSpace = WhiteSpace.Normal; return s; }
+    public static T WhitespaceNowrap<T>(this T s) where T : IStyled { s.Style.TextMut.WhiteSpace = WhiteSpace.Nowrap; return s; }
+    public static T TextEllipsis<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = TextOverflow.Truncate(); return s; }
+    public static T TextEllipsisStart<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = TextOverflow.TruncateStart(); return s; }
+    public static T Truncate<T>(this T s) where T : IStyled => s.OverflowHidden().WhitespaceNowrap().TextEllipsis();
+    public static T TextLeft<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = TextAlign.Left; return s; }
+    public static T TextCenter<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = TextAlign.Center; return s; }
+    public static T TextRight<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = TextAlign.Right; return s; }
+    public static T LineClamp<T>(this T s, int lines) where T : IStyled { s.Style.TextMut.LineClamp = lines; return s; }
+
+    /// <summary>Applies a reusable styling function, like GPUI's <c>.styled(f)</c>.</summary>
+    public static T Styled<T>(this T s, Func<T, T> styler) where T : IStyled => styler(s);
+}
+
+/// <summary>Predefined shadows matching the Rust style macros.</summary>
+public static class Shadows
+{
+    private static BoxShadow Make(float y, float a, float blur = 0, float spread = 0) =>
+        new(Hsla.Create(0, 0, 0, a), new Point<Pixels>(0, y), blur, spread);
+
+    public static readonly BoxShadow[] TwoXs = [Make(1, 0.05f)];
+    public static readonly BoxShadow[] Xs = [Make(1, 0.05f, 2)];
+    public static readonly BoxShadow[] Sm = [Make(1, 0.1f, 3), Make(1, 0.1f, 2, -1)];
+    public static readonly BoxShadow[] Md = [Make(4, 0.1f, 6, -1), Make(2, 0.1f, 4, -2)];
+    public static readonly BoxShadow[] Lg = [Make(10, 0.1f, 15, -3), Make(4, 0.1f, 6, -4)];
+    public static readonly BoxShadow[] Xl = [Make(20, 0.1f, 25, -5), Make(8, 0.1f, 10, -6)];
+    public static readonly BoxShadow[] TwoXl = [Make(25, 0.25f, 50, -12)];
+}

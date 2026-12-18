@@ -1,0 +1,260 @@
+namespace Gpui;
+
+/// <summary>
+/// The resolved style of an element: layout (flexbox/block/grid) plus paint properties.
+/// A value type so computing it per frame doesn't allocate; pass it by <c>in</c>.
+/// </summary>
+public struct Style
+{
+    public Display Display;
+    public Visibility Visibility;
+    public PointOf<Overflow> Overflow;
+    public AbsoluteLength ScrollbarWidth;
+    public bool AllowConcurrentScroll;
+    public bool RestrictScrollToAxis;
+    public Position Position;
+    public Edges<Length> Inset;
+    public SizeOf<Length> Size;
+    public SizeOf<Length> MinSize;
+    public SizeOf<Length> MaxSize;
+    public float? AspectRatio;
+    public Edges<Length> Margin;
+    public Edges<DefiniteLength> Padding;
+    public Edges<AbsoluteLength> BorderWidths;
+    public AlignItems? AlignItems;
+    public AlignItems? AlignSelf;
+    public AlignContent? AlignContent;
+    public AlignContent? JustifyContent;
+    public SizeOf<DefiniteLength> Gap;
+    public FlexDirection FlexDirection;
+    public FlexWrap FlexWrap;
+    public Length FlexBasis;
+    public float FlexGrow;
+    public float FlexShrink;
+    public Background? Background;
+    public Hsla? BorderColor;
+    public BorderStyle BorderStyle;
+    public Corners<AbsoluteLength> CornerRadii;
+    public BoxShadow[]? BoxShadow;
+    public TextStyleRefinement? Text;
+    public CursorStyle? MouseCursor;
+    public float? Opacity;
+    public int? GridCols;
+    public int? GridRows;
+    public bool Debug;
+
+    public static Style Default => new()
+    {
+        Display = Display.Block,
+        Visibility = Visibility.Visible,
+        Overflow = new(Gpui.Overflow.Visible, Gpui.Overflow.Visible),
+        Position = Position.Relative,
+        Inset = Edges<Length>.All(Length.Auto),
+        Margin = Edges<Length>.All(Length.Zero),
+        Padding = Edges<DefiniteLength>.All(DefiniteLength.Zero),
+        BorderWidths = Edges<AbsoluteLength>.All(AbsoluteLength.Zero),
+        Size = new(Length.Auto, Length.Auto),
+        MinSize = new(Length.Auto, Length.Auto),
+        MaxSize = new(Length.Auto, Length.Auto),
+        FlexDirection = FlexDirection.Row,
+        FlexWrap = FlexWrap.NoWrap,
+        FlexGrow = 0,
+        FlexShrink = 1,
+        FlexBasis = Length.Auto,
+        BorderStyle = BorderStyle.Solid,
+    };
+
+    public readonly bool IsBorderVisible =>
+        BorderColor is { IsTransparent: false }
+        && !(BorderWidths.Top.IsZero && BorderWidths.Right.IsZero && BorderWidths.Bottom.IsZero && BorderWidths.Left.IsZero);
+
+    /// <summary>True when the element clips its content on either axis.</summary>
+    public readonly bool ClipsContent => Overflow.X != Gpui.Overflow.Visible || Overflow.Y != Gpui.Overflow.Visible;
+
+    /// <summary>Applies the set fields of <paramref name="refinement"/>.</summary>
+    public void Refine(StyleRefinement refinement)
+    {
+        Display = refinement.Display ?? Display;
+        Visibility = refinement.Visibility ?? Visibility;
+        Overflow = new(refinement.OverflowX ?? Overflow.X, refinement.OverflowY ?? Overflow.Y);
+        ScrollbarWidth = refinement.ScrollbarWidth ?? ScrollbarWidth;
+        AllowConcurrentScroll = refinement.AllowConcurrentScroll ?? AllowConcurrentScroll;
+        RestrictScrollToAxis = refinement.RestrictScrollToAxis ?? RestrictScrollToAxis;
+        Position = refinement.Position ?? Position;
+        Inset = new(refinement.InsetTop ?? Inset.Top, refinement.InsetRight ?? Inset.Right, refinement.InsetBottom ?? Inset.Bottom, refinement.InsetLeft ?? Inset.Left);
+        Size = new(refinement.Width ?? Size.Width, refinement.Height ?? Size.Height);
+        MinSize = new(refinement.MinWidth ?? MinSize.Width, refinement.MinHeight ?? MinSize.Height);
+        MaxSize = new(refinement.MaxWidth ?? MaxSize.Width, refinement.MaxHeight ?? MaxSize.Height);
+        AspectRatio = refinement.AspectRatio ?? AspectRatio;
+        Margin = new(refinement.MarginTop ?? Margin.Top, refinement.MarginRight ?? Margin.Right, refinement.MarginBottom ?? Margin.Bottom, refinement.MarginLeft ?? Margin.Left);
+        Padding = new(refinement.PaddingTop ?? Padding.Top, refinement.PaddingRight ?? Padding.Right, refinement.PaddingBottom ?? Padding.Bottom, refinement.PaddingLeft ?? Padding.Left);
+        BorderWidths = new(refinement.BorderTop ?? BorderWidths.Top, refinement.BorderRight ?? BorderWidths.Right, refinement.BorderBottom ?? BorderWidths.Bottom, refinement.BorderLeft ?? BorderWidths.Left);
+        AlignItems = refinement.AlignItems ?? AlignItems;
+        AlignSelf = refinement.AlignSelf ?? AlignSelf;
+        AlignContent = refinement.AlignContent ?? AlignContent;
+        JustifyContent = refinement.JustifyContent ?? JustifyContent;
+        Gap = new(refinement.ColumnGap ?? Gap.Width, refinement.RowGap ?? Gap.Height);
+        FlexDirection = refinement.FlexDirection ?? FlexDirection;
+        FlexWrap = refinement.FlexWrap ?? FlexWrap;
+        FlexBasis = refinement.FlexBasis ?? FlexBasis;
+        FlexGrow = refinement.FlexGrow ?? FlexGrow;
+        FlexShrink = refinement.FlexShrink ?? FlexShrink;
+        Background = refinement.Background ?? Background;
+        BorderColor = refinement.BorderColor ?? BorderColor;
+        BorderStyle = refinement.BorderStyle ?? BorderStyle;
+        CornerRadii = new(refinement.RadiusTopLeft ?? CornerRadii.TopLeft, refinement.RadiusTopRight ?? CornerRadii.TopRight, refinement.RadiusBottomRight ?? CornerRadii.BottomRight, refinement.RadiusBottomLeft ?? CornerRadii.BottomLeft);
+        BoxShadow = refinement.BoxShadow ?? BoxShadow;
+        if (refinement.Text is { IsEmpty: false } text)
+        {
+            if (Text is null)
+            {
+                Text = text.Clone();
+            }
+            else
+            {
+                Text = Text.Clone();
+                Text.Refine(text);
+            }
+        }
+        MouseCursor = refinement.MouseCursor ?? MouseCursor;
+        Opacity = refinement.Opacity ?? Opacity;
+        GridCols = refinement.GridCols ?? GridCols;
+        GridRows = refinement.GridRows ?? GridRows;
+        Debug = refinement.Debug ?? Debug;
+    }
+}
+
+/// <summary>An x/y pair of non-arithmetic values, unlike <see cref="Point{T}"/>.</summary>
+public readonly record struct PointOf<T>(T X, T Y)
+{
+    public T Along(Axis axis) => axis switch
+    {
+        Axis.Horizontal => X,
+        Axis.Vertical => Y,
+    };
+}
+
+/// <summary>A width/height pair of non-arithmetic values (lengths), unlike <see cref="Size{T}"/>.</summary>
+public readonly record struct SizeOf<T>(T Width, T Height)
+{
+    public T Along(Axis axis) => axis switch
+    {
+        Axis.Horizontal => Width,
+        Axis.Vertical => Height,
+    };
+}
+
+/// <summary>
+/// Optional overrides of every <see cref="Style"/> field. Elements accumulate these through
+/// the fluent <see cref="IStyled"/> API and apply them on top of <see cref="Style.Default"/>.
+/// </summary>
+public sealed class StyleRefinement
+{
+    public Display? Display;
+    public Visibility? Visibility;
+    public Overflow? OverflowX;
+    public Overflow? OverflowY;
+    public AbsoluteLength? ScrollbarWidth;
+    public bool? AllowConcurrentScroll;
+    public bool? RestrictScrollToAxis;
+    public Position? Position;
+    public Length? InsetTop, InsetRight, InsetBottom, InsetLeft;
+    public Length? Width, Height;
+    public Length? MinWidth, MinHeight;
+    public Length? MaxWidth, MaxHeight;
+    public float? AspectRatio;
+    public Length? MarginTop, MarginRight, MarginBottom, MarginLeft;
+    public DefiniteLength? PaddingTop, PaddingRight, PaddingBottom, PaddingLeft;
+    public AbsoluteLength? BorderTop, BorderRight, BorderBottom, BorderLeft;
+    public AlignItems? AlignItems;
+    public AlignItems? AlignSelf;
+    public AlignContent? AlignContent;
+    public AlignContent? JustifyContent;
+    public DefiniteLength? ColumnGap, RowGap;
+    public FlexDirection? FlexDirection;
+    public FlexWrap? FlexWrap;
+    public Length? FlexBasis;
+    public float? FlexGrow;
+    public float? FlexShrink;
+    public Background? Background;
+    public Hsla? BorderColor;
+    public BorderStyle? BorderStyle;
+    public AbsoluteLength? RadiusTopLeft, RadiusTopRight, RadiusBottomRight, RadiusBottomLeft;
+    public BoxShadow[]? BoxShadow;
+    public CursorStyle? MouseCursor;
+    public float? Opacity;
+    public int? GridCols;
+    public int? GridRows;
+    public bool? Debug;
+
+    private TextStyleRefinement? _text;
+
+    public TextStyleRefinement? Text => _text;
+
+    /// <summary>The text refinement, created on first write.</summary>
+    public TextStyleRefinement TextMut => _text ??= new TextStyleRefinement();
+
+    /// <summary>Applies <paramref name="other"/>'s set fields on top of this refinement.</summary>
+    public void Refine(StyleRefinement other)
+    {
+        Display = other.Display ?? Display;
+        Visibility = other.Visibility ?? Visibility;
+        OverflowX = other.OverflowX ?? OverflowX;
+        OverflowY = other.OverflowY ?? OverflowY;
+        ScrollbarWidth = other.ScrollbarWidth ?? ScrollbarWidth;
+        AllowConcurrentScroll = other.AllowConcurrentScroll ?? AllowConcurrentScroll;
+        RestrictScrollToAxis = other.RestrictScrollToAxis ?? RestrictScrollToAxis;
+        Position = other.Position ?? Position;
+        InsetTop = other.InsetTop ?? InsetTop;
+        InsetRight = other.InsetRight ?? InsetRight;
+        InsetBottom = other.InsetBottom ?? InsetBottom;
+        InsetLeft = other.InsetLeft ?? InsetLeft;
+        Width = other.Width ?? Width;
+        Height = other.Height ?? Height;
+        MinWidth = other.MinWidth ?? MinWidth;
+        MinHeight = other.MinHeight ?? MinHeight;
+        MaxWidth = other.MaxWidth ?? MaxWidth;
+        MaxHeight = other.MaxHeight ?? MaxHeight;
+        AspectRatio = other.AspectRatio ?? AspectRatio;
+        MarginTop = other.MarginTop ?? MarginTop;
+        MarginRight = other.MarginRight ?? MarginRight;
+        MarginBottom = other.MarginBottom ?? MarginBottom;
+        MarginLeft = other.MarginLeft ?? MarginLeft;
+        PaddingTop = other.PaddingTop ?? PaddingTop;
+        PaddingRight = other.PaddingRight ?? PaddingRight;
+        PaddingBottom = other.PaddingBottom ?? PaddingBottom;
+        PaddingLeft = other.PaddingLeft ?? PaddingLeft;
+        BorderTop = other.BorderTop ?? BorderTop;
+        BorderRight = other.BorderRight ?? BorderRight;
+        BorderBottom = other.BorderBottom ?? BorderBottom;
+        BorderLeft = other.BorderLeft ?? BorderLeft;
+        AlignItems = other.AlignItems ?? AlignItems;
+        AlignSelf = other.AlignSelf ?? AlignSelf;
+        AlignContent = other.AlignContent ?? AlignContent;
+        JustifyContent = other.JustifyContent ?? JustifyContent;
+        ColumnGap = other.ColumnGap ?? ColumnGap;
+        RowGap = other.RowGap ?? RowGap;
+        FlexDirection = other.FlexDirection ?? FlexDirection;
+        FlexWrap = other.FlexWrap ?? FlexWrap;
+        FlexBasis = other.FlexBasis ?? FlexBasis;
+        FlexGrow = other.FlexGrow ?? FlexGrow;
+        FlexShrink = other.FlexShrink ?? FlexShrink;
+        Background = other.Background ?? Background;
+        BorderColor = other.BorderColor ?? BorderColor;
+        BorderStyle = other.BorderStyle ?? BorderStyle;
+        RadiusTopLeft = other.RadiusTopLeft ?? RadiusTopLeft;
+        RadiusTopRight = other.RadiusTopRight ?? RadiusTopRight;
+        RadiusBottomRight = other.RadiusBottomRight ?? RadiusBottomRight;
+        RadiusBottomLeft = other.RadiusBottomLeft ?? RadiusBottomLeft;
+        BoxShadow = other.BoxShadow ?? BoxShadow;
+        MouseCursor = other.MouseCursor ?? MouseCursor;
+        Opacity = other.Opacity ?? Opacity;
+        GridCols = other.GridCols ?? GridCols;
+        GridRows = other.GridRows ?? GridRows;
+        Debug = other.Debug ?? Debug;
+        if (other._text is { } text)
+        {
+            TextMut.Refine(text);
+        }
+    }
+}

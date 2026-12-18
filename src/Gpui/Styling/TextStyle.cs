@@ -1,0 +1,137 @@
+namespace Gpui;
+
+/// <summary>OpenType feature settings, e.g. <c>("calt", 0)</c>.</summary>
+public sealed record FontFeatures(IReadOnlyList<(string Tag, uint Value)> Settings)
+{
+    public static readonly FontFeatures Default = new([]);
+}
+
+/// <summary>A font request: family, features, weight and style.</summary>
+public readonly record struct Font(string Family, FontFeatures Features, FontWeight Weight, FontStyle Style, IReadOnlyList<string>? Fallbacks = null)
+{
+    public static Font Create(string family) => new(family, FontFeatures.Default, FontWeight.Normal, FontStyle.Normal);
+
+    public Font Bold() => this with { Weight = FontWeight.Bold };
+
+    public Font Italic() => this with { Style = FontStyle.Italic };
+}
+
+/// <summary>The fully resolved text style of an element.</summary>
+public sealed record TextStyle
+{
+    /// <summary>The platform's UI font. Text systems map this to the system font.</summary>
+    public const string SystemUiFont = ".SystemUIFont";
+
+    public Hsla Color { get; init; } = Hsla.Black;
+    public string FontFamily { get; init; } = SystemUiFont;
+    public FontFeatures FontFeatures { get; init; } = FontFeatures.Default;
+    public IReadOnlyList<string>? FontFallbacks { get; init; }
+    public AbsoluteLength FontSize { get; init; } = new Rems(1f);
+    public DefiniteLength LineHeight { get; init; } = DefiniteLength.Fraction(1.618034f);
+    public FontWeight FontWeight { get; init; } = FontWeight.Normal;
+    public FontStyle FontStyle { get; init; } = FontStyle.Normal;
+    public Hsla? BackgroundColor { get; init; }
+    public UnderlineStyle? Underline { get; init; }
+    public StrikethroughStyle? Strikethrough { get; init; }
+    public WhiteSpace WhiteSpace { get; init; } = WhiteSpace.Normal;
+    public TextOverflow? TextOverflow { get; init; }
+    public TextAlign TextAlign { get; init; } = TextAlign.Left;
+    public int? LineClamp { get; init; }
+
+    public static readonly TextStyle Default = new();
+
+    public Font Font => new(FontFamily, FontFeatures, FontWeight, FontStyle, FontFallbacks);
+
+    public Pixels LineHeightInPixels(Pixels remSize) => LineHeight.ToPixels(FontSize, remSize).Round();
+
+    public TextRun ToRun(int length) => new(length, Font, Color, BackgroundColor, Underline, Strikethrough);
+
+    public TextStyle Refined(TextStyleRefinement? refinement)
+    {
+        if (refinement is null || refinement.IsEmpty)
+        {
+            return this;
+        }
+        return new TextStyle
+        {
+            Color = refinement.Color ?? Color,
+            FontFamily = refinement.FontFamily ?? FontFamily,
+            FontFeatures = refinement.FontFeatures ?? FontFeatures,
+            FontFallbacks = refinement.FontFallbacks ?? FontFallbacks,
+            FontSize = refinement.FontSize ?? FontSize,
+            LineHeight = refinement.LineHeight ?? LineHeight,
+            FontWeight = refinement.FontWeight ?? FontWeight,
+            FontStyle = refinement.FontStyle ?? FontStyle,
+            BackgroundColor = refinement.BackgroundColor ?? BackgroundColor,
+            Underline = refinement.Underline ?? Underline,
+            Strikethrough = refinement.Strikethrough ?? Strikethrough,
+            WhiteSpace = refinement.WhiteSpace ?? WhiteSpace,
+            TextOverflow = refinement.TextOverflow ?? TextOverflow,
+            TextAlign = refinement.TextAlign ?? TextAlign,
+            LineClamp = refinement.LineClamp ?? LineClamp,
+        };
+    }
+}
+
+/// <summary>Optional overrides of a <see cref="TextStyle"/>, inherited down the element tree.</summary>
+public sealed class TextStyleRefinement
+{
+    public Hsla? Color;
+    public string? FontFamily;
+    public FontFeatures? FontFeatures;
+    public IReadOnlyList<string>? FontFallbacks;
+    public AbsoluteLength? FontSize;
+    public DefiniteLength? LineHeight;
+    public FontWeight? FontWeight;
+    public FontStyle? FontStyle;
+    public Hsla? BackgroundColor;
+    public UnderlineStyle? Underline;
+    public StrikethroughStyle? Strikethrough;
+    public WhiteSpace? WhiteSpace;
+    public TextOverflow? TextOverflow;
+    public TextAlign? TextAlign;
+    public int? LineClamp;
+
+    public bool IsEmpty =>
+        Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontSize is null
+        && LineHeight is null && FontWeight is null && FontStyle is null && BackgroundColor is null && Underline is null
+        && Strikethrough is null && WhiteSpace is null && TextOverflow is null && TextAlign is null && LineClamp is null;
+
+    /// <summary>Applies <paramref name="other"/>'s set fields on top of this one.</summary>
+    public void Refine(TextStyleRefinement other)
+    {
+        Color = other.Color ?? Color;
+        FontFamily = other.FontFamily ?? FontFamily;
+        FontFeatures = other.FontFeatures ?? FontFeatures;
+        FontFallbacks = other.FontFallbacks ?? FontFallbacks;
+        FontSize = other.FontSize ?? FontSize;
+        LineHeight = other.LineHeight ?? LineHeight;
+        FontWeight = other.FontWeight ?? FontWeight;
+        FontStyle = other.FontStyle ?? FontStyle;
+        BackgroundColor = other.BackgroundColor ?? BackgroundColor;
+        Underline = other.Underline ?? Underline;
+        Strikethrough = other.Strikethrough ?? Strikethrough;
+        WhiteSpace = other.WhiteSpace ?? WhiteSpace;
+        TextOverflow = other.TextOverflow ?? TextOverflow;
+        TextAlign = other.TextAlign ?? TextAlign;
+        LineClamp = other.LineClamp ?? LineClamp;
+    }
+
+    public TextStyleRefinement Clone() => (TextStyleRefinement)MemberwiseClone();
+}
+
+/// <summary>A run of text sharing one font and decoration; <see cref="Length"/> is in UTF-16 code units.</summary>
+public readonly record struct TextRun(int Length, Font Font, Hsla Color, Hsla? BackgroundColor, UnderlineStyle? Underline, StrikethroughStyle? Strikethrough);
+
+/// <summary>A highlight overlay for a text range (syntax highlighting, search results).</summary>
+public readonly record struct HighlightStyle(Hsla? Color = null, FontWeight? FontWeight = null, FontStyle? FontStyle = null, Hsla? BackgroundColor = null, UnderlineStyle? Underline = null, StrikethroughStyle? Strikethrough = null, float? FadeOut = null)
+{
+    public HighlightStyle Highlight(HighlightStyle other) => new(
+        other.Color is { } c ? (Color is { } mine ? mine.Blend(c) : c) : Color,
+        other.FontWeight ?? FontWeight,
+        other.FontStyle ?? FontStyle,
+        other.BackgroundColor ?? BackgroundColor,
+        other.Underline ?? Underline,
+        other.Strikethrough ?? Strikethrough,
+        other.FadeOut is { } f ? (FadeOut is { } d ? Math.Clamp(d * (1 + f), 0, 1) : f) : FadeOut);
+}

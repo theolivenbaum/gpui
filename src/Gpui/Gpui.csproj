@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Gpui</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui.Util/Gpui.Util.csproj" />
+    <ProjectReference Include="../Gpui.Scheduler/Gpui.Scheduler.csproj" />
+  </ItemGroup>
+</Project>

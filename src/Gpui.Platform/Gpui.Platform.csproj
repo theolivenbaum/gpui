@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Gpui.Platform</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Platform.Linux/Gpui.Platform.Linux.csproj" />
+    <ProjectReference Include="../Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
+    <ProjectReference Include="../Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
+  </ItemGroup>
+</Project>

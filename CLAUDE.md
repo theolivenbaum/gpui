@@ -1,0 +1,108 @@
+# GPUI for .NET — working notes
+
+This repository is a port of [GPUI](https://github.com/zed-industries/gpui), Zed's
+GPU-accelerated UI framework, from Rust to pure C# on **.NET 11**, targeting
+**Windows, Linux and macOS**.
+
+The original Rust sources live in [`.references/gpui`](.references/gpui) and are the
+specification. When behavior is unclear, read the Rust code there, not memory.
+Do not edit anything under `.references/` except to refresh it from upstream.
+
+The work plan and status live in [TODO.md](TODO.md). Update it in the same commit
+as the work it tracks.
+
+## Layout
+
+```
+Gpui.slnx                       solution (all projects)
+src/Gpui.Util                   SharedString, pooled collections, hashing, small helpers
+src/Gpui.Scheduler              executors, dispatchers, deterministic test scheduler
+src/Gpui.Layout                 flexbox/block layout engine (port of the subset of Taffy GPUI uses)
+src/Gpui.Text.OpenType          pure C# OpenType/TrueType parser and glyph rasterizer
+src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
+src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
+src/Gpui.Platform.Linux         X11 (and later Wayland) backend
+src/Gpui.Platform.Windows       Win32 backend
+src/Gpui.Platform.MacOS         AppKit backend
+src/Gpui.Platform               facade that picks the backend for the current OS
+tests/*                         xUnit v3 test projects (Microsoft Testing Platform)
+examples/*                      runnable samples (HelloWorld, ...)
+```
+
+Rust crate → C# project mapping is in TODO.md.
+
+## Building and testing
+
+The container installs the SDK at `/root/.dotnet` (not on PATH by default):
+
+```sh
+export PATH=/root/.dotnet:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1
+dotnet build Gpui.slnx
+dotnet test --solution Gpui.slnx          # Microsoft Testing Platform runner (see global.json)
+dotnet run --project examples/HelloWorld   # needs a display; on Linux CI use xvfb-run
+GPUI_HEADLESS=1 dotnet run --project examples/HelloWorld -- --screenshot out.png
+```
+
+All projects target `net11.0`, build with `TreatWarningsAsErrors`, and are
+AOT/trim compatible (no reflection-based serialization, no `dynamic`, no
+runtime code generation). Platform projects compile on every OS: native calls are
+plain `[LibraryImport]` declarations guarded at runtime with
+`OperatingSystem.IsXxx()` and annotated with `[SupportedOSPlatform]`.
+
+Validate on Linux first (this container: build, unit tests, headless rendering,
+X11 under `xvfb-run`). macOS and Windows are validated in separate sessions; when
+you change a platform backend you cannot run, say so in TODO.md under that
+platform.
+
+## Coding rules
+
+These carry over the spirit of the Rust project's `AGENTS.md`.
+
+- **Modern C#.** File-scoped namespaces, `readonly record struct` for small values,
+  primary constructors, collection expressions, `required`/`init`, pattern
+  matching, `static abstract` interface members where generic math helps,
+  `[LibraryImport]` (source-generated P/Invoke), `[InlineArray]` for fixed buffers.
+- **Async.** Anything that can wait is async (`Task`/`ValueTask`). UI state is
+  touched only on the foreground executor; blocking work goes to the background
+  executor. Never block the foreground thread (`.Result`, `.Wait()`, sleeps).
+  Never `std::thread`-style raw threads: use the executors.
+- **Allocations.** Hot paths (layout, paint, scene building, rendering, text
+  shaping, event dispatch) must not allocate per frame in steady state. Use
+  `Span<T>`/`ReadOnlySpan<T>`, `stackalloc` for small bounded buffers,
+  `ArrayPool<T>`/`ObjectPool<T>` (see `Gpui.Util.Pooling`) and reusable
+  `PooledList<T>`. Clear-and-reuse frame buffers instead of reallocating.
+- **SIMD.** Use `System.Numerics.Vector<T>` / `Vector128/256` where it pays off
+  (rasterization, blending, color conversion), with a scalar fallback.
+- **Types.** Prefer types that make incomplete changes fail to compile. Match enums
+  exhaustively with `switch` expressions (no `_` default for GPUI enums). Give
+  identifiers newtypes (`readonly record struct EntityId(ulong Value)`) instead
+  of bare `ulong`/`string`. Prefer enums over `bool` parameters.
+- **Unsafe/FFI.** Write a `// SAFETY:` comment for each `unsafe` block. Don't trust
+  OS nullability. Memory handed to the OS must outlive every use the OS can make
+  of it (pin or use native memory). Structs shared with shaders must match the
+  shader layout exactly (`[StructLayout(LayoutKind.Sequential, Pack = ...)]`,
+  explicit padding fields).
+- **Platform callbacks** never update `App` or a window synchronously; defer to
+  the foreground executor.
+- **Cached views**: anything that changes what a cached view paints must be part of
+  its reuse key. Frame buffers indexed by recorded ranges are append-only.
+- **Callbacks stored on entities** capture `WeakEntity<T>`, not `Entity<T>`.
+- **Tests.** Write the regression test first. Never assert wall-clock durations or
+  sleep to order work; drive the deterministic `TestDispatcher` clock instead.
+  Break the code under test by hand once to see a new test fail.
+
+## Porting conventions
+
+- Rust `snake_case` → C# `PascalCase`; Rust modules → namespaces under `Gpui`.
+- Rust traits → interfaces; associated types → generic parameters.
+- Rust `Option<T>` → nullable (`T?`); `Result<T>` → exceptions for programmer
+  errors, `bool TryXxx(out T)` or a result type for expected failures.
+- Rust `Rc<RefCell<App>>` → a single-threaded `App` owned by the foreground
+  thread; reentrancy is detected and throws like Rust's double-borrow panics.
+- Entities: `Entity<T>` is a strong handle; the entity is released when every
+  strong handle is unreachable and the app flushes effects (GC-assisted; tests
+  can force it with `App.CollectReleasedEntities()`).
+- `cx.notify()` / `cx.emit()` / observers / subscriptions keep their Rust names
+  in PascalCase (`cx.Notify()`, `cx.Emit(evt)`, `cx.Observe(...)`).
+- Tailwind-like style helpers (`.Flex().FlexCol().Gap3().Bg(...)`) are generic
+  extension methods on `IStyled` that return the receiver's type.
