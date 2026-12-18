@@ -14,6 +14,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private readonly SoftwareRenderer _renderer = new();
     private readonly Framebuffer _framebuffer = new();
     private XImage* _image;
+    private X11VulkanPresenter? _vulkan;
     private Bounds<Pixels> _bounds;
     private bool _frameRequested;
     private bool _mapped;
@@ -39,6 +40,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         // SAFETY: one atom on the stack for the duration of the call.
         Xlib.XSetWMProtocols(display, XWindow, &deleteWindow, 1);
         _gc = Xlib.XCreateGC(display, XWindow, 0, 0);
+        _vulkan = X11VulkanPresenter.TryCreate(display, XWindow);
         if (options.Options.Show)
         {
             Xlib.XMapWindow(display, XWindow);
@@ -69,7 +71,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     public bool IsHovered { get; private set; }
 
-    public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
+    public IPlatformAtlas SpriteAtlas => _vulkan?.Atlas ?? _renderer.Atlas;
 
     public void SetTitle(string title)
     {
@@ -134,6 +136,18 @@ internal sealed unsafe class X11Window : IPlatformWindow
         float s = ScaleFactor;
         int width = Math.Max(1, (int)MathF.Round(_bounds.Size.Width.Value * s));
         int height = Math.Max(1, (int)MathF.Round(_bounds.Size.Height.Value * s));
+        if (_vulkan is { } vulkan)
+        {
+            if (vulkan.TryDraw(scene, width, height))
+            {
+                return;
+            }
+            // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
+            _vulkan = null;
+            vulkan.Dispose();
+            RequestFrame();
+            return;
+        }
         if (_image == null || _framebuffer.Width != width || _framebuffer.Height != height)
         {
             RecreateImage(width, height);
@@ -355,6 +369,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
         _disposed = true;
         _platform.ForgetWindow(this);
+        _vulkan?.Dispose();
         DestroyImage();
         Xlib.XFreeGC(_platform.Display, _gc);
         Xlib.XDestroyWindow(_platform.Display, XWindow);

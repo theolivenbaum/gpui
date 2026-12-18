@@ -22,6 +22,7 @@ src/Gpui.Text.OpenType          pure C# OpenType/TrueType parser, shaper and gly
 src/Gpui.Text                   IPlatformTextSystem over Gpui.Text.OpenType (font matching, fallback)
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
+src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
 src/Gpui.Platform.Linux         X11 (and later Wayland) backend
 src/Gpui.Platform.Windows       Win32 backend
 src/Gpui.Platform.MacOS         AppKit backend

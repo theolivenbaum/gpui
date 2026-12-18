@@ -22,7 +22,22 @@ public sealed class VulkanFixture : IDisposable
         }
     }
 
+    private VulkanRenderer? _renderer;
+
     public VulkanDevice? Device { get; }
+
+    /// <summary>Guards the shared renderer, which tests in different classes use in parallel.</summary>
+    public static Lock RendererLock { get; } = new();
+
+    /// <summary>One offscreen renderer for comparisons, so pipelines compile once per run.</summary>
+    public VulkanRenderer SharedRenderer()
+    {
+        VulkanDevice device = Require();
+        lock (RendererLock)
+        {
+            return _renderer ??= new VulkanRenderer(device);
+        }
+    }
 
     public string? Error { get; }
 
@@ -47,7 +62,11 @@ public sealed class VulkanFixture : IDisposable
         Assert.True(errors.Length == 0, $"Vulkan validation errors:\n{errors}");
     }
 
-    public void Dispose() => Device?.Dispose();
+    public void Dispose()
+    {
+        _renderer?.Dispose();
+        Device?.Dispose();
+    }
 }
 
 /// <summary>Per-channel comparison of two BGRA framebuffers.</summary>

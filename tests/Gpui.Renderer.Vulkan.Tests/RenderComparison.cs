@@ -3,21 +3,10 @@ namespace Gpui.Renderer.Vulkan.Tests;
 /// <summary>Renders the same scene with the software and Vulkan renderers and compares the pixels.</summary>
 public sealed class RenderComparison(VulkanFixture fixture, ITestOutputHelper output)
 {
-    private static readonly Lock RendererLock = new();
-    private static VulkanRenderer? _renderer;
+    private static Lock RendererLock => VulkanFixture.RendererLock;
 
     /// <summary>The shared offscreen renderer (pipelines compile once per test run).</summary>
-    public VulkanRenderer Renderer
-    {
-        get
-        {
-            VulkanDevice device = fixture.Require();
-            lock (RendererLock)
-            {
-                return _renderer ??= new VulkanRenderer(device);
-            }
-        }
-    }
+    public VulkanRenderer Renderer => fixture.SharedRenderer();
 
     public static ContentMask<ScaledPixels> Mask(float w, float h, float x = 0, float y = 0) => new(Rect(x, y, w, h));
 

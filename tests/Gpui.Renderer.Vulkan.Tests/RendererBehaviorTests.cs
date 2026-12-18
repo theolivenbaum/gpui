@@ -70,6 +70,26 @@ public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelp
     }
 
     [Fact]
+    public void TransformedMonochromeSpritesSampleTheAtlas()
+    {
+        // The software renderer ignores sprite transformations (TODO there), so compare a Vulkan
+        // sprite translated by a non-unit matrix with a software sprite placed at the translated spot.
+        _compare.AssertMatches(nameof(TransformedMonochromeSpritesSampleTheAtlas), 64, 40, (s, atlas) =>
+        {
+            AtlasTile ring = atlas.GetOrInsertWith(AtlasKey.ForSvg(3, new(new(24), new(24))), _ => PixelParityTests.RingCoverage(24))!.Value;
+            bool gpu = atlas is VulkanAtlas;
+            s.Insert(new MonochromeSprite
+            {
+                Tile = ring,
+                Bounds = Rect(gpu ? 4 : 30, 8, 24, 24),
+                ContentMask = Mask(64, 40),
+                Color = Rgb(0x000000),
+                Transformation = gpu ? TransformationMatrix.Translation(26, 0) : TransformationMatrix.Unit,
+            });
+        }, tolerance: 2, maxDifferingFraction: 0);
+    }
+
+    [Fact]
     public void EvictedAtlasTexturesAreSkippedNotSampled()
     {
         fixture.Require();
