@@ -17,12 +17,17 @@ as the work it tracks.
 Gpui.slnx                       solution (all projects)
 src/Gpui.Util                   SharedString, pooled collections, hashing, small helpers
 src/Gpui.Scheduler              executors, dispatchers, deterministic test scheduler
-src/Gpui.Layout                 flexbox/block layout engine (port of the subset of Taffy GPUI uses)
-src/Gpui.Text.OpenType          pure C# OpenType/TrueType parser, shaper and glyph rasterizer
-src/Gpui.Text                   IPlatformTextSystem over Gpui.Text.OpenType (font matching, fallback)
+src/Gpui.Layout                 flexbox/block/grid layout engine (port of the subset of Taffy GPUI uses)
+src/Gpui.Text                   IPlatformTextSystem over HarfBuzz.Net (font matching, fallback)
+packages/                       local NuGet feed (nuget.config) for packages not yet published
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
+<<<<<<< HEAD
+src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
 src/Gpui.Platform.Linux         X11 (and later Wayland) backend
+=======
+src/Gpui.Platform.Linux         X11 and Wayland backends (Application picks Wayland when WAYLAND_DISPLAY is set)
+>>>>>>> worktree-agent-acc3ad3dafa960f5b
 src/Gpui.Platform.Windows       Win32 backend
 src/Gpui.Platform.MacOS         AppKit backend
 src/Gpui.Platform               Application facade (picks the OS backend) and the headless platform
@@ -33,6 +38,18 @@ benchmarks/                     C# port vs original Rust GPUI, same workloads an
 ```
 
 Rust crate → C# project mapping is in TODO.md.
+
+## Text shaping: HarfBuzz.Net
+
+Font parsing, shaping and glyph rasterization come from **HarfBuzz.Net**, a pure C#
+port of HarfBuzz developed in its own repository,
+[curiosity-ai/harfbuzz](https://github.com/curiosity-ai/harfbuzz) (no native code).
+Until it is published on nuget.org, its locally built `.nupkg` is committed under
+`packages/` and resolved through `nuget.config`. To update it: in the harfbuzz
+repo bump `<Version>` in `src/HarfBuzz/HarfBuzz.csproj`, run `./pack.sh`, copy
+`artifacts/packages/HarfBuzz.Net.<version>.nupkg` into `packages/` here (delete the
+old one), and bump `HarfBuzz.Net` in `Directory.Packages.props`. Shaping bugs are
+fixed there, not here.
 
 ## Building and testing
 
@@ -45,6 +62,12 @@ dotnet test --solution Gpui.slnx          # Microsoft Testing Platform runner (s
 dotnet run --project examples/HelloWorld   # needs a display; on Linux CI use xvfb-run
 dotnet run --project examples/HelloWorld -- --screenshot out.png   # headless, writes a PNG
 ```
+
+Wayland check used in this container (Weston is installed; `--debug` enables `weston-screenshooter`):
+`mkdir -m 700 -p /tmp/xdg && XDG_RUNTIME_DIR=/tmp/xdg weston --backend=headless-backend.so --renderer=pixman --socket=wl-test --idle-time=0 --debug &`
+then `XDG_RUNTIME_DIR=/tmp/xdg WAYLAND_DISPLAY=wl-test examples/HelloWorld/bin/Debug/net11.0/HelloWorld`.
+`GPUI_PLATFORM=wayland|x11|headless` forces a Linux backend. `tests/Gpui.Platform.Wayland.Tests` starts its
+own Weston per test class (headless, and the X11 backend inside Xvfb for a seat driven by xdotool/wl-clipboard).
 
 To run a built app host directly (e.g. under `xvfb-run`), also export `DOTNET_ROOT=/root/.dotnet`.
 X11 check used in this container:

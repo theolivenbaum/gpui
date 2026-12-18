@@ -187,6 +187,41 @@ public sealed class KeyboardTests(KeyboardFixture fixture) : IClassFixture<Keybo
     }
 
     [Fact]
+    public void PreeditCallbacksMarkTextAndFocusLossDeletesIt()
+    {
+        // No IM server runs under Xvfb, so drive the preedit callbacks the way XIM would (they only
+        // record; the event loop applies them) and check what reaches the input handler.
+        (X11TestApp app, TestWindow<ProbeView> window, XClient x) = Open(Server);
+        using (app)
+        using (x)
+        {
+            var handler = new RecordingInputHandler();
+            app.Invoke(a =>
+            {
+                X11Window w = window.X11(a);
+                w.SetInputHandler(handler);
+                w.OnPreeditStart();
+                w.OnPreeditDraw(1, 0, 0, "n");
+                w.OnPreeditDraw(2, 1, 0, "i");
+                w.FlushPendingIme();
+            });
+            Assert.Equal("ni", app.Invoke(_ => handler.Marked));
+            Assert.Equal(["mark:n", "mark:ni"], app.Invoke(_ => handler.Calls.ToArray()));
+            Assert.NotNull(app.Invoke(a => window.X11(a).LastImeSpot));
+
+            // Focus moves to another client: uncommitted text is deleted.
+            nuint other = x.CreateWindow(500, 400, 50, 50, 0);
+            X11TestApp.Poll(() => x.Attributes(other).Viewable, "the other window is mapped");
+            Xlib.XSetInputFocus(x.Display, other, Xlib.RevertToParent, 0);
+            x.Sync();
+            app.WaitUntil(a => !window.X11(a).IsActive, "the window lost focus");
+            Assert.Null(app.Invoke(_ => handler.Marked));
+            Assert.Contains("delete-marked", app.Invoke(_ => handler.Calls.ToArray()));
+            x.Destroy(other);
+        }
+    }
+
+    [Fact]
     public void KeyBindingDispatchesActionThroughTheRealKeyboard()
     {
         X11TestApp app = X11TestApp.Start(Server);

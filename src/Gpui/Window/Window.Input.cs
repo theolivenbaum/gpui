@@ -8,6 +8,9 @@ public sealed partial class Window
 
     public FocusId? FocusedId => _focusedId;
 
+    /// <summary>The focused handle, if any (GPUI's <c>window.focused()</c>).</summary>
+    public FocusHandle? FocusedHandle { get; private set; }
+
     private void HookPlatformCallbacks()
     {
         PlatformWindowCallbacks callbacks = PlatformWindow.Callbacks;
@@ -45,6 +48,17 @@ public sealed partial class Window
         _propagateEvent = true;
         switch (input)
         {
+            case MouseDownEvent or MouseUpEvent:
+                LastInputWasKeyboard = false;
+                break;
+            case KeyDownEvent or KeyUpEvent:
+                LastInputWasKeyboard = true;
+                break;
+            default:
+                break;
+        }
+        switch (input)
+        {
             case MouseEvent mouse:
                 MousePosition = mouse.Position;
                 Modifiers = mouse.Modifiers;
@@ -72,12 +86,14 @@ public sealed partial class Window
         return new DispatchEventResult(_propagateEvent, false);
     }
 
+    private readonly HitTest _previousHitTest = new();
+    private MouseListener[] _listenerSnapshot = [];
+
     private void DispatchMouseEvent(PlatformInput input)
     {
-        var previous = new HitTest();
-        previous.CopyFrom(_renderedFrame.HitTest);
+        _previousHitTest.CopyFrom(_renderedFrame.HitTest);
         _renderedFrame.ComputeHitTest(MousePosition);
-        if (!previous.SameAs(_renderedFrame.HitTest))
+        if (!_previousHitTest.SameAs(_renderedFrame.HitTest))
         {
             // Hover changed: elements with hover styles need to repaint.
             Invalidate();
@@ -89,35 +105,45 @@ public sealed partial class Window
             _pendingMouseDown = down;
         }
 
+        // Listeners may register more listeners (by drawing); dispatch to the ones present now.
         List<MouseListener> listeners = _renderedFrame.MouseListeners;
-        MouseListener[] snapshot = [.. listeners];
-        Type type = input.GetType();
-        foreach (MouseListener listener in snapshot)
+        int count = listeners.Count;
+        MouseListener[] snapshot = _listenerSnapshot.Length >= count ? _listenerSnapshot : (_listenerSnapshot = new MouseListener[Math.Max(count, _listenerSnapshot.Length * 2)]);
+        listeners.CopyTo(snapshot);
+        try
         {
-            if (listener.EventType.IsAssignableFrom(type))
+            Type type = input.GetType();
+            for (int i = 0; i < count && _propagateEvent; i++)
             {
-                listener.Handler(input, DispatchPhase.Capture, this, _app);
-                if (!_propagateEvent)
+                MouseListener listener = snapshot[i];
+                if (listener.EventType.IsAssignableFrom(type))
                 {
-                    return;
+                    listener.Handler(input, DispatchPhase.Capture, this, _app);
+                }
+            }
+            for (int i = count - 1; i >= 0 && _propagateEvent; i--)
+            {
+                MouseListener listener = snapshot[i];
+                if (listener.EventType.IsAssignableFrom(type))
+                {
+                    listener.Handler(input, DispatchPhase.Bubble, this, _app);
                 }
             }
         }
-        for (int i = snapshot.Length - 1; i >= 0; i--)
+        finally
         {
-            MouseListener listener = snapshot[i];
-            if (listener.EventType.IsAssignableFrom(type))
-            {
-                listener.Handler(input, DispatchPhase.Bubble, this, _app);
-                if (!_propagateEvent)
-                {
-                    break;
-                }
-            }
+            Array.Clear(snapshot, 0, count);
         }
+
         if (input is MouseUpEvent)
         {
             _pendingMouseDown = null;
+            FinishMouseDrag();
+        }
+        else if (input is MouseMoveEvent && _app.HasActiveDrag)
+        {
+            // The preview follows the cursor.
+            Refresh();
         }
     }
 
@@ -133,6 +159,7 @@ public sealed partial class Window
             return;
         }
         _focusedId = handle.Id;
+        FocusedHandle = handle;
         ResolveFocusPath(_renderedFrame);
         Invalidate();
     }
@@ -140,6 +167,7 @@ public sealed partial class Window
     public void Blur()
     {
         _focusedId = null;
+        FocusedHandle = null;
         _renderedFrame.FocusPath.Clear();
         Invalidate();
     }
@@ -242,11 +270,39 @@ public sealed partial class Window
         return path;
     }
 
+    private readonly List<Keystroke> _pendingKeystrokes = [];
+    private int _pendingGeneration;
+
+    /// <summary>How long a partial multi-keystroke binding waits for its next keystroke.</summary>
+    public static TimeSpan PendingKeystrokeTimeout { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Keystrokes typed so far toward a multi-keystroke binding.</summary>
+    public IReadOnlyList<Keystroke> PendingKeystrokes => _pendingKeystrokes;
+
+    /// <summary>The key contexts along the focus path, root first, starting with the window's defaults.</summary>
+    public List<KeyContext> ContextStack()
+    {
+        List<int> path = DispatchPath();
+        var contexts = new List<KeyContext>(path.Count + 1) { s_defaultContext };
+        foreach (int index in path)
+        {
+            if (_renderedFrame.DispatchNodes[index].Context is { } context)
+            {
+                contexts.Add(context);
+            }
+        }
+        return contexts;
+    }
+
+    private static readonly KeyContext s_defaultContext = KeyContext.Parse(
+        OperatingSystem.IsMacOS() ? "os=macos" : OperatingSystem.IsWindows() ? "os=windows" : "os=linux");
+
     private void DispatchKeyEvent(PlatformInput input)
     {
         Frame frame = _renderedFrame;
         List<int> path = DispatchPath();
 
+        // Capture phase: root to focus.
         foreach (int index in path)
         {
             if (frame.DispatchNodes[index].KeyListeners is { } listeners)
@@ -261,6 +317,14 @@ public sealed partial class Window
                 }
             }
         }
+
+        // Key bindings, including multi-keystroke sequences.
+        if (input is KeyDownEvent keyDown && MatchKeyBindings(keyDown.Keystroke, path))
+        {
+            return;
+        }
+
+        // Bubble phase: focus to root.
         for (int i = path.Count - 1; i >= 0; i--)
         {
             if (frame.DispatchNodes[path[i]].KeyListeners is { } listeners)
@@ -276,29 +340,150 @@ public sealed partial class Window
             }
         }
 
-        if (input is not KeyDownEvent keyDown)
+        if (input is KeyDownEvent typed)
         {
-            return;
-        }
-        var contexts = new List<KeyContext>(path.Count);
-        foreach (int index in path)
-        {
-            if (frame.DispatchNodes[index].Context is { } context)
-            {
-                contexts.Add(context);
-            }
-        }
-        IAction? action = _app.Keymap.Match(keyDown.Keystroke, contexts);
-        if (action is not null)
-        {
-            DispatchAction(action, path);
+            DispatchTextInput(typed.Keystroke);
         }
     }
 
-    /// <summary>Dispatches an action through the focused element's path, then to app-level handlers.</summary>
-    public void DispatchAction(IAction action) => DispatchAction(action, DispatchPath());
+    /// <summary>Returns true if the keystroke was consumed by a binding (or is pending).</summary>
+    private bool MatchKeyBindings(Keystroke keystroke, List<int> path)
+    {
+        List<KeyContext> contexts = ContextStack();
+        _pendingKeystrokes.Add(keystroke);
+        KeymapMatch match = _app.Keymap.BindingsForInput(_pendingKeystrokes, contexts);
+        if (match.Bindings.Count == 0 && match.Pending)
+        {
+            int generation = ++_pendingGeneration;
+            _app.ForegroundExecutorCore.Spawn(async () =>
+            {
+                await _app.ForegroundExecutorCore.Timer(PendingKeystrokeTimeout);
+                if (generation == _pendingGeneration && _pendingKeystrokes.Count > 0 && !_disposed)
+                {
+                    _app.Updating(FlushPendingKeystrokes);
+                }
+            });
+            return true;
+        }
+        if (match.Bindings.Count > 0)
+        {
+            _pendingKeystrokes.Clear();
+            _pendingGeneration++;
+            foreach (KeyBinding binding in match.Bindings)
+            {
+                if (binding.Action is { } action && DispatchAction(action, path))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (_pendingKeystrokes.Count > 1)
+        {
+            // The sequence broke: replay the earlier keystrokes as input, then retry this one alone.
+            _pendingKeystrokes.RemoveAt(_pendingKeystrokes.Count - 1);
+            FlushPendingKeystrokes();
+            return MatchKeyBindings(keystroke, path);
+        }
+        _pendingKeystrokes.Clear();
+        return false;
+    }
 
-    private void DispatchAction(IAction action, List<int> path)
+    /// <summary>
+    /// Registers the focused element's text input handler during paint. Only the handler of the
+    /// element whose <paramref name="focus"/> is focused takes effect.
+    /// </summary>
+    public void HandleInput(FocusHandle focus, IInputHandler handler)
+    {
+        if (focus.IsFocused(this))
+        {
+            _nextFrame.InputHandler = handler;
+        }
+    }
+
+    /// <summary>The text input handler from the last frame, if a text field is focused.</summary>
+    public IInputHandler? InputHandler => _renderedFrame.InputHandler;
+
+    private IInputHandler? _platformInputHandler;
+
+    /// <summary>Tells the platform which handler receives IME text after each frame.</summary>
+    internal void SyncPlatformInputHandler()
+    {
+        IInputHandler? handler = _renderedFrame.InputHandler;
+        if (ReferenceEquals(handler, _platformInputHandler))
+        {
+            return;
+        }
+        _platformInputHandler = handler;
+        PlatformWindow.SetInputHandler(handler is null ? null : new PlatformInputHandlerAdapter(this, handler));
+    }
+
+    /// <summary>
+    /// Inserts a typed character into the focused text input when no binding or listener
+    /// consumed the keystroke. Control/command chords never type text.
+    /// </summary>
+    private void DispatchTextInput(Keystroke keystroke)
+    {
+        if (keystroke.KeyChar is not { Length: > 0 } text || _renderedFrame.InputHandler is not { } handler)
+        {
+            return;
+        }
+        Modifiers blocking = OperatingSystem.IsMacOS() ? Modifiers.Control | Modifiers.Platform : Modifiers.Control | Modifiers.Platform | Modifiers.Alt;
+        if ((keystroke.Modifiers & blocking) != 0 && !(keystroke.Modifiers.Has(Modifiers.Control | Modifiers.Alt) && !OperatingSystem.IsMacOS()))
+        {
+            return; // AltGr arrives as ctrl+alt on Windows and still types.
+        }
+        handler.ReplaceTextInRange(null, text, this, _app);
+    }
+
+    /// <summary>Drops a half-typed key sequence (e.g. when a menu opens).</summary>
+    public void ClearPendingKeystrokes()
+    {
+        _pendingKeystrokes.Clear();
+        _pendingGeneration++;
+    }
+
+    private void FlushPendingKeystrokes()
+    {
+        Keystroke[] pending = [.. _pendingKeystrokes];
+        _pendingKeystrokes.Clear();
+        _pendingGeneration++;
+        foreach (Keystroke keystroke in pending)
+        {
+            DispatchTextInput(keystroke);
+        }
+    }
+
+    /// <summary>Whether dispatching <paramref name="action"/> now would reach a handler (focused path or app-level).</summary>
+    public bool IsActionAvailable(IAction action)
+    {
+        Type type = action.GetType();
+        Frame frame = _renderedFrame;
+        foreach (int index in DispatchPath())
+        {
+            if (frame.DispatchNodes[index].ActionListeners is { } listeners)
+            {
+                foreach (var (actionType, _) in listeners)
+                {
+                    if (actionType == type)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        return _app.HasGlobalActionListener(type);
+    }
+
+    /// <summary>The binding to show for <paramref name="action"/> given the current focus.</summary>
+    public KeyBinding? HighestPrecedenceBindingForAction(IAction action) =>
+        _app.Keymap.HighestPrecedenceBindingFor(action, ContextStack());
+
+    /// <summary>Dispatches an action through the focused element's path, then to app-level handlers.</summary>
+    public bool DispatchAction(IAction action) => DispatchAction(action, DispatchPath());
+
+    /// <summary>Returns true if some handler took the action.</summary>
+    private bool DispatchAction(IAction action, List<int> path)
     {
         _propagateEvent = true;
         Frame frame = _renderedFrame;
@@ -314,7 +499,7 @@ public sealed partial class Window
                         handler(action, DispatchPhase.Capture, this, _app);
                         if (!_propagateEvent)
                         {
-                            return;
+                            return true;
                         }
                     }
                 }
@@ -329,12 +514,12 @@ public sealed partial class Window
                     if (actionType == type)
                     {
                         handler(action, DispatchPhase.Bubble, this, _app);
-                        // A bubble handler consumes the action unless it calls Propagate.
-                        return;
+                        // A bubble handler consumes the action.
+                        return true;
                     }
                 }
             }
         }
-        _app.DispatchGlobalAction(action);
+        return _app.DispatchGlobalAction(action);
     }
 }

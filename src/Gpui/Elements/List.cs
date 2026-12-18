@@ -1,0 +1,374 @@
+namespace Gpui;
+
+public enum ListAlignment : byte
+{
+    /// <summary>Items start at the top, like most lists.</summary>
+    Top,
+    /// <summary>Items stick to the bottom, like a chat log; new items keep the view at the end.</summary>
+    Bottom,
+}
+
+/// <summary>A scroll position: an item index plus pixels scrolled into it.</summary>
+public readonly record struct ListOffset(int ItemIndex, Pixels OffsetInItem);
+
+/// <summary>
+/// Prefix sums over item heights (a Fenwick tree): O(log n) height updates, offset of an item,
+/// and item at an offset. Plays the role of GPUI's SumTree of item summaries.
+/// </summary>
+internal sealed class HeightIndex
+{
+    private float[] _tree = [0];
+    private float[] _heights = [];
+
+    public int Count { get; private set; }
+
+    public void Reset(int count, float estimate)
+    {
+        Count = count;
+        _heights = new float[count];
+        _tree = new float[count + 1];
+        Array.Fill(_heights, estimate);
+        // Linear-time build.
+        for (int i = 1; i <= count; i++)
+        {
+            _tree[i] += estimate;
+            int parent = i + (i & -i);
+            if (parent <= count)
+            {
+                _tree[parent] += _tree[i];
+            }
+        }
+    }
+
+    public float Height(int index) => _heights[index];
+
+    public void Set(int index, float height)
+    {
+        float delta = height - _heights[index];
+        if (delta == 0)
+        {
+            return;
+        }
+        _heights[index] = height;
+        for (int i = index + 1; i <= Count; i += i & -i)
+        {
+            _tree[i] += delta;
+        }
+    }
+
+    /// <summary>Sum of heights of items before <paramref name="index"/>.</summary>
+    public float OffsetOf(int index)
+    {
+        float sum = 0;
+        for (int i = index; i > 0; i -= i & -i)
+        {
+            sum += _tree[i];
+        }
+        return sum;
+    }
+
+    public float Total => OffsetOf(Count);
+
+    /// <summary>The item containing <paramref name="offset"/> and the offset within it.</summary>
+    public (int Index, float Within) ItemAt(float offset)
+    {
+        int position = 0;
+        float remaining = offset;
+        for (int step = HighestPowerOfTwo(Count); step > 0; step >>= 1)
+        {
+            int next = position + step;
+            if (next <= Count && _tree[next] <= remaining)
+            {
+                position = next;
+                remaining -= _tree[next];
+            }
+        }
+        return position >= Count ? (Math.Max(0, Count - 1), Count > 0 ? _heights[Count - 1] : 0) : (position, remaining);
+    }
+
+    private static int HighestPowerOfTwo(int n) => n <= 0 ? 0 : 1 << (31 - System.Numerics.BitOperations.LeadingZeroCount((uint)n));
+}
+
+/// <summary>
+/// State for a <see cref="List"/>: item count, measured heights and scroll position. Keep it in
+/// your view and call <see cref="Splice"/> or <see cref="Reset"/> when items change.
+/// </summary>
+public sealed class ListState
+{
+    private readonly HeightIndex _heights = new();
+    private bool[] _measured = [];
+    private float _scrollTop;
+    private bool _followTail;
+    private float _estimate = 24;
+
+    public ListState(int itemCount, ListAlignment alignment = ListAlignment.Top, Pixels? overdraw = null)
+    {
+        Alignment = alignment;
+        Overdraw = overdraw ?? new Pixels(100);
+        Reset(itemCount);
+        _followTail = alignment == ListAlignment.Bottom;
+    }
+
+    public ListAlignment Alignment { get; }
+
+    public Pixels Overdraw { get; }
+
+    public int ItemCount => _heights.Count;
+
+    internal Pixels ViewportHeight;
+
+    internal Bounds<Pixels> LastBounds;
+
+    /// <summary>Replaces all items, forgetting measured heights.</summary>
+    public void Reset(int itemCount)
+    {
+        _heights.Reset(itemCount, _estimate);
+        _measured = new bool[itemCount];
+        _scrollTop = Alignment == ListAlignment.Bottom ? float.MaxValue : 0;
+    }
+
+    /// <summary>Replaces items <paramref name="oldRange"/> with <paramref name="count"/> new (unmeasured) items.</summary>
+    public void Splice(Range oldRange, int count)
+    {
+        (int start, int length) = oldRange.GetOffsetAndLength(ItemCount);
+        int newCount = ItemCount - length + count;
+        var heights = new float[newCount];
+        var measured = new bool[newCount];
+        for (int i = 0; i < start; i++)
+        {
+            heights[i] = _heights.Height(i);
+            measured[i] = _measured[i];
+        }
+        for (int i = 0; i < count; i++)
+        {
+            heights[start + i] = _estimate;
+        }
+        for (int i = start + length; i < ItemCount; i++)
+        {
+            heights[i - length + count] = _heights.Height(i);
+            measured[i - length + count] = _measured[i];
+        }
+        _heights.Reset(newCount, 0);
+        for (int i = 0; i < newCount; i++)
+        {
+            _heights.Set(i, heights[i]);
+        }
+        _measured = measured;
+    }
+
+    /// <summary>Forgets measured heights so items are re-measured (e.g. after a width change).</summary>
+    public void Remeasure() => Array.Clear(_measured);
+
+    public ListOffset LogicalScrollTop
+    {
+        get
+        {
+            (int index, float within) = _heights.ItemAt(ClampedScrollTop());
+            return new ListOffset(index, new Pixels(within));
+        }
+    }
+
+    public void ScrollTo(ListOffset offset)
+    {
+        _scrollTop = _heights.OffsetOf(Math.Clamp(offset.ItemIndex, 0, ItemCount)) + offset.OffsetInItem.Value;
+        _followTail = false;
+    }
+
+    public void ScrollBy(Pixels distance)
+    {
+        _scrollTop = ClampedScrollTop() + distance.Value;
+        _followTail = Alignment == ListAlignment.Bottom && ClampedScrollTop() >= MaxScroll() - 0.5f;
+    }
+
+    public void ScrollToEnd()
+    {
+        _scrollTop = float.MaxValue;
+        _followTail = Alignment == ListAlignment.Bottom;
+    }
+
+    public void ScrollToRevealItem(int index)
+    {
+        float top = _heights.OffsetOf(index);
+        float bottom = top + _heights.Height(index);
+        float scroll = ClampedScrollTop();
+        if (top < scroll)
+        {
+            _scrollTop = top;
+        }
+        else if (bottom > scroll + ViewportHeight.Value)
+        {
+            _scrollTop = bottom - ViewportHeight.Value;
+        }
+    }
+
+    public bool IsScrolledToEnd => ClampedScrollTop() >= MaxScroll() - 0.5f;
+
+    /// <summary>The item's bounds from the last frame, if it was laid out.</summary>
+    public Bounds<Pixels>? BoundsForItem(int index)
+    {
+        if (index < 0 || index >= ItemCount || !_measured[index])
+        {
+            return null;
+        }
+        float top = LastBounds.Origin.Y.Value + _heights.OffsetOf(index) - ClampedScrollTop();
+        return new Bounds<Pixels>(new Point<Pixels>(LastBounds.Origin.X, top), new Size<Pixels>(LastBounds.Size.Width, _heights.Height(index)));
+    }
+
+    private float MaxScroll() => MathF.Max(0, _heights.Total - ViewportHeight.Value);
+
+    internal float ClampedScrollTop()
+    {
+        if (_followTail)
+        {
+            return MaxScroll();
+        }
+        return Math.Clamp(_scrollTop, 0, MaxScroll());
+    }
+
+    internal bool IsMeasured(int index) => _measured[index];
+
+    internal float HeightOf(int index) => _heights.Height(index);
+
+    internal float OffsetOf(int index) => _heights.OffsetOf(index);
+
+    internal void RecordHeight(int index, float height)
+    {
+        _heights.Set(index, height);
+        if (!_measured[index])
+        {
+            _measured[index] = true;
+            // Keep the estimate near the average measured height for unmeasured items.
+            _estimate += (height - _estimate) / 8f;
+        }
+    }
+
+    internal (int Index, float Within) ItemAt(float offset) => _heights.ItemAt(offset);
+
+    internal void CommitScrollTop() => _scrollTop = ClampedScrollTop();
+}
+
+/// <summary>
+/// A virtualized vertical list of variable-height items. Items are rendered on demand and
+/// their measured heights cached in <see cref="ListState"/>.
+/// </summary>
+public sealed class List(ListState state, Func<int, Window, App, IIntoElement> renderItem) : Element, IStyled
+{
+    private readonly List<Element> _items = [];
+    private Hitbox? _hitbox;
+
+    public StyleRefinement Style { get; } = new();
+
+    protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
+    {
+        Style style = Gpui.Style.Default;
+        style.Refine(Style);
+        style.Overflow = new PointOf<Overflow>(Overflow.Visible, Overflow.Scroll);
+        return window.RequestLayout(style, []);
+    }
+
+    protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        _items.Clear();
+        _hitbox = window.InsertHitbox(bounds, HitboxBehavior.Normal);
+        if (bounds.Size.Width.Value != state.LastBounds.Size.Width.Value)
+        {
+            state.Remeasure();
+        }
+        state.LastBounds = bounds;
+        state.ViewportHeight = bounds.Size.Height;
+        if (state.ItemCount == 0)
+        {
+            return;
+        }
+
+        var available = new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.MinContent);
+        float overdraw = state.Overdraw.Value;
+        // Measure from the scroll top downward; measuring can change heights (and so the clamped
+        // scroll top), so the visible range is computed after the first pass settles.
+        for (int pass = 0; pass < 2; pass++)
+        {
+            float top = MathF.Max(0, state.ClampedScrollTop() - overdraw);
+            (int index, _) = state.ItemAt(top);
+            float end = state.ClampedScrollTop() + bounds.Size.Height.Value + overdraw;
+            bool changed = false;
+            for (int i = index; i < state.ItemCount && state.OffsetOf(i) < end; i++)
+            {
+                if (!state.IsMeasured(i))
+                {
+                    Element measure = renderItem(i, window, cx).IntoElement();
+                    state.RecordHeight(i, measure.LayoutAsRoot(available, window, cx).Height.Value);
+                    changed = true;
+                }
+            }
+            if (!changed)
+            {
+                break;
+            }
+        }
+        state.CommitScrollTop();
+
+        float scrollTop = state.ClampedScrollTop();
+        float listHeight = state.OffsetOf(state.ItemCount);
+        // Bottom alignment: when the content is shorter than the viewport, it sits at the bottom.
+        float bottomPad = state.Alignment == ListAlignment.Bottom ? MathF.Max(0, bounds.Size.Height.Value - listHeight) : 0;
+        (int first, _) = state.ItemAt(MathF.Max(0, scrollTop - overdraw));
+        float viewportEnd = scrollTop + bounds.Size.Height.Value + overdraw;
+        bool pushed = window.PushContentMask(new ContentMask<Pixels>(bounds));
+        try
+        {
+            for (int i = first; i < state.ItemCount && state.OffsetOf(i) < viewportEnd; i++)
+            {
+                Element element = renderItem(i, window, cx).IntoElement();
+                Size<Pixels> size = element.LayoutAsRoot(available, window, cx);
+                state.RecordHeight(i, size.Height.Value);
+                var origin = new Point<Pixels>(bounds.Origin.X, bounds.Origin.Y.Value + bottomPad + state.OffsetOf(i) - scrollTop);
+                element.PrepaintAt(origin, window, cx);
+                _items.Add(element);
+            }
+        }
+        finally
+        {
+            if (pushed)
+            {
+                window.PopContentMask();
+            }
+        }
+    }
+
+    protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        bool pushed = window.PushContentMask(new ContentMask<Pixels>(bounds));
+        try
+        {
+            foreach (Element element in _items)
+            {
+                element.PaintInternal(window, cx);
+            }
+        }
+        finally
+        {
+            if (pushed)
+            {
+                window.PopContentMask();
+            }
+        }
+        if (_hitbox is { } hitbox)
+        {
+            ListState listState = state;
+            window.OnMouseEvent<ScrollWheelEvent>((e, phase, w, app) =>
+            {
+                if (phase != DispatchPhase.Bubble || !hitbox.ShouldHandleScroll(w))
+                {
+                    return;
+                }
+                float before = listState.ClampedScrollTop();
+                listState.ScrollBy(-e.Delta.PixelDelta(new Pixels(20)).Y);
+                if (listState.ClampedScrollTop() != before)
+                {
+                    w.Refresh();
+                    w.StopPropagation();
+                }
+            });
+        }
+    }
+}

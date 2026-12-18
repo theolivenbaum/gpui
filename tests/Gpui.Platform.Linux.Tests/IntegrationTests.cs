@@ -248,6 +248,28 @@ public sealed class FileDialogTests : IDisposable
     }
 
     [Fact]
+    public async Task ZenityPromptMapsButtons()
+    {
+        PromptButton[] answers = [PromptButton.Ok("Save"), "Discard", PromptButton.Cancel()];
+        FileDialogTool ok = FakeTool(FileDialogToolKind.Zenity, "");
+        Assert.Equal(0, await LinuxFileDialogs.Prompt(ok, PromptLevel.Warning, "Unsaved", "Save first?", answers));
+        string[] args = Args(ok);
+        Assert.Contains("--question", args);
+        Assert.Contains("--ok-label=Save", args);
+        Assert.Contains("--cancel-label=Cancel", args);
+        Assert.Contains("--extra-button=Discard", args);
+
+        FileDialogTool extra = FakeTool(FileDialogToolKind.Zenity, "Discard\\n", exitCode: 1);
+        Assert.Equal(1, await LinuxFileDialogs.Prompt(extra, PromptLevel.Info, "Unsaved", null, answers));
+        FileDialogTool closed = FakeTool(FileDialogToolKind.Zenity, "", exitCode: 1);
+        Assert.Equal(2, await LinuxFileDialogs.Prompt(closed, PromptLevel.Info, "Unsaved", null, answers));
+
+        FileDialogTool single = FakeTool(FileDialogToolKind.Zenity, "");
+        Assert.Equal(0, await LinuxFileDialogs.Prompt(single, PromptLevel.Critical, "Failed", null, [PromptButton.Ok()]));
+        Assert.Contains("--error", Args(single));
+    }
+
+    [Fact]
     public async Task NoToolMeansNull() => Assert.Null(await LinuxFileDialogs.PromptForPaths(new PathPromptOptions(), null));
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);

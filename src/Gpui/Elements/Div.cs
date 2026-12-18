@@ -7,13 +7,16 @@ internal sealed class InteractiveState
     public bool Pressed;
     public Point<Pixels> ScrollOffset;
     public Size<Pixels> ContentSize;
+    public Point<Pixels>? DragStart;
+    public bool TooltipPending;
+    public int TooltipGeneration;
 }
 
 /// <summary>
 /// The workhorse container: a styled flexbox/block box with children, mouse and keyboard
 /// handlers, hover/active styles, focus and scrolling. Create with <see cref="Elements.Div"/>.
 /// </summary>
-public class Div : Element, IStyled
+public partial class Div : Element, IStyled
 {
     private readonly List<Element> _children = [];
     private readonly List<LayoutId> _childLayouts = [];
@@ -21,6 +24,8 @@ public class Div : Element, IStyled
     private StyleRefinement? _hoverStyle;
     private StyleRefinement? _activeStyle;
     private StyleRefinement? _focusStyle;
+    private StyleRefinement? _inFocusStyle;
+    private StyleRefinement? _focusVisibleStyle;
     private List<Action<ClickEvent, Window, App>>? _clickListeners;
     private List<(MouseButton Button, Action<MouseDownEvent, Window, App> Handler)>? _mouseDownListeners;
     private List<(MouseButton Button, Action<MouseUpEvent, Window, App> Handler)>? _mouseUpListeners;
@@ -51,6 +56,8 @@ public class Div : Element, IStyled
         _hoverStyle = null;
         _activeStyle = null;
         _focusStyle = null;
+        _inFocusStyle = null;
+        _focusVisibleStyle = null;
         _clickListeners = null;
         _mouseDownListeners = null;
         _mouseUpListeners = null;
@@ -66,6 +73,7 @@ public class Div : Element, IStyled
         _style = default;
         _hitbox = null;
         _state = null;
+        ResetInteractions();
         Style.Reset();
     }
 
@@ -134,6 +142,20 @@ public class Div : Element, IStyled
     public Div Focus(Action<StyleRefinement> refine)
     {
         refine(_focusStyle ??= new StyleRefinement());
+        return this;
+    }
+
+    /// <summary>Style while this element or a descendant is focused. Requires <see cref="TrackFocus"/>.</summary>
+    public Div InFocus(Action<StyleRefinement> refine)
+    {
+        refine(_inFocusStyle ??= new StyleRefinement());
+        return this;
+    }
+
+    /// <summary>Style while focused through the keyboard (like CSS <c>:focus-visible</c>). Requires <see cref="TrackFocus"/>.</summary>
+    public Div FocusVisible(Action<StyleRefinement> refine)
+    {
+        refine(_focusVisibleStyle ??= new StyleRefinement());
         return this;
     }
 
@@ -213,12 +235,13 @@ public class Div : Element, IStyled
     private bool IsInteractive =>
         _clickListeners is not null || _mouseDownListeners is not null || _mouseUpListeners is not null || _mouseMoveListeners is not null
         || _scrollListeners is not null || _hoverStyle is not null || _activeStyle is not null || _hoverListener is not null
-        || _focusHandle is not null || _occlude || Style.MouseCursor is not null;
+        || _focusHandle is not null || _occlude || Style.MouseCursor is not null || HasExtendedInteractivity;
 
     private bool IsScrollable => Style.OverflowX == Overflow.Scroll || Style.OverflowY == Overflow.Scroll;
 
     protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
     {
+        EnsureTabIndexFocusHandle(id, window);
         _state = id is { } gid && (IsInteractive || IsScrollable) ? window.ElementState<InteractiveState>(gid) : null;
         _style = ComputeStyle(window);
 
@@ -245,9 +268,20 @@ public class Div : Element, IStyled
     {
         Style style = Gpui.Style.Default;
         style.Refine(Style);
-        if (_focusStyle is not null && _focusHandle is not null && _focusHandle.IsFocused(window))
+        if (_focusHandle is not null)
         {
-            style.Refine(_focusStyle);
+            if (_inFocusStyle is not null && _focusHandle.ContainsFocused(window))
+            {
+                style.Refine(_inFocusStyle);
+            }
+            if (_focusStyle is not null && _focusHandle.IsFocused(window))
+            {
+                style.Refine(_focusStyle);
+            }
+            if (_focusVisibleStyle is not null && _focusHandle.IsFocused(window) && window.LastInputWasKeyboard)
+            {
+                style.Refine(_focusVisibleStyle);
+            }
         }
         if (_hoverStyle is not null && _state is { Hovered: true })
         {
@@ -318,12 +352,32 @@ public class Div : Element, IStyled
             window.PushDispatchNode(_keyContext, _focusHandle);
             RegisterKeyListeners(window, cx);
         }
+        if (HasPaintTimeStyles)
+        {
+            // Group hover/active and drag-over depend on this frame's hit test, like GPUI's paint-time style.
+            _style = ComputeStyle(window);
+            RefinePaintTimeStyle(ref _style, window, cx);
+        }
+        if (_tabGroup)
+        {
+            window.BeginTabGroup(_tabIndex ?? 0);
+        }
+        if (_focusHandle is not null)
+        {
+            window.InsertTabStop(_focusHandle);
+        }
+        bool pushedGroup = _group is not null && _hitbox is not null;
+        if (pushedGroup)
+        {
+            window.PushGroupHitbox(_group!, _hitbox!.Value);
+        }
         bool pushedOpacity = window.PushElementOpacity(_style.Opacity);
         try
         {
             if (_hitbox is { } hitbox)
             {
                 RegisterMouseListeners(hitbox, bounds, window);
+                RegisterExtendedMouseListeners(hitbox, window);
                 if (_style.MouseCursor is { } cursor)
                 {
                     window.SetCursorStyle(cursor, hitbox);
@@ -358,6 +412,14 @@ public class Div : Element, IStyled
             if (pushedOpacity)
             {
                 window.PopElementOpacity();
+            }
+            if (pushedGroup)
+            {
+                window.PopGroupHitbox(_group!);
+            }
+            if (_tabGroup)
+            {
+                window.EndTabGroup();
             }
         }
         if (pushedNode)
@@ -527,7 +589,7 @@ public class Div : Element, IStyled
                     state.Pressed = false;
                     w.Refresh();
                 }
-                if (pendingDown is { } down && e.Button == MouseButton.Left && hitbox.IsHovered(w) && clicks is not null)
+                if (pendingDown is { } down && e.Button == MouseButton.Left && hitbox.IsHovered(w) && clicks is not null && !cx.HasActiveDrag)
                 {
                     pendingDown = null;
                     var click = new ClickEvent(down, e);
@@ -617,7 +679,7 @@ public class Div : Element, IStyled
 }
 
 /// <summary>Element constructors. Use with <c>using static Gpui.Elements;</c>.</summary>
-public static class Elements
+public static partial class Elements
 {
     public static Div Div() => ElementArena.Rent<Div>();
 
@@ -626,4 +688,13 @@ public static class Elements
     public static Canvas Canvas(Action<Bounds<Pixels>, Window, App> paint) => new(paint);
 
     public static Empty Empty() => new();
+
+    public static UniformList UniformList(ElementId id, int itemCount, Func<Range, Window, App, IEnumerable<IIntoElement>> renderItems) =>
+        new(id, itemCount, renderItems);
+
+    public static List List(ListState state, Func<int, Window, App, IIntoElement> renderItem) => new(state, renderItem);
+
+    public static Anchored Anchored() => new();
+
+    public static Deferred Deferred(IIntoElement child) => new(child);
 }

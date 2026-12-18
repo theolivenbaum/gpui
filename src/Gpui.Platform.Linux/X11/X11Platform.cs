@@ -32,6 +32,8 @@ public enum X11PresentMode : byte
     PutImage,
     /// <summary>XShmPutImage: the server reads the frame from a shared-memory segment.</summary>
     SharedMemory,
+    /// <summary>A Vulkan swapchain (<c>GPUI_RENDERER=vulkan</c>).</summary>
+    Vulkan,
 }
 
 /// <summary>A predicate over X events, for <see cref="X11Platform.WaitForEvent"/>.</summary>

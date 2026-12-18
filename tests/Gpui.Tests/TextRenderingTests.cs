@@ -1,6 +1,6 @@
 using Gpui.Renderer.Software;
 using Gpui.Text;
-using Gpui.Text.OpenType.Collection;
+using HarfBuzz.Collection;
 
 namespace Gpui.Tests;
 

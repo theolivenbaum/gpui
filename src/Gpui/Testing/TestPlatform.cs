@@ -9,6 +9,16 @@ public sealed class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem?
 
     public TestDispatcher TestDispatcher { get; } = dispatcher;
 
+    /// <summary>The menu callbacks the app installed, as a native platform would keep them.</summary>
+    public AppMenuCallbacks? AppMenuCallbacks { get; private set; }
+
+    /// <summary>The menus last installed.</summary>
+    public IReadOnlyList<Menu>? InstalledMenus { get; private set; }
+
+    public void SetAppMenuCallbacks(AppMenuCallbacks callbacks) => AppMenuCallbacks = callbacks;
+
+    public void InstallMenus(IReadOnlyList<Menu> menus, Keymap keymap) => InstalledMenus = menus;
+
     public IDispatcher Dispatcher => TestDispatcher;
 
     public IPlatformTextSystem TextSystem { get; } = textSystem ?? new TestTextSystem();
@@ -136,9 +146,10 @@ public sealed class TestWindow(WindowParams options) : IPlatformWindow
         OnDraw?.Invoke(scene, this);
     }
 
-    public void SetInputHandler(IPlatformInputHandler? handler)
-    {
-    }
+    /// <summary>The text input handler GPUI registered, as IME would see it.</summary>
+    public IPlatformInputHandler? InputHandler { get; private set; }
+
+    public void SetInputHandler(IPlatformInputHandler? handler) => InputHandler = handler;
 
     /// <summary>Delivers input as the OS would.</summary>
     public DispatchEventResult SimulateInput(PlatformInput input) =>

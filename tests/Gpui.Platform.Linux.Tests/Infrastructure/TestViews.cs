@@ -89,6 +89,12 @@ public sealed class RecordingInputHandler : IPlatformInputHandler
 
     public void ReplaceTextInRange(Range? range, string text)
     {
+        if (range is not null && Marked is not null && text.Length == 0)
+        {
+            Calls.Add("delete-marked");
+            Marked = null;
+            return;
+        }
         Calls.Add($"replace:{text}");
         Marked = null;
         Text += text;
@@ -106,5 +112,13 @@ public sealed class RecordingInputHandler : IPlatformInputHandler
         Marked = null;
     }
 
-    public Bounds<Pixels>? BoundsForRange(Range range) => null;
+    public Bounds<Pixels>? BoundsForRange(Range range) => new Bounds<Pixels>(new Point<Pixels>(40 + (range.Start.Value * 8), 50), new Size<Pixels>(8, 16));
+
+    public Utf16Selection? SelectedTextRange() => new Utf16Selection(new Range(Text.Length, Text.Length), false);
+
+    public Range? MarkedTextRange() => Marked is null ? null : new Range(Text.Length, Text.Length + Marked.Length);
+
+    public string? TextForRange(Range range) => null;
+
+    public int? CharacterIndexForPoint(Point<Pixels> point) => null;
 }

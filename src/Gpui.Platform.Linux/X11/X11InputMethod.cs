@@ -248,6 +248,26 @@ internal sealed unsafe class X11InputContext : IDisposable
 
     public void Focus() => Xlib.XSetICFocus(Handle);
 
+    /// <summary>Tells the input method where the caret is (device pixels), to place its candidate window.</summary>
+    public void SetSpotLocation(int x, int y)
+    {
+        // XPoint: two shorts, passed by pointer; Xlib copies it.
+        short* point = stackalloc short[2];
+        point[0] = (short)Math.Clamp(x, short.MinValue, short.MaxValue);
+        point[1] = (short)Math.Clamp(y, short.MinValue, short.MaxValue);
+        fixed (byte* spot = "spotLocation\0"u8, preedit = "preeditAttributes\0"u8)
+        {
+            // SAFETY: variadic calls with pointer-sized arguments (see Create); the nested list is
+            // freed after XSetICValues copies it, and point outlives both calls.
+            nint list = Xlib.XVaCreateNestedList1(0, spot, (nint)point, 0);
+            if (list != 0)
+            {
+                Xlib.XSetICValues1(Handle, preedit, list, 0);
+                Xlib.XFree(list);
+            }
+        }
+    }
+
     public void Unfocus() => Xlib.XUnsetICFocus(Handle);
 
     /// <summary>Cancels composition; returns any preedit the input method chose to commit.</summary>

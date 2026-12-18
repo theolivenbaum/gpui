@@ -49,8 +49,25 @@ public sealed class FocusHandle
 
     public FocusId Id { get; }
 
-    /// <summary>Order among siblings for tab navigation; null means not a tab stop.</summary>
-    public int? TabIndex { get; init; }
+    /// <summary>Position in the tab order relative to its tab group's other stops (GPUI's <c>tab_index</c>).</summary>
+    public int TabIndex { get; set; }
+
+    /// <summary>Whether tab navigation stops here (GPUI's <c>tab_stop</c>).</summary>
+    public bool TabStop { get; set; }
+
+    /// <summary>Sets <see cref="TabIndex"/>, fluently.</summary>
+    public FocusHandle WithTabIndex(int index)
+    {
+        TabIndex = index;
+        return this;
+    }
+
+    /// <summary>Sets <see cref="TabStop"/>, fluently.</summary>
+    public FocusHandle WithTabStop(bool tabStop)
+    {
+        TabStop = tabStop;
+        return this;
+    }
 
     public void Focus(Window window) => window.Focus(this);
 
@@ -61,14 +78,6 @@ public sealed class FocusHandle
 }
 
 public readonly record struct FocusId(ulong Value);
-
-/// <summary>A key context name such as <c>"Editor"</c>, matched by key binding contexts.</summary>
-public readonly record struct KeyContext(string Name)
-{
-    public static implicit operator KeyContext(string name) => new(name);
-}
-
-public partial class AppContextExtensions;
 
 public static class FocusExtensions
 {

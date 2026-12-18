@@ -1,0 +1,117 @@
+using System.Runtime.Versioning;
+using static Gpui.Platform.Wayland.Tests.WaylandTestSupport;
+
+namespace Gpui.Platform.Wayland.Tests;
+
+/// <summary>
+/// The real input and clipboard paths: Weston's X11 backend inside Xvfb provides a wl_seat; xdotool
+/// injects X input that Weston forwards as wl_pointer/wl_keyboard events, and wl-clipboard is the
+/// other side of the selection.
+/// </summary>
+[SupportedOSPlatform("linux")]
+public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWeston>
+{
+    private static void Require(string tool)
+    {
+        if (WestonFixture.FindOnPath(tool) is null)
+        {
+            Assert.Skip($"{tool} is not installed.");
+        }
+    }
+
+    /// <summary>Opens a window and runs until it has presented and holds keyboard focus.</summary>
+    private static WaylandWindow FocusedWindow(WaylandPlatform platform)
+    {
+        WaylandWindow window = OpenRawWindow(platform);
+        var scene = new Scene();
+        scene.Finish();
+        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.RequestFrame();
+        RunUntil(platform, () => window.CommittedFrames > 0 && window.IsActive);
+        return window;
+    }
+
+    [Fact]
+    public void BindsTheSeatWithPointerKeyboardAndDataDevice()
+    {
+        using WaylandPlatform platform = Connect(weston);
+        Assert.NotEqual(0, platform.Seat);
+        Assert.True(platform.HasPointer);
+        Assert.True(platform.HasKeyboard);
+        Assert.NotEqual(0, platform.DataDevice);
+        Assert.True(platform.Keyboard.HasKeymap);
+    }
+
+    [Fact]
+    public void ClipboardWriteIsReadableByOtherClients()
+    {
+        Require("wl-paste");
+        using WaylandPlatform platform = Connect(weston);
+        FocusedWindow(platform);
+        const string text = "héllo from GPUI on Wayland ✓";
+        platform.WriteToClipboard(new ClipboardItem(text));
+        Assert.True(platform.Clipboard.OwnsSelection);
+        // Our own selection reads back without a round trip.
+        Assert.Equal(text, platform.ReadFromClipboard()?.Text);
+
+        var (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("wl-paste", ["--no-newline"]));
+        Assert.Equal(0, exit);
+        Assert.Equal(text, output);
+    }
+
+    [Fact]
+    public void ClipboardReadsOtherClientsSelection()
+    {
+        Require("wl-copy");
+        using WaylandPlatform platform = Connect(weston);
+        FocusedWindow(platform);
+        const string text = "copied by wl-copy — ünïcode";
+        // wl-copy forks a server that outlives the command; detach its stdio so the command can finish.
+        var (exit, _) = RunUntilCompleted(platform, () => weston.RunToolAsync("sh", ["-c", "wl-copy \"$0\" >/dev/null 2>&1 </dev/null", text]));
+        Assert.Equal(0, exit);
+        RunUntil(platform, () => !platform.Clipboard.OwnsSelection && platform.Clipboard.SelectionMimeTypes.Count > 0);
+        Assert.Contains("text/plain;charset=utf-8", platform.Clipboard.SelectionMimeTypes);
+        // wl-copy may replace its selection right after setting it; reading must use the newest offer.
+        Assert.Equal(text, platform.ReadFromClipboard()?.Text);
+    }
+
+    [Fact]
+    public void InjectedPointerAndKeyboardInputReachTheView()
+    {
+        Require("xdotool");
+        using WaylandPlatform platform = Connect(weston);
+        var app = new App(platform);
+        ProbeView? view = null;
+        RunUntil(platform,
+            () => platform.Windows.FirstOrDefault() is { CommittedFrames: > 0, IsActive: true },
+            () => app.Updating(() => app.OpenWindow(new WindowOptions(), (w, a) =>
+            {
+                Entity<ProbeView> entity = a.New(() => view = new ProbeView());
+                // Keys go to the focused element's dispatch path.
+                w.Focus(view!.Focus);
+                return entity;
+            })));
+        Assert.NotNull(view);
+
+        // Weston's X11 output window sits at the Xvfb origin and the kiosk shell puts our toplevel at
+        // the output origin, so X screen coordinates are surface coordinates.
+        WaylandWindow window = Assert.Single(platform.Windows);
+        var (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousemove", "25", "35"]));
+        Assert.True(exit == 0, $"xdotool on DISPLAY={weston.XDisplay} failed: {output}");
+        // Weston assigns pointer focus after the move is processed; clicking before wl_pointer.enter
+        // would go nowhere.
+        RunUntil(platform, () => window.IsHovered);
+        (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool",
+            ["click", "1", "key", "a", "key", "shift+b", "click", "5"]));
+        Assert.True(exit == 0, $"xdotool on DISPLAY={weston.XDisplay} failed: {output}");
+        RunUntil(platform, () => view.MouseDowns.Count >= 1 && view.KeyDowns.Count >= 2 && view.Scrolls.Count >= 1,
+            describe: () => $"downs [{string.Join(", ", view.MouseDowns)}] keys [{string.Join(", ", view.KeyDowns)}] scrolls [{string.Join(", ", view.Scrolls)}]");
+
+        MouseDownEvent click = view.MouseDowns[0];
+        Assert.Equal(MouseButton.Left, click.Button);
+        Assert.Equal(new Point<Pixels>(25, 35), click.Position);
+        Assert.Equal(new Keystroke(Modifiers.None, "a", "a"), view.KeyDowns[0].Keystroke);
+        Assert.Equal(new Keystroke(Modifiers.Shift, "b", "B"), view.KeyDowns[1].Keystroke);
+        Assert.Equal(ScrollDelta.FromLines(0, -3), view.Scrolls[0].Delta);
+    }
+}

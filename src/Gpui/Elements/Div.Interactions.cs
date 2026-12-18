@@ -1,0 +1,331 @@
+namespace Gpui;
+
+/// <summary>Group styles, tooltips, drag and drop, and tab navigation for <see cref="Div"/>.</summary>
+public partial class Div
+{
+    /// <summary>How long the mouse must rest on an element before its tooltip shows (GPUI's <c>DEFAULT_TOOLTIP_SHOW_DELAY</c>).</summary>
+    public static readonly TimeSpan TooltipShowDelay = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>How far the mouse must move with the button down before a drag starts (GPUI's <c>DRAG_THRESHOLD</c>).</summary>
+    public const float DragThreshold = 2f;
+
+    private string? _group;
+    private (string Group, StyleRefinement Style)? _groupHoverStyle;
+    private (string Group, StyleRefinement Style)? _groupActiveStyle;
+    private Func<Window, App, IIntoElement>? _tooltip;
+    private DragListener? _dragListener;
+    private List<(Type Type, Action<object, Window, App> Handler)>? _dropListeners;
+    private List<(Type Type, StyleRefinement Style)>? _dragOverStyles;
+    private Func<object, Window, App, bool>? _canDrop;
+    private int? _tabIndex;
+    private bool _tabGroup;
+
+    private sealed record DragListener(object Value, Func<Point<Pixels>, Window, App, IIntoElement> Render);
+
+    private void ResetInteractions()
+    {
+        _group = null;
+        _groupHoverStyle = null;
+        _groupActiveStyle = null;
+        _tooltip = null;
+        _dragListener = null;
+        _dropListeners = null;
+        _dragOverStyles = null;
+        _canDrop = null;
+        _tabIndex = null;
+        _tabGroup = false;
+    }
+
+    private bool HasExtendedInteractivity =>
+        _group is not null || _tooltip is not null || _dragListener is not null || _dropListeners is not null
+        || _dragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null;
+
+    /// <summary>Whether this div's paint-time style depends on hit testing (and must be recomputed in paint).</summary>
+    private bool HasPaintTimeStyles => _groupHoverStyle is not null || _groupActiveStyle is not null || _dragOverStyles is not null;
+
+    /// <summary>Names this div as a group, for descendants' <see cref="GroupHover"/> and <see cref="GroupActive"/>.</summary>
+    public Div Group(string name)
+    {
+        _group = name;
+        return this;
+    }
+
+    /// <summary>Style applied while the nearest ancestor group named <paramref name="group"/> is hovered.</summary>
+    public Div GroupHover(string group, Action<StyleRefinement> refine)
+    {
+        var style = _groupHoverStyle?.Style ?? new StyleRefinement();
+        refine(style);
+        _groupHoverStyle = (group, style);
+        return this;
+    }
+
+    /// <summary>Style applied while the nearest ancestor group named <paramref name="group"/> is pressed.</summary>
+    public Div GroupActive(string group, Action<StyleRefinement> refine)
+    {
+        var style = _groupActiveStyle?.Style ?? new StyleRefinement();
+        refine(style);
+        _groupActiveStyle = (group, style);
+        return this;
+    }
+
+    /// <summary>
+    /// Shows <paramref name="build"/>'s element next to the mouse after it rests on this element for
+    /// <see cref="TooltipShowDelay"/>. Requires an id.
+    /// </summary>
+    public Div Tooltip(Func<Window, App, IIntoElement> build)
+    {
+        _tooltip = build;
+        return this;
+    }
+
+    /// <summary>
+    /// Makes this element draggable, carrying <paramref name="value"/>. <paramref name="render"/> builds the
+    /// preview that follows the mouse; it receives the cursor offset within this element. Requires an id.
+    /// </summary>
+    public Div OnDrag<T>(T value, Func<T, Point<Pixels>, Window, App, IIntoElement> render) where T : class
+    {
+        _dragListener = new DragListener(value, (offset, window, app) => render(value, offset, window, app));
+        return this;
+    }
+
+    /// <summary>Called when a drag carrying a <typeparamref name="T"/> is released over this element.</summary>
+    public Div OnDrop<T>(Action<T, Window, App> handler) where T : class
+    {
+        (_dropListeners ??= []).Add((typeof(T), (value, window, app) => handler((T)value, window, app)));
+        return this;
+    }
+
+    /// <summary>Style applied while a drag carrying a <typeparamref name="T"/> is over this element.</summary>
+    public Div DragOver<T>(Action<StyleRefinement> refine) where T : class
+    {
+        var style = new StyleRefinement();
+        refine(style);
+        (_dragOverStyles ??= []).Add((typeof(T), style));
+        return this;
+    }
+
+    /// <summary>Filters which drags this element accepts (drag-over styles and drops).</summary>
+    public Div CanDrop(Func<object, Window, App, bool> predicate)
+    {
+        _canDrop = predicate;
+        return this;
+    }
+
+    /// <summary>
+    /// Puts this element in the tab order at <paramref name="index"/>. Without <see cref="TrackFocus"/> the div
+    /// gets its own focus handle (requires an id); with it, the handle's <see cref="FocusHandle.TabIndex"/> applies.
+    /// </summary>
+    public Div TabIndex(int index)
+    {
+        _tabIndex = index;
+        return this;
+    }
+
+    /// <summary>
+    /// Makes this div a tab group: it takes one position (its tab index) in the parent's order, and its
+    /// descendants are ordered among themselves.
+    /// </summary>
+    public Div TabGroup()
+    {
+        _tabGroup = true;
+        _tabIndex ??= 0;
+        return this;
+    }
+
+    /// <summary>The focus handle for <see cref="TabIndex"/> without <see cref="TrackFocus"/>: kept in element state.</summary>
+    private void EnsureTabIndexFocusHandle(GlobalElementId? id, Window window)
+    {
+        if (_tabIndex is not { } index || _focusHandle is not null || _tabGroup || id is not { } gid)
+        {
+            return;
+        }
+        _focusHandle = window.ElementState<TabFocusState>(gid).Handle;
+        _focusHandle.TabIndex = index;
+        _focusHandle.TabStop = true;
+    }
+
+    private sealed class TabFocusState
+    {
+        public FocusHandle Handle { get; } = new();
+    }
+
+    private bool AcceptsDrag(ActiveDrag drag, Window window, App cx) => _canDrop is null || _canDrop(drag.Value, window, cx);
+
+    /// <summary>The paint-time refinements: group hover/active and drag-over. Port of part of <c>compute_style_internal</c>.</summary>
+    private void RefinePaintTimeStyle(ref Style style, Window window, App cx)
+    {
+        if (!cx.HasActiveDrag)
+        {
+            if (_groupHoverStyle is { } groupHover && window.GroupHitbox(groupHover.Group) is { } groupHitbox && groupHitbox.IsHovered(window))
+            {
+                style.Refine(groupHover.Style);
+            }
+        }
+        if (_groupActiveStyle is { } groupActive && window.GroupHitbox(groupActive.Group) is { } activeHitbox
+            && window.PendingMouseDown is { Button: MouseButton.Left } down && activeHitbox.Bounds.Contains(down.Position))
+        {
+            style.Refine(groupActive.Style);
+        }
+        if (_dragOverStyles is { } dragOver && cx.ActiveDrag is { } drag && _hitbox is { } hitbox && hitbox.IsHovered(window)
+            && AcceptsDrag(drag, window, cx))
+        {
+            Type type = drag.Value.GetType();
+            foreach ((Type styleType, StyleRefinement refinement) in dragOver)
+            {
+                if (styleType.IsAssignableFrom(type))
+                {
+                    style.Refine(refinement);
+                }
+            }
+        }
+    }
+
+    private void RegisterExtendedMouseListeners(Hitbox hitbox, Window window)
+    {
+        InteractiveState? state = _state;
+
+        if (_groupActiveStyle is not null)
+        {
+            // Pressing and releasing changes the group-active style.
+            window.OnMouseEvent<MouseDownEvent>((_, phase, w, _) =>
+            {
+                if (phase == DispatchPhase.Capture)
+                {
+                    w.Refresh();
+                }
+            });
+            window.OnMouseEvent<MouseUpEvent>((_, phase, w, _) =>
+            {
+                if (phase == DispatchPhase.Capture)
+                {
+                    w.Refresh();
+                }
+            });
+        }
+
+        if (_dragListener is { } drag && state is not null)
+        {
+            Point<Pixels> origin = hitbox.Bounds.Origin;
+            CursorStyle? cursor = Style.MouseCursor;
+            window.OnMouseEvent<MouseDownEvent>((e, phase, w, _) =>
+            {
+                if (phase == DispatchPhase.Bubble && e.Button == MouseButton.Left && hitbox.IsHovered(w))
+                {
+                    state.DragStart = e.Position;
+                }
+            });
+            window.OnMouseEvent<MouseMoveEvent>((e, phase, w, cx) =>
+            {
+                if (phase != DispatchPhase.Bubble || state.DragStart is not { } start || cx.HasActiveDrag)
+                {
+                    return;
+                }
+                if (e.PressedButton != MouseButton.Left)
+                {
+                    state.DragStart = null;
+                    return;
+                }
+                Point<Pixels> delta = e.Position - start;
+                if (MathF.Sqrt((delta.X.Value * delta.X.Value) + (delta.Y.Value * delta.Y.Value)) <= DragThreshold)
+                {
+                    return;
+                }
+                state.DragStart = null;
+                state.Pressed = false;
+                Point<Pixels> cursorOffset = e.Position - origin;
+                cx.ActiveDrag = new ActiveDrag(drag.Value, (rw, ra) => drag.Render(cursorOffset, rw, ra), cursorOffset, cursor);
+                w.Refresh();
+                w.StopPropagation();
+            });
+            window.OnMouseEvent<MouseUpEvent>((_, phase, _, _) =>
+            {
+                if (phase == DispatchPhase.Capture)
+                {
+                    state.DragStart = null;
+                }
+            });
+        }
+
+        if (_dropListeners is { } drops)
+        {
+            Func<object, Window, App, bool>? canDrop = _canDrop;
+            window.OnMouseEvent<MouseUpEvent>((_, phase, w, cx) =>
+            {
+                if (phase != DispatchPhase.Bubble || !hitbox.IsHovered(w) || cx.ActiveDrag is not { } active)
+                {
+                    return;
+                }
+                if (canDrop is not null && !canDrop(active.Value, w, cx))
+                {
+                    return;
+                }
+                Type type = active.Value.GetType();
+                foreach ((Type dropType, Action<object, Window, App> handler) in drops)
+                {
+                    if (dropType.IsAssignableFrom(type))
+                    {
+                        handler(active.Value, w, cx);
+                    }
+                }
+            });
+        }
+
+        if (_tooltip is { } build && state is not null)
+        {
+            RegisterTooltipListeners(hitbox, build, state, window);
+        }
+    }
+
+    private static void RegisterTooltipListeners(Hitbox hitbox, Func<Window, App, IIntoElement> build, InteractiveState state, Window window)
+    {
+        window.OnMouseEvent<MouseMoveEvent>((e, phase, w, cx) =>
+        {
+            if (phase != DispatchPhase.Capture)
+            {
+                return;
+            }
+            bool hovered = hitbox.IsHovered(w) && e.PressedButton is null && !cx.HasActiveDrag;
+            if (!hovered)
+            {
+                CancelTooltip(state, w);
+                return;
+            }
+            if (state.TooltipPending || ReferenceEquals(w.TooltipOwner, state))
+            {
+                return;
+            }
+            state.TooltipPending = true;
+            int generation = ++state.TooltipGeneration;
+            _ = cx.ForegroundExecutor.Spawn(async () =>
+            {
+                await cx.ForegroundExecutor.Timer(TooltipShowDelay);
+                if (state.TooltipGeneration == generation && state.TooltipPending)
+                {
+                    state.TooltipPending = false;
+                    w.ShowTooltip(build, state);
+                }
+            });
+        });
+        window.OnMouseEvent<MouseDownEvent>((_, phase, w, _) =>
+        {
+            if (phase == DispatchPhase.Capture)
+            {
+                CancelTooltip(state, w);
+            }
+        });
+        window.OnMouseEvent<ScrollWheelEvent>((_, phase, w, _) =>
+        {
+            if (phase == DispatchPhase.Capture)
+            {
+                CancelTooltip(state, w);
+            }
+        });
+    }
+
+    private static void CancelTooltip(InteractiveState state, Window window)
+    {
+        state.TooltipPending = false;
+        state.TooltipGeneration++;
+        window.HideTooltip(state);
+    }
+}

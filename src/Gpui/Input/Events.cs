@@ -96,8 +96,20 @@ public sealed record Keystroke(Modifiers Modifiers, string Key, string? KeyChar 
         return true;
     }
 
-    /// <summary>True if this keystroke (as typed) matches a binding's keystroke.</summary>
-    public bool Matches(Keystroke binding) => Modifiers == binding.Modifiers && string.Equals(Key, binding.Key, StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// True if this keystroke (as typed) matches a binding's keystroke: same key and modifiers, or
+    /// the binding names the typed character (e.g. <c>"?"</c> matches shift-/).
+    /// </summary>
+    public bool Matches(Keystroke binding)
+    {
+        if (Modifiers == binding.Modifiers && string.Equals(Key, binding.Key, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return KeyChar is { Length: > 0 } typed
+            && typed == binding.Key
+            && (Modifiers & ~Modifiers.Shift) == (binding.Modifiers & ~Modifiers.Shift);
+    }
 
     public override string ToString()
     {

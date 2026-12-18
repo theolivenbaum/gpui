@@ -80,6 +80,9 @@ public sealed partial class Window : IDisposable
 
     public bool IsActive { get; private set; }
 
+    /// <summary>Whether the window is light or dark, as the platform reports it.</summary>
+    public WindowAppearance Appearance => PlatformWindow.Appearance;
+
     public bool IsDirty => _dirty;
 
     public AnyView RootView => _rootView ?? throw new InvalidOperationException("The window has no root view.");
@@ -194,6 +197,8 @@ public sealed partial class Window : IDisposable
         FrameCount++;
         PlatformWindow.Draw(_renderedFrame.Scene);
 
+        _app.Updating(DispatchFocusEvents);
+
         if (_nextFrameCallbacks.Count > 0)
         {
             Action<Window, App>[] callbacks = [.. _nextFrameCallbacks];
@@ -247,6 +252,7 @@ public sealed partial class Window : IDisposable
         _renderedViews.UnionWith(_renderedFrame.RenderedViews);
         _app.TextSystemCore.FinishFrame();
         UpdateCursorStyle();
+        SyncPlatformInputHandler();
     }
 
     private void DrawElements()
@@ -259,6 +265,10 @@ public sealed partial class Window : IDisposable
 
         _phase = DrawPhase.Prepaint;
         root.PrepaintInternal(this, _app);
+        PrepaintDeferredDraws();
+        int overlayDeferredStart = _deferredDraws.Count;
+        PrepaintOverlay();
+        PrepaintDeferredDraws(overlayDeferredStart);
 
         // Hover state for this frame's paint comes from the new hitboxes.
         _nextFrame.ComputeHitTest(MousePosition);
@@ -266,8 +276,101 @@ public sealed partial class Window : IDisposable
         _phase = DrawPhase.Paint;
         PushDispatchNode(null, null); // the window's root node: the dispatch path when nothing is focused
         root.PaintInternal(this, _app);
+        PaintDeferredDraws(0, overlayDeferredStart);
+        PaintOverlay();
+        PaintDeferredDraws(overlayDeferredStart, _deferredDraws.Count);
+        _deferredDraws.Clear();
         PopDispatchNode();
         _phase = DrawPhase.None;
+    }
+
+    // ---- Deferred draws ---------------------------------------------------------------------
+
+    private readonly List<(Element Element, int Priority, Point<Pixels> Offset, TextStyle TextStyle, GlobalElementId[] IdStack)> _deferredDraws = [];
+
+    /// <summary>
+    /// Queues an already laid-out element to be prepainted and painted after the main tree,
+    /// above it and without the current content mask. Called by <see cref="Deferred"/>.
+    /// </summary>
+    public void DeferDraw(Element element, int priority)
+    {
+        AssertPhase(DrawPhase.Prepaint, nameof(DeferDraw));
+        _deferredDraws.Add((element, priority, ElementOffset, TextStyle(), [.. _elementIdStack]));
+    }
+
+    private void PrepaintDeferredDraws(int start = 0)
+    {
+        // Deferred elements may defer more, so loop until drained.
+        for (int i = start; i < _deferredDraws.Count; i++)
+        {
+            var draw = _deferredDraws[i];
+            RestoreDeferredContext(draw.IdStack, draw.TextStyle, () =>
+            {
+                bool pushed = PushElementOffset(draw.Offset);
+                try
+                {
+                    draw.Element.PrepaintInternal(this, _app);
+                }
+                finally
+                {
+                    if (pushed)
+                    {
+                        PopElementOffset();
+                    }
+                }
+            });
+        }
+    }
+
+    private readonly List<int> _paintOrder = [];
+
+    /// <summary>Paints deferred draws <paramref name="start"/>..<paramref name="end"/>, lowest priority first (stable).</summary>
+    private void PaintDeferredDraws(int start, int end)
+    {
+        _paintOrder.Clear();
+        for (int i = start; i < end; i++)
+        {
+            _paintOrder.Add(i);
+        }
+        _paintOrder.Sort((a, b) => _deferredDraws[a].Priority != _deferredDraws[b].Priority
+            ? _deferredDraws[a].Priority.CompareTo(_deferredDraws[b].Priority)
+            : a.CompareTo(b));
+        foreach (int i in _paintOrder)
+        {
+            var draw = _deferredDraws[i];
+            RestoreDeferredContext(draw.IdStack, draw.TextStyle, () =>
+            {
+                Scene.PushLayer();
+                draw.Element.PaintInternal(this, _app);
+                Scene.PopLayer();
+            });
+        }
+        _paintOrder.Clear();
+    }
+
+    private void RestoreDeferredContext(GlobalElementId[] idStack, TextStyle textStyle, Action body)
+    {
+        GlobalElementId[] savedIds = [.. _elementIdStack];
+        TextStyle[] savedText = [.. _textStyleStack];
+        ContentMask<Pixels>[] savedMasks = [.. _contentMaskStack];
+        _elementIdStack.Clear();
+        _elementIdStack.AddRange(idStack);
+        _textStyleStack.Clear();
+        _textStyleStack.Add(textStyle);
+        _contentMaskStack.Clear();
+        try
+        {
+            body();
+        }
+        finally
+        {
+            _elementIdStack.Clear();
+            _elementIdStack.AddRange(savedIds);
+            _textStyleStack.Clear();
+            _textStyleStack.AddRange(savedText);
+            _contentMaskStack.Clear();
+            _contentMaskStack.AddRange(savedMasks);
+        }
     }
 
     // ---- Element ids and state -------------------------------------------------------------

@@ -79,6 +79,14 @@ public sealed class TestWindowHandle<TView>(TestAppContext cx, WindowHandle<TVie
         }
     }
 
+    /// <summary>Invalidates the window and draws the next frame, like a platform frame callback.</summary>
+    public void Refresh()
+    {
+        Window.Refresh();
+        cx.RunUntilParked();
+        DrawIfDirty();
+    }
+
     public void SimulateInput(PlatformInput input)
     {
         PlatformWindow.SimulateInput(input);

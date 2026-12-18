@@ -1,0 +1,283 @@
+namespace Gpui.Tests;
+
+public class InteractionTests
+{
+    private static Quad[] Quads<T>(TestWindowHandle<T> window) where T : class => window.Scene.Quads.AsSpan().ToArray();
+
+    private static Quad[] QuadsWithColor<T>(TestWindowHandle<T> window, uint rgb) where T : class =>
+        [.. Quads(window).Where(q => q.Background.SolidColor == (Hsla)Rgb(rgb))];
+
+    // ---- Group hover ---------------------------------------------------------------------------
+
+    private sealed class GroupView : IRender<GroupView>
+    {
+        public IIntoElement Render(Window window, Context<GroupView> cx) =>
+            Div().FlexCol().Size(Px(200)).Children(
+                Row(), Row());
+
+        private static Div Row() =>
+            Div().Group("row").H(Px(50)).WFull()
+                .Child(Div().Size(Px(10)).Bg(Rgb(0x0000ff)).GroupHover("row", s => s.Background = Rgb(0xff0000)));
+    }
+
+    [Fact]
+    public void GroupHoverAppliesOnlyWithinTheHoveredGroup()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new GroupView()));
+        window.SimulateMouseMove(new Point<Pixels>(100, 150));
+        Assert.Equal(2, QuadsWithColor(window, 0x0000ff).Length);
+
+        // Hover the second row away from its child: only the second row's child turns red.
+        window.SimulateMouseMove(new Point<Pixels>(100, 75));
+        Quad red = Assert.Single(QuadsWithColor(window, 0xff0000));
+        Assert.Equal(50f, red.Bounds.Origin.Y.Value);
+
+        window.SimulateMouseMove(new Point<Pixels>(100, 150));
+        Assert.Empty(QuadsWithColor(window, 0xff0000));
+    }
+
+    private sealed class NestedGroupView : IRender<NestedGroupView>
+    {
+        public IIntoElement Render(Window window, Context<NestedGroupView> cx) =>
+            Div().Group("g").Size(Px(200)).Child(
+                Div().Group("g").Size(Px(50)).Child(
+                    Div().Size(Px(10)).Bg(Rgb(0x0000ff)).GroupHover("g", s => s.Background = Rgb(0xff0000))));
+    }
+
+    [Fact]
+    public void GroupHoverUsesTheInnermostGroupWithThatName()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new NestedGroupView()));
+        window.SimulateMouseMove(new Point<Pixels>(150, 150)); // in the outer group only
+        Assert.Empty(QuadsWithColor(window, 0xff0000));
+        window.SimulateMouseMove(new Point<Pixels>(40, 40)); // in the inner group
+        Assert.Single(QuadsWithColor(window, 0xff0000));
+    }
+
+    // ---- Tooltips ------------------------------------------------------------------------------
+
+    private sealed class TooltipView : IRender<TooltipView>
+    {
+        public IIntoElement Render(Window window, Context<TooltipView> cx) =>
+            Div().Size(Px(400)).Child(
+                Div().WithId("button").Size(Px(50)).Bg(Rgb(0x0000ff))
+                    .Tooltip((_, _) => Div().W(Px(80)).H(Px(20)).Bg(Rgb(0x00ff00))));
+    }
+
+    [Fact]
+    public void TooltipShowsAfterDelayNextToTheMouseAndHidesOnLeave()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new TooltipView()));
+
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        cx.AdvanceClock(Div.TooltipShowDelay - TimeSpan.FromMilliseconds(1));
+        window.DrawIfDirty();
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(1));
+        window.DrawIfDirty();
+        Quad tip = Assert.Single(QuadsWithColor(window, 0x00ff00));
+        Assert.Equal((11f, 11f), (tip.Bounds.Origin.X.Value, tip.Bounds.Origin.Y.Value));
+        Quad button = Assert.Single(QuadsWithColor(window, 0x0000ff));
+        Assert.True(tip.Order.Value > button.Order.Value);
+
+        window.SimulateMouseMove(new Point<Pixels>(200, 200));
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+    }
+
+    [Fact]
+    public void LeavingBeforeTheDelayCancelsTheTooltip()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new TooltipView()));
+
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(200));
+        window.SimulateMouseMove(new Point<Pixels>(200, 200));
+        cx.AdvanceClock(TimeSpan.FromSeconds(2));
+        window.DrawIfDirty();
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+    }
+
+    // ---- Drag and drop -------------------------------------------------------------------------
+
+    private sealed record Payload(string Name);
+
+    private sealed class DragView : IRender<DragView>
+    {
+        public readonly List<string> Dropped = [];
+        public int SourceClicks;
+
+        public IIntoElement Render(Window window, Context<DragView> cx) =>
+            Div().Size(Px(400)).Flex()
+                .Child(Div().WithId("source").Size(Px(50)).Bg(Rgb(0x0000ff))
+                    .OnClick((_, _, _) => SourceClicks++)
+                    .OnDrag(new Payload("card"), (_, _, _, _) => Div().Size(Px(30)).Bg(Rgb(0x00ff00))))
+                .Child(Div().WithId("target").Size(Px(100)).Bg(Rgb(0x000080))
+                    .DragOver<Payload>(s => s.Background = Rgb(0xff0000))
+                    .OnDrop<Payload>((p, _, _) => Dropped.Add(p.Name)));
+    }
+
+    [Fact]
+    public void DraggingShowsAPreviewHighlightsTheTargetAndDrops()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new DragView()));
+
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        window.SimulateInput(new MouseDownEvent(MouseButton.Left, new Point<Pixels>(10, 10), Modifiers.None));
+        // Within the threshold: no drag yet.
+        window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(11, 11), MouseButton.Left, Modifiers.None));
+        Assert.False(cx.App.HasActiveDrag);
+
+        window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(100, 20), MouseButton.Left, Modifiers.None));
+        Assert.True(cx.App.HasActiveDrag);
+        Assert.Equal(new Payload("card"), cx.App.ActiveDragValue<Payload>());
+        // The preview starts where the source is and then follows the mouse, keeping the grab offset (100, 20).
+        Quad preview = Assert.Single(QuadsWithColor(window, 0x00ff00));
+        Assert.Equal((0f, 0f), (preview.Bounds.Origin.X.Value, preview.Bounds.Origin.Y.Value));
+        window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(120, 30), MouseButton.Left, Modifiers.None));
+        preview = Assert.Single(QuadsWithColor(window, 0x00ff00));
+        Assert.Equal((20f, 10f), (preview.Bounds.Origin.X.Value, preview.Bounds.Origin.Y.Value));
+        Assert.Single(QuadsWithColor(window, 0xff0000));
+
+        window.SimulateInput(new MouseUpEvent(MouseButton.Left, new Point<Pixels>(120, 30), Modifiers.None));
+        Assert.False(cx.App.HasActiveDrag);
+        Assert.Equal(["card"], cx.Update(app => window.RootView.Read(app).Dropped));
+        Assert.Equal(0, cx.Update(app => window.RootView.Read(app).SourceClicks));
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+        Assert.Empty(QuadsWithColor(window, 0xff0000));
+    }
+
+    [Fact]
+    public void DroppingOutsideATargetDropsNothing()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new DragView()));
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        window.SimulateInput(new MouseDownEvent(MouseButton.Left, new Point<Pixels>(10, 10), Modifiers.None));
+        window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(300, 300), MouseButton.Left, Modifiers.None));
+        window.SimulateInput(new MouseUpEvent(MouseButton.Left, new Point<Pixels>(300, 300), Modifiers.None));
+        Assert.False(cx.App.HasActiveDrag);
+        Assert.Empty(cx.Update(app => window.RootView.Read(app).Dropped));
+    }
+
+    // ---- Tab navigation ------------------------------------------------------------------------
+
+    private sealed class TabView : IRender<TabView>
+    {
+        public readonly FocusHandle A = new FocusHandle().WithTabIndex(2).WithTabStop(true);
+        public readonly FocusHandle B = new FocusHandle().WithTabIndex(1).WithTabStop(true);
+        public readonly FocusHandle NotAStop = new FocusHandle().WithTabIndex(0);
+        public readonly FocusHandle C = new FocusHandle().WithTabIndex(3).WithTabStop(true);
+        public readonly FocusHandle InGroupFirst = new FocusHandle().WithTabIndex(0).WithTabStop(true);
+        public readonly FocusHandle InGroupSecond = new FocusHandle().WithTabIndex(1).WithTabStop(true);
+
+        public IIntoElement Render(Window window, Context<TabView> cx) =>
+            Div().Size(Px(400)).Children(
+                Div().TrackFocus(A).Size(Px(10)),
+                Div().TrackFocus(B).Size(Px(10)),
+                Div().TrackFocus(NotAStop).Size(Px(10)),
+                Div().TrackFocus(C).Size(Px(10)),
+                // A group at index 2 sorts after A (same index, inserted earlier) and before C; its children
+                // are ordered among themselves.
+                Div().TabIndex(2).TabGroup().Children(
+                    Div().TrackFocus(InGroupSecond).Size(Px(10)),
+                    Div().TrackFocus(InGroupFirst).Size(Px(10))));
+    }
+
+    [Fact]
+    public void FocusNextAndPrevFollowTabIndicesAndGroups()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new TabView()));
+        TabView view = cx.Update(app => window.RootView.Read(app));
+
+        FocusId?[] forward = new FocusId?[6];
+        for (int i = 0; i < forward.Length; i++)
+        {
+            window.Window.FocusNext();
+            window.DrawIfDirty();
+            forward[i] = window.Window.FocusedId;
+        }
+        Assert.Equal([view.B.Id, view.A.Id, view.InGroupFirst.Id, view.InGroupSecond.Id, view.C.Id, view.B.Id], forward);
+
+        window.Window.FocusPrev();
+        window.DrawIfDirty();
+        Assert.Equal(view.C.Id, window.Window.FocusedId);
+    }
+
+    // ---- Animation -----------------------------------------------------------------------------
+
+    private sealed class AnimatedView(Animation animation) : IRender<AnimatedView>
+    {
+        public IIntoElement Render(Window window, Context<AnimatedView> cx) =>
+            Div().Size(Px(400)).Child(
+                Div().H(Px(10)).Bg(Rgb(0x0000ff))
+                    .WithAnimation("grow", animation, (div, delta) => div.W(Px(100 * delta))));
+    }
+
+    private static float AnimatedWidth<T>(TestWindowHandle<T> window) where T : class =>
+        Assert.Single(QuadsWithColor(window, 0x0000ff)).Bounds.Size.Width.Value;
+
+    [Fact]
+    public void OneshotAnimationAdvancesWithTheClockAndStops()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new AnimatedView(new Animation(TimeSpan.FromSeconds(1)))));
+        Assert.Empty(QuadsWithColor(window, 0x0000ff)); // zero width
+        Assert.True(window.Window.IsDirty);
+
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(250));
+        window.DrawIfDirty();
+        Assert.Equal(25f, AnimatedWidth(window), 0.01f);
+
+        cx.AdvanceClock(TimeSpan.FromSeconds(1));
+        window.DrawIfDirty();
+        Assert.Equal(100f, AnimatedWidth(window));
+        Assert.False(window.Window.IsDirty);
+    }
+
+    [Fact]
+    public void RepeatingAnimationWrapsAndEasingApplies()
+    {
+        var cx = new TestAppContext(0);
+        var animation = new Animation(TimeSpan.FromSeconds(1)).Repeat().WithEasing(Easing.Quadratic);
+        var window = cx.OpenWindow((_, app) => app.New(() => new AnimatedView(animation)));
+
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(1500));
+        window.DrawIfDirty();
+        Assert.Equal(25f, AnimatedWidth(window), 0.01f);
+        Assert.True(window.Window.IsDirty);
+    }
+
+    [Fact]
+    public void SteppedAnimationWakesOnlyAtStepBoundaries()
+    {
+        var cx = new TestAppContext(0);
+        var animation = new Animation(TimeSpan.FromSeconds(1)).WithSteps(4);
+        var window = cx.OpenWindow((_, app) => app.New(() => new AnimatedView(animation)));
+        Assert.False(window.Window.IsDirty);
+
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(249));
+        Assert.False(window.Window.IsDirty);
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(1));
+        Assert.True(window.Window.IsDirty);
+        window.DrawIfDirty();
+        Assert.Equal(25f, AnimatedWidth(window));
+    }
+
+    [Fact]
+    public void EasingFunctionsMatchGpui()
+    {
+        Assert.Equal(0.5f, Easing.EaseInOut(0.5f));
+        Assert.Equal(0.125f, Easing.EaseInOut(0.25f));
+        Assert.Equal(1f, Easing.Bounce(Easing.Linear)(0.5f));
+        Assert.Equal(0.5f, Easing.Bounce(Easing.Linear)(0.75f));
+        Assert.Equal(1f - MathF.Pow(0.5f, 5), Easing.EaseOutQuint()(0.5f));
+        Assert.Equal(0.5f, Easing.PulsatingBetween(0, 1)(0f), 0.0001f);
+    }
+}

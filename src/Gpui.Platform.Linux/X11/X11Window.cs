@@ -19,6 +19,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private readonly SoftwareRenderer _renderer = new();
     private readonly Framebuffer _framebuffer = new();
     private readonly X11Surface _surface;
+    private X11VulkanPresenter? _vulkan;
     private readonly X11InputContext? _ic;
     private readonly nuint _colormap;
     private readonly bool[] _pressedKeys = new bool[256];
@@ -159,6 +160,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
             }
         }
         _surface = new X11Surface(platform, XWindow, visual, depth);
+        _vulkan = X11VulkanPresenter.TryCreate(display, XWindow);
         if (options.Show)
         {
             Xlib.XMapWindow(display, XWindow);
@@ -180,7 +182,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     internal bool IsTransparent { get; }
 
     /// <summary>How frames reach the server: shared memory or XPutImage.</summary>
-    internal X11PresentMode PresentMode => _surface.Mode;
+    internal X11PresentMode PresentMode => _vulkan is not null ? X11PresentMode.Vulkan : _surface.Mode;
 
     internal CursorStyle CursorStyle { get; private set; } = CursorStyle.Arrow;
 
@@ -216,7 +218,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     public bool IsHovered { get; private set; }
 
-    public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
+    public IPlatformAtlas SpriteAtlas => _vulkan?.Atlas ?? _renderer.Atlas;
 
     // ---- Window management ---------------------------------------------------------------------
 
@@ -367,6 +369,10 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     public void RequestFrame() => _frameRequested = true;
 
+    /// <summary>A zenity/kdialog message box; null (GPUI draws the prompt in the window) when neither is installed.</summary>
+    public Task<int>? Prompt(PromptLevel level, string message, string? detail, IReadOnlyList<PromptButton> answers) =>
+        LinuxFileDialogs.FindTool() is { } tool ? LinuxFileDialogs.Prompt(tool, level, message, detail, answers) : null;
+
     /// <summary>Called by the event loop: asks GPUI for a frame if one was requested.</summary>
     internal bool PresentIfRequested()
     {
@@ -383,6 +389,19 @@ internal sealed unsafe class X11Window : IPlatformWindow
     {
         if (_disposed)
         {
+            return;
+        }
+        if (_vulkan is { } vulkan)
+        {
+            if (vulkan.TryDraw(scene, _deviceWidth, _deviceHeight))
+            {
+                FrameCount++;
+                return;
+            }
+            // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
+            _vulkan = null;
+            vulkan.Dispose();
+            RequestFrame();
             return;
         }
         if (_framebuffer.Width != _deviceWidth || _framebuffer.Height != _deviceHeight)
@@ -456,12 +475,28 @@ internal sealed unsafe class X11Window : IPlatformWindow
             {
                 case PendingImeKind.SetMarkedText:
                     handler.ReplaceAndMarkTextInRange(null, ime.Text, ime.Text.Length == 0 ? null : new Range(ime.Caret, ime.Caret));
+                    UpdateImeSpot(handler);
                     break;
                 case PendingImeKind.Done:
                     break;
             }
         }
     }
+
+    /// <summary>Moves the input method's candidate window under the selection, as the Rust backend does.</summary>
+    private void UpdateImeSpot(IPlatformInputHandler handler)
+    {
+        if (_ic is null || handler.SelectedTextRange() is not { } selection || handler.BoundsForRange(selection.Range) is not { } bounds)
+        {
+            return;
+        }
+        float s = ScaleFactor;
+        _ic.SetSpotLocation((int)((bounds.Origin.X.Value + bounds.Size.Width.Value) * s), (int)((bounds.Origin.Y.Value + bounds.Size.Height.Value) * s));
+        LastImeSpot = bounds;
+    }
+
+    /// <summary>Diagnostics for tests: the last caret bounds sent to the input method.</summary>
+    internal Bounds<Pixels>? LastImeSpot { get; private set; }
 
     /// <summary>Text the input method committed (not a plain key press).</summary>
     private void CommitText(string text)
@@ -544,7 +579,14 @@ internal sealed unsafe class X11Window : IPlatformWindow
                     _platform.RestoreCursorAfterHide();
                     if (_composing)
                     {
-                        ResetIme();
+                        _ic?.Reset();
+                        _composing = false;
+                        _preedit = "";
+                    }
+                    // Composition can't continue unfocused: drop uncommitted marked text (Rust's DeleteText).
+                    if (_inputHandler is { } focusHandler && focusHandler.MarkedTextRange() is { } marked)
+                    {
+                        focusHandler.ReplaceTextInRange(marked, "");
                     }
                     _ic?.Unfocus();
                     Callbacks.ActiveStatusChange?.Invoke(false);
@@ -1084,6 +1126,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         _parent?._children.Remove(this);
         _platform.ForgetWindow(this);
         _ic?.Dispose();
+        _vulkan?.Dispose();
         _surface.Dispose();
         Xlib.XDestroyWindow(_platform.Display, XWindow);
         if (_colormap != 0)

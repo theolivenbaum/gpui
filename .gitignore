@@ -8,3 +8,4 @@ TestResults/
 *.png.actual
 .DS_Store
 target/
+.claude/worktrees/

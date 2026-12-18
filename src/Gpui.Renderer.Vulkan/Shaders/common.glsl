@@ -1,0 +1,251 @@
+// Shared declarations for GPUI's Vulkan shaders.
+//
+// The per-pixel math ports GPUI's WGSL shaders
+// (.references/gpui/crates/gpui_renderer_wgpu/src/shaders.wgsl) by way of the C# software
+// renderer (src/Gpui.Renderer.Software/Shaders.cs), which is the reference output: the same
+// functions, evaluated at pixel centers, over the same pixel rectangles.
+//
+// Instance structs are made of vec4/uvec4 only so that std430 adds no padding; their C#
+// mirrors live in GpuStructs.cs and are size-checked by tests.
+
+layout(push_constant) uniform Globals {
+    vec2 viewport;
+    vec2 pad;
+} globals;
+
+const float AA = 0.5;
+const float PI = 3.1415926535897932;
+
+struct Quad {
+    vec4 bounds;        // origin.xy, size.zw
+    vec4 clip;          // content mask, origin.xy, size.zw
+    vec4 color0;        // prepared background color 0 (straight alpha; Oklab for Oklab gradients)
+    vec4 color1;        // prepared background color 1
+    vec4 border_color;
+    vec4 corner_radii;  // top-left, top-right, bottom-right, bottom-left
+    vec4 border_widths; // top, right, bottom, left
+    vec4 bg_params;     // angle or pattern height, stop 0 percentage, stop 1 percentage, unused
+    uvec4 flags;        // background tag, color space, border style, unused
+};
+
+struct Shadow {
+    vec4 bounds;
+    vec4 clip;
+    vec4 color;
+    vec4 shape_bounds;
+    vec4 shape_radii;
+    vec4 radii;
+    vec4 params;        // blur radius, inset (0/1), unused, unused
+};
+
+struct Underline {
+    vec4 bounds;
+    vec4 clip;
+    vec4 color;
+    vec4 params;        // thickness, wavy (0/1), unused, unused
+};
+
+struct MonoSprite {
+    vec4 bounds;
+    vec4 clip;
+    vec4 color;
+    vec4 tile;          // atlas texels: origin.xy, size.zw
+    vec4 transform;     // m00, m01, m10, m11
+    vec4 translation;   // tx, ty, is unit (0/1), unused
+};
+
+struct PolySprite {
+    vec4 bounds;
+    vec4 clip;
+    vec4 tile;
+    vec4 radii;
+    vec4 params;        // opacity, grayscale (0/1), rounded (0/1), unused
+};
+
+struct Path {
+    vec4 bounds;
+    vec4 clip;
+    vec4 color0;
+    vec4 color1;
+    vec4 bg_params;
+    uvec4 flags;        // background tag, color space, fill rule, unused
+    uvec4 edges;        // first edge, edge count, unused, unused
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Quads { Quad quads[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Shadows { Shadow shadows[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Underlines { Underline underlines[]; };
+layout(std430, set = 0, binding = 3) readonly buffer MonoSprites { MonoSprite mono_sprites[]; };
+layout(std430, set = 0, binding = 4) readonly buffer PolySprites { PolySprite poly_sprites[]; };
+layout(std430, set = 0, binding = 5) readonly buffer Paths { Path paths[]; };
+layout(std430, set = 0, binding = 6) readonly buffer PathEdges { vec4 path_edges[]; };
+
+#ifdef STAGE_VERTEX
+vec2 unit_vertex() {
+    return vec2(float(gl_VertexIndex & 1), float((gl_VertexIndex >> 1) & 1));
+}
+#endif
+
+vec4 to_device(vec2 position) {
+    return vec4(position / globals.viewport * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// The pixel rectangle (x0, y0, x1, y1) covered by bounds ∩ clip ∩ viewport, like
+// SoftwareRenderer.PixelRect. Pixels whose centers are inside get shaded.
+vec4 pixel_rect(vec4 bounds, vec4 clip) {
+    vec2 lo = max(bounds.xy, clip.xy);
+    vec2 hi = min(bounds.xy + bounds.zw, clip.xy + clip.zw);
+    hi = max(hi, lo);
+    lo = max(floor(lo), vec2(0.0));
+    hi = min(ceil(hi), globals.viewport);
+    return vec4(lo, max(hi, lo));
+}
+
+#ifdef STAGE_VERTEX
+vec4 rect_vertex(vec4 rect) {
+    return to_device(mix(rect.xy, rect.zw, unit_vertex()));
+}
+#endif
+
+float saturate(float v) {
+    return clamp(v, 0.0, 1.0);
+}
+
+// Truncating remainder, like C#'s float % and WGSL's %.
+float fmod_t(float a, float b) {
+    return a - b * trunc(a / b);
+}
+
+// Fractional coverage of a pixel by the content mask, so clipped edges antialias.
+float mask_coverage(vec4 clip, vec2 pixel) {
+    float left = saturate(clip.x - pixel.x);
+    float right = saturate(pixel.x + 1.0 - (clip.x + clip.z));
+    float top = saturate(clip.y - pixel.y);
+    float bottom = saturate(pixel.y + 1.0 - (clip.y + clip.w));
+    return (1.0 - left - right) * (1.0 - top - bottom);
+}
+
+// Straight color times coverage → premultiplied output for ONE, ONE_MINUS_SRC_ALPHA blending.
+vec4 premultiplied(vec4 color, float coverage) {
+    float a = saturate(color.a * coverage);
+    return vec4(clamp(color.rgb, 0.0, 1.0) * a, a);
+}
+
+vec4 over(vec4 below, vec4 above) {
+    float alpha = above.a + below.a * (1.0 - above.a);
+    if (alpha == 0.0) {
+        return vec4(0.0);
+    }
+    float k = below.a * (1.0 - above.a);
+    return vec4((above.rgb * above.a + below.rgb * k) / alpha, alpha);
+}
+
+float pick_corner_radius(vec2 center_to_point, vec4 radii) {
+    if (center_to_point.x < 0.0) {
+        return center_to_point.y < 0.0 ? radii.x : radii.w;
+    }
+    return center_to_point.y < 0.0 ? radii.y : radii.z;
+}
+
+float quad_sdf_impl(vec2 corner_center_to_point, float corner_radius) {
+    if (corner_radius == 0.0) {
+        return max(corner_center_to_point.x, corner_center_to_point.y);
+    }
+    float to_inset = length(max(vec2(0.0), corner_center_to_point))
+        + min(0.0, max(corner_center_to_point.x, corner_center_to_point.y));
+    return to_inset - corner_radius;
+}
+
+float quad_sdf(vec2 point, vec4 bounds, vec4 radii) {
+    vec2 half_size = bounds.zw / 2.0;
+    vec2 center = bounds.xy + half_size;
+    vec2 center_to_point = point - center;
+    float radius = pick_corner_radius(center_to_point, radii);
+    vec2 corner_to_point = abs(center_to_point) - half_size;
+    return quad_sdf_impl(corner_to_point + vec2(radius), radius);
+}
+
+// ---- Backgrounds -------------------------------------------------------------------------
+
+const uint BG_SOLID = 0u;
+const uint BG_LINEAR_GRADIENT = 1u;
+const uint BG_PATTERN_SLASH = 2u;
+const uint BG_CHECKERBOARD = 3u;
+
+float srgb_to_linear_c(float a) {
+    return a < 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
+}
+
+float linear_to_srgb_c(float a) {
+    return a < 0.0031308 ? a * 12.92 : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
+}
+
+vec4 linear_to_srgb(vec4 c) {
+    return vec4(linear_to_srgb_c(c.r), linear_to_srgb_c(c.g), linear_to_srgb_c(c.b), c.a);
+}
+
+vec4 oklab_to_linear(vec4 c) {
+    float l = c.r + 0.3963377774 * c.g + 0.2158037573 * c.b;
+    float m = c.r - 0.1055613458 * c.g - 0.0638541728 * c.b;
+    float s = c.r - 0.0894841775 * c.g - 1.2914855480 * c.b;
+    l = l * l * l;
+    m = m * m * m;
+    s = s * s * s;
+    return vec4(
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+        c.a);
+}
+
+float dither_offset(vec2 position) {
+    uint cx = uint(position.x) & 3u;
+    uint cy = uint(position.y) & 3u;
+    uint z = cx ^ cy;
+    uint threshold = ((z & 1u) << 3) | ((cy & 1u) << 2) | (z & 2u) | ((cy & 2u) >> 1);
+    return (float(threshold) + 0.5) * (1.0 / 8.0) - 1.0;
+}
+
+vec4 background_color(vec4 color0, vec4 color1, vec4 params, uint tag, uint color_space, vec4 bounds, vec2 position) {
+    vec4 color = color0;
+    if (tag == BG_LINEAR_GRADIENT) {
+        float radians = (fmod_t(params.x, 360.0) - 90.0) * (PI / 180.0);
+        vec2 direction = vec2(cos(radians), sin(radians));
+        vec2 size = bounds.zw;
+        float extent = dot(abs(direction), size);
+        float t = 0.0;
+        if (extent > 0.0) {
+            vec2 center = bounds.xy + size * 0.5;
+            float progress = 0.5 + dot(position - center, direction) / extent;
+            float start = params.y;
+            float end = params.z;
+            t = end > start ? saturate((progress - start) / (end - start)) : (progress >= start ? 1.0 : 0.0);
+        }
+        color = mix(color0, color1, t);
+        if (color_space == 1u) {
+            color = linear_to_srgb(oklab_to_linear(color));
+        }
+        float dither = dither_offset(position);
+        return color + vec4(dither / 255.0, dither / 255.0, dither / 255.0, dither * 1.5 / 255.0);
+    }
+    if (tag == BG_PATTERN_SLASH) {
+        float encoded = params.x;
+        float pattern_width = encoded / 65535.0 / 255.0;
+        float pattern_interval = fmod_t(encoded, 65535.0) / 255.0;
+        float pattern_height = pattern_width + pattern_interval;
+        float angle = PI / 4.0;
+        vec2 stripe = vec2(cos(angle), sin(angle));
+        float period = pattern_height * sin(angle);
+        float threshold = period * (pattern_width / pattern_height) / 2.0;
+        float pattern = fmod_t(dot(position - bounds.xy, stripe), period);
+        float distance = min(pattern, period - pattern) - threshold;
+        return vec4(color.rgb, color.a * saturate(0.5 - distance));
+    }
+    if (tag == BG_CHECKERBOARD) {
+        float cell = params.x;
+        float xi = floor((position.x - bounds.x) / cell);
+        float yi = floor((position.y - bounds.y) / cell);
+        return vec4(color.rgb, color.a * saturate(fmod_t(xi + yi, 2.0)));
+    }
+    return color;
+}

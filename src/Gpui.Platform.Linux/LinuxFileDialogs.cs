@@ -144,8 +144,80 @@ internal static class LinuxFileDialogs
         return args;
     }
 
-    /// <summary>Runs the tool; returns its stdout when it exits with 0 (a choice was made), else null.</summary>
-    private static async Task<string?> RunAsync(string path, List<string> args)
+    /// <summary>
+    /// A message dialog for <see cref="IPlatformWindow.Prompt"/>. The default answer (the Ok-kind
+    /// button, else the first) is the dialog's OK button, the Cancel-kind button (else the last) its
+    /// cancel button, and any others become zenity extra buttons. Closing the dialog picks cancel.
+    /// </summary>
+    public static async Task<int> Prompt(FileDialogTool tool, PromptLevel level, string message, string? detail, IReadOnlyList<PromptButton> answers)
+    {
+        string text = detail is null ? message : message + "\n\n" + detail;
+        int ok = IndexOf(answers, PromptButtonKind.Ok) ?? 0;
+        int cancel = answers.Count < 2 ? ok : IndexOf(answers, PromptButtonKind.Cancel) ?? (ok == answers.Count - 1 ? 0 : answers.Count - 1);
+        List<string> args;
+        switch (tool.Kind)
+        {
+            case FileDialogToolKind.Zenity:
+                if (answers.Count < 2)
+                {
+                    string kind = level switch
+                    {
+                        PromptLevel.Info => "--info",
+                        PromptLevel.Warning => "--warning",
+                        PromptLevel.Critical => "--error",
+                    };
+                    args = [kind, "--no-markup", "--text=" + text, "--ok-label=" + (answers.Count == 1 ? answers[0].Label : "OK")];
+                }
+                else
+                {
+                    args = ["--question", "--no-markup", "--text=" + text, "--ok-label=" + answers[ok].Label, "--cancel-label=" + answers[cancel].Label];
+                    for (int i = 0; i < answers.Count; i++)
+                    {
+                        if (i != ok && i != cancel)
+                        {
+                            args.Add("--extra-button=" + answers[i].Label);
+                        }
+                    }
+                }
+                break;
+            case FileDialogToolKind.KDialog:
+                args = answers.Count < 2
+                    ? [level == PromptLevel.Critical ? "--error" : "--msgbox", text]
+                    : ["--yesno", text, "--yes-label", answers[ok].Label, "--no-label", answers[cancel].Label];
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(tool));
+        }
+        (int exitCode, string output) = await RunWithExitCodeAsync(tool.Path, args).ConfigureAwait(false);
+        if (exitCode == 0)
+        {
+            return ok;
+        }
+        // zenity prints an extra button's label and exits with 1.
+        string chosen = output.Trim();
+        for (int i = 0; i < answers.Count; i++)
+        {
+            if (chosen.Length > 0 && answers[i].Label == chosen && i != ok)
+            {
+                return i;
+            }
+        }
+        return cancel;
+    }
+
+    private static int? IndexOf(IReadOnlyList<PromptButton> answers, PromptButtonKind kind)
+    {
+        for (int i = 0; i < answers.Count; i++)
+        {
+            if (answers[i].Kind == kind)
+            {
+                return i;
+            }
+        }
+        return null;
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunWithExitCodeAsync(string path, List<string> args)
     {
         var info = new ProcessStartInfo(path)
         {
@@ -162,18 +234,25 @@ internal static class LinuxFileDialogs
             using Process? process = Process.Start(info);
             if (process is null)
             {
-                return null;
+                return (-1, "");
             }
             Task<string> stdout = process.StandardOutput.ReadToEndAsync();
             Task<string> stderr = process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync().ConfigureAwait(false);
             string output = await stdout.ConfigureAwait(false);
             await stderr.ConfigureAwait(false);
-            return process.ExitCode == 0 ? output : null;
+            return (process.ExitCode, output);
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            return null;
+            return (-1, "");
         }
+    }
+
+    /// <summary>Runs the tool; returns its stdout when it exits with 0 (a choice was made), else null.</summary>
+    private static async Task<string?> RunAsync(string path, List<string> args)
+    {
+        (int exitCode, string output) = await RunWithExitCodeAsync(path, args).ConfigureAwait(false);
+        return exitCode == 0 ? output : null;
     }
 }
