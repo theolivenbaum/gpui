@@ -114,4 +114,29 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         Assert.Equal(new Keystroke(Modifiers.Shift, "b", "B"), view.KeyDowns[1].Keystroke);
         Assert.Equal(ScrollDelta.FromLines(0, -3), view.Scrolls[0].Delta);
     }
+
+    [Fact]
+    public void WindowMoveResizeAndMenuRequestsAreAcceptedByTheCompositor()
+    {
+        Require("xdotool");
+        using WaylandPlatform platform = Connect(weston);
+        WaylandWindow window = FocusedWindow(platform);
+        var (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousemove", "20", "20"]));
+        Assert.True(exit == 0, output);
+        RunUntil(platform, () => window.IsHovered);
+        (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousedown", "1"]));
+        Assert.True(exit == 0, output);
+        RunUntil(platform, () => platform.LastInputSerial != 0);
+
+        // Each request carries the seat and the press's serial; a malformed one is a protocol error
+        // that kills the connection at the next roundtrip.
+        window.StartWindowMove();
+        window.StartWindowResize(ResizeEdge.BottomRight);
+        window.ShowWindowMenu(new Point<Pixels>(10, 10));
+        platform.Roundtrip();
+        _ = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mouseup", "1"]));
+        platform.Roundtrip();
+        // Weston 13 has no xdg-decoration, so the app draws its own decorations.
+        Assert.Equal(platform.DecorationManager == 0 ? WindowDecorations.Client : WindowDecorations.Server, window.Decorations.Kind);
+    }
 }

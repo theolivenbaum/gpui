@@ -257,7 +257,7 @@ internal static class Op
     public const uint DataOfferReceive = 1, DataOfferDestroy = 2;
     public const uint XdgWmBaseDestroy = 0, XdgWmBaseGetXdgSurface = 2, XdgWmBasePong = 3;
     public const uint XdgSurfaceDestroy = 0, XdgSurfaceGetToplevel = 1, XdgSurfaceSetWindowGeometry = 3, XdgSurfaceAckConfigure = 4;
-    public const uint XdgToplevelDestroy = 0, XdgToplevelSetTitle = 2, XdgToplevelSetAppId = 3, XdgToplevelSetMaxSize = 7,
+    public const uint XdgToplevelDestroy = 0, XdgToplevelSetTitle = 2, XdgToplevelSetAppId = 3, XdgToplevelShowWindowMenu = 4, XdgToplevelMove = 5, XdgToplevelResize = 6, XdgToplevelSetMaxSize = 7,
         XdgToplevelSetMinSize = 8, XdgToplevelSetMaximized = 9, XdgToplevelUnsetMaximized = 10, XdgToplevelSetFullscreen = 11,
         XdgToplevelUnsetFullscreen = 12, XdgToplevelSetMinimized = 13;
     public const uint DecorationManagerGetToplevelDecoration = 1;

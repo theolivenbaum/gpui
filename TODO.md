@@ -90,7 +90,7 @@ Last updated: 2026-12-18 (Linux container session).
 - ⬜ Context menus, system notifications, file dialogs.
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
   `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
-  no-op platform methods). ⬜ Backends: `_NET_WM_MOVERESIZE` (X11), `xdg_toplevel.move/resize/show_window_menu` (Wayland),
+  no-op platform methods). ✅ Wayland (`xdg_toplevel.move/resize/show_window_menu`, tiling states). ⬜ Backends: `_NET_WM_MOVERESIZE` (X11),
   `WM_NCHITTEST` (Windows), traffic lights (macOS). ⬜ window positioning on displays, blurred background.
 - ⬜ Asset system (`AssetSource`), `ImageCache`, hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Spring/easing animations, gestures (pinch, touch, long press).

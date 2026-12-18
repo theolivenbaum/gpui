@@ -179,6 +179,55 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public void Minimize() => Proxy.Send(_toplevel, Op.XdgToplevelSetMinimized);
 
+    private Tiling _tiling;
+
+    public bool IsMaximized => _maximized;
+
+    public Decorations Decorations => ServerSideDecorations ? Decorations.Server : Decorations.Client(_tiling);
+
+    public void StartWindowMove()
+    {
+        if (_platform.Seat != 0)
+        {
+            Proxy.Send(_toplevel, Op.XdgToplevelMove, WlArgument.Ptr(_platform.Seat), WlArgument.UInt(_platform.LastInputSerial));
+            _platform.Flush();
+        }
+    }
+
+    public void StartWindowResize(ResizeEdge edge)
+    {
+        if (_platform.Seat == 0)
+        {
+            return;
+        }
+        // xdg_toplevel.resize_edge
+        uint edges = edge switch
+        {
+            ResizeEdge.Top => 1,
+            ResizeEdge.Bottom => 2,
+            ResizeEdge.Left => 4,
+            ResizeEdge.TopLeft => 5,
+            ResizeEdge.BottomLeft => 6,
+            ResizeEdge.Right => 8,
+            ResizeEdge.TopRight => 9,
+            ResizeEdge.BottomRight => 10,
+        };
+        Proxy.Send(_toplevel, Op.XdgToplevelResize, WlArgument.Ptr(_platform.Seat), WlArgument.UInt(_platform.LastInputSerial), WlArgument.UInt(edges));
+        _platform.Flush();
+    }
+
+    public void ShowWindowMenu(Point<Pixels> position)
+    {
+        if (_platform.Seat != 0)
+        {
+            Proxy.Send(_toplevel, Op.XdgToplevelShowWindowMenu, WlArgument.Ptr(_platform.Seat), WlArgument.UInt(_platform.LastInputSerial),
+                WlArgument.Int((int)position.X.Value), WlArgument.Int((int)position.Y.Value));
+            _platform.Flush();
+        }
+    }
+
+    public void TitlebarDoubleClick() => Zoom();
+
     public void Zoom() => Proxy.Send(_toplevel, _maximized ? Op.XdgToplevelUnsetMaximized : Op.XdgToplevelSetMaximized);
 
     public void ToggleFullscreen()
@@ -369,6 +418,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     internal void OnToplevelConfigure(int width, int height, ReadOnlySpan<uint> states)
     {
         bool maximized = false, fullscreen = false, activated = false;
+        bool left = false, right = false, top = false, bottom = false;
         foreach (uint state in states)
         {
             switch (state)
@@ -376,9 +426,14 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
                 case 1: maximized = true; break;
                 case 2: fullscreen = true; break;
                 case 4: activated = true; break;
+                case 5: left = true; break;
+                case 6: right = true; break;
+                case 7: top = true; break;
+                case 8: bottom = true; break;
                 default: break;
             }
         }
+        _tiling = maximized || fullscreen ? Tiling.Tiled : new Tiling(top, left, right, bottom);
         _pendingConfigure = (width, height, maximized, fullscreen, activated);
     }
 
