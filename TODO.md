@@ -83,7 +83,9 @@ Last updated: 2026-12-18 (Linux container session).
 - ✅ Tab stops: `FocusHandle.TabIndex/TabStop`, `Div.TabIndex/TabGroup`, `Window.FocusNext/FocusPrev` (port of `TabStopMap`).
   ⬜ `FocusHandle` release tracking, focus-in/out listeners.
 - ⬜ Accessibility (AccessKit equivalent: UIA on Windows, NSAccessibility, AT-SPI).
-- ⬜ Menus (app menu on macOS, context menus), system notifications, file dialogs, prompts.
+- ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
+  ⬜ Native prompt dialogs per platform (NSAlert, TaskDialog, zenity/portal on Linux).
+- ⬜ Menus (app menu on macOS, context menus), system notifications, file dialogs.
 - ⬜ Window: decorations (client-side), resize edges, window positioning on displays, appearance (dark mode), blurred background.
 - ⬜ Asset system (`AssetSource`), `ImageCache`, hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Spring/easing animations, gestures (pinch, touch, long press).

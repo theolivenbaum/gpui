@@ -8,6 +8,9 @@ public sealed partial class Window
 
     public FocusId? FocusedId => _focusedId;
 
+    /// <summary>The focused handle, if any (GPUI's <c>window.focused()</c>).</summary>
+    public FocusHandle? FocusedHandle { get; private set; }
+
     private void HookPlatformCallbacks()
     {
         PlatformWindowCallbacks callbacks = PlatformWindow.Callbacks;
@@ -156,6 +159,7 @@ public sealed partial class Window
             return;
         }
         _focusedId = handle.Id;
+        FocusedHandle = handle;
         ResolveFocusPath(_renderedFrame);
         Invalidate();
     }
@@ -163,6 +167,7 @@ public sealed partial class Window
     public void Blur()
     {
         _focusedId = null;
+        FocusedHandle = null;
         _renderedFrame.FocusPath.Clear();
         Invalidate();
     }
