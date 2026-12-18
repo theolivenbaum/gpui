@@ -1,0 +1,219 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace Gpui.Renderer.Vulkan;
+
+// C# mirrors of the instance structs in Shaders/common.glsl. They contain only 16-byte vectors,
+// so std430 and C# sequential layout agree with no implicit padding; GpuStructTests checks the
+// sizes. Colors are converted from HSLA to straight-alpha sRGB on the CPU, exactly as the software
+// renderer does, so both renderers shade from identical inputs.
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuQuad
+{
+    public const int Size = 9 * 16;
+    public Vector4 Bounds;
+    public Vector4 Clip;
+    public Vector4 Color0;
+    public Vector4 Color1;
+    public Vector4 BorderColor;
+    public Vector4 CornerRadii;
+    public Vector4 BorderWidths;
+    public Vector4 BackgroundParams;
+    public UInt4 Flags;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuShadow
+{
+    public const int Size = 7 * 16;
+    public Vector4 Bounds;
+    public Vector4 Clip;
+    public Vector4 Color;
+    public Vector4 ShapeBounds;
+    public Vector4 ShapeRadii;
+    public Vector4 Radii;
+    public Vector4 Params;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuUnderline
+{
+    public const int Size = 4 * 16;
+    public Vector4 Bounds;
+    public Vector4 Clip;
+    public Vector4 Color;
+    public Vector4 Params;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuMonoSprite
+{
+    public const int Size = 6 * 16;
+    public Vector4 Bounds;
+    public Vector4 Clip;
+    public Vector4 Color;
+    public Vector4 Tile;
+    public Vector4 Transform;
+    public Vector4 Translation;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuPolySprite
+{
+    public const int Size = 5 * 16;
+    public Vector4 Bounds;
+    public Vector4 Clip;
+    public Vector4 Tile;
+    public Vector4 Radii;
+    public Vector4 Params;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct GpuPath
+{
+    public const int Size = 7 * 16;
+    public Vector4 Bounds;
+    public Vector4 Clip;
+    public Vector4 Color0;
+    public Vector4 Color1;
+    public Vector4 BackgroundParams;
+    public UInt4 Flags;
+    public UInt4 Edges;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal record struct UInt4(uint X, uint Y, uint Z, uint W);
+
+/// <summary>Scene primitive → GPU instance conversions.</summary>
+internal static class GpuConvert
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector4 Rect(in Bounds<ScaledPixels> b) => new(b.Origin.X.Value, b.Origin.Y.Value, b.Size.Width.Value, b.Size.Height.Value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector4 Rect(in Bounds<DevicePixels> b) => new(b.Origin.X.Value, b.Origin.Y.Value, b.Size.Width.Value, b.Size.Height.Value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector4 Radii(in Corners<ScaledPixels> c) => new(c.TopLeft.Value, c.TopRight.Value, c.BottomRight.Value, c.BottomLeft.Value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Vector4 Color(Hsla color)
+    {
+        Rgba rgba = color.ToRgba();
+        return new(rgba.R, rgba.G, rgba.B, rgba.A);
+    }
+
+    /// <summary>The two prepared background colors (Oklab for Oklab gradients), as the shaders' <c>prepare_background</c>.</summary>
+    public static (Vector4 Color0, Vector4 Color1) PrepareBackground(in Background background)
+    {
+        switch (background.Tag)
+        {
+            case BackgroundTag.LinearGradient:
+            {
+                Vector4 c0 = Color(background.Colors[0].Color);
+                Vector4 c1 = Color(background.Colors[1].Color);
+                switch (background.ColorSpace)
+                {
+                    case ColorSpace.Oklab:
+                        c0 = LinearToOklab(SrgbToLinear(c0));
+                        c1 = LinearToOklab(SrgbToLinear(c1));
+                        break;
+                    case ColorSpace.Srgb:
+                        break;
+                }
+                return (c0, c1);
+            }
+            case BackgroundTag.Solid:
+            case BackgroundTag.PatternSlash:
+            case BackgroundTag.Checkerboard:
+                return (Color(background.SolidColor), default);
+        }
+        return (Color(background.SolidColor), default);
+    }
+
+    public static Vector4 BackgroundParams(in Background background) =>
+        new(background.GradientAngleOrPatternHeight, background.Colors[0].Percentage, background.Colors[1].Percentage, 0);
+
+    public static void Write(in Quad quad, ref GpuQuad gpu)
+    {
+        (Vector4 c0, Vector4 c1) = PrepareBackground(quad.Background);
+        gpu.Bounds = Rect(quad.Bounds);
+        gpu.Clip = Rect(quad.ContentMask.Bounds);
+        gpu.Color0 = c0;
+        gpu.Color1 = c1;
+        gpu.BorderColor = Color(quad.BorderColor);
+        gpu.CornerRadii = Radii(quad.CornerRadii);
+        Edges<ScaledPixels> w = quad.BorderWidths;
+        gpu.BorderWidths = new(w.Top.Value, w.Right.Value, w.Bottom.Value, w.Left.Value);
+        gpu.BackgroundParams = BackgroundParams(quad.Background);
+        gpu.Flags = new((uint)quad.Background.Tag, (uint)quad.Background.ColorSpace, (uint)quad.BorderStyle, 0);
+    }
+
+    public static void Write(in Shadow shadow, ref GpuShadow gpu)
+    {
+        gpu.Bounds = Rect(shadow.Bounds);
+        gpu.Clip = Rect(shadow.ContentMask.Bounds);
+        gpu.Color = Color(shadow.Color);
+        gpu.ShapeBounds = Rect(shadow.ShapeBounds);
+        gpu.ShapeRadii = Radii(shadow.ShapeCornerRadii);
+        gpu.Radii = Radii(shadow.CornerRadii);
+        gpu.Params = new(shadow.BlurRadius.Value, shadow.Inset ? 1 : 0, 0, 0);
+    }
+
+    public static void Write(in Underline underline, ref GpuUnderline gpu)
+    {
+        gpu.Bounds = Rect(underline.Bounds);
+        gpu.Clip = Rect(underline.ContentMask.Bounds);
+        gpu.Color = Color(underline.Color);
+        gpu.Params = new(underline.Thickness.Value, underline.Wavy ? 1 : 0, 0, 0);
+    }
+
+    public static void Write(in Bounds<ScaledPixels> bounds, in ContentMask<ScaledPixels> mask, Hsla color, in AtlasTile tile, in TransformationMatrix t, ref GpuMonoSprite gpu)
+    {
+        gpu.Bounds = Rect(bounds);
+        gpu.Clip = Rect(mask.Bounds);
+        gpu.Color = Color(color);
+        gpu.Tile = Rect(tile.Bounds);
+        gpu.Transform = new(t.M00, t.M01, t.M10, t.M11);
+        gpu.Translation = new(t.Tx, t.Ty, t.IsUnit ? 1 : 0, 0);
+    }
+
+    public static void Write(in PolychromeSprite sprite, ref GpuPolySprite gpu)
+    {
+        gpu.Bounds = Rect(sprite.Bounds);
+        gpu.Clip = Rect(sprite.ContentMask.Bounds);
+        gpu.Tile = Rect(sprite.Tile.Bounds);
+        gpu.Radii = Radii(sprite.CornerRadii);
+        gpu.Params = new(sprite.Opacity, sprite.Grayscale ? 1 : 0, sprite.CornerRadii != default ? 1 : 0, 0);
+    }
+
+    public static void Write(in PaintedPath path, uint firstEdge, uint edgeCount, ref GpuPath gpu)
+    {
+        (Vector4 c0, Vector4 c1) = PrepareBackground(path.Color);
+        gpu.Bounds = Rect(path.Bounds);
+        gpu.Clip = Rect(path.ContentMask.Bounds);
+        gpu.Color0 = c0;
+        gpu.Color1 = c1;
+        gpu.BackgroundParams = BackgroundParams(path.Color);
+        gpu.Flags = new((uint)path.Color.Tag, (uint)path.Color.ColorSpace, (uint)path.FillRule, 0);
+        gpu.Edges = new(firstEdge, edgeCount, 0, 0);
+    }
+
+    private static float SrgbToLinear(float a) => a < 0.04045f ? a / 12.92f : MathF.Pow((a + 0.055f) / 1.055f, 2.4f);
+
+    private static Vector4 SrgbToLinear(Vector4 c) => new(SrgbToLinear(c.X), SrgbToLinear(c.Y), SrgbToLinear(c.Z), c.W);
+
+    private static Vector4 LinearToOklab(Vector4 c)
+    {
+        float l = MathF.Cbrt((0.4122214708f * c.X) + (0.5363325363f * c.Y) + (0.0514459929f * c.Z));
+        float m = MathF.Cbrt((0.2119034982f * c.X) + (0.6806995451f * c.Y) + (0.1073969566f * c.Z));
+        float s = MathF.Cbrt((0.0883024619f * c.X) + (0.2817188376f * c.Y) + (0.6299787005f * c.Z));
+        return new(
+            (0.2104542553f * l) + (0.7936177850f * m) - (0.0040720468f * s),
+            (1.9779984951f * l) - (2.4285922050f * m) + (0.4505937099f * s),
+            (0.0259040371f * l) + (0.7827717662f * m) - (0.8086757660f * s),
+            c.W);
+    }
+}
