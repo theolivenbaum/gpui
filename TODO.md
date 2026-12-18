@@ -8,7 +8,7 @@ Last updated: 2026-12-18 (Linux container session).
 
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
-| Linux (X11) | ✅ | ✅ all passing | ✅ HelloWorld under Xvfb | Software renderer + XPutImage; Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
+| Linux (X11) | ✅ | ✅ all passing, incl. 59 Xvfb end-to-end (`Gpui.Platform.Linux.Tests`) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
 | Linux (Wayland) | ✅ | ✅ 36 passing (`Gpui.Platform.Wayland.Tests`, private Weston) | ✅ HelloWorld on Weston | Software renderer + wl_shm, xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
@@ -92,7 +92,7 @@ Last updated: 2026-12-18 (Linux container session).
   ⬜ `FocusHandle` release tracking, focus-in/out listeners.
 - ⬜ Accessibility (AccessKit equivalent: UIA on Windows, NSAccessibility, AT-SPI).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
-  ⬜ Native prompt dialogs per platform (NSAlert, TaskDialog, zenity/portal on Linux).
+  🟡 Native prompt dialogs: X11 uses zenity/kdialog when installed (`LinuxFileDialogs.Prompt`); ⬜ NSAlert, TaskDialog, XDG portal, Wayland.
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
 - ⬜ Context menus, system notifications, file dialogs.
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
@@ -172,8 +172,38 @@ Last updated: 2026-12-18 (Linux container session).
 - ⬜ GPU: D3D11 (Windows) via COM, Metal (macOS) via objc; port the HLSL/MSL shaders from `.references`.
 
 ## Platforms
-- Linux X11: ✅ windows, input (mouse, wheel, keys via XLookupString), cursors, Xft.dpi scale, eventfd wakeups.
-  ⬜ selections/clipboard (in-process only), XIM, XShm present, _NET_WM_STATE (maximize/fullscreen), multiple monitors (XRandR), drag & drop.
+- Linux X11 (`src/Gpui.Platform.Linux/X11`, E2E suite `tests/Gpui.Platform.Linux.Tests` runs its own Xvfb per class, injects
+  input with XTest, reads pixels back with XGetImage, round-trips selections with xclip, and uses a tiny in-test EWMH WM
+  and XDND source; it skips when Xvfb is missing):
+  - ✅ CLIPBOARD + PRIMARY (`X11Platform.WriteToPrimary/ReadFromPrimary`): owner side answers TARGETS/UTF8_STRING/STRING/TEXT/
+    text/plain(;charset=utf-8)/TIMESTAMP, INCR above 256 KiB; reader waits for SelectionNotify/INCR chunks with a 4 s
+    timeout, queuing all other events (no re-entrancy) and answering selection requests meanwhile. E2E: both directions,
+    INCR both directions (1 MB / 6 MB), SelectionClear, unresponsive owner, events during a read.
+    ⬜ clipboard-manager handover (SAVE_TARGETS) on exit, MULTIPLE, images.
+  - ✅ EWMH: Zoom/ToggleFullscreen via _NET_WM_STATE (property edit before mapping), WindowBounds with restore bounds,
+    Minimize (WM_CHANGE_STATE), Activate (_NET_ACTIVE_WINDOW, XSetInputFocus without a WM), _NET_WM_NAME/WM_NAME, WM_CLASS
+    from AppId, _NET_WM_PID, WM_NORMAL_HINTS (min size in device px, fixed size when not resizable), window types
+    (PopUp = override-redirect notification, Dialog = modal transient that blocks its parent), ARGB visual for
+    transparent backgrounds. E2E for all. ⬜ _NET_WM_SYNC_REQUEST, client-side decorations/move-resize, icons, urgency.
+  - ✅ Text input: XIM (IM server from XMODIFIERS, else Xlib's local compose method; LC_CTYPE switched to UTF-8 if needed),
+    Xutf8LookupString, on-the-spot preedit callbacks → marked text (recorded in the callback, applied by the loop), spot
+    location from SelectedTextRange/BoundsForRange, commit via input handler, unhandled KeyDown text → ReplaceTextInRange,
+    keys named like Rust's keystroke_from_xkb, ModifiersChanged, IsHeld via detectable auto-repeat or release/press
+    pairing (15 ms hold-back). E2E: typing, ctrl/named keys, Compose sequence, auto-repeat in both modes, preedit
+    application. 🧪 preedit callbacks against a real IM server (IBus/Fcitx) — none under Xvfb. ⬜ XIM instantiate/destroy
+    callbacks (IM server restarts), keyboard layout change notifications.
+  - ✅ XInput 2.2 pointer events (core fallback; both E2E-tested), smooth-scroll valuators (🧪: Xvfb's XTest pointer has
+    no scroll valuators, so only the wheel-button path is exercised), themed cursors via libXcursor, CursorStyle.None,
+    `HideCursorUntilMouseMoves`. ⬜ pinch gestures.
+  - ✅ Displays from RandR 1.5 monitors (E2E with `xrandr --setmonitor`), scale from options → `GPUI_X11_SCALE_FACTOR`
+    (number or `randr`) → Xft.dpi → RandR DPI. ⬜ per-monitor refresh rate, DisplayId placement of new windows.
+  - ✅ XDND v5 drops → FileDropEvent (Entered/Pending/Submit/Exited), E2E with a protocol-level drag source.
+  - ✅ MIT-SHM presents (XPutImage fallback, `GPUI_X11_NO_SHM=1`), Expose repaints the last frame without a new one.
+  - ✅ File dialogs and prompts via zenity/kdialog child processes (`GPUI_FILE_DIALOG=zenity|kdialog|none`); null when
+    neither exists. ⬜ XDG desktop portal over D-Bus (what Rust uses).
+  - ⚠️ Core issue found by the E2E tests: `Div`'s click tracking keeps the pending mouse-down in a per-frame closure, so a
+    frame drawn between mouse down and up loses the click (Rust keeps it in element state). Tests wait for the hover frame
+    before clicking (`TestWindow.HoverButton`).
 - Linux Wayland: 🟡 `src/Gpui.Platform.Linux/Wayland/`, pure P/Invoke to libwayland-client (protocol tables built in
   native memory, `wl_proxy_marshal_array_flags`, `[UnmanagedCallersOnly]` listener tables), libwayland-cursor, libxkbcommon.
   ✅ xdg-shell toplevels (configure/ack, close, maximize/fullscreen/minimize requests, min/max size, title/app id),

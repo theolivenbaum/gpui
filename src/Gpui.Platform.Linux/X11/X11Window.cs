@@ -4,58 +4,205 @@ using Gpui.Renderer.Software;
 
 namespace Gpui.Platform.Linux.X11;
 
-/// <summary>An X11 window presenting software-rendered frames with XPutImage.</summary>
-/// <remarks>TODO(port): a Vulkan renderer; XShm for faster presents; IME through XIM.</remarks>
+/// <summary>
+/// An X11 window presenting software-rendered frames (MIT-SHM or XPutImage), with EWMH window state,
+/// XIM text input, XInput 2 pointer events and XDND file drops.
+/// </summary>
+/// <remarks>TODO(port): a Vulkan renderer; client-side decorations; _NET_WM_SYNC_REQUEST.</remarks>
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class X11Window : IPlatformWindow
 {
+    private const int DoubleClickMilliseconds = 400;
+    private const float DoubleClickDistance = 5f;
+
     private readonly X11Platform _platform;
-    private readonly nint _gc;
     private readonly SoftwareRenderer _renderer = new();
     private readonly Framebuffer _framebuffer = new();
-    private XImage* _image;
+    private readonly X11Surface _surface;
     private X11VulkanPresenter? _vulkan;
+    private readonly X11InputContext? _ic;
+    private readonly nuint _colormap;
+    private readonly bool[] _pressedKeys = new bool[256];
+    private readonly List<PendingIme> _pendingIme = [];
+    private readonly HashSet<X11Window> _children = [];
+    private readonly X11Window? _parent;
+    private IPlatformInputHandler? _inputHandler;
     private Bounds<Pixels> _bounds;
+    private Bounds<Pixels> _restoreBounds;
+    private int _deviceWidth;
+    private int _deviceHeight;
+    private WmState _wmState;
+    private bool _stateChangePending;
     private bool _frameRequested;
     private bool _mapped;
     private bool _disposed;
     private MouseButton? _pressedButton;
     private (long Time, MouseButton Button, Point<Pixels> Position, int Count) _lastClick;
-    private CursorStyle _cursor = CursorStyle.Arrow;
+    private string _preedit = "";
+    private bool _composing;
+    private Xdnd _xdnd;
 
-    public X11Window(X11Platform platform, WindowParams options)
+    public X11Window(X11Platform platform, WindowParams parameters)
     {
         _platform = platform;
-        _bounds = options.Bounds;
+        WindowOptions options = parameters.Options;
+        _bounds = parameters.Bounds;
         float scale = platform.ScaleFactor;
         nint display = platform.Display;
-        XWindow = Xlib.XCreateSimpleWindow(display, platform.Root,
-            (int)(_bounds.Origin.X.Value * scale), (int)(_bounds.Origin.Y.Value * scale),
-            (uint)Math.Max(1, _bounds.Size.Width.Value * scale), (uint)Math.Max(1, _bounds.Size.Height.Value * scale),
-            0, Xlib.XBlackPixel(display, platform.Screen), Xlib.XWhitePixel(display, platform.Screen));
-        Xlib.XSelectInput(display, XWindow,
-            Xlib.KeyPressMask | Xlib.KeyReleaseMask | Xlib.ButtonPressMask | Xlib.ButtonReleaseMask | Xlib.EnterWindowMask
-            | Xlib.LeaveWindowMask | Xlib.PointerMotionMask | Xlib.ExposureMask | Xlib.StructureNotifyMask | Xlib.FocusChangeMask);
-        nuint deleteWindow = platform.WmDeleteWindow;
+        X11Atoms atoms = platform.Atoms;
+
+        // Transparent backgrounds need a 32-bit ARGB visual; opaque windows use the default visual.
+        nint visual = Xlib.XDefaultVisual(display, platform.Screen);
+        int depth = Xlib.XDefaultDepth(display, platform.Screen);
+        if (options.WindowBackground != WindowBackgroundAppearance.Opaque)
+        {
+            XVisualInfo info;
+            // SAFETY: info is a stack struct the call fills.
+            if (Xlib.XMatchVisualInfo(display, platform.Screen, 32, Xlib.TrueColor, &info) != 0
+                && info.RedMask == 0xFF0000 && info.GreenMask == 0xFF00 && info.BlueMask == 0xFF)
+            {
+                visual = info.Visual;
+                depth = 32;
+                _colormap = Xlib.XCreateColormap(display, platform.Root, visual, Xlib.AllocNone);
+                IsTransparent = true;
+                _renderer.ClearColor = 0;
+            }
+        }
+
+        nint eventMask = Xlib.KeyPressMask | Xlib.KeyReleaseMask | Xlib.ExposureMask | Xlib.StructureNotifyMask
+            | Xlib.FocusChangeMask | Xlib.PropertyChangeMask | Xlib.VisibilityChangeMask;
+        if (platform.XInput2 is null)
+        {
+            eventMask |= Xlib.ButtonPressMask | Xlib.ButtonReleaseMask | Xlib.EnterWindowMask | Xlib.LeaveWindowMask | Xlib.PointerMotionMask;
+        }
+        XSetWindowAttributes attributes = default;
+        attributes.EventMask = eventMask;
+        attributes.BorderPixel = Xlib.XBlackPixel(display, platform.Screen);
+        attributes.BackgroundPixel = 0;
+        attributes.OverrideRedirect = options.Kind == WindowKind.PopUp ? 1 : 0;
+        attributes.Colormap = _colormap;
+        // Start with the arrow rather than inheriting the root window's cursor.
+        attributes.Cursor = platform.Cursor(CursorStyle.Arrow);
+        nuint valueMask = Xlib.CWEventMask | Xlib.CWBorderPixel | Xlib.CWBackPixel | Xlib.CWOverrideRedirect | Xlib.CWCursor;
+        if (_colormap != 0)
+        {
+            valueMask |= Xlib.CWColormap;
+        }
+        _deviceWidth = Math.Max(1, (int)MathF.Round(_bounds.Size.Width.Value * scale));
+        _deviceHeight = Math.Max(1, (int)MathF.Round(_bounds.Size.Height.Value * scale));
+        // SAFETY: attributes is a stack struct read during the call.
+        XWindow = Xlib.XCreateWindow(display, platform.Root,
+            (int)MathF.Round(_bounds.Origin.X.Value * scale), (int)MathF.Round(_bounds.Origin.Y.Value * scale),
+            (uint)_deviceWidth, (uint)_deviceHeight, 0, depth, Xlib.InputOutput, visual, valueMask, &attributes);
+        _restoreBounds = _bounds;
+        Kind = options.Kind;
+
+        nuint* protocols = stackalloc nuint[1];
+        protocols[0] = atoms.WmDeleteWindow;
         // SAFETY: one atom on the stack for the duration of the call.
-        Xlib.XSetWMProtocols(display, XWindow, &deleteWindow, 1);
-        _gc = Xlib.XCreateGC(display, XWindow, 0, 0);
+        Xlib.XSetWMProtocols(display, XWindow, protocols, 1);
+        platform.SetProperty32(XWindow, atoms.NetWmPid, Xlib.XA_CARDINAL, [(nuint)Environment.ProcessId]);
+        // XDND version 5.
+        platform.SetProperty32(XWindow, atoms.XdndAware, Xlib.XA_ATOM, [5]);
+        if (options.Titlebar?.Title is { } title)
+        {
+            SetTitle(title);
+        }
+        if (options.AppId is { } appId)
+        {
+            SetAppId(appId);
+        }
+        SetWindowType(options.Kind);
+        SetSizeHints(options);
+
+        // Dialogs and floating windows belong to the focused window; dialogs block it (like Rust).
+        if (options.Kind is WindowKind.Dialog or WindowKind.Floating && platform.FocusedWindow is { } owner)
+        {
+            Xlib.XSetTransientForHint(display, XWindow, owner.XWindow);
+            if (options.Kind == WindowKind.Dialog)
+            {
+                _parent = owner;
+                owner._children.Add(this);
+            }
+        }
+
+        // EWMH: a client sets _NET_WM_STATE itself before mapping; afterwards it asks the WM.
+        List<nuint> initialState = [];
+        if (options.Kind == WindowKind.Dialog)
+        {
+            initialState.Add(atoms.NetWmStateModal);
+        }
+        switch (options.WindowBounds?.Kind)
+        {
+            case WindowBoundsKind.Maximized:
+                initialState.Add(atoms.NetWmStateMaximizedVert);
+                initialState.Add(atoms.NetWmStateMaximizedHorz);
+                break;
+            case WindowBoundsKind.Fullscreen:
+                initialState.Add(atoms.NetWmStateFullscreen);
+                break;
+            case WindowBoundsKind.Windowed:
+            case null:
+                break;
+        }
+        if (initialState.Count > 0)
+        {
+            platform.SetProperty32(XWindow, atoms.NetWmState, Xlib.XA_ATOM, [.. initialState]);
+        }
+
+        platform.XInput2?.SelectWindowEvents(XWindow);
+        if (platform.InputMethod is { } im)
+        {
+            _ic = im.CreateContext(XWindow, this);
+            if (_ic is { FilterEvents: not 0 } ic)
+            {
+                Xlib.XSelectInput(display, XWindow, eventMask | ic.FilterEvents);
+            }
+        }
+        _surface = new X11Surface(platform, XWindow, visual, depth);
         _vulkan = X11VulkanPresenter.TryCreate(display, XWindow);
-        if (options.Options.Show)
+        if (options.Show)
         {
             Xlib.XMapWindow(display, XWindow);
-            _mapped = true;
+            if (options.Focus && !platform.HasWindowManager())
+            {
+                // Without a window manager nobody gives the window focus; take it once it's viewable.
+                _focusOnMap = true;
+            }
         }
         Xlib.XFlush(display);
     }
 
+    private bool _focusOnMap;
+
     internal nuint XWindow { get; }
+
+    internal WindowKind Kind { get; }
+
+    internal bool IsTransparent { get; }
+
+    /// <summary>How frames reach the server: shared memory or XPutImage.</summary>
+    internal X11PresentMode PresentMode => _vulkan is not null ? X11PresentMode.Vulkan : _surface.Mode;
+
+    internal CursorStyle CursorStyle { get; private set; } = CursorStyle.Arrow;
+
+    /// <summary>True while a dialog owned by this window is open: input is ignored, as in the Rust backend.</summary>
+    internal bool IsBlocked => _children.Count > 0;
+
+    internal bool IsMaximized => _wmState.MaximizedHorizontal && _wmState.MaximizedVertical;
+
+    internal bool IsFullscreen => _wmState.Fullscreen;
+
+    internal bool IsMapped => _mapped;
 
     public PlatformWindowCallbacks Callbacks { get; } = new();
 
     public Bounds<Pixels> Bounds => _bounds;
 
-    public WindowBounds WindowBounds => Gpui.WindowBounds.Windowed(_bounds);
+    public WindowBounds WindowBounds =>
+        _wmState.Fullscreen ? Gpui.WindowBounds.Fullscreen(_restoreBounds)
+        : IsMaximized ? Gpui.WindowBounds.Maximized(_restoreBounds)
+        : Gpui.WindowBounds.Windowed(_bounds);
 
     public Size<Pixels> ContentSize => _bounds.Size;
 
@@ -73,51 +220,158 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     public IPlatformAtlas SpriteAtlas => _vulkan?.Atlas ?? _renderer.Atlas;
 
+    // ---- Window management ---------------------------------------------------------------------
+
     public void SetTitle(string title)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(title + "\0");
-        fixed (byte* p = bytes)
+        X11Atoms atoms = _platform.Atoms;
+        _platform.SetProperty8(XWindow, Xlib.XA_WM_NAME, Xlib.XA_STRING, Encoding.Latin1.GetBytes(title));
+        _platform.SetProperty8(XWindow, atoms.NetWmName, atoms.Utf8String, Encoding.UTF8.GetBytes(title));
+        Xlib.XFlush(_platform.Display);
+    }
+
+    /// <summary>WM_CLASS: instance and class are both the app id, as in the Rust backend.</summary>
+    internal void SetAppId(string appId)
+    {
+        byte[] id = Encoding.UTF8.GetBytes(appId);
+        byte[] data = new byte[(id.Length * 2) + 2];
+        id.CopyTo(data, 0);
+        id.CopyTo(data, id.Length + 1);
+        _platform.SetProperty8(XWindow, Xlib.XA_WM_CLASS, Xlib.XA_STRING, data);
+    }
+
+    private void SetWindowType(WindowKind kind)
+    {
+        X11Atoms atoms = _platform.Atoms;
+        nuint type = kind switch
         {
-            // SAFETY: p is NUL-terminated and outlives both calls, which copy it.
-            Xlib.XStoreName(_platform.Display, XWindow, p);
-            Xlib.XChangeProperty(_platform.Display, XWindow, _platform.NetWmName, _platform.Utf8String, 8, Xlib.PropModeReplace, p, bytes.Length - 1);
+            WindowKind.Normal or WindowKind.Floating => atoms.NetWmWindowTypeNormal,
+            WindowKind.PopUp => atoms.NetWmWindowTypeNotification,
+            WindowKind.Dialog => atoms.NetWmWindowTypeDialog,
+        };
+        _platform.SetProperty32(XWindow, atoms.NetWmWindowType, Xlib.XA_ATOM, [type]);
+    }
+
+    private void SetSizeHints(WindowOptions options)
+    {
+        float s = ScaleFactor;
+        XSizeHints hints = default;
+        if (options.WindowMinSize is { } min)
+        {
+            hints.Flags |= Xlib.PMinSize;
+            // Size hints are in device pixels.
+            hints.MinWidth = (int)MathF.Ceiling(min.Width.Value * s);
+            hints.MinHeight = (int)MathF.Ceiling(min.Height.Value * s);
+        }
+        if (!options.IsResizable)
+        {
+            hints.Flags |= Xlib.PMinSize | Xlib.PMaxSize;
+            hints.MinWidth = hints.MaxWidth = _deviceWidth;
+            hints.MinHeight = hints.MaxHeight = _deviceHeight;
+        }
+        if (options.WindowBounds is not null)
+        {
+            // The app chose the position: ask the WM to honor it.
+            hints.Flags |= Xlib.PPosition | Xlib.PSize;
+        }
+        if (hints.Flags != 0)
+        {
+            // SAFETY: hints is a stack struct; Xlib copies it into WM_NORMAL_HINTS.
+            Xlib.XSetWMNormalHints(_platform.Display, XWindow, &hints);
         }
     }
 
     public void Activate()
     {
-        Xlib.XRaiseWindow(_platform.Display, XWindow);
-        Xlib.XSetInputFocus(_platform.Display, XWindow, 1, 0);
+        if (_platform.HasWindowManager())
+        {
+            // Source indication 1: a normal application.
+            _platform.SendClientMessage(_platform.Root, XWindow, _platform.Atoms.NetActiveWindow,
+                Xlib.SubstructureRedirectMask | Xlib.SubstructureNotifyMask, 1, (nint)Xlib.CurrentTime);
+        }
+        else if (_mapped)
+        {
+            Xlib.XRaiseWindow(_platform.Display, XWindow);
+            Xlib.XSetInputFocus(_platform.Display, XWindow, Xlib.RevertToParent, Xlib.CurrentTime);
+            Xlib.XFlush(_platform.Display);
+        }
     }
 
-    public void Minimize() => Xlib.XIconifyWindow(_platform.Display, XWindow, _platform.Screen);
+    /// <summary>Iconifies through the WM (WM_CHANGE_STATE IconicState).</summary>
+    public void Minimize()
+    {
+        Xlib.XIconifyWindow(_platform.Display, XWindow, _platform.Screen);
+        Xlib.XFlush(_platform.Display);
+    }
 
     public void Zoom()
     {
-        // TODO(port): _NET_WM_STATE_MAXIMIZED_* client messages.
+        X11Atoms atoms = _platform.Atoms;
+        ToggleWmState(atoms.NetWmStateMaximizedVert, atoms.NetWmStateMaximizedHorz);
     }
 
-    public void ToggleFullscreen()
+    public void ToggleFullscreen() => ToggleWmState(_platform.Atoms.NetWmStateFullscreen, 0);
+
+    private void ToggleWmState(nuint first, nuint second)
     {
-        // TODO(port): _NET_WM_STATE_FULLSCREEN client message.
+        X11Atoms atoms = _platform.Atoms;
+        if (_mapped)
+        {
+            // The WM may resize before it updates _NET_WM_STATE: keep the windowed bounds as the
+            // restore bounds until the new state arrives.
+            _stateChangePending = true;
+            const nint Toggle = 2;
+            // Source indication 1: a normal application.
+            _platform.SendClientMessage(_platform.Root, XWindow, atoms.NetWmState,
+                Xlib.SubstructureRedirectMask | Xlib.SubstructureNotifyMask, Toggle, (nint)first, (nint)second, 1);
+            return;
+        }
+        // Not managed yet: edit the property the WM will read when the window is mapped.
+        var state = new List<nuint>(_platform.GetProperty32(XWindow, atoms.NetWmState, Xlib.XA_ATOM));
+        bool add = !state.Contains(first);
+        foreach (nuint atom in (ReadOnlySpan<nuint>)[first, second])
+        {
+            if (atom == 0)
+            {
+                continue;
+            }
+            state.Remove(atom);
+            if (add)
+            {
+                state.Add(atom);
+            }
+        }
+        _platform.SetProperty32(XWindow, atoms.NetWmState, Xlib.XA_ATOM, [.. state]);
+        ReadWmState();
     }
 
     public void Resize(Size<Pixels> size)
     {
         float s = ScaleFactor;
-        Xlib.XResizeWindow(_platform.Display, XWindow, (uint)(size.Width.Value * s), (uint)(size.Height.Value * s));
+        Xlib.XResizeWindow(_platform.Display, XWindow, (uint)Math.Max(1, MathF.Round(size.Width.Value * s)), (uint)Math.Max(1, MathF.Round(size.Height.Value * s)));
+        Xlib.XFlush(_platform.Display);
     }
 
     public void SetCursorStyle(CursorStyle style)
     {
-        if (style != _cursor)
+        if (style != CursorStyle)
         {
-            _cursor = style;
-            Xlib.XDefineCursor(_platform.Display, XWindow, _platform.Cursor(style));
+            CursorStyle = style;
+            if (_platform.IsCursorVisible || !IsHovered)
+            {
+                Xlib.XDefineCursor(_platform.Display, XWindow, _platform.Cursor(style));
+                Xlib.XFlush(_platform.Display);
+            }
         }
     }
 
+    // ---- Frames --------------------------------------------------------------------------------
+
     public void RequestFrame() => _frameRequested = true;
+
+    /// <summary>A zenity/kdialog message box; null (GPUI draws the prompt in the window) when neither is installed.</summary>
+    public Task<int>? Prompt(PromptLevel level, string message, string? detail, IReadOnlyList<PromptButton> answers) =>
+        LinuxFileDialogs.FindTool() is { } tool ? LinuxFileDialogs.Prompt(tool, level, message, detail, answers) : null;
 
     /// <summary>Called by the event loop: asks GPUI for a frame if one was requested.</summary>
     internal bool PresentIfRequested()
@@ -133,13 +387,15 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     public void Draw(Scene scene)
     {
-        float s = ScaleFactor;
-        int width = Math.Max(1, (int)MathF.Round(_bounds.Size.Width.Value * s));
-        int height = Math.Max(1, (int)MathF.Round(_bounds.Size.Height.Value * s));
+        if (_disposed)
+        {
+            return;
+        }
         if (_vulkan is { } vulkan)
         {
-            if (vulkan.TryDraw(scene, width, height))
+            if (vulkan.TryDraw(scene, _deviceWidth, _deviceHeight))
             {
+                FrameCount++;
                 return;
             }
             // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
@@ -148,215 +404,710 @@ internal sealed unsafe class X11Window : IPlatformWindow
             RequestFrame();
             return;
         }
-        if (_image == null || _framebuffer.Width != width || _framebuffer.Height != height)
+        if (_framebuffer.Width != _deviceWidth || _framebuffer.Height != _deviceHeight)
         {
-            RecreateImage(width, height);
+            _framebuffer.Resize(_deviceWidth, _deviceHeight);
         }
         _renderer.Draw(scene, _framebuffer);
-        // SAFETY: _image points at the pinned framebuffer, which is at least width*height pixels.
-        Xlib.XPutImage(_platform.Display, XWindow, _gc, _image, 0, 0, 0, 0, (uint)width, (uint)height);
+        _surface.Present(_framebuffer);
+        FrameCount++;
     }
 
-    private void RecreateImage(int width, int height)
+    /// <summary>Frames presented so far (diagnostics).</summary>
+    internal int FrameCount { get; private set; }
+
+    internal void OnShmCompletion() => _surface.OnCompletion();
+
+    // ---- Text input ----------------------------------------------------------------------------
+
+    public void SetInputHandler(IPlatformInputHandler? handler) => _inputHandler = handler;
+
+    internal IPlatformInputHandler? InputHandler => _inputHandler;
+
+    private enum PendingImeKind : byte
     {
-        DestroyImage();
-        _framebuffer.Resize(width, height);
-        nint display = _platform.Display;
-        // SAFETY: the framebuffer's array is pinned (allocated with pinned: true) and is only
-        // replaced by Resize, after which we recreate this image. XImage never frees it: we null
-        // its data pointer before XDestroyImage.
-        fixed (byte* data = _framebuffer.Bytes)
+        SetMarkedText,
+        Done,
+    }
+
+    private readonly record struct PendingIme(PendingImeKind Kind, string Text, int Caret);
+
+    // Preedit callbacks run inside Xlib (XFilterEvent). They only record; FlushPendingIme applies
+    // the changes from the event loop, outside the callback.
+    internal void OnPreeditStart()
+    {
+        _preedit = "";
+        _composing = true;
+    }
+
+    internal void OnPreeditDraw(int caret, int changeFirst, int changeLength, string? text)
+    {
+        int first = Math.Clamp(changeFirst, 0, _preedit.Length);
+        int length = Math.Clamp(changeLength, 0, _preedit.Length - first);
+        _preedit = _preedit.Remove(first, length).Insert(first, text ?? "");
+        _composing = _preedit.Length > 0;
+        _pendingIme.Add(new PendingIme(PendingImeKind.SetMarkedText, _preedit, Math.Clamp(caret, 0, _preedit.Length)));
+        _platform.QueueImeFlush(this);
+    }
+
+    internal void OnPreeditDone()
+    {
+        _composing = false;
+        _pendingIme.Add(new PendingIme(PendingImeKind.Done, "", 0));
+        _platform.QueueImeFlush(this);
+    }
+
+    internal void FlushPendingIme()
+    {
+        if (_pendingIme.Count == 0)
         {
-            _image = Xlib.XCreateImage(display, Xlib.XDefaultVisual(display, _platform.Screen), (uint)Xlib.XDefaultDepth(display, _platform.Screen),
-                Xlib.ZPixmap, 0, data, (uint)width, (uint)height, 32, width * 4);
+            return;
+        }
+        PendingIme[] pending = [.. _pendingIme];
+        _pendingIme.Clear();
+        if (IsBlocked || _inputHandler is not { } handler)
+        {
+            return;
+        }
+        foreach (PendingIme ime in pending)
+        {
+            switch (ime.Kind)
+            {
+                case PendingImeKind.SetMarkedText:
+                    handler.ReplaceAndMarkTextInRange(null, ime.Text, ime.Text.Length == 0 ? null : new Range(ime.Caret, ime.Caret));
+                    UpdateImeSpot(handler);
+                    break;
+                case PendingImeKind.Done:
+                    break;
+            }
         }
     }
 
-    private void DestroyImage()
+    /// <summary>Moves the input method's candidate window under the selection, as the Rust backend does.</summary>
+    private void UpdateImeSpot(IPlatformInputHandler handler)
     {
-        if (_image != null)
+        if (_ic is null || handler.SelectedTextRange() is not { } selection || handler.BoundsForRange(selection.Range) is not { } bounds)
         {
-            _image->Data = null;
-            Xlib.XDestroyImage(_image);
-            _image = null;
+            return;
         }
-    }
-
-    public void SetInputHandler(IPlatformInputHandler? handler)
-    {
-        // TODO(port): XIM / IBus text input.
-    }
-
-    internal void HandleEvent(in XEvent evt)
-    {
         float s = ScaleFactor;
+        _ic.SetSpotLocation((int)((bounds.Origin.X.Value + bounds.Size.Width.Value) * s), (int)((bounds.Origin.Y.Value + bounds.Size.Height.Value) * s));
+        LastImeSpot = bounds;
+    }
+
+    /// <summary>Diagnostics for tests: the last caret bounds sent to the input method.</summary>
+    internal Bounds<Pixels>? LastImeSpot { get; private set; }
+
+    /// <summary>Text the input method committed (not a plain key press).</summary>
+    private void CommitText(string text)
+    {
+        _composing = false;
+        _preedit = "";
+        if (_inputHandler is { } handler)
+        {
+            handler.ReplaceTextInRange(null, text);
+            return;
+        }
+        // No text input handler: deliver the text as a key so plain KeyDown listeners still see it.
+        Dispatch(new KeyDownEvent(new Keystroke(Modifiers, text, text)));
+    }
+
+    private void ResetIme()
+    {
+        if (_ic is null || !_composing)
+        {
+            return;
+        }
+        _ic.Reset();
+        _composing = false;
+        _preedit = "";
+        _inputHandler?.UnmarkText();
+    }
+
+    // ---- Events --------------------------------------------------------------------------------
+
+    internal void HandleEvent(ref XEvent evt)
+    {
         switch (evt.Type)
         {
             case Xlib.Expose:
-                Callbacks.RequestFrame?.Invoke();
+                if (evt.ExposeCount == 0 && !_surface.Represent())
+                {
+                    _frameRequested = true;
+                }
                 break;
             case Xlib.ConfigureNotify:
-            {
-                var size = new Size<Pixels>(evt.ConfigureWidth / s, evt.ConfigureHeight / s);
-                bool resized = size != _bounds.Size;
-                _bounds = new Bounds<Pixels>(new Point<Pixels>(evt.ConfigureX / s, evt.ConfigureY / s), size);
-                if (resized)
-                {
-                    Callbacks.Resize?.Invoke(size, s);
-                }
-                Callbacks.Moved?.Invoke();
+                HandleConfigure(evt);
                 break;
-            }
             case Xlib.MapNotify:
                 _mapped = true;
                 _frameRequested = true;
+                if (_focusOnMap)
+                {
+                    _focusOnMap = false;
+                    Xlib.XSetInputFocus(_platform.Display, XWindow, Xlib.RevertToParent, Xlib.CurrentTime);
+                }
                 break;
             case Xlib.UnmapNotify:
                 _mapped = false;
                 break;
-            case Xlib.FocusIn:
-                IsActive = true;
-                Callbacks.ActiveStatusChange?.Invoke(true);
-                break;
-            case Xlib.FocusOut:
-                IsActive = false;
-                Callbacks.ActiveStatusChange?.Invoke(false);
-                break;
-            case Xlib.EnterNotify:
-                IsHovered = true;
-                Callbacks.HoverStatusChange?.Invoke(true);
-                break;
-            case Xlib.LeaveNotify:
-                IsHovered = false;
-                Callbacks.HoverStatusChange?.Invoke(false);
-                Dispatch(new MouseExitEvent(new Point<Pixels>(evt.X / s, evt.Y / s), _pressedButton, ToModifiers(evt.CrossingState)));
-                break;
-            case Xlib.MotionNotify:
-                MousePosition = new Point<Pixels>(evt.X / s, evt.Y / s);
-                Modifiers = ToModifiers(evt.State);
-                Dispatch(new MouseMoveEvent(MousePosition, _pressedButton, Modifiers));
-                break;
-            case Xlib.ButtonPress:
-            case Xlib.ButtonRelease:
-                HandleButton(evt, evt.Type == Xlib.ButtonPress);
-                break;
-            case Xlib.KeyPress:
-            case Xlib.KeyRelease:
-                HandleKey(evt, evt.Type == Xlib.KeyPress);
-                break;
-            case Xlib.ClientMessage:
-                if ((nuint)evt.Data0 == _platform.WmDeleteWindow && (Callbacks.ShouldClose?.Invoke() ?? true))
+            case Xlib.PropertyNotify:
+                if (evt.PropertyAtom == _platform.Atoms.NetWmState)
                 {
-                    Callbacks.Close?.Invoke();
+                    ReadWmState();
                 }
                 break;
-            case Xlib.DestroyNotify:
+            case Xlib.FocusIn:
+                if (evt.FocusDetail != Xlib.NotifyPointer)
+                {
+                    IsActive = true;
+                    _platform.FocusedWindow = this;
+                    _ic?.Focus();
+                    Callbacks.ActiveStatusChange?.Invoke(true);
+                }
+                break;
+            case Xlib.FocusOut:
+                if (evt.FocusDetail != Xlib.NotifyPointer)
+                {
+                    IsActive = false;
+                    if (_platform.FocusedWindow == this)
+                    {
+                        _platform.FocusedWindow = null;
+                    }
+                    Array.Clear(_pressedKeys);
+                    _platform.XInput2?.ResetScrollPositions();
+                    _platform.RestoreCursorAfterHide();
+                    if (_composing)
+                    {
+                        _ic?.Reset();
+                        _composing = false;
+                        _preedit = "";
+                    }
+                    // Composition can't continue unfocused: drop uncommitted marked text (Rust's DeleteText).
+                    if (_inputHandler is { } focusHandler && focusHandler.MarkedTextRange() is { } marked)
+                    {
+                        focusHandler.ReplaceTextInRange(marked, "");
+                    }
+                    _ic?.Unfocus();
+                    Callbacks.ActiveStatusChange?.Invoke(false);
+                }
+                break;
+            case Xlib.EnterNotify when evt.CrossingMode == Xlib.NotifyNormal:
+                SetHovered(true);
+                break;
+            case Xlib.LeaveNotify when evt.CrossingMode == Xlib.NotifyNormal:
+            {
+                float s = ScaleFactor;
+                Modifiers = X11Keys.FromState(evt.CrossingState);
+                if (!IsBlocked)
+                {
+                    Dispatch(new MouseExitEvent(new Point<Pixels>(evt.X / s, evt.Y / s), _pressedButton, Modifiers));
+                }
+                SetHovered(false);
+                break;
+            }
+            case Xlib.MotionNotify:
+            {
+                float s = ScaleFactor;
+                _platform.RestoreCursorAfterHide();
+                MousePosition = new Point<Pixels>(evt.X / s, evt.Y / s);
+                Modifiers = X11Keys.FromState(evt.State);
+                if (!IsBlocked)
+                {
+                    Dispatch(new MouseMoveEvent(MousePosition, PressedButtonFromState(evt.State), Modifiers));
+                }
+                break;
+            }
+            case Xlib.ButtonPress:
+            case Xlib.ButtonRelease:
+            {
+                float s = ScaleFactor;
+                HandleButton((int)evt.Detail, evt.Type == Xlib.ButtonPress, new Point<Pixels>(evt.X / s, evt.Y / s),
+                    X11Keys.FromState(evt.State), (long)evt.Time, emulatedScroll: false);
+                break;
+            }
+            case Xlib.KeyPress:
+                HandleKeyPress(ref evt);
+                break;
+            case Xlib.KeyRelease:
+                HandleKeyRelease(ref evt);
+                break;
+            case Xlib.ClientMessage:
+                HandleClientMessage(evt);
+                break;
+            case Xlib.SelectionNotify when evt.NotifySelection == _platform.Atoms.XdndSelection:
+                HandleXdndData(evt);
                 break;
             default:
                 break;
         }
     }
 
-    private void HandleButton(in XEvent evt, bool pressed)
+    private void SetHovered(bool hovered)
+    {
+        IsHovered = hovered;
+        _platform.HoveredWindow = hovered ? this : _platform.HoveredWindow == this ? null : _platform.HoveredWindow;
+        if (!hovered)
+        {
+            _platform.RestoreCursorAfterHide();
+        }
+        Callbacks.HoverStatusChange?.Invoke(hovered);
+    }
+
+    private void HandleConfigure(in XEvent evt)
     {
         float s = ScaleFactor;
-        var position = new Point<Pixels>(evt.X / s, evt.Y / s);
+        int x = evt.ConfigureX, y = evt.ConfigureY;
+        if (evt.SendEvent == 0)
+        {
+            // Real ConfigureNotify coordinates are relative to the parent (the WM's frame, if it
+            // reparents); synthetic ones (ICCCM 4.1.5) are already root-relative.
+            int rootX, rootY;
+            nuint child;
+            // SAFETY: stack out-parameters.
+            if (Xlib.XTranslateCoordinates(_platform.Display, XWindow, _platform.Root, 0, 0, &rootX, &rootY, &child) != 0)
+            {
+                x = rootX;
+                y = rootY;
+            }
+        }
+        bool resized = evt.ConfigureWidth != _deviceWidth || evt.ConfigureHeight != _deviceHeight;
+        var origin = new Point<Pixels>(x / s, y / s);
+        bool moved = origin != _bounds.Origin;
+        _deviceWidth = Math.Max(1, evt.ConfigureWidth);
+        _deviceHeight = Math.Max(1, evt.ConfigureHeight);
+        _bounds = new Bounds<Pixels>(origin, new Size<Pixels>(_deviceWidth / s, _deviceHeight / s));
+        if (!_wmState.Fullscreen && !IsMaximized && !_stateChangePending)
+        {
+            _restoreBounds = _bounds;
+        }
+        if (resized)
+        {
+            Callbacks.Resize?.Invoke(_bounds.Size, s);
+        }
+        else if (moved)
+        {
+            Callbacks.Moved?.Invoke();
+        }
+    }
+
+    private void ReadWmState()
+    {
+        X11Atoms atoms = _platform.Atoms;
+        bool wasFullscreen = _wmState.Fullscreen, wasMaximized = IsMaximized;
+        var state = new WmState();
+        foreach (nuint atom in _platform.GetProperty32(XWindow, atoms.NetWmState, Xlib.XA_ATOM))
+        {
+            if (atom == atoms.NetWmStateFullscreen) state.Fullscreen = true;
+            else if (atom == atoms.NetWmStateMaximizedVert) state.MaximizedVertical = true;
+            else if (atom == atoms.NetWmStateMaximizedHorz) state.MaximizedHorizontal = true;
+            else if (atom == atoms.NetWmStateHidden) state.Hidden = true;
+            else if (atom == atoms.NetWmStateFocused) state.Focused = true;
+        }
+        _wmState = state;
+        _stateChangePending = false;
+        if (!state.Fullscreen && !IsMaximized)
+        {
+            _restoreBounds = _bounds;
+        }
+        if (state.Fullscreen != wasFullscreen)
+        {
+            Callbacks.Resize?.Invoke(_bounds.Size, ScaleFactor);
+        }
+        else if (IsMaximized != wasMaximized)
+        {
+            // Maximizing without a geometry change sends no ConfigureNotify: report it as a move.
+            Callbacks.Moved?.Invoke();
+        }
+    }
+
+    private struct WmState
+    {
+        public bool Fullscreen;
+        public bool MaximizedVertical;
+        public bool MaximizedHorizontal;
+        public bool Hidden;
+        public bool Focused;
+    }
+
+    private void HandleClientMessage(in XEvent evt)
+    {
+        X11Atoms atoms = _platform.Atoms;
+        if (evt.MessageType == atoms.WmProtocols && (nuint)evt.Data0 == atoms.WmDeleteWindow)
+        {
+            if (Callbacks.ShouldClose?.Invoke() ?? true)
+            {
+                Close();
+            }
+            return;
+        }
+        if (evt.MessageType == atoms.XdndEnter)
+        {
+            HandleXdndEnter(evt);
+        }
+        else if (evt.MessageType == atoms.XdndPosition)
+        {
+            HandleXdndPosition(evt);
+        }
+        else if (evt.MessageType == atoms.XdndLeave)
+        {
+            Point<Pixels> position = _xdnd.Position;
+            IReadOnlyList<string> paths = _xdnd.Paths ?? [];
+            _xdnd = default;
+            Dispatch(new FileDropEvent(position, paths, FileDropPhase.Pending));
+            Dispatch(new FileDropEvent(position, paths, FileDropPhase.Exited));
+        }
+        else if (evt.MessageType == atoms.XdndDrop)
+        {
+            nuint source = _xdnd.Source;
+            bool accepted = _xdnd.Paths is { Count: > 0 };
+            _platform.SendClientMessage(source, source, atoms.XdndFinished, 0, (nint)XWindow, accepted ? 1 : 0,
+                accepted ? (nint)atoms.XdndActionCopy : 0);
+            Point<Pixels> position = _xdnd.Position;
+            IReadOnlyList<string> paths = _xdnd.Paths ?? [];
+            _xdnd = default;
+            Dispatch(new FileDropEvent(position, paths, FileDropPhase.Submit));
+        }
+    }
+
+    /// <summary>Closes child dialogs first, then this window (as the Rust backend does).</summary>
+    private void Close()
+    {
+        foreach (X11Window child in _children.ToArray())
+        {
+            child.Close();
+        }
+        Callbacks.Close?.Invoke();
+    }
+
+    // ---- XDND ----------------------------------------------------------------------------------
+
+    private struct Xdnd
+    {
+        public nuint Source;
+        public nuint Type;
+        public bool Requested;
+        public Point<Pixels> Position;
+        public IReadOnlyList<string>? Paths;
+    }
+
+    private void HandleXdndEnter(in XEvent evt)
+    {
+        X11Atoms atoms = _platform.Atoms;
+        _xdnd = new Xdnd { Source = (nuint)evt.Data0 };
+        // Data1 bit 0: more than three types, listed in XdndTypeList on the source.
+        List<nuint> types = (evt.Data1 & 1) != 0
+            ? [.. _platform.GetProperty32(_xdnd.Source, atoms.XdndTypeList, Xlib.XA_ATOM)]
+            : [(nuint)evt.Data2, (nuint)evt.Data3, (nuint)evt.Data4];
+        _xdnd.Type = types.Contains(atoms.TextUriList) ? atoms.TextUriList : 0;
+    }
+
+    private void HandleXdndPosition(in XEvent evt)
+    {
+        X11Atoms atoms = _platform.Atoms;
+        if (_xdnd.Source == 0)
+        {
+            _xdnd.Source = (nuint)evt.Data0;
+        }
+        // Data2 is the pointer's root position packed as (x << 16) | y.
+        int rootX = (int)((evt.Data2 >> 16) & 0xFFFF), rootY = (int)(evt.Data2 & 0xFFFF);
+        int x, y;
+        nuint child;
+        // SAFETY: stack out-parameters.
+        Xlib.XTranslateCoordinates(_platform.Display, _platform.Root, XWindow, rootX, rootY, &x, &y, &child);
+        float s = ScaleFactor;
+        _xdnd.Position = new Point<Pixels>(x / s, y / s);
+        if (!_xdnd.Requested && _xdnd.Type != 0)
+        {
+            _xdnd.Requested = true;
+            Xlib.XConvertSelection(_platform.Display, atoms.XdndSelection, _xdnd.Type, atoms.XdndData, XWindow, (nuint)evt.Data3);
+        }
+        bool accept = _xdnd.Type != 0;
+        // XdndStatus: accept (bit 0), no empty rectangle, copy action.
+        _platform.SendClientMessage(_xdnd.Source, _xdnd.Source, atoms.XdndStatus, 0, (nint)XWindow, accept ? 1 : 0, 0, 0,
+            accept ? (nint)atoms.XdndActionCopy : 0);
+        Dispatch(new FileDropEvent(_xdnd.Position, _xdnd.Paths ?? [], FileDropPhase.Pending));
+    }
+
+    private void HandleXdndData(in XEvent evt)
+    {
+        if (evt.NotifyProperty == 0)
+        {
+            return;
+        }
+        byte[]? data = _platform.GetProperty(XWindow, evt.NotifyProperty, Xlib.AnyPropertyType, true, out _, out _);
+        if (data is null)
+        {
+            return;
+        }
+        var paths = new List<string>();
+        foreach (string line in Encoding.UTF8.GetString(data).Split('\n'))
+        {
+            string uri = line.TrimEnd('\r', '\0');
+            if (uri.Length == 0 || uri.StartsWith('#'))
+            {
+                continue;
+            }
+            if (Uri.TryCreate(uri, UriKind.Absolute, out Uri? parsed) && parsed.IsFile)
+            {
+                paths.Add(parsed.LocalPath);
+            }
+        }
+        _xdnd.Paths = paths;
+        Dispatch(new FileDropEvent(_xdnd.Position, paths, FileDropPhase.Entered));
+    }
+
+    // ---- Pointer -------------------------------------------------------------------------------
+
+    internal void HandleXIMotion(XIDeviceEvent* evt, System.Numerics.Vector2? scroll)
+    {
+        float s = ScaleFactor;
+        _platform.RestoreCursorAfterHide();
+        var position = new Point<Pixels>((float)(evt->EventX / s), (float)(evt->EventY / s));
+        Modifiers = X11Keys.FromState((uint)evt->ModsEffective);
+        if (IsBlocked)
+        {
+            return;
+        }
+        // Valuators 0 and 1 are the pointer position; scroll-only events don't move it.
+        if (evt->ValuatorsMaskLength > 0 && (evt->ValuatorsMask[0] & 3) != 0)
+        {
+            MousePosition = position;
+            MouseButton? pressed = evt->ButtonsMaskLength > 0 ? PressedButtonFromMask(evt->ButtonsMask[0]) : null;
+            Dispatch(new MouseMoveEvent(position, pressed, Modifiers));
+        }
+        if (scroll is { } delta)
+        {
+            DispatchScroll(position, delta);
+        }
+    }
+
+    internal void HandleXIButton(XIDeviceEvent* evt, bool pressed, bool sourceHasSmoothScrolling)
+    {
+        float s = ScaleFactor;
+        var position = new Point<Pixels>((float)(evt->EventX / s), (float)(evt->EventY / s));
+        // Emulated wheel buttons accompany smooth-scroll motion events, which already scrolled.
+        bool emulated = (evt->Flags & XInput2.XIPointerEmulated) != 0 && sourceHasSmoothScrolling;
+        HandleButton(evt->Detail, pressed, position, X11Keys.FromState((uint)evt->ModsEffective), (long)evt->Time, emulated);
+    }
+
+    internal void HandleXICrossing(XIEnterEvent* evt, bool entered)
+    {
+        if (entered)
+        {
+            _platform.RestoreCursorAfterHide();
+            SetHovered(true);
+            return;
+        }
+        float s = ScaleFactor;
+        Modifiers = X11Keys.FromState((uint)evt->ModsEffective);
+        var position = new Point<Pixels>((float)(evt->EventX / s), (float)(evt->EventY / s));
+        MouseButton? pressed = evt->ButtonsMaskLength > 0 ? PressedButtonFromMask(evt->ButtonsMask[0]) : null;
+        if (!IsBlocked)
+        {
+            Dispatch(new MouseExitEvent(position, pressed, Modifiers));
+        }
+        SetHovered(false);
+    }
+
+    private static MouseButton? PressedButtonFromMask(byte mask) =>
+        (mask & 2) != 0 ? MouseButton.Left : (mask & 4) != 0 ? MouseButton.Middle : (mask & 8) != 0 ? MouseButton.Right : null;
+
+    private static MouseButton? PressedButtonFromState(uint state) =>
+        (state & Xlib.Button1Mask) != 0 ? MouseButton.Left : (state & Xlib.Button2Mask) != 0 ? MouseButton.Middle
+        : (state & Xlib.Button3Mask) != 0 ? MouseButton.Right : null;
+
+    private void HandleButton(int detail, bool pressed, Point<Pixels> position, Modifiers modifiers, long time, bool emulatedScroll)
+    {
         MousePosition = position;
-        Modifiers = ToModifiers(evt.State);
-        switch (evt.Detail)
+        Modifiers = modifiers;
+        if (IsBlocked)
+        {
+            return;
+        }
+        if (pressed && _composing)
+        {
+            // Clicking elsewhere ends composition, as in the Rust backend.
+            ResetIme();
+        }
+        switch (detail)
         {
             // Buttons 4–7 are the scroll wheel; only presses carry meaning.
             case 4 or 5 or 6 or 7:
-                if (pressed)
+                if (pressed && !emulatedScroll)
                 {
-                    float dx = evt.Detail == 6 ? 1 : evt.Detail == 7 ? -1 : 0;
-                    float dy = evt.Detail == 4 ? 1 : evt.Detail == 5 ? -1 : 0;
-                    Dispatch(new ScrollWheelEvent(position, ScrollDelta.FromLines(dx, dy), Modifiers));
+                    float lines = X11XInput2.ScrollLines;
+                    float dx = detail == 6 ? lines : detail == 7 ? -lines : 0;
+                    float dy = detail == 4 ? lines : detail == 5 ? -lines : 0;
+                    DispatchScroll(position, new System.Numerics.Vector2(dx, dy));
                 }
                 return;
             default:
                 break;
         }
-        MouseButton button = evt.Detail switch
+        MouseButton? mapped = detail switch
         {
             1 => MouseButton.Left,
             2 => MouseButton.Middle,
             3 => MouseButton.Right,
             8 => MouseButton.Back,
             9 => MouseButton.Forward,
-            _ => MouseButton.Left,
+            _ => null,
         };
+        if (mapped is not { } button)
+        {
+            return;
+        }
         if (pressed)
         {
-            long time = (long)evt.Time;
-            int count = _lastClick.Button == button && time - _lastClick.Time < 400 && (position - _lastClick.Position).Magnitude() < 4
+            int count = _lastClick.Button == button && time - _lastClick.Time < DoubleClickMilliseconds
+                && MathF.Abs((position.X - _lastClick.Position.X).Value) <= DoubleClickDistance
+                && MathF.Abs((position.Y - _lastClick.Position.Y).Value) <= DoubleClickDistance
                 ? _lastClick.Count + 1
                 : 1;
             _lastClick = (time, button, position, count);
             _pressedButton = button;
-            Dispatch(new MouseDownEvent(button, position, Modifiers, count));
+            Dispatch(new MouseDownEvent(button, position, modifiers, count));
         }
         else
         {
             _pressedButton = null;
-            Dispatch(new MouseUpEvent(button, position, Modifiers, _lastClick.Count));
+            Dispatch(new MouseUpEvent(button, position, modifiers, _lastClick.Count));
         }
     }
 
-    private void HandleKey(XEvent evt, bool pressed)
+    private void DispatchScroll(Point<Pixels> position, System.Numerics.Vector2 delta)
     {
-        Modifiers = ToModifiers(evt.State);
-        byte* buffer = stackalloc byte[32];
-        nuint keysym;
-        // SAFETY: XLookupString writes at most 32 bytes into the stack buffer.
-        int length = Xlib.XLookupString(&evt, buffer, 32, &keysym, 0);
-        nuint baseKeysym = Xlib.XLookupKeysym(&evt, 0);
-        string? keyChar = length > 0 && buffer[0] >= 0x20 && buffer[0] != 0x7F ? Encoding.UTF8.GetString(buffer, length) : null;
-        string? key = KeyName(baseKeysym);
-        if (key is null)
+        // Shift turns vertical scrolling horizontal, as in the Rust backend.
+        if (Modifiers.Has(Modifiers.Shift))
+        {
+            delta = new System.Numerics.Vector2(delta.Y, 0);
+        }
+        Dispatch(new ScrollWheelEvent(position, ScrollDelta.FromLines(delta.X, delta.Y), Modifiers));
+    }
+
+    // ---- Keyboard ------------------------------------------------------------------------------
+
+    private void HandleKeyPress(ref XEvent evt)
+    {
+        Modifiers = X11Keys.FromState(evt.State);
+        byte* buffer = stackalloc byte[64];
+        nuint keysym = 0;
+        int length;
+        int status = Xlib.XLookupBoth;
+        string text;
+        fixed (XEvent* p = &evt)
+        {
+            if (_ic is not null)
+            {
+                // SAFETY: Xutf8LookupString writes at most 64 bytes; on overflow it reports the size
+                // needed and we retry with a heap buffer of that size.
+                length = Xlib.Xutf8LookupString(_ic.Handle, p, buffer, 64, &keysym, &status);
+                if (status == Xlib.XBufferOverflow)
+                {
+                    byte[] large = new byte[length];
+                    fixed (byte* l = large)
+                    {
+                        length = Xlib.Xutf8LookupString(_ic.Handle, p, l, large.Length, &keysym, &status);
+                        text = Encoding.UTF8.GetString(l, Math.Max(0, length));
+                    }
+                }
+                else
+                {
+                    text = Encoding.UTF8.GetString(buffer, Math.Max(0, length));
+                }
+            }
+            else
+            {
+                // SAFETY: XLookupString writes at most 64 Latin-1 bytes into the stack buffer.
+                length = Xlib.XLookupString(p, buffer, 64, &keysym, 0);
+                text = Encoding.Latin1.GetString(buffer, Math.Max(0, length));
+            }
+        }
+        if (IsBlocked)
         {
             return;
         }
-        if (key.Length > 1)
+        uint keycode = evt.Detail;
+        if (status == Xlib.XLookupNone)
         {
-            keyChar = key == "space" ? " " : null;
+            return;
         }
-        var keystroke = new Keystroke(Modifiers, key, keyChar);
-        Dispatch(pressed ? new KeyDownEvent(keystroke) : new KeyUpEvent(keystroke));
+        if (status == Xlib.XLookupChars || (keysym == 0 && text.Length > 0))
+        {
+            // A commit from the input method (composed text, or an IM server's result).
+            CommitText(text);
+            return;
+        }
+        if (X11Keys.IsModifierKey(keysym))
+        {
+            UpdateModifiers(keysym, evt.State, pressed: true);
+            return;
+        }
+        bool held = keycode < _pressedKeys.Length && _pressedKeys[keycode];
+        if (keycode < _pressedKeys.Length)
+        {
+            _pressedKeys[keycode] = true;
+        }
+        Keystroke keystroke = X11Keys.Keystroke(keysym, status == Xlib.XLookupKeySym ? "" : text, keycode, Modifiers);
+        HandleInput(new KeyDownEvent(keystroke, held));
     }
 
-    private static string? KeyName(nuint keysym) => keysym switch
+    private void HandleKeyRelease(ref XEvent evt)
     {
-        0xFF0D or 0xFF8D => "enter",
-        0xFF1B => "escape",
-        0xFF08 => "backspace",
-        0xFF09 or 0xFE20 => "tab",
-        0xFFFF => "delete",
-        0xFF51 => "left",
-        0xFF52 => "up",
-        0xFF53 => "right",
-        0xFF54 => "down",
-        0xFF50 => "home",
-        0xFF57 => "end",
-        0xFF55 => "pageup",
-        0xFF56 => "pagedown",
-        0xFF63 => "insert",
-        0x0020 => "space",
-        >= 0xFFBE and <= 0xFFC9 => "f" + (int)(keysym - 0xFFBE + 1),
-        >= 0xFFE1 and <= 0xFFEE => null, // modifier keys
-        < 0x80 => ((char)keysym).ToString().ToLowerInvariant(),
-        >= 0x01000100 and < 0x01110000 => char.ConvertFromUtf32((int)(keysym - 0x01000000)),
-        _ => null,
-    };
+        Modifiers = X11Keys.FromState(evt.State);
+        byte* buffer = stackalloc byte[64];
+        nuint keysym;
+        int length;
+        fixed (XEvent* p = &evt)
+        {
+            // SAFETY: XLookupString writes at most 64 bytes into the stack buffer.
+            length = Xlib.XLookupString(p, buffer, 64, &keysym, 0);
+        }
+        uint keycode = evt.Detail;
+        if (keycode < _pressedKeys.Length)
+        {
+            _pressedKeys[keycode] = false;
+        }
+        if (IsBlocked)
+        {
+            return;
+        }
+        if (X11Keys.IsModifierKey(keysym))
+        {
+            UpdateModifiers(keysym, evt.State, pressed: false);
+            return;
+        }
+        string text = Encoding.Latin1.GetString(buffer, Math.Max(0, length));
+        Dispatch(new KeyUpEvent(X11Keys.Keystroke(keysym, text, keycode, Modifiers)));
+    }
 
-    private static Modifiers ToModifiers(uint state)
+    /// <summary>Key events carry the state before the key; apply the key's own modifier.</summary>
+    private void UpdateModifiers(nuint keysym, uint stateBefore, bool pressed)
     {
-        Modifiers m = Modifiers.None;
-        if ((state & Xlib.ShiftMask) != 0) m |= Modifiers.Shift;
-        if ((state & Xlib.ControlMask) != 0) m |= Modifiers.Control;
-        if ((state & Xlib.Mod1Mask) != 0) m |= Modifiers.Alt;
-        if ((state & Xlib.Mod4Mask) != 0) m |= Modifiers.Platform;
-        return m;
+        Modifiers before = X11Keys.FromState(stateBefore);
+        Modifiers flag = X11Keys.ModifierOf(keysym);
+        Modifiers after = pressed ? before | flag : before & ~flag;
+        Modifiers = after;
+        if (after != before)
+        {
+            Dispatch(new ModifiersChangedEvent(after));
+        }
+    }
+
+    /// <summary>Dispatches a key and, if nothing handled it, types its character (like the Rust backend's handle_input).</summary>
+    private void HandleInput(KeyDownEvent keyDown)
+    {
+        DispatchEventResult? result = Callbacks.Input?.Invoke(keyDown);
+        if (result is { Propagate: false })
+        {
+            return;
+        }
+        // Only shift may be held when typing text.
+        if ((keyDown.Keystroke.Modifiers & ~Modifiers.Shift) == 0 && keyDown.Keystroke.KeyChar is { } keyChar && _inputHandler is { } handler)
+        {
+            handler.ReplaceTextInRange(null, keyChar);
+        }
     }
 
     private void Dispatch(PlatformInput input) => Callbacks.Input?.Invoke(input);
@@ -368,11 +1119,20 @@ internal sealed unsafe class X11Window : IPlatformWindow
             return;
         }
         _disposed = true;
+        foreach (X11Window child in _children.ToArray())
+        {
+            child._parent?._children.Remove(child);
+        }
+        _parent?._children.Remove(this);
         _platform.ForgetWindow(this);
+        _ic?.Dispose();
         _vulkan?.Dispose();
-        DestroyImage();
-        Xlib.XFreeGC(_platform.Display, _gc);
+        _surface.Dispose();
         Xlib.XDestroyWindow(_platform.Display, XWindow);
+        if (_colormap != 0)
+        {
+            Xlib.XFreeColormap(_platform.Display, _colormap);
+        }
         Xlib.XFlush(_platform.Display);
     }
 }
