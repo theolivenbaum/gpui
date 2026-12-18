@@ -24,6 +24,8 @@ public partial class Div : Element, IStyled
     private StyleRefinement? _hoverStyle;
     private StyleRefinement? _activeStyle;
     private StyleRefinement? _focusStyle;
+    private StyleRefinement? _inFocusStyle;
+    private StyleRefinement? _focusVisibleStyle;
     private List<Action<ClickEvent, Window, App>>? _clickListeners;
     private List<(MouseButton Button, Action<MouseDownEvent, Window, App> Handler)>? _mouseDownListeners;
     private List<(MouseButton Button, Action<MouseUpEvent, Window, App> Handler)>? _mouseUpListeners;
@@ -54,6 +56,8 @@ public partial class Div : Element, IStyled
         _hoverStyle = null;
         _activeStyle = null;
         _focusStyle = null;
+        _inFocusStyle = null;
+        _focusVisibleStyle = null;
         _clickListeners = null;
         _mouseDownListeners = null;
         _mouseUpListeners = null;
@@ -138,6 +142,20 @@ public partial class Div : Element, IStyled
     public Div Focus(Action<StyleRefinement> refine)
     {
         refine(_focusStyle ??= new StyleRefinement());
+        return this;
+    }
+
+    /// <summary>Style while this element or a descendant is focused. Requires <see cref="TrackFocus"/>.</summary>
+    public Div InFocus(Action<StyleRefinement> refine)
+    {
+        refine(_inFocusStyle ??= new StyleRefinement());
+        return this;
+    }
+
+    /// <summary>Style while focused through the keyboard (like CSS <c>:focus-visible</c>). Requires <see cref="TrackFocus"/>.</summary>
+    public Div FocusVisible(Action<StyleRefinement> refine)
+    {
+        refine(_focusVisibleStyle ??= new StyleRefinement());
         return this;
     }
 
@@ -250,9 +268,20 @@ public partial class Div : Element, IStyled
     {
         Style style = Gpui.Style.Default;
         style.Refine(Style);
-        if (_focusStyle is not null && _focusHandle is not null && _focusHandle.IsFocused(window))
+        if (_focusHandle is not null)
         {
-            style.Refine(_focusStyle);
+            if (_inFocusStyle is not null && _focusHandle.ContainsFocused(window))
+            {
+                style.Refine(_inFocusStyle);
+            }
+            if (_focusStyle is not null && _focusHandle.IsFocused(window))
+            {
+                style.Refine(_focusStyle);
+            }
+            if (_focusVisibleStyle is not null && _focusHandle.IsFocused(window) && window.LastInputWasKeyboard)
+            {
+                style.Refine(_focusVisibleStyle);
+            }
         }
         if (_hoverStyle is not null && _state is { Hovered: true })
         {

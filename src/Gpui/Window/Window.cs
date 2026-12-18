@@ -194,6 +194,8 @@ public sealed partial class Window : IDisposable
         FrameCount++;
         PlatformWindow.Draw(_renderedFrame.Scene);
 
+        _app.Updating(DispatchFocusEvents);
+
         if (_nextFrameCallbacks.Count > 0)
         {
             Action<Window, App>[] callbacks = [.. _nextFrameCallbacks];

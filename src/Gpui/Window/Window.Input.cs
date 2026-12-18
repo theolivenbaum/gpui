@@ -45,6 +45,17 @@ public sealed partial class Window
         _propagateEvent = true;
         switch (input)
         {
+            case MouseDownEvent or MouseUpEvent:
+                LastInputWasKeyboard = false;
+                break;
+            case KeyDownEvent or KeyUpEvent:
+                LastInputWasKeyboard = true;
+                break;
+            default:
+                break;
+        }
+        switch (input)
+        {
             case MouseEvent mouse:
                 MousePosition = mouse.Position;
                 Modifiers = mouse.Modifiers;
