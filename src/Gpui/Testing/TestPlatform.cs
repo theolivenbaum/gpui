@@ -139,6 +139,14 @@ public sealed class TestWindow(WindowParams options) : IPlatformWindow
 
     public void RequestFrame() => FrameRequests++;
 
+    public int WindowMoves { get; private set; }
+
+    public ResizeEdge? LastResizeEdge { get; private set; }
+
+    public void StartWindowMove() => WindowMoves++;
+
+    public void StartWindowResize(ResizeEdge edge) => LastResizeEdge = edge;
+
     public void Draw(Scene scene)
     {
         LastScene = scene;

@@ -118,6 +118,9 @@ public sealed class PlatformWindowCallbacks
     public Func<bool>? ShouldClose;
     public Action? Close;
     public Action? AppearanceChanged;
+
+    /// <summary>Which window control (drag area, close, maximize, minimize) the app drew under the mouse, for native hit testing.</summary>
+    public Func<WindowControlArea?>? HitTestWindowControl;
 }
 
 /// <summary>A native window, as GPUI sees it.</summary>
@@ -161,6 +164,43 @@ public interface IPlatformWindow : IDisposable
 
     /// <summary>Asks for <see cref="PlatformWindowCallbacks.RequestFrame"/> at the next vsync.</summary>
     void RequestFrame();
+
+    /// <summary>Hands the current pointer press to the window system to move the window.</summary>
+    void StartWindowMove()
+    {
+    }
+
+    /// <summary>Hands the current pointer press to the window system to resize from <paramref name="edge"/>.</summary>
+    void StartWindowResize(ResizeEdge edge)
+    {
+    }
+
+    /// <summary>Opens the native window menu (Windows, Wayland, X11).</summary>
+    void ShowWindowMenu(Point<Pixels> position)
+    {
+    }
+
+    /// <summary>The width of the invisible client-side border used for resizing and shadows.</summary>
+    void SetClientInset(Pixels inset)
+    {
+    }
+
+    /// <summary>Asks for server- or client-side decorations (X11, Wayland).</summary>
+    void RequestDecorations(WindowDecorations decorations)
+    {
+    }
+
+    /// <summary>Who draws the decorations now, and which edges are tiled.</summary>
+    Decorations Decorations => Decorations.Server;
+
+    WindowControls WindowControls => WindowControls.All;
+
+    bool IsMaximized => false;
+
+    /// <summary>Performs the platform's titlebar double-click action (zoom or minimize on macOS, maximize elsewhere).</summary>
+    void TitlebarDoubleClick()
+    {
+    }
 
     /// <summary>
     /// Shows a native message dialog and completes with the index of the chosen answer, or returns null

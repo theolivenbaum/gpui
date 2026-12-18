@@ -88,7 +88,10 @@ Last updated: 2026-12-18 (Linux container session).
   ⬜ Native prompt dialogs per platform (NSAlert, TaskDialog, zenity/portal on Linux).
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
 - ⬜ Context menus, system notifications, file dialogs.
-- ⬜ Window: decorations (client-side), resize edges, window positioning on displays, appearance (dark mode), blurred background.
+- 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
+  `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
+  no-op platform methods). ⬜ Backends: `_NET_WM_MOVERESIZE` (X11), `xdg_toplevel.move/resize/show_window_menu` (Wayland),
+  `WM_NCHITTEST` (Windows), traffic lights (macOS). ⬜ window positioning on displays, blurred background.
 - ⬜ Asset system (`AssetSource`), `ImageCache`, hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Spring/easing animations, gestures (pinch, touch, long press).
 - ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.

@@ -119,8 +119,11 @@ internal sealed class Frame : IDisposable
 
     public TabStopMap TabStops { get; } = new();
 
+    public List<(WindowControlArea Area, HitboxId Hitbox)> WindowControlHitboxes { get; } = [];
+
     public void Clear()
     {
+        WindowControlHitboxes.Clear();
         TabStops.Clear();
         Elements.Release();
         InputHandler = null;
