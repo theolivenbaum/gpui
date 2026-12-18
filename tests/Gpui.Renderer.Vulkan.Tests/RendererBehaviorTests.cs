@@ -1,0 +1,163 @@
+using System.Runtime.CompilerServices;
+using Gpui.Text;
+using HarfBuzz.Collection;
+using static Gpui.Renderer.Vulkan.Tests.RenderComparison;
+
+namespace Gpui.Renderer.Vulkan.Tests;
+
+public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelper output)
+{
+    private readonly RenderComparison _compare = new(fixture, output);
+
+    [Fact]
+    public void ReportsDeviceAndValidation()
+    {
+        VulkanDevice device = fixture.Require();
+        output.WriteLine($"device: {device.DeviceName} ({device.DeviceType}), validation: {device.ValidationEnabled}, swapchain: {device.SupportsSwapchain}");
+        output.WriteLine($"instance extensions: {string.Join(", ", device.InstanceExtensions)}");
+        foreach (string message in device.ValidationMessages)
+        {
+            output.WriteLine(message);
+        }
+        Assert.False(string.IsNullOrEmpty(device.DeviceName));
+    }
+
+    [Fact]
+    public void InstanceStructsMatchShaderLayout()
+    {
+        // Sizes of the std430 structs in Shaders/common.glsl: vec4/uvec4 members only, no padding.
+        Assert.Equal(GpuQuad.Size, Unsafe.SizeOf<GpuQuad>());
+        Assert.Equal(GpuShadow.Size, Unsafe.SizeOf<GpuShadow>());
+        Assert.Equal(GpuUnderline.Size, Unsafe.SizeOf<GpuUnderline>());
+        Assert.Equal(GpuMonoSprite.Size, Unsafe.SizeOf<GpuMonoSprite>());
+        Assert.Equal(GpuPolySprite.Size, Unsafe.SizeOf<GpuPolySprite>());
+        Assert.Equal(GpuPath.Size, Unsafe.SizeOf<GpuPath>());
+        Assert.Equal(16, Unsafe.SizeOf<GpuGlobals>());
+    }
+
+    private static OpenTypeTextSystem PlexOnly()
+    {
+        var fonts = new FontCollection();
+        fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", "IBMPlexSans-Regular.ttf"));
+        return new OpenTypeTextSystem(fonts);
+    }
+
+    private sealed class Labels : IRender<Labels>
+    {
+        public IIntoElement Render(Window window, Context<Labels> cx) =>
+            Div().Flex().FlexCol().Size(Px(240)).Bg(White()).TextColor(Black()).FontFamily("IBM Plex Sans")
+                .Child(Div().TextSize(Px(20)).Child("Hello, Vulkan!"))
+                .Child(Div().TextSize(Px(13)).TextColor(Rgb(0x0055aa)).Child("The quick brown fox jumps over the lazy dog."))
+                .Child(Div().TextSize(Px(16)).Underline().Child("underlined"));
+    }
+
+    [Fact]
+    public void GlyphSpritesFromRealFont()
+    {
+        // The same window is painted once per atlas: glyph tiles are rasterized into each renderer's atlas.
+        var cx = new TestAppContext(0, PlexOnly());
+        var window = cx.OpenWindow((_, app) => app.New(() => new Labels()), new Size<Pixels>(240, 90));
+        DiffStats stats = _compare.AssertMatchesScene(nameof(GlyphSpritesFromRealFont), 240, 90, atlas =>
+        {
+            window.PlatformWindow.SpriteAtlas = atlas;
+            window.Window.Refresh();
+            window.Window.Draw();
+            Scene painted = window.Scene;
+            Assert.True(painted.MonochromeSprites.Count > 30, $"only {painted.MonochromeSprites.Count} glyphs");
+            return painted;
+        }, tolerance: 1, maxDifferingFraction: 0);
+        Assert.Equal(0, stats.Differing);
+    }
+
+    [Fact]
+    public void TransformedMonochromeSpritesSampleTheAtlas()
+    {
+        // The software renderer ignores sprite transformations (TODO there), so compare a Vulkan
+        // sprite translated by a non-unit matrix with a software sprite placed at the translated spot.
+        _compare.AssertMatches(nameof(TransformedMonochromeSpritesSampleTheAtlas), 64, 40, (s, atlas) =>
+        {
+            AtlasTile ring = atlas.GetOrInsertWith(AtlasKey.ForSvg(3, new(new(24), new(24))), _ => PixelParityTests.RingCoverage(24))!.Value;
+            bool gpu = atlas is VulkanAtlas;
+            s.Insert(new MonochromeSprite
+            {
+                Tile = ring,
+                Bounds = Rect(gpu ? 4 : 30, 8, 24, 24),
+                ContentMask = Mask(64, 40),
+                Color = Rgb(0x000000),
+                Transformation = gpu ? TransformationMatrix.Translation(26, 0) : TransformationMatrix.Unit,
+            });
+        }, tolerance: 2, maxDifferingFraction: 0);
+    }
+
+    [Fact]
+    public void EvictedAtlasTexturesAreSkippedNotSampled()
+    {
+        fixture.Require();
+        {
+            using var renderer = new VulkanRenderer(fixture.Device!);
+            AtlasTile tile = renderer.Atlas.GetOrInsertWith(AtlasKey.ForImage(9, 0), _ => PixelParityTests.Checker(8, 8))!.Value;
+            var scene = new Scene();
+            scene.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(0, 0, 16, 16), ContentMask = Mask(16, 16), Opacity = 1 });
+            scene.Finish();
+            var fb = new Framebuffer();
+            fb.Resize(16, 16);
+            renderer.Draw(scene, fb);
+            Assert.NotEqual(0xFFFFFFFFu, fb.GetPixel(4, 4));
+
+            // After eviction the scene still refers to the old texture id: the batch must miss.
+            renderer.Atlas.Clear();
+            Assert.Equal(0, renderer.Atlas.TextureCount);
+            renderer.Draw(scene, fb);
+            Assert.All(fb.Pixels.ToArray(), p => Assert.Equal(0xFFFFFFFFu, p));
+
+            // A new tile gets a new texture id, never the evicted one.
+            AtlasTile again = renderer.Atlas.GetOrInsertWith(AtlasKey.ForImage(9, 0), _ => PixelParityTests.Checker(8, 8))!.Value;
+            Assert.NotEqual(tile.TextureId, again.TextureId);
+        }
+        fixture.AssertNoValidationErrors();
+    }
+
+    [Fact]
+    public void TargetResizesAndBuffersGrow()
+    {
+        fixture.Require();
+        foreach ((int w, int h, int count) in new[] { (40, 30, 10), (200, 150, 3000), (17, 9, 1) })
+        {
+            _compare.AssertMatches($"Resize{w}x{h}", w, h, (s, _) =>
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    s.Insert(new Quad { Bounds = Rect(i % w, i * 7 % h, 3, 2), ContentMask = Mask(w, h), Background = Hsla(i % 13 / 13f, 1, 0.5f, 0.5f) });
+                }
+            });
+        }
+    }
+
+    [Fact]
+    public void SteadyStateFramesDoNotAllocate()
+    {
+        fixture.Require();
+        {
+            using var renderer = new VulkanRenderer(fixture.Device!);
+            AtlasTile glyph = renderer.Atlas.GetOrInsertWith(AtlasKey.ForSvg(5, new(new(10), new(10))), _ => PixelParityTests.RingCoverage(10))!.Value;
+            var scene = new Scene();
+            for (int i = 0; i < 200; i++)
+            {
+                scene.Insert(new Quad { Bounds = Rect(i % 50, i % 40, 8, 8), ContentMask = Mask(64, 64), Background = Rgb(0x112233), CornerRadii = Corners<ScaledPixels>.All(new(2)) });
+                scene.Insert(new MonochromeSprite { Tile = glyph, Bounds = Rect(i % 54, i % 30, 10, 10), ContentMask = Mask(64, 64), Color = Black(), Transformation = TransformationMatrix.Unit });
+            }
+            scene.Finish();
+            var fb = new Framebuffer();
+            fb.Resize(64, 64);
+            renderer.Draw(scene, fb);
+            renderer.Draw(scene, fb);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 10; i++)
+            {
+                renderer.Draw(scene, fb);
+            }
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(0, allocated);
+        }
+    }
+}

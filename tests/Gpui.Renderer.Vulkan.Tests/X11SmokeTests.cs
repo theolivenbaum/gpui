@@ -1,0 +1,250 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Gpui.Platform.Linux.X11;
+using Gpui.Text;
+using HarfBuzz.Collection;
+using static Gpui.Renderer.Vulkan.Tests.RenderComparison;
+
+namespace Gpui.Renderer.Vulkan.Tests;
+
+/// <summary>A private Xvfb server for the X11 tests, started with <c>-displayfd</c> so we read its display once it is ready.</summary>
+public sealed class XvfbFixture : IDisposable
+{
+    private readonly Process? _process;
+
+    public XvfbFixture()
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists("/usr/bin/Xvfb"))
+        {
+            Error = "Xvfb is not installed";
+            return;
+        }
+        try
+        {
+            var info = new ProcessStartInfo("/usr/bin/Xvfb", "-displayfd 1 -screen 0 640x480x24 -nolisten tcp")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            _process = Process.Start(info)!;
+            _process.ErrorDataReceived += (_, _) => { };
+            _process.BeginErrorReadLine();
+            // Xvfb writes the display number once it accepts connections.
+            string? line = _process.StandardOutput.ReadLine();
+            if (int.TryParse(line, out int number))
+            {
+                Display = $":{number}";
+            }
+            else
+            {
+                Error = "Xvfb did not report a display";
+            }
+        }
+        catch (System.ComponentModel.Win32Exception e)
+        {
+            Error = e.Message;
+        }
+    }
+
+    public string? Display { get; }
+
+    public string? Error { get; }
+
+    public void Dispose()
+    {
+        if (_process is { HasExited: false })
+        {
+            _process.Kill();
+            _process.WaitForExit();
+        }
+        _process?.Dispose();
+    }
+}
+
+/// <summary>Opens real X11 windows under Xvfb and presents through VK_KHR_xlib_surface (lavapipe supports it).</summary>
+[SupportedOSPlatform("linux")]
+public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixture xvfb, ITestOutputHelper output) : IClassFixture<XvfbFixture>
+{
+    private const string LibX11 = "libX11.so.6";
+
+    [LibraryImport(LibX11, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint XOpenDisplay(string? name);
+
+    [LibraryImport(LibX11)]
+    private static partial int XCloseDisplay(nint display);
+
+    [LibraryImport(LibX11)]
+    private static partial int XDefaultScreen(nint display);
+
+    [LibraryImport(LibX11)]
+    private static partial nuint XRootWindow(nint display, int screen);
+
+    [LibraryImport(LibX11)]
+    private static partial nuint XCreateSimpleWindow(nint display, nuint parent, int x, int y, uint width, uint height, uint borderWidth, nuint border, nuint background);
+
+    [LibraryImport(LibX11)]
+    private static partial int XMapWindow(nint display, nuint window);
+
+    [LibraryImport(LibX11)]
+    private static partial int XResizeWindow(nint display, nuint window, uint width, uint height);
+
+    [LibraryImport(LibX11)]
+    private static partial int XDestroyWindow(nint display, nuint window);
+
+    [LibraryImport(LibX11)]
+    private static partial int XSync(nint display, int discard);
+
+    [LibraryImport(LibX11)]
+    private static partial nint XGetImage(nint display, nuint drawable, int x, int y, uint width, uint height, nuint planeMask, int format);
+
+    [LibraryImport(LibX11)]
+    private static partial int XDestroyImage(nint image);
+
+    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int setenv(string name, string value, int overwrite);
+
+    private const int ZPixmap = 2;
+
+    private (VulkanDevice Device, string Display) Require()
+    {
+        VulkanDevice device = vulkan.Require();
+        Assert.SkipWhen(xvfb.Display is null, $"No Xvfb: {xvfb.Error}");
+        Assert.SkipUnless(device.SupportsSwapchain && device.InstanceExtensions.Contains("VK_KHR_xlib_surface"), "No VK_KHR_xlib_surface");
+        return (device, xvfb.Display!);
+    }
+
+    /// <summary>Reads one pixel (0x00RRGGBB) of a drawable; null if the read failed.</summary>
+    private static uint? ReadPixel(nint display, nuint drawable, int x, int y)
+    {
+        XSync(display, 0);
+        nint image = XGetImage(display, drawable, x, y, 1, 1, ~(nuint)0, ZPixmap);
+        if (image == 0)
+        {
+            return null;
+        }
+        // SAFETY: XImage begins with int width, height, xoffset, format; char* data (offset 16);
+        // ... bits_per_pixel at offset 48. A 24-bit TrueColor visual uses 32 bits per pixel.
+        byte* data = *(byte**)(image + 16);
+        int bitsPerPixel = *(int*)(image + 48);
+        uint pixel = bitsPerPixel == 32 ? *(uint*)data & 0xFFFFFF : 0xDEADBEEF;
+        XDestroyImage(image);
+        return pixel;
+    }
+
+    private static Scene TwoQuads(float w, float h)
+    {
+        var scene = new Scene();
+        scene.Insert(new Quad { Bounds = Rect(0, 0, w / 2, h), ContentMask = Mask(w, h), Background = Rgb(0xff0000) });
+        scene.Insert(new Quad { Bounds = Rect(w / 2, 0, w / 2, h), ContentMask = Mask(w, h), Background = Rgb(0x0000ff), CornerRadii = Corners<ScaledPixels>.All(new(4)) });
+        scene.Finish();
+        return scene;
+    }
+
+    /// <summary>Presents frames until the X server shows <paramref name="expected"/>, bounded (presentation is asynchronous).</summary>
+    private static bool PresentUntil(Func<PresentOutcome> draw, Func<uint?> read, uint expected)
+    {
+        for (int frame = 0; frame < 30; frame++)
+        {
+            if (draw() == PresentOutcome.Presented && read() == expected)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [Fact]
+    public void PresentsToAnXlibWindowAndRecreatesTheSwapchainOnResize()
+    {
+        (VulkanDevice device, string displayName) = Require();
+        nint display = XOpenDisplay(displayName);
+        Assert.NotEqual(0, display);
+        try
+        {
+            nuint root = XRootWindow(display, XDefaultScreen(display));
+            nuint window = XCreateSimpleWindow(display, root, 0, 0, 100, 80, 0, 0, 0xFFFFFF);
+            XMapWindow(display, window);
+            XSync(display, 0);
+            using (var presenter = VulkanSurfacePresenter.CreateXlib(device, display, window))
+            {
+                Scene small = TwoQuads(100, 80);
+                Assert.True(PresentUntil(() => presenter.Draw(small, 100, 80), () => ReadPixel(display, window, 10, 10), 0xFF0000), "red half never appeared");
+                Assert.Equal(0x0000FFu, ReadPixel(display, window, 90, 40));
+                Assert.Equal((100u, 80u), presenter.Extent);
+                int generation = presenter.SwapchainGeneration;
+
+                XResizeWindow(display, window, 160, 120);
+                XSync(display, 0);
+                Scene large = TwoQuads(160, 120);
+                Assert.True(PresentUntil(() => presenter.Draw(large, 160, 120), () => ReadPixel(display, window, 150, 110), 0x0000FF), "resized frame never appeared");
+                Assert.Equal(0xFF0000u, ReadPixel(display, window, 70, 110));
+                Assert.Equal((160u, 120u), presenter.Extent);
+                Assert.True(presenter.SwapchainGeneration > generation, "swapchain was not recreated");
+                output.WriteLine($"format {presenter.Format}, swapchain generations {presenter.SwapchainGeneration}");
+            }
+            XDestroyWindow(display, window);
+        }
+        finally
+        {
+            XCloseDisplay(display);
+        }
+        vulkan.AssertNoValidationErrors();
+    }
+
+    private sealed class Hello : IRender<Hello>
+    {
+        public IIntoElement Render(Window window, Context<Hello> cx) => Div().Size(Px(120)).Bg(Rgb(0x00ff00));
+    }
+
+    [Fact]
+    public void X11WindowUsesVulkanWhenRequested()
+    {
+        (_, string displayName) = Require();
+        // X11Platform opens $DISPLAY through Xlib, which reads the native environment.
+        setenv("DISPLAY", displayName, 1);
+        Environment.SetEnvironmentVariable("DISPLAY", displayName);
+        Environment.SetEnvironmentVariable("GPUI_RENDERER", "vulkan");
+        try
+        {
+            var fonts = new FontCollection();
+            fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", "IBMPlexSans-Regular.ttf"));
+            using var platform = new X11Platform(new OpenTypeTextSystem(fonts));
+            var bounds = new Bounds<Pixels>(new Point<Pixels>(new(20), new(30)), new Size<Pixels>(new(120), new(90)));
+            IPlatformWindow window = platform.OpenWindow(new WindowId(1), new WindowParams(bounds, new WindowOptions()));
+            try
+            {
+                Assert.IsType<VulkanAtlas>(window.SpriteAtlas);
+                // A glyph-free scene drawn through the window's Draw (the path GPUI's Window uses).
+                var scene = new Scene();
+                scene.Insert(new Quad { Bounds = Rect(0, 0, 120, 90), ContentMask = Mask(120, 90), Background = Rgb(0x00ff00) });
+                scene.Finish();
+                nint display = XOpenDisplay(displayName);
+                try
+                {
+                    nuint root = XRootWindow(display, XDefaultScreen(display));
+                    bool shown = PresentUntil(() =>
+                    {
+                        window.Draw(scene);
+                        return PresentOutcome.Presented;
+                    }, () => ReadPixel(display, root, 20 + 60, 30 + 45), 0x00FF00);
+                    Assert.True(shown, "the Vulkan-presented frame never appeared on the root window");
+                }
+                finally
+                {
+                    XCloseDisplay(display);
+                }
+            }
+            finally
+            {
+                window.Dispose();
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GPUI_RENDERER", null);
+        }
+        vulkan.AssertNoValidationErrors();
+    }
+}

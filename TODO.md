@@ -8,7 +8,7 @@ Last updated: 2026-12-18 (Linux container session).
 
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
-| Linux (X11) | ✅ | ✅ 1279 of 1280 passing (`FontCollectionTests.SystemFonts` expects DejaVu Sans as the default sans font; it fails when Noto Sans is also installed) | ✅ HelloWorld under Xvfb | Software renderer + XPutImage |
+| Linux (X11) | ✅ | ✅ all passing | ✅ HelloWorld under Xvfb | Software renderer + XPutImage; Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
 | macOS | ✅ (cross-compiled) | ⬜ run them | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
@@ -37,7 +37,7 @@ Last updated: 2026-12-18 (Linux container session).
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
 | `sum_tree` | — | ⬜ (needed for `List` element and text) |
-| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD) | 🟡 GPU renderers ⬜ |
+| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan` | 🟡 Vulkan ✅ on Linux/X11, D3D11/Metal ⬜ |
 | `gpui_platform_linux` | `Gpui.Platform.Linux` (X11) | 🟡 Wayland ⬜ |
 | `gpui_platform_windows` | `Gpui.Platform.Windows` | 🧪 |
 | `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` | 🧪 |
@@ -126,8 +126,36 @@ Last updated: 2026-12-18 (Linux container session).
 - ✅ Software: quads (SDF corners, solid/dashed borders, gradients, patterns), blurred shadows (Levien's approximation),
   underlines (straight/wavy), monochrome/polychrome sprites, paths (signed-area accumulation), SIMD row blending, PNG output.
 - ⬜ Software: sprite transformations, subpixel (LCD) sprites, multi-threaded tile rendering on the background executor.
-- ⬜ GPU: Vulkan (Linux/Windows) via hand-written P/Invoke, D3D11 (Windows) via COM, Metal (macOS) via objc;
-  port the WGSL/HLSL/MSL shaders from `.references`. Atlas eviction and device-loss handling (`None` on miss).
+- 🟡 **Vulkan** (`src/Gpui.Renderer.Vulkan`): hand-written P/Invoke over libvulkan (function pointers via
+  `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`), device selection (discrete > integrated > virtual > CPU;
+  `GPUI_VULKAN_DEVICE` picks by name), `GPUI_VULKAN_VALIDATION=1` turns on the Khronos layer + debug messenger.
+  - ✅ All primitive kinds, one pipeline each, premultiplied-alpha blending, content masks as pixel-rect geometry +
+    fractional mask coverage in the shader. Shaders (`Shaders/*.vert|frag`, GLSL) port the software renderer's math
+    (itself a port of the WGSL); SPIR-V is committed in `Shaders/Spirv.g.cs`, regenerate with `Shaders/compile.sh`
+    (needs `glslang-tools`).
+  - ✅ Paths: exact area coverage per pixel in the fragment shader (loops the path's edges, same result as the software
+    accumulation), nonzero + even-odd, solid and gradient fills. No intermediate texture.
+  - ✅ GPU atlas (`VulkanAtlas`: R8 mono/subpixel, BGRA8 poly, staged uploads flushed at frame start, new textures
+    cleared). Texture ids are never reused, so sprites referring to evicted textures (`Clear`, device loss) are
+    skipped instead of sampling the wrong pixels.
+  - ✅ Per-frame persistently mapped, growable instance buffers (2 frames in flight); zero managed allocations per
+    frame in steady state (tested).
+  - ✅ Headless offscreen target with readback into a `Framebuffer` (`VulkanRenderer`). Pixel parity with the software
+    renderer is tested on lavapipe: every scene in `tests/Gpui.Renderer.Vulkan.Tests` currently matches **exactly**
+    (max channel delta 0–1, tolerance ±3).
+  - ✅ Presentation: `VulkanSurfacePresenter` (VK_KHR_xlib_surface, VK_KHR_wayland_surface; FIFO; swapchain
+    recreation on resize / out-of-date). X11 windows use it with `GPUI_RENDERER=vulkan`
+    (`X11/X11VulkanPresenter.cs`), falling back to software if init fails or the device is lost. Smoke-tested under
+    Xvfb + lavapipe (pixels read back with XGetImage, resize recreates the swapchain).
+  - ⬜ Paths loop over all of a path's edges per pixel: fine for UI icons/charts, slow for huge paths. Bin edges into
+    tiles/rows (compute pass) like the WGSL path tiles.
+  - ⬜ Device-loss recovery that recreates the device in place (today: the X11 window falls back to software).
+  - ⬜ Wayland surface creation is written but untested (no Wayland backend yet); Win32/Metal surfaces not written.
+  - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer; surfaces (video) primitive.
+  - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer). sRGB swapchain formats are not handled
+    specially (UNORM preferred; blending happens in sRGB-encoded space like GPUI).
+  - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
+- ⬜ GPU: D3D11 (Windows) via COM, Metal (macOS) via objc; port the HLSL/MSL shaders from `.references`.
 
 ## Platforms
 - Linux X11: ✅ windows, input (mouse, wheel, keys via XLookupString), cursors, Xft.dpi scale, eventfd wakeups.
