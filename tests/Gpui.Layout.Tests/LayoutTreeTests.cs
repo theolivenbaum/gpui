@@ -286,15 +286,123 @@ public sealed class LayoutTreeTests
     }
 
     [Fact]
-    public void GridFallsBackToFlexLayout()
+    public void GridWithoutTemplateStacksItemsInImplicitRows()
     {
-        // TODO(grid): replace with grid fixtures once CSS grid is ported.
         var tree = new LayoutTree();
         var a = tree.NewLeaf(Fixed(10, 10));
         var b = tree.NewLeaf(Fixed(10, 10));
         var root = tree.NewWithChildren(new LayoutStyle { Display = Display.Grid }, [a, b]);
         tree.ComputeLayout(root, LayoutSize.MaxContent);
-        Assert.Equal(new Point<float>(10, 0), tree.GetLayout(b).Location);
+        Assert.Equal(new Point<float>(0, 10), tree.GetLayout(b).Location);
+        Assert.Equal(new Size<float>(10, 20), tree.GetLayout(root).Size);
+    }
+
+    private static readonly System.Collections.Immutable.ImmutableArray<GridTemplateComponent> s_columns =
+        [GridTemplateComponent.Track(TrackSizingFunction.Length(40)), GridTemplateComponent.Repeat(RepetitionCount.AutoFill, TrackSizingFunction.MinMax(MinTrackSizingFunction.Length(20), MaxTrackSizingFunction.Fr(1)))];
+
+    private static readonly System.Collections.Immutable.ImmutableArray<GridTemplateComponent> s_rows =
+        [GridTemplateComponent.Repeat(RepetitionCount.Count(2), TrackSizingFunction.FitContent(LengthPercentage.Length(30)), TrackSizingFunction.MinContent)];
+
+    private static readonly System.Collections.Immutable.ImmutableArray<TrackSizingFunction> s_autoRows =
+        [TrackSizingFunction.Auto, TrackSizingFunction.MaxContent];
+
+    [Fact]
+    public void RebuildingAGridEveryFrameDoesNotAllocate()
+    {
+        var tree = new LayoutTree();
+        var measure = new BaselineMeasure(new Size<float>(25, 12), 10);
+
+        void BuildAndLayout()
+        {
+            tree.Clear();
+            Span<NodeId> cells = stackalloc NodeId[24];
+            for (var i = 0; i < cells.Length; i++)
+            {
+                var style = new LayoutStyle
+                {
+                    AlignSelf = i % 5 == 0 ? AlignSelf.Baseline : null,
+                    GridColumn = i % 7 == 0 ? new Line<GridPlacement>(GridPlacement.Span(2), GridPlacement.Auto) : default,
+                    GridRow = i == 3 ? new Line<GridPlacement>(GridPlacement.Line(-1), GridPlacement.Auto) : default,
+                };
+                cells[i] = i % 3 == 0
+                    ? tree.NewLeafWithMeasure(style, measure)
+                    : tree.NewWithChildren(style with { Display = Display.Grid, GridTemplateColumns = s_columns }, [tree.NewLeafWithMeasure(new LayoutStyle(), measure)]);
+            }
+
+            var abs = tree.NewLeaf(new LayoutStyle
+            {
+                Position = Position.Absolute,
+                GridColumn = new Line<GridPlacement>(GridPlacement.Line(2), GridPlacement.Span(2)),
+                Inset = new Rect<LengthPercentageAuto>(LengthPercentageAuto.Length(1), LengthPercentageAuto.Length(1), LengthPercentageAuto.Auto, LengthPercentageAuto.Auto),
+            });
+            var grid = tree.NewWithChildren(
+                new LayoutStyle
+                {
+                    Display = Display.Grid,
+                    GridTemplateColumns = s_columns,
+                    GridTemplateRows = s_rows,
+                    GridAutoRows = s_autoRows,
+                    GridAutoFlow = GridAutoFlow.RowDense,
+                    Gap = new Size<LengthPercentage>(LengthPercentage.Length(2), LengthPercentage.Percent(0.01f)),
+                    JustifyItems = AlignItems.Center,
+                    Size = new Size<Dimension>(Dimension.Length(300), Dimension.Auto),
+                },
+                cells);
+            var root = tree.NewWithChildren(new LayoutStyle { FlexDirection = FlexDirection.Column }, [grid, abs]);
+            tree.ComputeLayout(root, LayoutSize.Definite(300, 200));
+        }
+
+        for (var i = 0; i < 3; i++)
+        {
+            BuildAndLayout();
+        }
+
+        long allocated = long.MaxValue;
+        for (var attempt = 0; attempt < 5 && allocated != 0; attempt++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 10; i++)
+            {
+                BuildAndLayout();
+            }
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void GridBaselineComesFromTheFirstBaselineAlignedItemOfTheFirstRow()
+    {
+        var tree = new LayoutTree();
+        var tall = tree.NewLeaf(Fixed(10, 30));
+        var b = tree.NewLeaf(Fixed(10, 20) with { AlignSelf = AlignSelf.Baseline });
+        var grid = tree.NewWithChildren(
+            new LayoutStyle
+            {
+                Display = Display.Grid,
+                AlignItems = AlignItems.Start,
+                GridTemplateColumns = [GridTemplateComponent.Repeat(RepetitionCount.Count(2), TrackSizingFunction.Length(10))],
+            },
+            [tall, b]);
+        var sibling = tree.NewLeaf(Fixed(10, 10));
+        var root = tree.NewWithChildren(new LayoutStyle { AlignItems = AlignItems.Baseline }, [grid, sibling]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+
+        // Without a baseline of its own, b's baseline is its bottom edge (20), not the first item's (30).
+        Assert.Equal(new Point<float>(0, 0), tree.GetLayout(grid).Location);
+        Assert.Equal(new Point<float>(20, 10), tree.GetLayout(sibling).Location);
+    }
+
+    [Fact]
+    public void GridStylesCompareByTrackContents()
+    {
+        var a = new LayoutStyle { Display = Display.Grid, GridTemplateColumns = [GridTemplateComponent.Repeat(RepetitionCount.Count(3), TrackSizingFunction.Fr(1))] };
+        var b = new LayoutStyle { Display = Display.Grid, GridTemplateColumns = [GridTemplateComponent.Repeat(RepetitionCount.Count(3), TrackSizingFunction.Fr(1))] };
+        var c = new LayoutStyle { Display = Display.Grid, GridTemplateColumns = [GridTemplateComponent.Repeat(RepetitionCount.Count(4), TrackSizingFunction.Fr(1))] };
+        Assert.Equal(a, b);
+        Assert.Equal(a.GetHashCode(), b.GetHashCode());
+        Assert.NotEqual(a, c);
+        Assert.Equal(new LayoutStyle(), new LayoutStyle { GridTemplateRows = [] });
     }
 
     private sealed class BaselineMeasure(Size<float> size, float? baseline) : ILayoutMeasure
