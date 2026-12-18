@@ -215,12 +215,26 @@ public class Div : Element, IStyled
         || _scrollListeners is not null || _hoverStyle is not null || _activeStyle is not null || _hoverListener is not null
         || _focusHandle is not null || _occlude || Style.MouseCursor is not null;
 
+    /// <summary>
+    /// Lets subclasses (<see cref="Img"/>, <see cref="Svg"/>) adjust the computed style before layout,
+    /// e.g. to size to intrinsic content, and add replacement children.
+    /// </summary>
+    protected virtual void RefineLayoutStyle(GlobalElementId? id, ref Style style, Window window, App cx)
+    {
+    }
+
+    /// <summary>Lets subclasses paint content between the background and the children.</summary>
+    protected virtual void PaintContent(Bounds<Pixels> bounds, in Style style, Window window, App cx)
+    {
+    }
+
     private bool IsScrollable => Style.OverflowX == Overflow.Scroll || Style.OverflowY == Overflow.Scroll;
 
     protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
     {
         _state = id is { } gid && (IsInteractive || IsScrollable) ? window.ElementState<InteractiveState>(gid) : null;
         _style = ComputeStyle(window);
+        RefineLayoutStyle(id, ref _style, window, cx);
 
         _childLayouts.Clear();
         bool pushedText = window.PushTextStyle(_style.Text);
@@ -335,6 +349,7 @@ public class Div : Element, IStyled
             bool pushedText = window.PushTextStyle(_style.Text);
             try
             {
+                PaintContent(bounds, _style, window, cx);
                 foreach (Element child in _children)
                 {
                     child.PaintInternal(window, cx);
