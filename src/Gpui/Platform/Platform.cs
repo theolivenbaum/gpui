@@ -227,6 +227,20 @@ public interface IPlatform
     Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options);
 
     Task<string?> PromptForNewPath(string directory, string? suggestedName);
+
+    /// <summary>Installs the application's menu bar on platforms with native menus.</summary>
+    void InstallMenus(IReadOnlyList<Menu> menus, Keymap keymap)
+    {
+    }
+
+    void SetDockMenu(IReadOnlyList<MenuItem> items, Keymap keymap)
+    {
+    }
+
+    /// <summary>Called once at startup with the callbacks native menus use.</summary>
+    void SetAppMenuCallbacks(AppMenuCallbacks callbacks)
+    {
+    }
 }
 
 public sealed record PathPromptOptions(bool Files = true, bool Directories = false, bool Multiple = false, string? Prompt = null);

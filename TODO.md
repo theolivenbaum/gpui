@@ -85,7 +85,8 @@ Last updated: 2026-12-18 (Linux container session).
 - ⬜ Accessibility (AccessKit equivalent: UIA on Windows, NSAccessibility, AT-SPI).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
   ⬜ Native prompt dialogs per platform (NSAlert, TaskDialog, zenity/portal on Linux).
-- ⬜ Menus (app menu on macOS, context menus), system notifications, file dialogs.
+- 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
+- ⬜ Context menus, system notifications, file dialogs.
 - ⬜ Window: decorations (client-side), resize edges, window positioning on displays, appearance (dark mode), blurred background.
 - ⬜ Asset system (`AssetSource`), `ImageCache`, hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Spring/easing animations, gestures (pinch, touch, long press).

@@ -116,6 +116,29 @@ public sealed class Keymap
         return match.Bindings.Count > 0 ? match.Bindings[0].Action : null;
     }
 
+    /// <summary>
+    /// The binding a menu or tooltip should show for <paramref name="action"/> in <paramref name="contexts"/>:
+    /// the most recently added one whose keystrokes would really dispatch it there (not shadowed by
+    /// another binding or disabled by NoAction).
+    /// </summary>
+    public KeyBinding? HighestPrecedenceBindingFor(IAction action, IReadOnlyList<KeyContext> contexts)
+    {
+        for (int i = _bindings.Count - 1; i >= 0; i--)
+        {
+            KeyBinding binding = _bindings[i];
+            if (!Equals(binding.Action, action))
+            {
+                continue;
+            }
+            KeymapMatch match = BindingsForInput(binding.Keystrokes, contexts);
+            if (match.Bindings.Count > 0 && ReferenceEquals(match.Bindings[0], binding))
+            {
+                return binding;
+            }
+        }
+        return null;
+    }
+
     /// <summary>The bindings that would trigger <paramref name="action"/>, for menus and tooltips.</summary>
     public IEnumerable<KeyBinding> BindingsFor(IAction action) => _bindings.Where(b => Equals(b.Action, action));
 }

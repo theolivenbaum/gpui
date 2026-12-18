@@ -30,6 +30,7 @@ public sealed class App : AppContextBase
         TextSystemCore = new TextSystem(platform.TextSystem);
         Keymap = new Keymap();
         AsyncApp = new AsyncApp(this);
+        InitAppMenus();
     }
 
     internal override App Core => this;
@@ -473,6 +474,58 @@ public sealed class App : AppContextBase
         }
         list.Add((action, app) => handler((TAction)action, app));
     }
+
+    internal bool HasGlobalActionListener(Type actionType) =>
+        _globalActionListeners.TryGetValue(actionType, out List<Action<IAction, App>>? list) && list.Count > 0;
+
+    private IReadOnlyList<Menu>? _menus;
+
+    internal IReadOnlyList<Menu>? MenusCore => _menus;
+
+    internal void SetMenusCore(IReadOnlyList<Menu> menus)
+    {
+        _menus = menus;
+        PlatformCore.InstallMenus(menus, Keymap);
+    }
+
+    /// <summary>The active window, if the platform reports one.</summary>
+    public Window? ActiveWindow => _windows.Values.FirstOrDefault(w => w.IsActive);
+
+    /// <summary>Wires native menus to action dispatch (GPUI's <c>init_app_menus</c>).</summary>
+    private void InitAppMenus() => PlatformCore.SetAppMenuCallbacks(new AppMenuCallbacks
+    {
+        OnWillOpen = () => ForegroundExecutorCore.Spawn(() =>
+        {
+            Updating(() =>
+            {
+                foreach (Window window in _windows.Values)
+                {
+                    window.ClearPendingKeystrokes();
+                }
+            });
+            return Task.CompletedTask;
+        }),
+        Validate = action =>
+        {
+            if (ActiveWindow is { } window)
+            {
+                return new MenuCommandState(window.IsActionAvailable(action), window.HighestPrecedenceBindingForAction(action));
+            }
+            return new MenuCommandState(HasGlobalActionListener(action.GetType()), Keymap.HighestPrecedenceBindingFor(action, []));
+        },
+        OnAction = action => ForegroundExecutorCore.Spawn(() =>
+        {
+            if (ActiveWindow is { } window)
+            {
+                Updating(() => window.DispatchAction(action));
+            }
+            else
+            {
+                DispatchGlobalAction(action);
+            }
+            return Task.CompletedTask;
+        }),
+    });
 
     internal bool DispatchGlobalAction(IAction action)
     {

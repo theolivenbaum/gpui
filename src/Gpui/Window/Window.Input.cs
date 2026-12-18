@@ -436,6 +436,13 @@ public sealed partial class Window
         handler.ReplaceTextInRange(null, text, this, _app);
     }
 
+    /// <summary>Drops a half-typed key sequence (e.g. when a menu opens).</summary>
+    public void ClearPendingKeystrokes()
+    {
+        _pendingKeystrokes.Clear();
+        _pendingGeneration++;
+    }
+
     private void FlushPendingKeystrokes()
     {
         Keystroke[] pending = [.. _pendingKeystrokes];
@@ -446,6 +453,31 @@ public sealed partial class Window
             DispatchTextInput(keystroke);
         }
     }
+
+    /// <summary>Whether dispatching <paramref name="action"/> now would reach a handler (focused path or app-level).</summary>
+    public bool IsActionAvailable(IAction action)
+    {
+        Type type = action.GetType();
+        Frame frame = _renderedFrame;
+        foreach (int index in DispatchPath())
+        {
+            if (frame.DispatchNodes[index].ActionListeners is { } listeners)
+            {
+                foreach (var (actionType, _) in listeners)
+                {
+                    if (actionType == type)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        return _app.HasGlobalActionListener(type);
+    }
+
+    /// <summary>The binding to show for <paramref name="action"/> given the current focus.</summary>
+    public KeyBinding? HighestPrecedenceBindingForAction(IAction action) =>
+        _app.Keymap.HighestPrecedenceBindingFor(action, ContextStack());
 
     /// <summary>Dispatches an action through the focused element's path, then to app-level handlers.</summary>
     public bool DispatchAction(IAction action) => DispatchAction(action, DispatchPath());
