@@ -104,6 +104,34 @@ public class WindowTests
         Assert.All(quads, q => Assert.Equal(40f, q.Bounds.Origin.Y.Value));
     }
 
+    [Fact]
+    public void LayoutPlacesGridChildren()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new GridView()));
+        Quad[] quads = window.Scene.Quads.AsSpan().ToArray();
+        Assert.Equal(6, quads.Length);
+        // Three 100px columns with 10px gaps; rows are 20px tall with 10px gaps.
+        Assert.Equal(
+            [(0f, 0f, 210f), (220f, 0f, 100f), (0f, 30f, 100f), (110f, 30f, 100f), (0f, 60f, 320f), (0f, 90f, 100f)],
+            quads.Select(q => (q.Bounds.Origin.X.Value, q.Bounds.Origin.Y.Value, q.Bounds.Size.Width.Value)));
+        Assert.All(quads, q => Assert.Equal(20f, q.Bounds.Size.Height.Value));
+    }
+
+    private sealed class GridView : IRender<GridView>
+    {
+        public IIntoElement Render(Window window, Context<GridView> cx) =>
+            Div().Grid().GridCols(3).Gap(Px(10)).W(Px(320))
+                .Children(
+                    Div().H(Px(20)).ColSpan(2).Bg(Red()),
+                    Div().H(Px(20)).Bg(Green()),
+                    Div().H(Px(20)).Bg(Blue()),
+                    Div().H(Px(20)).Bg(Red()),
+                    // Spans the whole row, so it moves past the free cell left in the second row.
+                    Div().H(Px(20)).ColSpanFull().Bg(Green()),
+                    Div().H(Px(20)).Bg(Blue()));
+    }
+
     private sealed class FlexView : IRender<FlexView>
     {
         public IIntoElement Render(Window window, Context<FlexView> cx) =>

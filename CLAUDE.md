@@ -17,7 +17,7 @@ as the work it tracks.
 Gpui.slnx                       solution (all projects)
 src/Gpui.Util                   SharedString, pooled collections, hashing, small helpers
 src/Gpui.Scheduler              executors, dispatchers, deterministic test scheduler
-src/Gpui.Layout                 flexbox/block layout engine (port of the subset of Taffy GPUI uses)
+src/Gpui.Layout                 flexbox/block/grid layout engine (port of the subset of Taffy GPUI uses)
 src/Gpui.Text.OpenType          pure C# OpenType/TrueType parser, shaper and glyph rasterizer
 src/Gpui.Text                   IPlatformTextSystem over Gpui.Text.OpenType (font matching, fallback)
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input

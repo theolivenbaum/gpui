@@ -8,7 +8,7 @@ Last updated: 2026-12-18 (Linux container session).
 
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
-| Linux (X11) | ✅ | ✅ 996 passing | ✅ HelloWorld under Xvfb | Software renderer + XPutImage |
+| Linux (X11) | ✅ | ✅ 1279 of 1280 passing (`FontCollectionTests.SystemFonts` expects DejaVu Sans as the default sans font; it fails when Noto Sans is also installed) | ✅ HelloWorld under Xvfb | Software renderer + XPutImage |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
 | macOS | ✅ (cross-compiled) | ⬜ run them | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
@@ -32,7 +32,7 @@ Last updated: 2026-12-18 (Linux container session).
 |---|---|---|
 | `gpui_util`, `gpui_shared_string` | `Gpui.Util` (pooled collections, FxHash); strings are `string` | 🟡 |
 | `gpui_scheduler` | `Gpui.Scheduler` (executors, `TestDispatcher`, `MainThreadDispatcher`, pooled timers) | 🟡 |
-| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/leaf; 742 fixture tests) | 🟡 grid missing |
+| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/grid/leaf; 1022 fixture tests) | 🟡 named grid lines/areas missing |
 | `gpui` | `Gpui` | 🟡 see below |
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
@@ -87,7 +87,16 @@ Last updated: 2026-12-18 (Linux container session).
 
 ## Layout (`src/Gpui.Layout`)
 - ✅ Flexbox, block (with margin collapsing), leaf/measure, absolute positioning, caching, rounding (disabled by GPUI).
-- ⬜ **CSS Grid** (`grid_cols`/`grid_rows`/`grid_location` → `repeat(N, minmax(...))`). Currently laid out as flex.
+- ✅ **CSS Grid** (port of Taffy 0.9.2 `compute/grid`): explicit/implicit tracks, auto-placement (row/column, sparse/dense),
+  track sizing (fixed, %, fr, `minmax`, `fit-content`, auto/min-/max-content), `repeat()` with counts and auto-fill/auto-fit,
+  gaps, track alignment (justify/align-content) and item alignment (justify-items/-self, align-items/-self, auto margins),
+  absolutely positioned children with grid-line insets, first-baseline. 280 Taffy grid fixtures (grid, blockgrid, gridflex,
+  border-box variants) pass; zero steady-state allocations. GPUI's `GridCols`/`GridRows`(`MinContent`/`MaxContent`) map to
+  `repeat(N, minmax(...))` (track lists cached per template), `ColSpan`/`ColStart`/`RowSpan`/... to `grid-row`/`grid-column`.
+- ⬜ Grid: named lines and `grid-template-areas` (Taffy's `NamedLineResolver`), `item_is_replaced`, calc(). GPUI doesn't
+  expose them, so the port stops at line numbers and spans. GPUI also doesn't map justify-items/justify-self (the layout
+  engine supports them).
+- ⬜ Content-box fixture variants: the generator translates only Taffy's `__border_box` tests (GPUI is border-box only).
 - ⬜ Cross-frame layout reuse (GPUI's `LayoutCache`).
 - ⚠️ **Behavior divergence from GPUI:** the port is Taffy 0.9.2, GPUI ships Taffy 0.16.1, and they lay out nested
   `flex-wrap` + `space-between` trees differently (`benchmarks/`, `GPUI_BENCH_CHECK=1`). Chromium agrees with the port
