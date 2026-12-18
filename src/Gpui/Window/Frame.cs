@@ -117,8 +117,11 @@ internal sealed class Frame : IDisposable
     /// <summary>The focused element's text input handler, registered during paint.</summary>
     public IInputHandler? InputHandler { get; set; }
 
+    public TabStopMap TabStops { get; } = new();
+
     public void Clear()
     {
+        TabStops.Clear();
         Elements.Release();
         InputHandler = null;
         Scene.Clear();

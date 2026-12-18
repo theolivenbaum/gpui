@@ -42,6 +42,24 @@ public sealed class App : AppContextBase
 
     public Keymap Keymap { get; }
 
+    /// <summary>The drag in progress, started by an element's <c>OnDrag</c> (GPUI's <c>cx.active_drag</c>).</summary>
+    public ActiveDrag? ActiveDrag { get; internal set; }
+
+    public bool HasActiveDrag => ActiveDrag is not null;
+
+    /// <summary>The dragged value if a drag of type <typeparamref name="T"/> is in progress.</summary>
+    public T? ActiveDragValue<T>() where T : class => ActiveDrag?.Value as T;
+
+    /// <summary>Cancels the drag in progress without dropping it.</summary>
+    public void StopActiveDrag(Window window)
+    {
+        if (ActiveDrag is not null)
+        {
+            ActiveDrag = null;
+            window.Refresh();
+        }
+    }
+
     public AsyncApp AsyncApp { get; }
 
     public bool IsQuitting { get; private set; }

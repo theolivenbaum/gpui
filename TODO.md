@@ -71,11 +71,17 @@ Last updated: 2026-12-18 (Linux container session).
 - ⬜ **Bounds tree** for draw orders (`scene/bounds_tree.rs`) so non-overlapping primitives batch together.
 - ⬜ Quad splitting (`insert_quad` interior/strip split) — only a GPU optimization; software renderer doesn't need it.
 - ⬜ **Cached views / `View::cached`** with reuse keys and append-only frame buffers (`window/frame_records.rs`).
-- ⬜ Elements: `UniformList`, `List` (needs `SumTree`), `Img` + image loading/decoding/cache, `Svg` (needs an SVG
-  parser/rasterizer), `Anchored`, `Deferred`, `Animation`/`with_animation`, `Surface`, tooltips, drag & drop, group hover.
-- ⬜ Text input: `IPlatformInputHandler` wiring, `ElementInputHandler`, IME composition on every backend.
-- ⬜ Keymap: multi-keystroke sequences, full context predicate grammar (`Editor && !vim_mode`), pending input timeout.
-- ⬜ Tab stops / focus navigation, `FocusHandle` release tracking.
+- ✅ Elements: `UniformList`, `List` (Fenwick height index instead of `SumTree`), `Anchored`, `Deferred`,
+  `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
+  flip), drag & drop (`OnDrag`/`OnDrop`/`DragOver`/`CanDrop`, 2 px threshold, preview overlay), `Group`/`GroupHover`/
+  `GroupActive` (innermost-group stack, paint-time style like GPUI). Tests: `ListTests`, `InteractionTests`.
+- ⬜ Elements: `Img`/`Svg` (in progress), `Surface`, spring animations, `repeat_synced`, hoverable tooltips,
+  external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
+- 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition on
+  every backend remains.
+- ✅ Keymap: multi-keystroke sequences, context predicate grammar, NoAction, pending input timeout.
+- ✅ Tab stops: `FocusHandle.TabIndex/TabStop`, `Div.TabIndex/TabGroup`, `Window.FocusNext/FocusPrev` (port of `TabStopMap`).
+  ⬜ `FocusHandle` release tracking, focus-in/out listeners.
 - ⬜ Accessibility (AccessKit equivalent: UIA on Windows, NSAccessibility, AT-SPI).
 - ⬜ Menus (app menu on macOS, context menus), system notifications, file dialogs, prompts.
 - ⬜ Window: decorations (client-side), resize edges, window positioning on displays, appearance (dark mode), blurred background.

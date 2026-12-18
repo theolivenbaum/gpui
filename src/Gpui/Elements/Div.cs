@@ -7,13 +7,16 @@ internal sealed class InteractiveState
     public bool Pressed;
     public Point<Pixels> ScrollOffset;
     public Size<Pixels> ContentSize;
+    public Point<Pixels>? DragStart;
+    public bool TooltipPending;
+    public int TooltipGeneration;
 }
 
 /// <summary>
 /// The workhorse container: a styled flexbox/block box with children, mouse and keyboard
 /// handlers, hover/active styles, focus and scrolling. Create with <see cref="Elements.Div"/>.
 /// </summary>
-public class Div : Element, IStyled
+public partial class Div : Element, IStyled
 {
     private readonly List<Element> _children = [];
     private readonly List<LayoutId> _childLayouts = [];
@@ -66,6 +69,7 @@ public class Div : Element, IStyled
         _style = default;
         _hitbox = null;
         _state = null;
+        ResetInteractions();
         Style.Reset();
     }
 
@@ -213,12 +217,13 @@ public class Div : Element, IStyled
     private bool IsInteractive =>
         _clickListeners is not null || _mouseDownListeners is not null || _mouseUpListeners is not null || _mouseMoveListeners is not null
         || _scrollListeners is not null || _hoverStyle is not null || _activeStyle is not null || _hoverListener is not null
-        || _focusHandle is not null || _occlude || Style.MouseCursor is not null;
+        || _focusHandle is not null || _occlude || Style.MouseCursor is not null || HasExtendedInteractivity;
 
     private bool IsScrollable => Style.OverflowX == Overflow.Scroll || Style.OverflowY == Overflow.Scroll;
 
     protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
     {
+        EnsureTabIndexFocusHandle(id, window);
         _state = id is { } gid && (IsInteractive || IsScrollable) ? window.ElementState<InteractiveState>(gid) : null;
         _style = ComputeStyle(window);
 
@@ -318,12 +323,32 @@ public class Div : Element, IStyled
             window.PushDispatchNode(_keyContext, _focusHandle);
             RegisterKeyListeners(window, cx);
         }
+        if (HasPaintTimeStyles)
+        {
+            // Group hover/active and drag-over depend on this frame's hit test, like GPUI's paint-time style.
+            _style = ComputeStyle(window);
+            RefinePaintTimeStyle(ref _style, window, cx);
+        }
+        if (_tabGroup)
+        {
+            window.BeginTabGroup(_tabIndex ?? 0);
+        }
+        if (_focusHandle is not null)
+        {
+            window.InsertTabStop(_focusHandle);
+        }
+        bool pushedGroup = _group is not null && _hitbox is not null;
+        if (pushedGroup)
+        {
+            window.PushGroupHitbox(_group!, _hitbox!.Value);
+        }
         bool pushedOpacity = window.PushElementOpacity(_style.Opacity);
         try
         {
             if (_hitbox is { } hitbox)
             {
                 RegisterMouseListeners(hitbox, bounds, window);
+                RegisterExtendedMouseListeners(hitbox, window);
                 if (_style.MouseCursor is { } cursor)
                 {
                     window.SetCursorStyle(cursor, hitbox);
@@ -358,6 +383,14 @@ public class Div : Element, IStyled
             if (pushedOpacity)
             {
                 window.PopElementOpacity();
+            }
+            if (pushedGroup)
+            {
+                window.PopGroupHitbox(_group!);
+            }
+            if (_tabGroup)
+            {
+                window.EndTabGroup();
             }
         }
         if (pushedNode)
@@ -527,7 +560,7 @@ public class Div : Element, IStyled
                     state.Pressed = false;
                     w.Refresh();
                 }
-                if (pendingDown is { } down && e.Button == MouseButton.Left && hitbox.IsHovered(w) && clicks is not null)
+                if (pendingDown is { } down && e.Button == MouseButton.Left && hitbox.IsHovered(w) && clicks is not null && !cx.HasActiveDrag)
                 {
                     pendingDown = null;
                     var click = new ClickEvent(down, e);

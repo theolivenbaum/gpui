@@ -72,12 +72,14 @@ public sealed partial class Window
         return new DispatchEventResult(_propagateEvent, false);
     }
 
+    private readonly HitTest _previousHitTest = new();
+    private MouseListener[] _listenerSnapshot = [];
+
     private void DispatchMouseEvent(PlatformInput input)
     {
-        var previous = new HitTest();
-        previous.CopyFrom(_renderedFrame.HitTest);
+        _previousHitTest.CopyFrom(_renderedFrame.HitTest);
         _renderedFrame.ComputeHitTest(MousePosition);
-        if (!previous.SameAs(_renderedFrame.HitTest))
+        if (!_previousHitTest.SameAs(_renderedFrame.HitTest))
         {
             // Hover changed: elements with hover styles need to repaint.
             Invalidate();
@@ -89,35 +91,45 @@ public sealed partial class Window
             _pendingMouseDown = down;
         }
 
+        // Listeners may register more listeners (by drawing); dispatch to the ones present now.
         List<MouseListener> listeners = _renderedFrame.MouseListeners;
-        MouseListener[] snapshot = [.. listeners];
-        Type type = input.GetType();
-        foreach (MouseListener listener in snapshot)
+        int count = listeners.Count;
+        MouseListener[] snapshot = _listenerSnapshot.Length >= count ? _listenerSnapshot : (_listenerSnapshot = new MouseListener[Math.Max(count, _listenerSnapshot.Length * 2)]);
+        listeners.CopyTo(snapshot);
+        try
         {
-            if (listener.EventType.IsAssignableFrom(type))
+            Type type = input.GetType();
+            for (int i = 0; i < count && _propagateEvent; i++)
             {
-                listener.Handler(input, DispatchPhase.Capture, this, _app);
-                if (!_propagateEvent)
+                MouseListener listener = snapshot[i];
+                if (listener.EventType.IsAssignableFrom(type))
                 {
-                    return;
+                    listener.Handler(input, DispatchPhase.Capture, this, _app);
+                }
+            }
+            for (int i = count - 1; i >= 0 && _propagateEvent; i--)
+            {
+                MouseListener listener = snapshot[i];
+                if (listener.EventType.IsAssignableFrom(type))
+                {
+                    listener.Handler(input, DispatchPhase.Bubble, this, _app);
                 }
             }
         }
-        for (int i = snapshot.Length - 1; i >= 0; i--)
+        finally
         {
-            MouseListener listener = snapshot[i];
-            if (listener.EventType.IsAssignableFrom(type))
-            {
-                listener.Handler(input, DispatchPhase.Bubble, this, _app);
-                if (!_propagateEvent)
-                {
-                    break;
-                }
-            }
+            Array.Clear(snapshot, 0, count);
         }
+
         if (input is MouseUpEvent)
         {
             _pendingMouseDown = null;
+            FinishMouseDrag();
+        }
+        else if (input is MouseMoveEvent && _app.HasActiveDrag)
+        {
+            // The preview follows the cursor.
+            Refresh();
         }
     }
 
