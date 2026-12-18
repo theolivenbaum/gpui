@@ -1,0 +1,291 @@
+using System.Numerics;
+using static Gpui.Renderer.Vulkan.Tests.RenderComparison;
+
+namespace Gpui.Renderer.Vulkan.Tests;
+
+/// <summary>
+/// The Vulkan renderer (headless, on whatever device is present: lavapipe in CI) must match the
+/// software renderer pixel for pixel within ±3 per channel, except for a small fraction of pixels
+/// along antialiased edges.
+/// </summary>
+public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper output)
+{
+    private readonly RenderComparison _compare = new(fixture, output);
+
+    [Fact]
+    public void SolidQuads() => _compare.AssertMatches(nameof(SolidQuads), 96, 64, (s, _) =>
+    {
+        s.Insert(new Quad { Bounds = Rect(10, 10, 20, 20), ContentMask = Mask(96, 64), Background = Rgb(0xff0000) });
+        s.Insert(new Quad { Bounds = Rect(20, 15, 40, 30), ContentMask = Mask(96, 64), Background = Rgba(0x0000ff80) });
+        s.Insert(new Quad { Bounds = Rect(50.5f, 5.25f, 30.5f, 50.75f), ContentMask = Mask(96, 64), Background = Rgba(0x00aa00c0) });
+    }, tolerance: 1, maxDifferingFraction: 0);
+
+    [Fact]
+    public void RoundedAndBorderedQuads() => _compare.AssertMatches(nameof(RoundedAndBorderedQuads), 160, 120, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(160, 120);
+        s.Insert(new Quad { Bounds = Rect(4, 4, 60, 60), ContentMask = mask, Background = Rgb(0x223344), CornerRadii = Corners<ScaledPixels>.All(new(30)) });
+        s.Insert(new Quad
+        {
+            Bounds = Rect(70, 4, 80, 50),
+            ContentMask = mask,
+            Background = Rgba(0xffcc0080),
+            BorderColor = Rgb(0x000000),
+            BorderWidths = new Edges<ScaledPixels>(new(1), new(4), new(8), new(2)),
+            CornerRadii = new Corners<ScaledPixels>(new(0), new(12), new(20), new(6)),
+        });
+        s.Insert(new Quad
+        {
+            Bounds = Rect(10.5f, 70.5f, 140, 40),
+            ContentMask = mask,
+            Background = Hsla.TransparentBlack,
+            BorderColor = Rgba(0x0066ffcc),
+            BorderWidths = Edges<ScaledPixels>.All(new(3)),
+            CornerRadii = Corners<ScaledPixels>.All(new(10)),
+        });
+    });
+
+    [Fact]
+    public void DashedBorders() => _compare.AssertMatches(nameof(DashedBorders), 200, 120, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(200, 120);
+        s.Insert(new Quad
+        {
+            Bounds = Rect(8, 8, 80, 50),
+            ContentMask = mask,
+            Background = Rgb(0xf0f0f0),
+            BorderStyle = BorderStyle.Dashed,
+            BorderColor = Rgb(0xcc0000),
+            BorderWidths = Edges<ScaledPixels>.All(new(2)),
+        });
+        s.Insert(new Quad
+        {
+            Bounds = Rect(100, 8, 90, 100),
+            ContentMask = mask,
+            Background = Rgb(0xeeeeff),
+            BorderStyle = BorderStyle.Dashed,
+            BorderColor = Rgb(0x0000aa),
+            BorderWidths = new Edges<ScaledPixels>(new(2), new(4), new(2), new(4)),
+            CornerRadii = Corners<ScaledPixels>.All(new(16)),
+        });
+    });
+
+    [Fact]
+    public void Gradients() => _compare.AssertMatches(nameof(Gradients), 200, 140, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(200, 140);
+        s.Insert(new Quad { Bounds = Rect(4, 4, 90, 60), ContentMask = mask, Background = LinearGradient(90, LinearColorStop(Rgb(0xff0000), 0), LinearColorStop(Rgb(0x0000ff), 1)) });
+        s.Insert(new Quad
+        {
+            Bounds = Rect(100, 4, 90, 60),
+            ContentMask = mask,
+            Background = LinearGradient(45, LinearColorStop(Rgb(0x00ff00), 0.2f), LinearColorStop(Rgba(0x000000ff), 0.8f)).WithColorSpace(ColorSpace.Oklab),
+            CornerRadii = Corners<ScaledPixels>.All(new(12)),
+        });
+        s.Insert(new Quad { Bounds = Rect(4, 70, 90, 60), ContentMask = mask, Background = PatternSlash(Rgb(0x884400), 2, 4) });
+        s.Insert(new Quad { Bounds = Rect(100, 70, 90, 60), ContentMask = mask, Background = Checkerboard(Rgba(0x00000080), 8) });
+    });
+
+    [Fact]
+    public void Shadows() => _compare.AssertMatches(nameof(Shadows), 200, 120, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(200, 120);
+        foreach ((float x, float blur, float radius, bool inset) in new[] { (10f, 0f, 0f, false), (70f, 6f, 8f, false), (130f, 4f, 12f, true) })
+        {
+            Bounds<ScaledPixels> shape = Rect(x + 10, 25, 40, 50);
+            Bounds<ScaledPixels> bounds = inset ? shape : shape.Dilate(new(blur * 3));
+            s.Insert(new Shadow
+            {
+                Bounds = bounds,
+                ContentMask = mask,
+                Color = Rgba(0x00000099),
+                BlurRadius = new(blur),
+                CornerRadii = Corners<ScaledPixels>.All(new(radius)),
+                ShapeBounds = shape,
+                ShapeCornerRadii = Corners<ScaledPixels>.All(new(radius)),
+                Inset = inset,
+            });
+        }
+    });
+
+    [Fact]
+    public void Underlines() => _compare.AssertMatches(nameof(Underlines), 160, 60, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(160, 60);
+        s.Insert(new Underline { Bounds = Rect(10, 10, 140, 2), ContentMask = mask, Color = Rgb(0x0000ff), Thickness = new(2) });
+        s.Insert(new Underline { Bounds = Rect(10, 30, 140, 8), ContentMask = mask, Color = Rgb(0xcc0000), Thickness = new(2), Wavy = true });
+        s.Insert(new Underline { Bounds = Rect(10.5f, 45.5f, 100, 1.5f), ContentMask = mask, Color = Rgba(0x00000080), Thickness = new(1.5f) });
+    });
+
+    [Fact]
+    public void ContentMasks() => _compare.AssertMatches(nameof(ContentMasks), 120, 120, (s, _) =>
+    {
+        s.Insert(new Quad { Bounds = Rect(0, 0, 120, 120), ContentMask = Mask(50, 50, 10, 10), Background = Rgb(0x00ff00) });
+        // Fractional masks antialias their edges.
+        s.Insert(new Quad { Bounds = Rect(0, 0, 120, 120), ContentMask = Mask(40.5f, 30.25f, 70.25f, 60.5f), Background = Rgba(0xff000099), CornerRadii = Corners<ScaledPixels>.All(new(20)) });
+        s.Insert(new Underline { Bounds = Rect(0, 100, 120, 6), ContentMask = Mask(60.5f, 120, 30), Color = Rgb(0x0000ff), Thickness = new(3), Wavy = true });
+        s.Insert(new Shadow
+        {
+            Bounds = Rect(0, 60, 60, 60),
+            ContentMask = Mask(30, 30, 5, 65),
+            Color = Rgba(0x000000aa),
+            BlurRadius = new(5),
+            ShapeBounds = Rect(15, 75, 30, 30),
+        });
+    });
+
+    [Fact]
+    public void PathsNonZeroAndEvenOdd() => _compare.AssertMatches(nameof(PathsNonZeroAndEvenOdd), 220, 120, (s, _) =>
+    {
+        foreach ((float ox, FillRule rule) in new[] { (0f, FillRule.NonZero), (110f, FillRule.EvenOdd) })
+        {
+            using var star = new PathBuilder { FillRule = rule };
+            // A five-pointed star (self-intersecting) and a circle with a same-direction inner circle.
+            for (int i = 0; i < 5; i++)
+            {
+                float a = (-MathF.PI / 2) + (i * 4 * MathF.PI / 5);
+                var p = new Point<Pixels>(ox + 55 + (45 * MathF.Cos(a)), 55 + (45 * MathF.Sin(a)));
+                if (i == 0)
+                {
+                    star.MoveTo(p);
+                }
+                else
+                {
+                    star.LineTo(p);
+                }
+            }
+            star.Close();
+            s.InsertPath(star.Vertices.AsReadOnlySpan(), star.ContourEnds.AsReadOnlySpan(), Rgba(0x3355ffcc), rule, Mask(220, 120));
+
+            using var rings = new PathBuilder { FillRule = rule };
+            Circle(rings, ox + 30, 100, 15);
+            Circle(rings, ox + 30, 100, 8);
+            s.InsertPath(rings.Vertices.AsReadOnlySpan(), rings.ContourEnds.AsReadOnlySpan(), Rgb(0xdd2200), rule, Mask(220, 120));
+        }
+    });
+
+    [Fact]
+    public void PathsWithGradientAndClip() => _compare.AssertMatches(nameof(PathsWithGradientAndClip), 120, 120, (s, _) =>
+    {
+        using var path = new PathBuilder();
+        path.MoveTo(new(new(10), new(110)));
+        path.CubicTo(new(new(10), new(-20)), new(new(110), new(-20)), new(new(110), new(110)));
+        path.QuadTo(new(new(60), new(60)), new(new(10), new(110)));
+        path.Close();
+        s.InsertPath(path.Vertices.AsReadOnlySpan(), path.ContourEnds.AsReadOnlySpan(),
+            LinearGradient(180, LinearColorStop(Rgb(0xffaa00), 0), LinearColorStop(Rgb(0x8800ff), 1)), FillRule.NonZero, Mask(80.5f, 90, 5, 10));
+    });
+
+    [Fact]
+    public void PolychromeSprites() => _compare.AssertMatches(nameof(PolychromeSprites), 128, 96, (s, atlas) =>
+    {
+        AtlasTile tile = atlas.GetOrInsertWith(AtlasKey.ForImage(1, 0), _ => Checker(16, 12))!.Value;
+        ContentMask<ScaledPixels> mask = Mask(128, 96);
+        s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(4, 4, 16, 12), ContentMask = mask, Opacity = 1 });
+        s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(30, 4, 64, 48), ContentMask = mask, Opacity = 0.6f });
+        s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(4, 56, 48, 36), ContentMask = mask, Opacity = 1, Grayscale = true, CornerRadii = Corners<ScaledPixels>.All(new(10)) });
+        s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(60, 56, 64, 36), ContentMask = Mask(40.5f, 30, 70, 60), Opacity = 1 });
+    });
+
+    [Fact]
+    public void MonochromeSpritesFromAtlas() => _compare.AssertMatches(nameof(MonochromeSpritesFromAtlas), 96, 64, (s, atlas) =>
+    {
+        AtlasTile ring = atlas.GetOrInsertWith(AtlasKey.ForSvg(1, new(new(24), new(24))), _ => RingCoverage(24))!.Value;
+        ContentMask<ScaledPixels> mask = Mask(96, 64);
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(4, 4, 24, 24), ContentMask = mask, Color = Rgb(0x000000), Transformation = TransformationMatrix.Unit });
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(30.6f, 4.4f, 24, 24), ContentMask = mask, Color = Rgba(0xff000099), Transformation = TransformationMatrix.Unit });
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(60, 30, 24, 24), ContentMask = Mask(12, 30, 66, 30), Color = Rgb(0x0000ff), Transformation = TransformationMatrix.Unit });
+    }, tolerance: 1, maxDifferingFraction: 0);
+
+    [Fact]
+    public void ManyPrimitivesWithInterleavedBatches() => _compare.AssertMatches(nameof(ManyPrimitivesWithInterleavedBatches), 320, 240, (s, atlas) =>
+    {
+        AtlasTile glyph = atlas.GetOrInsertWith(AtlasKey.ForSvg(2, new(new(10), new(10))), _ => RingCoverage(10))!.Value;
+        AtlasTile image = atlas.GetOrInsertWith(AtlasKey.ForImage(2, 0), _ => Checker(8, 8))!.Value;
+        ContentMask<ScaledPixels> mask = Mask(320, 240);
+        var random = new Random(1234);
+        for (int i = 0; i < 400; i++)
+        {
+            float x = random.Next(0, 300), y = random.Next(0, 220);
+            switch (i % 6)
+            {
+                case 0:
+                    s.Insert(new Quad { Bounds = Rect(x, y, 20, 14), ContentMask = mask, Background = Hsla((i % 37) / 37f, 0.7f, 0.5f, 0.8f), CornerRadii = Corners<ScaledPixels>.All(new(i % 7)), BorderColor = Black(), BorderWidths = Edges<ScaledPixels>.All(new(i % 3)) });
+                    break;
+                case 1:
+                    s.Insert(new MonochromeSprite { Tile = glyph, Bounds = Rect(x, y, 10, 10), ContentMask = mask, Color = Hsla((i % 11) / 11f, 1, 0.3f, 1), Transformation = TransformationMatrix.Unit });
+                    break;
+                case 2:
+                    s.Insert(new Underline { Bounds = Rect(x, y, 30, 4), ContentMask = mask, Color = Rgb(0x006600), Thickness = new(1), Wavy = i % 4 == 0 });
+                    break;
+                case 3:
+                    s.Insert(new PolychromeSprite { Tile = image, Bounds = Rect(x, y, 8, 8), ContentMask = mask, Opacity = 0.9f });
+                    break;
+                case 4:
+                    s.Insert(new Shadow { Bounds = Rect(x - 6, y - 6, 28, 28), ContentMask = mask, Color = Rgba(0x00000040), BlurRadius = new(2), ShapeBounds = Rect(x, y, 16, 16), ShapeCornerRadii = Corners<ScaledPixels>.All(new(3)) });
+                    break;
+                default:
+                    using (var tri = new PathBuilder())
+                    {
+                        tri.MoveTo(new(new(x), new(y))).LineTo(new(new(x + 18), new(y + 3))).LineTo(new(new(x + 6), new(y + 16))).Close();
+                        s.InsertPath(tri.Vertices.AsReadOnlySpan(), tri.ContourEnds.AsReadOnlySpan(), Rgba(0x9900ccaa), FillRule.NonZero, mask);
+                    }
+                    break;
+            }
+        }
+    });
+
+    [Fact]
+    public void TranslucentClearColor() => _compare.AssertMatches(nameof(TranslucentClearColor), 32, 32, (s, _) =>
+        s.Insert(new Quad { Bounds = Rect(4, 4, 20, 20), ContentMask = Mask(32, 32), Background = Rgba(0xffffff80), CornerRadii = Corners<ScaledPixels>.All(new(6)) }),
+        clearColor: 0x80000040);
+
+    private static void Circle(PathBuilder path, float cx, float cy, float r)
+    {
+        const float k = 0.5522848f;
+        path.MoveTo(new(new(cx + r), new(cy)));
+        path.CubicTo(new(new(cx + r), new(cy + (k * r))), new(new(cx + (k * r)), new(cy + r)), new(new(cx), new(cy + r)));
+        path.CubicTo(new(new(cx - (k * r)), new(cy + r)), new(new(cx - r), new(cy + (k * r))), new(new(cx - r), new(cy)));
+        path.CubicTo(new(new(cx - r), new(cy - (k * r))), new(new(cx - (k * r)), new(cy - r)), new(new(cx), new(cy - r)));
+        path.CubicTo(new(new(cx + (k * r)), new(cy - r)), new(new(cx + r), new(cy - (k * r))), new(new(cx + r), new(cy)));
+        path.Close();
+    }
+
+    /// <summary>A premultiplied BGRA checkerboard with translucent cells.</summary>
+    internal static RasterizedTile Checker(int w, int h)
+    {
+        var bytes = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int i = ((y * w) + x) * 4;
+                bool odd = ((x / 2) + (y / 2)) % 2 == 1;
+                byte a = odd ? (byte)255 : (byte)128;
+                (byte r, byte g, byte b) = odd ? ((byte)200, (byte)30, (byte)(x * 255 / w)) : ((byte)0, (byte)(y * 128 / h), (byte)100);
+                bytes[i + 0] = b;
+                bytes[i + 1] = g;
+                bytes[i + 2] = r;
+                bytes[i + 3] = a;
+            }
+        }
+        return new RasterizedTile(new(new(w), new(h)), bytes);
+    }
+
+    /// <summary>Antialiased ring coverage, standing in for a rasterized glyph or SVG.</summary>
+    internal static RasterizedTile RingCoverage(int size)
+    {
+        var bytes = new byte[size * size];
+        float c = size / 2f;
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float d = Vector2.Distance(new(x + 0.5f, y + 0.5f), new(c, c));
+                float coverage = Math.Clamp(0.5f - MathF.Abs(d - (size * 0.35f)) + (size * 0.08f), 0, 1);
+                bytes[(y * size) + x] = (byte)(coverage * 255);
+            }
+        }
+        return new RasterizedTile(new(new(size), new(size)), bytes);
+    }
+}

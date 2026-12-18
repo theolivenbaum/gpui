@@ -162,6 +162,12 @@ public interface IPlatformWindow : IDisposable
     /// <summary>Asks for <see cref="PlatformWindowCallbacks.RequestFrame"/> at the next vsync.</summary>
     void RequestFrame();
 
+    /// <summary>
+    /// Shows a native message dialog and completes with the index of the chosen answer, or returns null
+    /// if the platform has none (GPUI then renders a prompt in the window).
+    /// </summary>
+    Task<int>? Prompt(PromptLevel level, string message, string? detail, IReadOnlyList<PromptButton> answers) => null;
+
     /// <summary>Presents a finished scene.</summary>
     void Draw(Scene scene);
 
@@ -221,6 +227,20 @@ public interface IPlatform
     Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options);
 
     Task<string?> PromptForNewPath(string directory, string? suggestedName);
+
+    /// <summary>Installs the application's menu bar on platforms with native menus.</summary>
+    void InstallMenus(IReadOnlyList<Menu> menus, Keymap keymap)
+    {
+    }
+
+    void SetDockMenu(IReadOnlyList<MenuItem> items, Keymap keymap)
+    {
+    }
+
+    /// <summary>Called once at startup with the callbacks native menus use.</summary>
+    void SetAppMenuCallbacks(AppMenuCallbacks callbacks)
+    {
+    }
 }
 
 public sealed record PathPromptOptions(bool Files = true, bool Directories = false, bool Multiple = false, string? Prompt = null);

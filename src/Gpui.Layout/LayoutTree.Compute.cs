@@ -135,8 +135,7 @@ public sealed partial class LayoutTree
             Display.None => ComputeHiddenLayout(node),
             Display.Block => ComputeBlockLayout(node, inputs),
             Display.Flex => ComputeFlexboxLayout(node, inputs),
-            // TODO(grid): port taffy/src/compute/grid. Until then grid containers lay out as flex rows.
-            Display.Grid => ComputeFlexboxLayout(node, inputs),
+            Display.Grid => ComputeGridLayout(node, inputs),
             _ => throw new InvalidOperationException("invalid display"),
         };
     }

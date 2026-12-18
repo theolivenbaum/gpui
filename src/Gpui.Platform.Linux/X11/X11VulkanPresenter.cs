@@ -1,0 +1,73 @@
+using System.Runtime.Versioning;
+using Gpui.Renderer.Vulkan;
+using Gpui.Renderer.Vulkan.Interop;
+
+namespace Gpui.Platform.Linux.X11;
+
+/// <summary>
+/// Opt-in Vulkan presentation for <see cref="X11Window"/> (<c>GPUI_RENDERER=vulkan</c>): draws
+/// scenes to a <c>VK_KHR_xlib_surface</c> swapchain on the process-wide <see cref="VulkanDevice"/>.
+/// Creation returns null, and the window keeps its software renderer, when Vulkan isn't requested
+/// or can't start; after a device loss the window falls back to software as well.
+/// </summary>
+[SupportedOSPlatform("linux")]
+internal sealed class X11VulkanPresenter : IDisposable
+{
+    private readonly VulkanSurfacePresenter _presenter;
+
+    private X11VulkanPresenter(VulkanSurfacePresenter presenter) => _presenter = presenter;
+
+    public IPlatformAtlas Atlas => _presenter.Atlas;
+
+    public static bool Requested => string.Equals(Environment.GetEnvironmentVariable("GPUI_RENDERER"), "vulkan", StringComparison.OrdinalIgnoreCase);
+
+    public static X11VulkanPresenter? TryCreate(nint display, nuint window)
+    {
+        if (!Requested)
+        {
+            return null;
+        }
+        VulkanDevice? device = VulkanDevice.Shared(out string? error);
+        if (device is null)
+        {
+            Console.Error.WriteLine($"GPUI: Vulkan unavailable ({error}); using the software renderer.");
+            return null;
+        }
+        try
+        {
+            return new X11VulkanPresenter(VulkanSurfacePresenter.CreateXlib(device, display, window));
+        }
+        catch (VulkanException e)
+        {
+            Console.Error.WriteLine($"GPUI: Vulkan presentation unavailable ({e.Message}); using the software renderer.");
+            return null;
+        }
+    }
+
+    /// <summary>Draws and presents; false when Vulkan failed and the window should switch to software.</summary>
+    public bool TryDraw(Scene scene, int width, int height)
+    {
+        try
+        {
+            _presenter.Draw(scene, (uint)width, (uint)height);
+            return true;
+        }
+        catch (VulkanException e)
+        {
+            Console.Error.WriteLine($"GPUI: Vulkan rendering failed ({e.Message}); switching to the software renderer.");
+            return false;
+        }
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            _presenter.Dispose();
+        }
+        catch (VulkanException)
+        {
+            // A lost device can't be cleaned up further.
+        }
+    }
+}

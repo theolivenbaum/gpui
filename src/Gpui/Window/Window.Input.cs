@@ -8,6 +8,9 @@ public sealed partial class Window
 
     public FocusId? FocusedId => _focusedId;
 
+    /// <summary>The focused handle, if any (GPUI's <c>window.focused()</c>).</summary>
+    public FocusHandle? FocusedHandle { get; private set; }
+
     private void HookPlatformCallbacks()
     {
         PlatformWindowCallbacks callbacks = PlatformWindow.Callbacks;
@@ -45,6 +48,17 @@ public sealed partial class Window
         _propagateEvent = true;
         switch (input)
         {
+            case MouseDownEvent or MouseUpEvent:
+                LastInputWasKeyboard = false;
+                break;
+            case KeyDownEvent or KeyUpEvent:
+                LastInputWasKeyboard = true;
+                break;
+            default:
+                break;
+        }
+        switch (input)
+        {
             case MouseEvent mouse:
                 MousePosition = mouse.Position;
                 Modifiers = mouse.Modifiers;
@@ -72,12 +86,14 @@ public sealed partial class Window
         return new DispatchEventResult(_propagateEvent, false);
     }
 
+    private readonly HitTest _previousHitTest = new();
+    private MouseListener[] _listenerSnapshot = [];
+
     private void DispatchMouseEvent(PlatformInput input)
     {
-        var previous = new HitTest();
-        previous.CopyFrom(_renderedFrame.HitTest);
+        _previousHitTest.CopyFrom(_renderedFrame.HitTest);
         _renderedFrame.ComputeHitTest(MousePosition);
-        if (!previous.SameAs(_renderedFrame.HitTest))
+        if (!_previousHitTest.SameAs(_renderedFrame.HitTest))
         {
             // Hover changed: elements with hover styles need to repaint.
             Invalidate();
@@ -89,35 +105,45 @@ public sealed partial class Window
             _pendingMouseDown = down;
         }
 
+        // Listeners may register more listeners (by drawing); dispatch to the ones present now.
         List<MouseListener> listeners = _renderedFrame.MouseListeners;
-        MouseListener[] snapshot = [.. listeners];
-        Type type = input.GetType();
-        foreach (MouseListener listener in snapshot)
+        int count = listeners.Count;
+        MouseListener[] snapshot = _listenerSnapshot.Length >= count ? _listenerSnapshot : (_listenerSnapshot = new MouseListener[Math.Max(count, _listenerSnapshot.Length * 2)]);
+        listeners.CopyTo(snapshot);
+        try
         {
-            if (listener.EventType.IsAssignableFrom(type))
+            Type type = input.GetType();
+            for (int i = 0; i < count && _propagateEvent; i++)
             {
-                listener.Handler(input, DispatchPhase.Capture, this, _app);
-                if (!_propagateEvent)
+                MouseListener listener = snapshot[i];
+                if (listener.EventType.IsAssignableFrom(type))
                 {
-                    return;
+                    listener.Handler(input, DispatchPhase.Capture, this, _app);
+                }
+            }
+            for (int i = count - 1; i >= 0 && _propagateEvent; i--)
+            {
+                MouseListener listener = snapshot[i];
+                if (listener.EventType.IsAssignableFrom(type))
+                {
+                    listener.Handler(input, DispatchPhase.Bubble, this, _app);
                 }
             }
         }
-        for (int i = snapshot.Length - 1; i >= 0; i--)
+        finally
         {
-            MouseListener listener = snapshot[i];
-            if (listener.EventType.IsAssignableFrom(type))
-            {
-                listener.Handler(input, DispatchPhase.Bubble, this, _app);
-                if (!_propagateEvent)
-                {
-                    break;
-                }
-            }
+            Array.Clear(snapshot, 0, count);
         }
+
         if (input is MouseUpEvent)
         {
             _pendingMouseDown = null;
+            FinishMouseDrag();
+        }
+        else if (input is MouseMoveEvent && _app.HasActiveDrag)
+        {
+            // The preview follows the cursor.
+            Refresh();
         }
     }
 
@@ -133,6 +159,7 @@ public sealed partial class Window
             return;
         }
         _focusedId = handle.Id;
+        FocusedHandle = handle;
         ResolveFocusPath(_renderedFrame);
         Invalidate();
     }
@@ -140,6 +167,7 @@ public sealed partial class Window
     public void Blur()
     {
         _focusedId = null;
+        FocusedHandle = null;
         _renderedFrame.FocusPath.Clear();
         Invalidate();
     }
@@ -408,6 +436,13 @@ public sealed partial class Window
         handler.ReplaceTextInRange(null, text, this, _app);
     }
 
+    /// <summary>Drops a half-typed key sequence (e.g. when a menu opens).</summary>
+    public void ClearPendingKeystrokes()
+    {
+        _pendingKeystrokes.Clear();
+        _pendingGeneration++;
+    }
+
     private void FlushPendingKeystrokes()
     {
         Keystroke[] pending = [.. _pendingKeystrokes];
@@ -418,6 +453,31 @@ public sealed partial class Window
             DispatchTextInput(keystroke);
         }
     }
+
+    /// <summary>Whether dispatching <paramref name="action"/> now would reach a handler (focused path or app-level).</summary>
+    public bool IsActionAvailable(IAction action)
+    {
+        Type type = action.GetType();
+        Frame frame = _renderedFrame;
+        foreach (int index in DispatchPath())
+        {
+            if (frame.DispatchNodes[index].ActionListeners is { } listeners)
+            {
+                foreach (var (actionType, _) in listeners)
+                {
+                    if (actionType == type)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        return _app.HasGlobalActionListener(type);
+    }
+
+    /// <summary>The binding to show for <paramref name="action"/> given the current focus.</summary>
+    public KeyBinding? HighestPrecedenceBindingForAction(IAction action) =>
+        _app.Keymap.HighestPrecedenceBindingFor(action, ContextStack());
 
     /// <summary>Dispatches an action through the focused element's path, then to app-level handlers.</summary>
     public bool DispatchAction(IAction action) => DispatchAction(action, DispatchPath());

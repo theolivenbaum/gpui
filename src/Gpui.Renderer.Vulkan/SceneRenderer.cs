@@ -1,0 +1,411 @@
+using System.Numerics;
+using Gpui.Renderer.Vulkan.Interop;
+
+namespace Gpui.Renderer.Vulkan;
+
+/// <summary>Per-frame-in-flight resources: a command buffer, its fence and the instance buffers it reads.</summary>
+internal sealed unsafe class FrameResources : IDisposable
+{
+    private readonly VulkanDevice _device;
+
+    public FrameResources(VulkanDevice device, VkCommandPool pool, VkDescriptorSet instanceSet)
+    {
+        _device = device;
+        VkDeviceApi api = device.Api;
+        var alloc = new VkCommandBufferAllocateInfo
+        {
+            SType = VkStructureType.CommandBufferAllocateInfo,
+            CommandPool = pool,
+            Level = VkConst.CommandBufferLevelPrimary,
+            CommandBufferCount = 1,
+        };
+        VkCommandBuffer cmd;
+        // SAFETY: stack locals for each call; handles are destroyed in Dispose.
+        api.AllocateCommandBuffers(device.Device, &alloc, &cmd).Check("vkAllocateCommandBuffers");
+        CommandBuffer = cmd;
+        var fenceInfo = new VkFenceCreateInfo { SType = VkStructureType.FenceCreateInfo, Flags = VkConst.FenceCreateSignaled };
+        VkFence fence;
+        api.CreateFence(device.Device, &fenceInfo, null, &fence).Check("vkCreateFence");
+        Fence = fence;
+        var semaphoreInfo = new VkSemaphoreCreateInfo { SType = VkStructureType.SemaphoreCreateInfo };
+        VkSemaphore acquired;
+        api.CreateSemaphore(device.Device, &semaphoreInfo, null, &acquired).Check("vkCreateSemaphore");
+        ImageAcquired = acquired;
+        InstanceSet = instanceSet;
+        const VkBufferUsageFlags storage = VkBufferUsageFlags.StorageBuffer;
+        Buffers =
+        [
+            new GrowableBuffer(device, storage, 64 * GpuQuad.Size),
+            new GrowableBuffer(device, storage, 16 * GpuShadow.Size),
+            new GrowableBuffer(device, storage, 16 * GpuUnderline.Size),
+            new GrowableBuffer(device, storage, 256 * GpuMonoSprite.Size),
+            new GrowableBuffer(device, storage, 16 * GpuPolySprite.Size),
+            new GrowableBuffer(device, storage, 16 * GpuPath.Size),
+            new GrowableBuffer(device, storage, 256 * 16),
+        ];
+        Staging = new GrowableBuffer(device, VkBufferUsageFlags.TransferSrc, 64 * 1024);
+        DescriptorsStale = true;
+    }
+
+    public VulkanDevice Device => _device;
+
+    public VkCommandBuffer CommandBuffer { get; }
+
+    public VkFence Fence { get; }
+
+    /// <summary>Signaled by vkAcquireNextImageKHR for this frame (swapchain targets only).</summary>
+    public VkSemaphore ImageAcquired { get; }
+
+    public VkDescriptorSet InstanceSet { get; }
+
+    /// <summary>Indexed by <see cref="InstanceBinding"/>.</summary>
+    public GrowableBuffer[] Buffers { get; }
+
+    public GrowableBuffer Staging { get; }
+
+    public bool DescriptorsStale { get; set; }
+
+    public void Wait()
+    {
+        VkFence fence = Fence;
+        // SAFETY: fence is a live handle on the stack for the call.
+        _device.Api.WaitForFences(_device.Device, 1, &fence, 1, ulong.MaxValue).Check("vkWaitForFences");
+    }
+
+    public void Dispose()
+    {
+        foreach (GrowableBuffer buffer in Buffers)
+        {
+            buffer.Dispose();
+        }
+        Staging.Dispose();
+        // SAFETY: owners wait for the device to go idle first.
+        _device.Api.DestroySemaphore(_device.Device, ImageAcquired, null);
+        _device.Api.DestroyFence(_device.Device, Fence, null);
+    }
+}
+
+/// <summary>
+/// Records a <see cref="Scene"/> into a command buffer: uploads instances into the frame's
+/// persistently mapped buffers, flushes atlas uploads, then draws each batch in paint order with
+/// its kind's pipeline. Shared by the offscreen and swapchain targets.
+/// </summary>
+internal sealed unsafe class SceneRenderer : IDisposable
+{
+    public const int FramesInFlight = 2;
+
+    private readonly VulkanDevice _device;
+    private readonly VkCommandPool _pool;
+    private readonly VkDescriptorPool _descriptorPool;
+    private readonly FrameResources[] _frames = new FrameResources[FramesInFlight];
+    private int _frameIndex;
+
+    public SceneRenderer(VulkanDevice device, VulkanAtlas atlas, VkFormat format, VkImageLayout finalLayout)
+    {
+        _device = device;
+        Atlas = atlas;
+        Pipelines = new ScenePipelines(device, atlas, format, finalLayout);
+        VkDeviceApi api = device.Api;
+        var poolInfo = new VkCommandPoolCreateInfo
+        {
+            SType = VkStructureType.CommandPoolCreateInfo,
+            Flags = VkConst.CommandPoolCreateResetCommandBuffer,
+            QueueFamilyIndex = device.QueueFamily,
+        };
+        VkCommandPool pool;
+        // SAFETY: stack locals for each call; handles are destroyed in Dispose.
+        api.CreateCommandPool(device.Device, &poolInfo, null, &pool).Check("vkCreateCommandPool");
+        _pool = pool;
+
+        var size = new VkDescriptorPoolSize { Type = VkDescriptorType.StorageBuffer, DescriptorCount = FramesInFlight * ScenePipelines.InstanceBindingCount };
+        var descriptorPoolInfo = new VkDescriptorPoolCreateInfo
+        {
+            SType = VkStructureType.DescriptorPoolCreateInfo,
+            MaxSets = FramesInFlight,
+            PoolSizeCount = 1,
+            PPoolSizes = &size,
+        };
+        VkDescriptorPool descriptorPool;
+        api.CreateDescriptorPool(device.Device, &descriptorPoolInfo, null, &descriptorPool).Check("vkCreateDescriptorPool");
+        _descriptorPool = descriptorPool;
+
+        VkDescriptorSetLayout* layouts = stackalloc VkDescriptorSetLayout[FramesInFlight];
+        for (int i = 0; i < FramesInFlight; i++)
+        {
+            layouts[i] = Pipelines.InstanceSetLayout;
+        }
+        var setAlloc = new VkDescriptorSetAllocateInfo
+        {
+            SType = VkStructureType.DescriptorSetAllocateInfo,
+            DescriptorPool = descriptorPool,
+            DescriptorSetCount = FramesInFlight,
+            PSetLayouts = layouts,
+        };
+        VkDescriptorSet* sets = stackalloc VkDescriptorSet[FramesInFlight];
+        api.AllocateDescriptorSets(device.Device, &setAlloc, sets).Check("vkAllocateDescriptorSets");
+        for (int i = 0; i < FramesInFlight; i++)
+        {
+            _frames[i] = new FrameResources(device, pool, sets[i]);
+        }
+    }
+
+    public VulkanAtlas Atlas { get; }
+
+    public ScenePipelines Pipelines { get; }
+
+    /// <summary>Waits for the next frame's previous submission and returns its resources.</summary>
+    public FrameResources BeginFrame()
+    {
+        FrameResources frame = _frames[_frameIndex];
+        _frameIndex = (_frameIndex + 1) % FramesInFlight;
+        frame.Wait();
+        return frame;
+    }
+
+    /// <summary>
+    /// Uploads <paramref name="scene"/> and records the whole pass into the frame's command buffer
+    /// (begun here, left open so the caller can append readback or presentation barriers).
+    /// </summary>
+    public void Record(FrameResources frame, Scene scene, VkFramebuffer framebuffer, uint width, uint height, uint clearColor)
+    {
+        Upload(frame, scene);
+        VkDeviceApi api = _device.Api;
+        VkCommandBuffer cmd = frame.CommandBuffer;
+        // SAFETY: the frame's fence was waited on, so the command buffer is not pending.
+        api.ResetCommandBuffer(cmd, 0).Check("vkResetCommandBuffer");
+        var begin = new VkCommandBufferBeginInfo { SType = VkStructureType.CommandBufferBeginInfo, Flags = VkConst.CommandBufferUsageOneTimeSubmit };
+        api.BeginCommandBuffer(cmd, &begin).Check("vkBeginCommandBuffer");
+
+        Atlas.FlushUploads(cmd, frame.Staging);
+
+        // clearColor is premultiplied 0xAARRGGBB, like Framebuffer pixels.
+        var clear = new VkClearColorValue
+        {
+            R = ((clearColor >> 16) & 0xFF) / 255f,
+            G = ((clearColor >> 8) & 0xFF) / 255f,
+            B = (clearColor & 0xFF) / 255f,
+            A = (clearColor >> 24) / 255f,
+        };
+        var passBegin = new VkRenderPassBeginInfo
+        {
+            SType = VkStructureType.RenderPassBeginInfo,
+            RenderPass = Pipelines.RenderPass,
+            Framebuffer = framebuffer,
+            RenderArea = new VkRect2D { Extent = new VkExtent2D { Width = width, Height = height } },
+            ClearValueCount = 1,
+            PClearValues = &clear,
+        };
+        api.CmdBeginRenderPass(cmd, &passBegin, VkConst.SubpassContentsInline);
+        var viewport = new VkViewport { Width = width, Height = height, MaxDepth = 1 };
+        var scissor = new VkRect2D { Extent = new VkExtent2D { Width = width, Height = height } };
+        api.CmdSetViewport(cmd, 0, 1, &viewport);
+        api.CmdSetScissor(cmd, 0, 1, &scissor);
+        var globals = new GpuGlobals(width, height);
+        api.CmdPushConstants(cmd, Pipelines.Layout, VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment, 0, (uint)sizeof(GpuGlobals), &globals);
+        VkDescriptorSet instanceSet = frame.InstanceSet;
+        api.CmdBindDescriptorSets(cmd, VkConst.PipelineBindPointGraphics, Pipelines.Layout, 0, 1, &instanceSet, 0, null);
+
+        VkPipeline bound = default;
+        AtlasTextureId? boundTexture = null;
+        uint subpixelBase = (uint)scene.MonochromeSprites.Count;
+        foreach (PrimitiveBatch batch in scene.Batches())
+        {
+            VkPipeline pipeline = batch.Kind switch
+            {
+                PrimitiveKind.Shadow => Pipelines.Shadow,
+                PrimitiveKind.Quad => Pipelines.Quad,
+                PrimitiveKind.Path => Pipelines.Path,
+                PrimitiveKind.Underline => Pipelines.Underline,
+                PrimitiveKind.MonochromeSprite or PrimitiveKind.SubpixelSprite => Pipelines.MonoSprite,
+                PrimitiveKind.PolychromeSprite => Pipelines.PolySprite,
+            };
+            uint first = (uint)batch.Start;
+            switch (batch.Kind)
+            {
+                case PrimitiveKind.MonochromeSprite:
+                case PrimitiveKind.SubpixelSprite:
+                case PrimitiveKind.PolychromeSprite:
+                    // An evicted texture (atlas cleared, device lost) misses: skip its sprites.
+                    if (!Atlas.TryGetTexture(batch.TextureId, out VulkanAtlasTexture? texture) || texture!.Image.Layout != VkImageLayout.ShaderReadOnlyOptimal)
+                    {
+                        continue;
+                    }
+                    if (boundTexture != batch.TextureId)
+                    {
+                        VkDescriptorSet set = texture.DescriptorSet;
+                        api.CmdBindDescriptorSets(cmd, VkConst.PipelineBindPointGraphics, Pipelines.Layout, 1, 1, &set, 0, null);
+                        boundTexture = batch.TextureId;
+                    }
+                    if (batch.Kind == PrimitiveKind.SubpixelSprite)
+                    {
+                        first += subpixelBase;
+                    }
+                    break;
+                case PrimitiveKind.Shadow:
+                case PrimitiveKind.Quad:
+                case PrimitiveKind.Path:
+                case PrimitiveKind.Underline:
+                    break;
+            }
+            if (pipeline != bound)
+            {
+                api.CmdBindPipeline(cmd, VkConst.PipelineBindPointGraphics, pipeline);
+                bound = pipeline;
+            }
+            api.CmdDraw(cmd, 4, (uint)batch.Count, 0, first);
+        }
+        api.CmdEndRenderPass(cmd);
+    }
+
+    /// <summary>Ends the command buffer and submits it with the frame's fence.</summary>
+    public void Submit(FrameResources frame, VkSemaphore wait, VkPipelineStageFlags waitStage, VkSemaphore signal)
+    {
+        VkDeviceApi api = _device.Api;
+        VkCommandBuffer cmd = frame.CommandBuffer;
+        api.EndCommandBuffer(cmd).Check("vkEndCommandBuffer");
+        VkFence fence = frame.Fence;
+        // SAFETY: the fence is signaled (waited in BeginFrame) and not in use by another submission.
+        api.ResetFences(_device.Device, 1, &fence).Check("vkResetFences");
+        var info = new VkSubmitInfo
+        {
+            SType = VkStructureType.SubmitInfo,
+            WaitSemaphoreCount = wait.IsNull ? 0u : 1u,
+            PWaitSemaphores = &wait,
+            PWaitDstStageMask = &waitStage,
+            CommandBufferCount = 1,
+            PCommandBuffers = &cmd,
+            SignalSemaphoreCount = signal.IsNull ? 0u : 1u,
+            PSignalSemaphores = &signal,
+        };
+        _device.Submit(info, fence);
+    }
+
+    private static void Upload(FrameResources frame, Scene scene)
+    {
+        GrowableBuffer[] buffers = frame.Buffers;
+        int monoCount = scene.MonochromeSprites.Count + scene.SubpixelSprites.Count;
+        bool replaced = false;
+        replaced |= buffers[(int)InstanceBinding.Quads].Ensure((ulong)scene.Quads.Count * GpuQuad.Size);
+        replaced |= buffers[(int)InstanceBinding.Shadows].Ensure((ulong)scene.Shadows.Count * GpuShadow.Size);
+        replaced |= buffers[(int)InstanceBinding.Underlines].Ensure((ulong)scene.Underlines.Count * GpuUnderline.Size);
+        replaced |= buffers[(int)InstanceBinding.MonoSprites].Ensure((ulong)monoCount * GpuMonoSprite.Size);
+        replaced |= buffers[(int)InstanceBinding.PolySprites].Ensure((ulong)scene.PolychromeSprites.Count * GpuPolySprite.Size);
+        replaced |= buffers[(int)InstanceBinding.Paths].Ensure((ulong)scene.Paths.Count * GpuPath.Size);
+        replaced |= buffers[(int)InstanceBinding.PathEdges].Ensure((ulong)scene.PathVertices.Count * 16);
+        if (replaced || frame.DescriptorsStale)
+        {
+            frame.DescriptorsStale = false;
+            WriteDescriptors(frame);
+        }
+
+        Span<GpuQuad> quads = buffers[(int)InstanceBinding.Quads].Current.AsSpan<GpuQuad>(scene.Quads.Count);
+        ReadOnlySpan<Quad> sceneQuads = scene.Quads.AsReadOnlySpan();
+        for (int i = 0; i < quads.Length; i++)
+        {
+            GpuConvert.Write(sceneQuads[i], ref quads[i]);
+        }
+        Span<GpuShadow> shadows = buffers[(int)InstanceBinding.Shadows].Current.AsSpan<GpuShadow>(scene.Shadows.Count);
+        ReadOnlySpan<Shadow> sceneShadows = scene.Shadows.AsReadOnlySpan();
+        for (int i = 0; i < shadows.Length; i++)
+        {
+            GpuConvert.Write(sceneShadows[i], ref shadows[i]);
+        }
+        Span<GpuUnderline> underlines = buffers[(int)InstanceBinding.Underlines].Current.AsSpan<GpuUnderline>(scene.Underlines.Count);
+        ReadOnlySpan<Underline> sceneUnderlines = scene.Underlines.AsReadOnlySpan();
+        for (int i = 0; i < underlines.Length; i++)
+        {
+            GpuConvert.Write(sceneUnderlines[i], ref underlines[i]);
+        }
+        Span<GpuMonoSprite> mono = buffers[(int)InstanceBinding.MonoSprites].Current.AsSpan<GpuMonoSprite>(monoCount);
+        ReadOnlySpan<MonochromeSprite> sceneMono = scene.MonochromeSprites.AsReadOnlySpan();
+        for (int i = 0; i < sceneMono.Length; i++)
+        {
+            ref readonly MonochromeSprite s = ref sceneMono[i];
+            GpuConvert.Write(s.Bounds, s.ContentMask, s.Color, s.Tile, s.Transformation, ref mono[i]);
+        }
+        // Subpixel sprites follow the monochrome ones in the same buffer and draw with the same
+        // pipeline: like the software renderer, coverage is grayscale until LCD AA lands.
+        ReadOnlySpan<SubpixelSprite> sceneSubpixel = scene.SubpixelSprites.AsReadOnlySpan();
+        for (int i = 0; i < sceneSubpixel.Length; i++)
+        {
+            ref readonly SubpixelSprite s = ref sceneSubpixel[i];
+            GpuConvert.Write(s.Bounds, s.ContentMask, s.Color, s.Tile, s.Transformation, ref mono[sceneMono.Length + i]);
+        }
+        Span<GpuPolySprite> poly = buffers[(int)InstanceBinding.PolySprites].Current.AsSpan<GpuPolySprite>(scene.PolychromeSprites.Count);
+        ReadOnlySpan<PolychromeSprite> scenePoly = scene.PolychromeSprites.AsReadOnlySpan();
+        for (int i = 0; i < poly.Length; i++)
+        {
+            GpuConvert.Write(scenePoly[i], ref poly[i]);
+        }
+
+        // Paths: one edge (x0, y0, x1, y1) per polyline segment, closing every contour.
+        Span<GpuPath> paths = buffers[(int)InstanceBinding.Paths].Current.AsSpan<GpuPath>(scene.Paths.Count);
+        Span<Vector4> edges = buffers[(int)InstanceBinding.PathEdges].Current.AsSpan<Vector4>(scene.PathVertices.Count);
+        ReadOnlySpan<PaintedPath> scenePaths = scene.Paths.AsReadOnlySpan();
+        ReadOnlySpan<Vector2> allVertices = scene.PathVertices.AsReadOnlySpan();
+        ReadOnlySpan<int> allContours = scene.PathContourEnds.AsReadOnlySpan();
+        int edgeCount = 0;
+        for (int p = 0; p < paths.Length; p++)
+        {
+            ref readonly PaintedPath path = ref scenePaths[p];
+            ReadOnlySpan<Vector2> vertices = allVertices.Slice(path.VertexStart, path.VertexCount);
+            ReadOnlySpan<int> contours = allContours.Slice(path.ContourStart, path.ContourCount);
+            int firstEdge = edgeCount;
+            int start = 0;
+            foreach (int end in contours)
+            {
+                for (int i = start; i < end; i++)
+                {
+                    Vector2 a = vertices[i];
+                    Vector2 b = vertices[i + 1 < end ? i + 1 : start];
+                    edges[edgeCount++] = new Vector4(a.X, a.Y, b.X, b.Y);
+                }
+                start = end;
+            }
+            GpuConvert.Write(path, (uint)firstEdge, (uint)(edgeCount - firstEdge), ref paths[p]);
+        }
+    }
+
+    private static void WriteDescriptors(FrameResources frame)
+    {
+        VulkanDevice device = frame.Device;
+        VkDescriptorBufferInfo* infos = stackalloc VkDescriptorBufferInfo[ScenePipelines.InstanceBindingCount];
+        VkWriteDescriptorSet* writes = stackalloc VkWriteDescriptorSet[ScenePipelines.InstanceBindingCount];
+        for (int i = 0; i < ScenePipelines.InstanceBindingCount; i++)
+        {
+            infos[i] = new VkDescriptorBufferInfo { Buffer = frame.Buffers[i].Current.Buffer, Offset = 0, Range = VkConst.WholeSize };
+            writes[i] = new VkWriteDescriptorSet
+            {
+                SType = VkStructureType.WriteDescriptorSet,
+                DstSet = frame.InstanceSet,
+                DstBinding = (uint)i,
+                DescriptorCount = 1,
+                DescriptorType = VkDescriptorType.StorageBuffer,
+                PBufferInfo = &infos[i],
+            };
+        }
+        // SAFETY: the frame's fence was waited on, so no pending command buffer uses the set.
+        device.Api.UpdateDescriptorSets(device.Device, ScenePipelines.InstanceBindingCount, writes, 0, null);
+    }
+
+    public void WaitIdle()
+    {
+        foreach (FrameResources frame in _frames)
+        {
+            frame.Wait();
+        }
+    }
+
+    public void Dispose()
+    {
+        _device.WaitIdle();
+        foreach (FrameResources frame in _frames)
+        {
+            frame.Dispose();
+        }
+        // SAFETY: device idle; command buffers and sets are freed with their pools.
+        _device.Api.DestroyCommandPool(_device.Device, _pool, null);
+        _device.Api.DestroyDescriptorPool(_device.Device, _descriptorPool, null);
+        Pipelines.Dispose();
+    }
+}

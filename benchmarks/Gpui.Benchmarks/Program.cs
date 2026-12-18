@@ -192,6 +192,28 @@ FrameBench("frame/labels_200", () => new Labels(200));
     Bench("port_only/software_render_labels_1280x800", () => renderer.Draw(window.Scene, framebuffer));
 }
 
+// ---- Port-only: the same frame on the Vulkan renderer, including readback to the CPU ----
+// Skipped when no Vulkan device is present. On lavapipe (CPU Vulkan) this measures LLVM-compiled
+// shaders on the CPU, not a GPU.
+if (Gpui.Renderer.Vulkan.VulkanRenderer.TryCreate(out Gpui.Renderer.Vulkan.VulkanRenderer? vulkan, out string? vulkanError))
+{
+    using (vulkan)
+    {
+        var cx = new TestAppContext(0, text);
+        var window = cx.OpenWindow((_, app) => app.New(() => new Labels(60)), new Size<Pixels>(1280, 800));
+        window.PlatformWindow.SpriteAtlas = vulkan!.Atlas;
+        window.Window.Refresh();
+        window.Window.Draw();
+        var framebuffer = new Framebuffer();
+        framebuffer.Resize(1280, 800);
+        Bench("port_only/vulkan_render_labels_1280x800", () => vulkan.Draw(window.Scene, framebuffer));
+    }
+}
+else
+{
+    Console.Error.WriteLine($"skipping port_only/vulkan_render_labels_1280x800: {vulkanError}");
+}
+
 sealed class Boxes(int count) : IRender<Boxes>
 {
     public IIntoElement Render(Window window, Context<Boxes> cx)

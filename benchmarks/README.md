@@ -26,6 +26,7 @@ Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3
 | `layout/flex_grid_100x10` | 621.7 µs | 912.6 µs | 1.47× | 0 B |
 | `layout/nested_wrap_d5_b4` | 7.39 ms | 3.35 ms | 0.45× | 0 B |
 | `port_only/software_render_labels_1280x800` | — | 838.4 µs | — | 0 B |
+| `port_only/vulkan_render_labels_1280x800` (lavapipe) | — | 6.70 ms | — | 0 B |
 | `text/layout_line_code_ligatures` | 60.1 µs | 33.1 µs | 0.55× | 4.5 KB |
 | `text/layout_line_latin_80` | 27.8 µs | 19.9 µs | 0.72× | 5.3 KB |
 | `text/rasterize_glyph_16px_2x` | 6.5 µs | 9.2 µs | 1.41× | 472 B |
@@ -42,6 +43,7 @@ Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3
 | `frame/boxes_1000` | Re-render a view of 1,000 bordered, rounded divs: render + layout + prepaint + paint into a Scene |
 | `frame/labels_200` | Re-render a view of 200 flex rows with two text labels each (~10k glyphs) |
 | `port_only/software_render_labels_1280x800` | C# only: CPU-rasterize a 60-row label scene to a 1280×800 framebuffer. GPUI has no CPU renderer to compare with. |
+| `port_only/vulkan_render_labels_1280x800` | C# only: the same scene on the Vulkan renderer, including submit, wait and readback of the 1280×800 target. Skipped without a Vulkan device. In this container the device is lavapipe (Vulkan on the CPU), so the number measures llvmpipe, not a GPU. |
 
 ## Reading the results
 

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using L = Gpui.Layout;
 
 namespace Gpui;
@@ -210,8 +212,43 @@ public sealed class LayoutEngine
         s.FlexBasis = ToDimension(style.FlexBasis, remSize);
         s.FlexGrow = style.FlexGrow;
         s.FlexShrink = style.FlexShrink;
+        s.GridTemplateRows = ToGridTemplate(style.GridRows);
+        s.GridTemplateColumns = ToGridTemplate(style.GridCols);
+        if (style.GridLocation is { } location)
+        {
+            s.GridRow = new L.Line<L.GridPlacement>(ToGridPlacement(location.Row.Start), ToGridPlacement(location.Row.End));
+            s.GridColumn = new L.Line<L.GridPlacement>(ToGridPlacement(location.Column.Start), ToGridPlacement(location.Column.End));
+        }
+
         return s;
     }
+
+    // Track lists are immutable, so each distinct template is built once and shared by every node and frame.
+    private static readonly ConcurrentDictionary<GridTemplate, ImmutableArray<L.GridTemplateComponent>> s_gridTemplates = new();
+
+    private static ImmutableArray<L.GridTemplateComponent> ToGridTemplate(GridTemplate? template) =>
+        template is { } t ? s_gridTemplates.GetOrAdd(t, static t => [BuildGridTemplate(t)]) : default;
+
+    private static L.GridTemplateComponent BuildGridTemplate(GridTemplate template)
+    {
+        var track = template.MinSize switch
+        {
+            // grid-template-*: repeat(<number>, minmax(0, 1fr));
+            GridTemplateMinSize.Zero => L.TrackSizingFunction.MinMax(L.MinTrackSizingFunction.Length(0f), L.MaxTrackSizingFunction.Fr(1f)),
+            // grid-template-*: repeat(<number>, minmax(min-content, 1fr));
+            GridTemplateMinSize.MinContent => L.TrackSizingFunction.MinMax(L.MinTrackSizingFunction.MinContent, L.MaxTrackSizingFunction.Fr(1f)),
+            // grid-template-*: repeat(<number>, minmax(0, max-content))
+            GridTemplateMinSize.MaxContent => L.TrackSizingFunction.MinMax(L.MinTrackSizingFunction.Length(0f), L.MaxTrackSizingFunction.MaxContent),
+        };
+        return L.GridTemplateComponent.Repeat(L.RepetitionCount.Count(template.Repeat), track);
+    }
+
+    private static L.GridPlacement ToGridPlacement(GridPlacement placement) => placement.Kind switch
+    {
+        GridPlacementKind.Line => L.GridPlacement.Line(placement.Value),
+        GridPlacementKind.Span => L.GridPlacement.Span((ushort)placement.Value),
+        GridPlacementKind.Auto => L.GridPlacement.Auto,
+    };
 
     private static L.Overflow ToOverflow(Overflow overflow) => overflow switch
     {

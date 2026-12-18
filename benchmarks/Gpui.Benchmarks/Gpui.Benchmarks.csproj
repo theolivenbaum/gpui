@@ -3,6 +3,7 @@
     <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
     <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
     <ProjectReference Include="../../src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Vulkan/Gpui.Renderer.Vulkan.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../.references/gpui/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf" Link="Fonts/IBMPlexSans-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
