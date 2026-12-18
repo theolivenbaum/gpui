@@ -18,13 +18,15 @@ Gpui.slnx                       solution (all projects)
 src/Gpui.Util                   SharedString, pooled collections, hashing, small helpers
 src/Gpui.Scheduler              executors, dispatchers, deterministic test scheduler
 src/Gpui.Layout                 flexbox/block layout engine (port of the subset of Taffy GPUI uses)
-src/Gpui.Text.OpenType          pure C# OpenType/TrueType parser and glyph rasterizer
+src/Gpui.Text.OpenType          pure C# OpenType/TrueType parser, shaper and glyph rasterizer
+src/Gpui.Text                   IPlatformTextSystem over Gpui.Text.OpenType (font matching, fallback)
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
 src/Gpui.Platform.Linux         X11 (and later Wayland) backend
 src/Gpui.Platform.Windows       Win32 backend
 src/Gpui.Platform.MacOS         AppKit backend
-src/Gpui.Platform               facade that picks the backend for the current OS
+src/Gpui.Platform               Application facade (picks the OS backend) and the headless platform
+scripts/GenerateStyled.cs       generates src/Gpui/Styling/Styled.Generated.cs (dotnet run scripts/GenerateStyled.cs)
 tests/*                         xUnit v3 test projects (Microsoft Testing Platform)
 examples/*                      runnable samples (HelloWorld, ...)
 ```
@@ -40,8 +42,12 @@ export PATH=/root/.dotnet:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1
 dotnet build Gpui.slnx
 dotnet test --solution Gpui.slnx          # Microsoft Testing Platform runner (see global.json)
 dotnet run --project examples/HelloWorld   # needs a display; on Linux CI use xvfb-run
-GPUI_HEADLESS=1 dotnet run --project examples/HelloWorld -- --screenshot out.png
+dotnet run --project examples/HelloWorld -- --screenshot out.png   # headless, writes a PNG
 ```
+
+To run a built app host directly (e.g. under `xvfb-run`), also export `DOTNET_ROOT=/root/.dotnet`.
+X11 check used in this container:
+`xvfb-run -a -s "-screen 0 800x600x24" sh -c 'examples/HelloWorld/bin/Debug/net11.0/HelloWorld & sleep 4; import -window root shot.png'`.
 
 All projects target `net11.0`, build with `TreatWarningsAsErrors`, and are
 AOT/trim compatible (no reflection-based serialization, no `dynamic`, no
