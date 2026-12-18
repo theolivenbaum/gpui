@@ -12,7 +12,7 @@ public class PromptTests
     }
 
     [Fact]
-    public void FallbackPromptRendersAnswersAndCompletesWithTheClickedIndex()
+    public async Task FallbackPromptRendersAnswersAndCompletesWithTheClickedIndex()
     {
         var cx = new TestAppContext(0);
         var window = cx.OpenWindow((_, app) => app.New(() => new RootView()));
@@ -31,7 +31,7 @@ public class PromptTests
         window.SimulateClick(center);
 
         Assert.True(answer.IsCompletedSuccessfully);
-        Assert.Equal(1, answer.Result);
+        Assert.Equal(1, await answer);
         Assert.False(window.Window.HasActivePrompt);
         Assert.True(root.Focus.IsFocused(window.Window));
         Assert.Equal(0, root.Clicks); // the overlay received the click, not the content under it

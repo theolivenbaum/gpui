@@ -24,12 +24,8 @@ src/Gpui.Text                   IPlatformTextSystem over HarfBuzz.Net (font matc
 packages/                       local NuGet feed (nuget.config) for packages not yet published
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
-<<<<<<< HEAD
 src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
-src/Gpui.Platform.Linux         X11 (and later Wayland) backend
-=======
 src/Gpui.Platform.Linux         X11 and Wayland backends (Application picks Wayland when WAYLAND_DISPLAY is set)
->>>>>>> worktree-agent-acc3ad3dafa960f5b
 src/Gpui.Platform.Windows       Win32 backend
 src/Gpui.Platform.MacOS         AppKit backend
 src/Gpui.Platform               Application facade (picks the OS backend) and the headless platform
