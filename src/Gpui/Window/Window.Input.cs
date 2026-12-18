@@ -37,6 +37,7 @@ public sealed partial class Window
         callbacks.ShouldClose = () => true;
         callbacks.Close = () => _app.Updating(() => _app.RemoveWindow(Id));
         callbacks.AppearanceChanged = Invalidate;
+        callbacks.HitTestWindowControl = () => WindowControlAreaAt(PlatformWindow.MousePosition);
     }
 
     /// <summary>Stops the current event from reaching further listeners.</summary>
