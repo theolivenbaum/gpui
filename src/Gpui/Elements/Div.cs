@@ -617,7 +617,7 @@ public class Div : Element, IStyled
 }
 
 /// <summary>Element constructors. Use with <c>using static Gpui.Elements;</c>.</summary>
-public static class Elements
+public static partial class Elements
 {
     public static Div Div() => ElementArena.Rent<Div>();
 
@@ -626,4 +626,13 @@ public static class Elements
     public static Canvas Canvas(Action<Bounds<Pixels>, Window, App> paint) => new(paint);
 
     public static Empty Empty() => new();
+
+    public static UniformList UniformList(ElementId id, int itemCount, Func<Range, Window, App, IEnumerable<IIntoElement>> renderItems) =>
+        new(id, itemCount, renderItems);
+
+    public static List List(ListState state, Func<int, Window, App, IIntoElement> renderItem) => new(state, renderItem);
+
+    public static Anchored Anchored() => new();
+
+    public static Deferred Deferred(IIntoElement child) => new(child);
 }

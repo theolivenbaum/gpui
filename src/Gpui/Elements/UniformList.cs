@@ -1,0 +1,215 @@
+namespace Gpui;
+
+public enum ScrollStrategy : byte
+{
+    Top,
+    Center,
+    Bottom,
+    Nearest,
+}
+
+public enum ListSizingBehavior : byte
+{
+    /// <summary>Size to fit all items.</summary>
+    Infer,
+    /// <summary>Size from the element's own style (usually filling its parent).</summary>
+    Auto,
+}
+
+/// <summary>Shared scroll state for a <see cref="UniformList"/>; keep it in your view.</summary>
+public sealed class UniformListScrollHandle
+{
+    internal Pixels ScrollTop;
+    internal Pixels ItemHeight;
+    internal Pixels ViewportHeight;
+    internal int ItemCount;
+    private (int Index, ScrollStrategy Strategy)? _deferredScroll;
+
+    /// <summary>Scrolls so the item is visible, applied at the next prepaint.</summary>
+    public void ScrollToItem(int index, ScrollStrategy strategy = ScrollStrategy.Nearest) => _deferredScroll = (index, strategy);
+
+    public void ScrollToBottom() => _deferredScroll = (int.MaxValue, ScrollStrategy.Bottom);
+
+    public int LogicalScrollTopIndex => ItemHeight.Value > 0 ? (int)(ScrollTop / ItemHeight) : 0;
+
+    public bool IsScrollable => ItemHeight * ItemCount > ViewportHeight;
+
+    public Pixels ScrollOffset => ScrollTop;
+
+    internal void ApplyDeferredScroll()
+    {
+        if (_deferredScroll is not { } request || ItemHeight.Value <= 0)
+        {
+            return;
+        }
+        _deferredScroll = null;
+        int index = Math.Clamp(request.Index, 0, Math.Max(0, ItemCount - 1));
+        Pixels itemTop = ItemHeight * index;
+        Pixels itemBottom = itemTop + ItemHeight;
+        ScrollTop = request.Strategy switch
+        {
+            ScrollStrategy.Top => itemTop,
+            ScrollStrategy.Center => itemTop - ((ViewportHeight - ItemHeight) / 2f),
+            ScrollStrategy.Bottom => itemBottom - ViewportHeight,
+            ScrollStrategy.Nearest => itemTop < ScrollTop ? itemTop : itemBottom > ScrollTop + ViewportHeight ? itemBottom - ViewportHeight : ScrollTop,
+        };
+        Clamp();
+    }
+
+    internal void Clamp()
+    {
+        Pixels max = Pixels.Max(Pixels.Zero, (ItemHeight * ItemCount) - ViewportHeight);
+        ScrollTop = Pixels.Min(Pixels.Max(ScrollTop, Pixels.Zero), max);
+    }
+}
+
+/// <summary>
+/// A vertically scrolling list whose items all have the height of the first item. Only the
+/// visible items are rendered, so it handles millions of rows.
+/// </summary>
+public sealed class UniformList : Element, IStyled
+{
+    private readonly ElementId _id;
+    private readonly int _itemCount;
+    private readonly Func<Range, Window, App, IEnumerable<IIntoElement>> _renderItems;
+    private UniformListScrollHandle? _handle;
+    private ListSizingBehavior _sizing = ListSizingBehavior.Auto;
+    private readonly List<(Element Element, int Index)> _items = [];
+    private Hitbox? _hitbox;
+    private UniformListScrollHandle? _state;
+
+    public UniformList(ElementId id, int itemCount, Func<Range, Window, App, IEnumerable<IIntoElement>> renderItems)
+    {
+        _id = id;
+        _itemCount = itemCount;
+        _renderItems = renderItems;
+        Style.OverflowY = Overflow.Scroll;
+    }
+
+    public StyleRefinement Style { get; } = new();
+
+    public override ElementId? Id => _id;
+
+    public UniformList TrackScroll(UniformListScrollHandle handle)
+    {
+        _handle = handle;
+        return this;
+    }
+
+    public UniformList WithSizingBehavior(ListSizingBehavior behavior)
+    {
+        _sizing = behavior;
+        return this;
+    }
+
+    protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
+    {
+        _state = _handle ?? window.ElementState<UniformListScrollHandle>(id!.Value);
+        _state.ItemCount = _itemCount;
+        Style style = Gpui.Style.Default;
+        style.Refine(Style);
+        if (_sizing == ListSizingBehavior.Infer && _itemCount > 0)
+        {
+            // Measure before requesting our node: the layout tree can't grow while it computes.
+            Size<Pixels> item = MeasureItem(null, new SizeOf<AvailableSpace>(AvailableSpace.MaxContent, AvailableSpace.MinContent), window, cx);
+            style.Size = new SizeOf<Length>(
+                style.Size.Width.Kind == LengthKind.Auto ? item.Width : style.Size.Width,
+                style.Size.Height.Kind == LengthKind.Auto ? item.Height * _itemCount : style.Size.Height);
+        }
+        return window.RequestLayout(style, []);
+    }
+
+    private Size<Pixels> MeasureItem(Pixels? width, SizeOf<AvailableSpace> availableSpace, Window window, App cx)
+    {
+        if (_itemCount == 0)
+        {
+            return default;
+        }
+        Element probe = _renderItems(new Range(0, 1), window, cx).First().IntoElement();
+        AvailableSpace w = width is { } definite ? AvailableSpace.Definite(definite) : availableSpace.Width;
+        return probe.LayoutAsRoot(new SizeOf<AvailableSpace>(w, AvailableSpace.MinContent), window, cx);
+    }
+
+    protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        UniformListScrollHandle state = _state!;
+        _hitbox = window.InsertHitbox(bounds, HitboxBehavior.Normal);
+        _items.Clear();
+        if (_itemCount == 0)
+        {
+            return;
+        }
+        // The first item's height defines every row.
+        Size<Pixels> item = MeasureItem(bounds.Size.Width, new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.MinContent), window, cx);
+        state.ItemHeight = Pixels.Max(item.Height, new Pixels(1));
+        state.ViewportHeight = bounds.Size.Height;
+        state.ApplyDeferredScroll();
+        state.Clamp();
+
+        int first = (int)MathF.Floor(state.ScrollTop / state.ItemHeight);
+        int last = Math.Min(_itemCount, (int)MathF.Ceiling((state.ScrollTop + bounds.Size.Height) / state.ItemHeight));
+        if (last <= first)
+        {
+            return;
+        }
+        bool pushed = window.PushContentMask(new ContentMask<Pixels>(bounds));
+        try
+        {
+            int index = first;
+            foreach (IIntoElement into in _renderItems(new Range(first, last), window, cx))
+            {
+                Element element = into.IntoElement();
+                var origin = new Point<Pixels>(bounds.Origin.X, bounds.Origin.Y + (state.ItemHeight * index) - state.ScrollTop);
+                element.LayoutAsRoot(new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.Definite(state.ItemHeight)), window, cx);
+                element.PrepaintAt(origin, window, cx);
+                _items.Add((element, index));
+                index++;
+            }
+        }
+        finally
+        {
+            if (pushed)
+            {
+                window.PopContentMask();
+            }
+        }
+    }
+
+    protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        bool pushed = window.PushContentMask(new ContentMask<Pixels>(bounds));
+        try
+        {
+            foreach ((Element element, _) in _items)
+            {
+                element.PaintInternal(window, cx);
+            }
+        }
+        finally
+        {
+            if (pushed)
+            {
+                window.PopContentMask();
+            }
+        }
+        if (_hitbox is { } hitbox)
+        {
+            UniformListScrollHandle state = _state!;
+            window.OnMouseEvent<ScrollWheelEvent>((e, phase, w, app) =>
+            {
+                if (phase != DispatchPhase.Bubble || !hitbox.ShouldHandleScroll(w))
+                {
+                    return;
+                }
+                Pixels before = state.ScrollTop;
+                state.ScrollTop -= e.Delta.PixelDelta(state.ItemHeight).Y;
+                state.Clamp();
+                if (state.ScrollTop != before)
+                {
+                    w.Refresh();
+                    w.StopPropagation();
+                }
+            });
+        }
+    }
+}

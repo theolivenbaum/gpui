@@ -1,0 +1,160 @@
+namespace Gpui.Tests;
+
+public class ListTests
+{
+    private static uint ColorFor(int index) => 0x100000u + (uint)index;
+
+    private static Div Row(int index, float height) =>
+        Div().H(Px(height)).WFull().Bg(Rgb(ColorFor(index)));
+
+    private static int[] VisibleRows(Scene scene) =>
+        [.. scene.Quads.AsSpan().ToArray()
+            .Select(q => q.Background.SolidColor.ToRgba())
+            .Select(c => (int)Math.Round(c.B * 255) | ((int)Math.Round(c.G * 255) << 8))
+            .Order()];
+
+    private sealed class UniformView(int count, UniformListScrollHandle handle) : IRender<UniformView>
+    {
+        public int RenderedItems;
+
+        public IIntoElement Render(Window window, Context<UniformView> cx) =>
+            Div().Size(Px(200)).Child(
+                UniformList("list", count, (range, _, _) =>
+                {
+                    var rows = new List<IIntoElement>();
+                    for (int i = range.Start.Value; i < range.End.Value; i++)
+                    {
+                        RenderedItems++;
+                        rows.Add(Row(i, 20));
+                    }
+                    return rows;
+                }).TrackScroll(handle).H(Px(100)).WFull());
+    }
+
+    [Fact]
+    public void UniformListRendersOnlyVisibleItems()
+    {
+        var cx = new TestAppContext(0);
+        var handle = new UniformListScrollHandle();
+        var window = cx.OpenWindow((_, app) => app.New(() => new UniformView(1_000_000, handle)));
+
+        Assert.Equal([0, 1, 2, 3, 4], VisibleRows(window.Scene));
+        Assert.True(cx.Update(app => window.RootView.Read(app).RenderedItems) < 50);
+    }
+
+    [Fact]
+    public void UniformListScrollsWithTheWheel()
+    {
+        var cx = new TestAppContext(0);
+        var handle = new UniformListScrollHandle();
+        var window = cx.OpenWindow((_, app) => app.New(() => new UniformView(100, handle)));
+
+        window.SimulateScroll(new Point<Pixels>(10, 10), new Point<Pixels>(0, -50));
+
+        Assert.Equal(new Pixels(50), handle.ScrollOffset);
+        Assert.Equal([2, 3, 4, 5, 6, 7], VisibleRows(window.Scene));
+        Quad first = window.Scene.Quads.AsSpan().ToArray().MinBy(q => q.Bounds.Origin.Y.Value);
+        Assert.Equal(-10f, first.Bounds.Origin.Y.Value);
+    }
+
+    [Fact]
+    public void UniformListScrollToItemRevealsIt()
+    {
+        var cx = new TestAppContext(0);
+        var handle = new UniformListScrollHandle();
+        var window = cx.OpenWindow((_, app) => app.New(() => new UniformView(1000, handle)));
+
+        handle.ScrollToItem(500, ScrollStrategy.Top);
+        window.Refresh();
+        Assert.Equal(500, VisibleRows(window.Scene)[0]);
+
+        handle.ScrollToBottom();
+        window.Refresh();
+        Assert.Equal(999, VisibleRows(window.Scene)[^1]);
+        Assert.Equal(new Pixels((1000 * 20) - 100), handle.ScrollOffset);
+    }
+
+    private sealed class VariableView(ListState state) : IRender<VariableView>
+    {
+        public IIntoElement Render(Window window, Context<VariableView> cx) =>
+            Div().Size(Px(200)).Child(
+                List(state, (i, _, _) => Row(i, 10 + (i % 3 * 10))).H(Px(100)).WFull());
+    }
+
+    [Fact]
+    public void ListMeasuresVariableHeightItems()
+    {
+        var cx = new TestAppContext(0);
+        var state = new ListState(100);
+        var window = cx.OpenWindow((_, app) => app.New(() => new VariableView(state)));
+
+        // Heights 10, 20, 30, 10, 20, 30... fill 100px with rows 0..5 (offsets 0,10,30,60,70,90).
+        Quad[] quads = window.Scene.Quads.AsSpan().ToArray();
+        Quad row4 = quads.Single(q => q.Background.SolidColor == (Hsla)Rgb(ColorFor(4)));
+        Assert.Equal(70f, row4.Bounds.Origin.Y.Value);
+        Assert.Equal(20f, row4.Bounds.Size.Height.Value);
+        Assert.Equal(new Bounds<Pixels>(new Point<Pixels>(0, 30), new Size<Pixels>(200, 30)), state.BoundsForItem(2));
+    }
+
+    [Fact]
+    public void BottomAlignedListStartsAtTheEndAndFollowsAppends()
+    {
+        var cx = new TestAppContext(0);
+        var state = new ListState(50, ListAlignment.Bottom);
+        var window = cx.OpenWindow((_, app) => app.New(() => new VariableView(state)));
+
+        Assert.Equal(49, VisibleRows(window.Scene)[^1]);
+        Assert.True(state.IsScrolledToEnd);
+
+        state.Splice(new Range(50, 50), 5);
+        window.Refresh();
+        Assert.Equal(54, VisibleRows(window.Scene)[^1]);
+    }
+
+    [Fact]
+    public void ListScrollByAndLogicalScrollTop()
+    {
+        var cx = new TestAppContext(0);
+        var state = new ListState(100);
+        var window = cx.OpenWindow((_, app) => app.New(() => new VariableView(state)));
+
+        window.SimulateScroll(new Point<Pixels>(10, 10), new Point<Pixels>(0, -35));
+        Assert.Equal(new ListOffset(2, new Pixels(5)), state.LogicalScrollTop);
+        Assert.Equal(2, VisibleRows(window.Scene)[0]);
+    }
+
+    private sealed class OverlayView(Point<Pixels> anchor) : IRender<OverlayView>
+    {
+        public IIntoElement Render(Window window, Context<OverlayView> cx) =>
+            Div().Size(Px(300)).Bg(Rgb(0x000001))
+                .Child(Deferred(Anchored().Position(anchor)
+                    .Child(Div().W(Px(100)).H(Px(50)).Bg(Rgb(0x0000ff)))))
+                .Child(Div().Size(Px(300)).Bg(Rgb(0x000002)));
+    }
+
+    [Fact]
+    public void AnchoredPlacesChildAtPositionAndDeferredPaintsOnTop()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new OverlayView(new Point<Pixels>(20, 30))));
+
+        Quad[] quads = window.Scene.Quads.AsSpan().ToArray();
+        Quad popup = quads.Single(q => q.Background.SolidColor == (Hsla)Rgb(0x0000ff));
+        Quad sibling = quads.Single(q => q.Background.SolidColor == (Hsla)Rgb(0x000002));
+        Assert.Equal((20f, 30f), (popup.Bounds.Origin.X.Value, popup.Bounds.Origin.Y.Value));
+        Assert.True(popup.Order.Value > sibling.Order.Value);
+    }
+
+    [Fact]
+    public void AnchoredSwitchesAnchorWhenItWouldOverflowTheWindow()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new OverlayView(new Point<Pixels>(0, 0))));
+        Size<Pixels> viewport = window.Window.ViewportSize;
+        var near = new Point<Pixels>(viewport.Width - 10, viewport.Height - 10);
+        window = cx.OpenWindow((_, app) => app.New(() => new OverlayView(near)));
+
+        Quad popup = window.Scene.Quads.AsSpan().ToArray().Single(q => q.Background.SolidColor == (Hsla)Rgb(0x0000ff));
+        Assert.Equal((near.X.Value - 100, near.Y.Value - 50), (popup.Bounds.Origin.X.Value, popup.Bounds.Origin.Y.Value));
+    }
+}
