@@ -85,3 +85,16 @@ public class FocusTests
         Assert.True(Has(0x00ff00));
     }
 }
+
+public class DefaultColorsTests
+{
+    [Fact]
+    public void PaletteFollowsAppearance()
+    {
+        Assert.Same(Colors.Dark, Colors.For(WindowAppearance.VibrantDark));
+        Assert.Same(Colors.Light, Colors.For(WindowAppearance.Light));
+        Assert.Equal(Rgba.FromRgb(0x2a63d9), Colors.Light.Selected);
+        var cx = new TestAppContext(0);
+        Assert.Same(Colors.Light, cx.Update(app => app.DefaultColors()));
+    }
+}

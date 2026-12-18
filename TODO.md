@@ -87,7 +87,7 @@ Last updated: 2026-12-18 (Linux container session).
 - ⬜ Window: decorations (client-side), resize edges, window positioning on displays, appearance (dark mode), blurred background.
 - ⬜ Asset system (`AssetSource`), `ImageCache`, hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Spring/easing animations, gestures (pinch, touch, long press).
-- ⬜ `Hsla` named palette (`colors.rs`), `ColorSpace` everywhere.
+- ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.
 - ⬜ `SharedString`/`SharedUri` decision: currently plain `string`.
 - 🟡 `AppContext` name collides with `System.AppContext` (use `System.AppContext` explicitly in apps); consider renaming.
 

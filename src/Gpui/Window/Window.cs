@@ -80,6 +80,9 @@ public sealed partial class Window : IDisposable
 
     public bool IsActive { get; private set; }
 
+    /// <summary>Whether the window is light or dark, as the platform reports it.</summary>
+    public WindowAppearance Appearance => PlatformWindow.Appearance;
+
     public bool IsDirty => _dirty;
 
     public AnyView RootView => _rootView ?? throw new InvalidOperationException("The window has no root view.");
