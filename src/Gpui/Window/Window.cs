@@ -238,7 +238,9 @@ public sealed partial class Window : IDisposable
         _nextFrame.ComputeHitTest(MousePosition);
 
         _phase = DrawPhase.Paint;
+        PushDispatchNode(null, null); // the window's root node: the dispatch path when nothing is focused
         root.PaintInternal(this, _app);
+        PopDispatchNode();
         _phase = DrawPhase.None;
 
         _nextFrame.Scene.Finish();

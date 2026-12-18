@@ -28,6 +28,9 @@ public abstract class AppContext
     /// <summary>Creates an entity from state built with access to its own context.</summary>
     public Entity<T> New<T>(Func<Context<T>, T> build) where T : class => Core.NewEntity(build);
 
+    /// <summary>Creates an entity from a factory: <c>cx.New(() =&gt; new Counter())</c>.</summary>
+    public Entity<T> New<T>(Func<T> build) where T : class => Core.NewEntity<T>(_ => build());
+
     /// <summary>Creates an entity from existing state.</summary>
     public Entity<T> New<T>(T state) where T : class => Core.NewEntity<T>(_ => state);
 

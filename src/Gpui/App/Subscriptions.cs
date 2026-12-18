@@ -36,9 +36,14 @@ internal sealed class SubscriberSet<TKey, TCallback> where TKey : notnull
         public ulong Id { get; } = id;
         public TCallback Callback { get; } = callback;
         public bool Active = true;
+        public bool Pending;
     }
 
-    public Subscription Insert(TKey key, TCallback callback)
+    /// <summary>
+    /// Adds a callback. If <paramref name="deferActivation"/> is given, the callback stays inactive
+    /// until the deferred action it receives runs.
+    /// </summary>
+    public Subscription Insert(TKey key, TCallback callback, Action<Action<App>>? deferActivation = null)
     {
         ulong id = _nextId++;
         if (!_byKey.TryGetValue(key, out List<Entry>? list))
@@ -48,9 +53,23 @@ internal sealed class SubscriberSet<TKey, TCallback> where TKey : notnull
         }
         var entry = new Entry(id, callback);
         list.Add(entry);
+        if (deferActivation is not null)
+        {
+            entry.Active = false;
+            entry.Pending = true;
+            deferActivation(_ =>
+            {
+                if (entry.Pending)
+                {
+                    entry.Pending = false;
+                    entry.Active = true;
+                }
+            });
+        }
         return new Subscription(() =>
         {
             entry.Active = false;
+            entry.Pending = false;
             if (_byKey.TryGetValue(key, out List<Entry>? entries))
             {
                 entries.Remove(entry);
@@ -79,6 +98,10 @@ internal sealed class SubscriberSet<TKey, TCallback> where TKey : notnull
         {
             if (!entry.Active)
             {
+                if (!entry.Pending)
+                {
+                    list.Remove(entry);
+                }
                 continue;
             }
             if (!invoke(entry.Callback))

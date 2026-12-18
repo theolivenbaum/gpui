@@ -128,7 +128,7 @@ public sealed class App : AppContext
         {
             return cached;
         }
-        var cx = new Context<T>(this, entity, new WeakEntity<T>(slot.Id, slot.Token));
+        var cx = new Context<T>(this, new WeakEntity<T>(slot.Id, slot.Token));
         slot.Context = cx;
         return cx;
     }
@@ -310,10 +310,13 @@ public sealed class App : AppContext
         }
     }
 
-    internal Subscription ObserveCore(EntityId emitter, Func<App, bool> handler) => _observers.Insert(emitter, handler);
+    // New subscribers activate after effects already queued, as in Rust, so they don't see
+    // notifications that happened before they subscribed.
+    internal Subscription ObserveCore(EntityId emitter, Func<App, bool> handler) =>
+        _observers.Insert(emitter, handler, DeferCore);
 
     internal Subscription SubscribeCore(EntityId emitter, Type eventType, Func<object, App, bool> handler) =>
-        _eventListeners.Insert(emitter, (eventType, handler));
+        _eventListeners.Insert(emitter, (eventType, handler), DeferCore);
 
     internal void ObserveReleaseCore(EntityId entity, Action<object, App> callback)
     {
@@ -350,7 +353,7 @@ public sealed class App : AppContext
         {
             callback(app);
             return true;
-        });
+        }, DeferCore);
 
     private void NotifyGlobal(Type type)
     {

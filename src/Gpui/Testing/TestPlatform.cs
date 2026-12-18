@@ -1,0 +1,264 @@
+using Gpui.Scheduler;
+
+namespace Gpui.Testing;
+
+/// <summary>A deterministic in-memory platform for tests: no OS windows, a fake text system, a virtual clock.</summary>
+public sealed class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem? textSystem = null) : IPlatform
+{
+    private ClipboardItem? _clipboard;
+
+    public TestDispatcher TestDispatcher { get; } = dispatcher;
+
+    public IDispatcher Dispatcher => TestDispatcher;
+
+    public IPlatformTextSystem TextSystem { get; } = textSystem ?? new TestTextSystem();
+
+    public List<TestWindow> OpenWindows { get; } = [];
+
+    public List<string> OpenedUrls { get; } = [];
+
+    public bool QuitRequested { get; private set; }
+
+    public void Run(Action onFinishLaunching) => onFinishLaunching();
+
+    public void Quit() => QuitRequested = true;
+
+    public void Activate(bool ignoringOtherApps)
+    {
+    }
+
+    public IReadOnlyList<IPlatformDisplay> Displays { get; } = [new TestDisplay()];
+
+    public IPlatformDisplay? PrimaryDisplay => Displays[0];
+
+    public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
+    {
+        var window = new TestWindow(options);
+        OpenWindows.Add(window);
+        return window;
+    }
+
+    public WindowAppearance WindowAppearance => WindowAppearance.Light;
+
+    public void WriteToClipboard(ClipboardItem item) => _clipboard = item;
+
+    public ClipboardItem? ReadFromClipboard() => _clipboard;
+
+    public void OpenUrl(string url) => OpenedUrls.Add(url);
+
+    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Task.FromResult<IReadOnlyList<string>?>(null);
+
+    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Task.FromResult<string?>(null);
+}
+
+public sealed class TestDisplay : IPlatformDisplay
+{
+    public DisplayId Id => new(1);
+
+    public Bounds<Pixels> Bounds => new(default, new Size<Pixels>(1920, 1080));
+
+    public Bounds<Pixels> VisibleBounds => Bounds;
+
+    public float ScaleFactor => 1f;
+}
+
+/// <summary>A window that records what it was asked to do and keeps the last scene.</summary>
+public sealed class TestWindow(WindowParams options) : IPlatformWindow
+{
+    private Bounds<Pixels> _bounds = options.Bounds;
+
+    public PlatformWindowCallbacks Callbacks { get; } = new();
+
+    public Bounds<Pixels> Bounds => _bounds;
+
+    public WindowBounds WindowBounds => Gpui.WindowBounds.Windowed(_bounds);
+
+    public Size<Pixels> ContentSize => _bounds.Size;
+
+    public float ScaleFactor { get; set; } = 1f;
+
+    public WindowAppearance Appearance => WindowAppearance.Light;
+
+    public Point<Pixels> MousePosition { get; set; }
+
+    public Modifiers Modifiers { get; set; }
+
+    public bool IsActive { get; set; } = true;
+
+    public bool IsHovered { get; set; }
+
+    public IPlatformAtlas SpriteAtlas { get; set; } = new TestAtlas();
+
+    public string? Title { get; private set; }
+
+    public CursorStyle CursorStyle { get; private set; }
+
+    public int FrameRequests { get; private set; }
+
+    public Scene? LastScene { get; private set; }
+
+    public int DrawCount { get; private set; }
+
+    /// <summary>Invoked with every presented scene, e.g. to rasterize it with the software renderer.</summary>
+    public Action<Scene, TestWindow>? OnDraw { get; set; }
+
+    public void SetTitle(string title) => Title = title;
+
+    public void Activate() => IsActive = true;
+
+    public void Minimize()
+    {
+    }
+
+    public void Zoom()
+    {
+    }
+
+    public void ToggleFullscreen()
+    {
+    }
+
+    /// <summary>Resizes and notifies GPUI, as an OS resize would.</summary>
+    public void Resize(Size<Pixels> size)
+    {
+        _bounds = _bounds with { Size = size };
+        Callbacks.Resize?.Invoke(size, ScaleFactor);
+    }
+
+    public void SetCursorStyle(CursorStyle style) => CursorStyle = style;
+
+    public void RequestFrame() => FrameRequests++;
+
+    public void Draw(Scene scene)
+    {
+        LastScene = scene;
+        DrawCount++;
+        OnDraw?.Invoke(scene, this);
+    }
+
+    public void SetInputHandler(IPlatformInputHandler? handler)
+    {
+    }
+
+    /// <summary>Delivers input as the OS would.</summary>
+    public DispatchEventResult SimulateInput(PlatformInput input) =>
+        Callbacks.Input?.Invoke(input) ?? new DispatchEventResult(true, false);
+
+    public void Dispose()
+    {
+    }
+}
+
+/// <summary>An atlas that hands out tiles without storing pixels.</summary>
+public sealed class TestAtlas : IPlatformAtlas
+{
+    private readonly Dictionary<AtlasKey, AtlasTile?> _tiles = [];
+    private uint _next;
+
+    public AtlasTile? GetOrInsertWith(in AtlasKey key, Func<AtlasKey, RasterizedTile?> build)
+    {
+        if (!_tiles.TryGetValue(key, out AtlasTile? tile))
+        {
+            RasterizedTile? raster = build(key);
+            tile = raster is null ? null : new AtlasTile(new AtlasTextureId(0, key.TextureKind), new TileId(_next++), 0, new Bounds<DevicePixels>(default, raster.Size));
+            _tiles.Add(key, tile);
+        }
+        return tile;
+    }
+
+    public void Remove(in AtlasKey key) => _tiles.Remove(key);
+}
+
+/// <summary>
+/// A fake monospace text system: every character is a 0.6em-wide glyph (id = code point),
+/// ascent 0.8em, descent 0.2em; glyphs rasterize to solid boxes. Deterministic and font-free.
+/// </summary>
+public sealed class TestTextSystem : IPlatformTextSystem
+{
+    private const uint UnitsPerEm = 1000;
+
+    public void AddFonts(IEnumerable<ReadOnlyMemory<byte>> fonts)
+    {
+    }
+
+    public IReadOnlyList<string> AllFontNames() => ["Test"];
+
+    public FontId FontId(Font font) => new(font.Weight.Value >= 600 ? 1u : 0u);
+
+    public FontMetrics FontMetrics(FontId fontId) =>
+        new(UnitsPerEm, 800, -200, 0, -100, 50, 700, 500, new Bounds<Pixels>(new Point<Pixels>(0, -200), new Size<Pixels>(600, 1000)));
+
+    public Bounds<Pixels> TypographicBounds(FontId fontId, GlyphId glyphId) => new(new Point<Pixels>(0, -200), new Size<Pixels>(600, 1000));
+
+    public Size<Pixels> Advance(FontId fontId, GlyphId glyphId) => new(600, 0);
+
+    public GlyphId? GlyphForChar(FontId fontId, int codepoint) => new GlyphId((uint)codepoint);
+
+    public Bounds<DevicePixels> GlyphRasterBounds(in RenderGlyphParams glyph)
+    {
+        if (glyph.GlyphId.Value is ' ' or '\t')
+        {
+            return default;
+        }
+        float size = glyph.FontSize.Value * glyph.ScaleFactor;
+        int w = Math.Max(1, (int)MathF.Round(size * 0.5f));
+        int h = Math.Max(1, (int)MathF.Round(size * 0.7f));
+        return new Bounds<DevicePixels>(new Point<DevicePixels>(0, -h), new Size<DevicePixels>(w, h));
+    }
+
+    public RasterizedTile? RasterizeGlyph(in RenderGlyphParams glyph, Bounds<DevicePixels> rasterBounds)
+    {
+        int w = rasterBounds.Size.Width.Value;
+        int h = rasterBounds.Size.Height.Value;
+        if (w <= 0 || h <= 0)
+        {
+            return null;
+        }
+        byte[] bytes = new byte[w * h];
+        Array.Fill(bytes, (byte)255);
+        return new RasterizedTile(rasterBounds.Size, bytes);
+    }
+
+    public LineLayout LayoutLine(ReadOnlySpan<char> text, Pixels fontSize, ReadOnlySpan<FontRun> runs)
+    {
+        Pixels advance = fontSize * 0.6f;
+        var shapedRuns = new List<ShapedRun>(runs.Length);
+        int offset = 0;
+        foreach (FontRun run in runs)
+        {
+            var glyphs = new List<ShapedGlyph>(run.Length);
+            int end = Math.Min(text.Length, offset + run.Length);
+            for (int i = offset; i < end; i++)
+            {
+                if (char.IsLowSurrogate(text[i]))
+                {
+                    continue;
+                }
+                int codepoint = char.IsHighSurrogate(text[i]) && i + 1 < text.Length ? char.ConvertToUtf32(text[i], text[i + 1]) : text[i];
+                glyphs.Add(new ShapedGlyph(new GlyphId((uint)codepoint), new Point<Pixels>(advance * glyphs.Count + (advance * CountBefore(shapedRuns)), 0), i, false));
+            }
+            shapedRuns.Add(new ShapedRun(run.FontId, [.. glyphs]));
+            offset = end;
+        }
+        int count = CountBefore(shapedRuns);
+        return new LineLayout
+        {
+            FontSize = fontSize,
+            Width = advance * count,
+            Ascent = fontSize * 0.8f,
+            Descent = fontSize * 0.2f,
+            Runs = [.. shapedRuns],
+            Length = text.Length,
+        };
+    }
+
+    private static int CountBefore(List<ShapedRun> runs)
+    {
+        int n = 0;
+        foreach (ShapedRun run in runs)
+        {
+            n += run.Glyphs.Length;
+        }
+        return n;
+    }
+}

@@ -9,10 +9,9 @@ public sealed class Context<T> : AppContext where T : class
 {
     private readonly App _app;
 
-    internal Context(App app, Entity<T> entity, WeakEntity<T> weak)
+    internal Context(App app, WeakEntity<T> weak)
     {
         _app = app;
-        Entity = entity;
         WeakEntity = weak;
     }
 
@@ -20,12 +19,12 @@ public sealed class Context<T> : AppContext where T : class
 
     public App App => _app;
 
-    /// <summary>A strong handle to this entity.</summary>
-    public Entity<T> Entity { get; }
+    /// <summary>A strong handle to this entity. The cached context itself only holds a weak one.</summary>
+    public Entity<T> Entity => WeakEntity.Upgrade() ?? throw new InvalidOperationException($"{typeof(T).Name} was released.");
 
     public WeakEntity<T> WeakEntity { get; }
 
-    public EntityId EntityId => Entity.EntityId;
+    public EntityId EntityId => WeakEntity.EntityId;
 
     /// <summary>Marks this entity as changed so observers run and windows that render it redraw.</summary>
     public void Notify() => _app.NotifyCore(EntityId);
