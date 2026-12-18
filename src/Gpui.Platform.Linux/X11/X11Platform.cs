@@ -20,6 +20,9 @@ public sealed record X11PlatformOptions
 
     /// <summary>Don't use XInput 2 for pointer events; use core events instead.</summary>
     public bool DisableXInput2 { get; init; }
+
+    /// <summary>Tests: keep the server's release/press auto-repeat pairs to exercise their detection.</summary>
+    internal bool DisableDetectableAutoRepeat { get; init; }
 }
 
 /// <summary>How a window's frames reach the X server.</summary>
@@ -55,6 +58,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     private readonly List<X11Window> _windowSnapshot = [];
     private readonly List<XEvent> _deferred = [];
     private readonly List<X11Window> _pendingImeWindows = [];
+    private XEvent _pendingRelease;
+    private bool _hasPendingRelease;
+    private long _pendingReleaseDeadline;
     private readonly int _wakeFd;
     private readonly Dictionary<CursorStyle, nuint> _cursors = [];
     private readonly X11Options _options;
@@ -97,7 +103,8 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         Atoms = new X11Atoms(Display);
         int supported;
         // SAFETY: supported is a stack int the call writes.
-        DetectableAutoRepeat = Xlib.XkbSetDetectableAutoRepeat(Display, 1, &supported) != 0 && supported != 0;
+        DetectableAutoRepeat = !options.DisableDetectableAutoRepeat
+            && Xlib.XkbSetDetectableAutoRepeat(Display, 1, &supported) != 0 && supported != 0;
         InitRandR();
         ScaleFactor = ReadScaleFactor(options.ScaleFactor);
         Shm = _options.DisableShm ? null : X11ShmSupport.TryCreate(Display);
@@ -509,11 +516,21 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
             // Frames are paced at roughly 60 Hz; otherwise sleep until X or GPUI has work.
             fds[0].Revents = 0;
             fds[1].Revents = 0;
-            LibC.poll(fds, 2, framePending ? 16 : -1);
+            int timeout = framePending ? 16 : -1;
+            if (_hasPendingRelease)
+            {
+                int remaining = (int)Math.Max(0, _pendingReleaseDeadline - Environment.TickCount64);
+                timeout = timeout < 0 ? remaining : Math.Min(timeout, remaining);
+            }
+            LibC.poll(fds, 2, timeout);
             if ((fds[1].Revents & LibC.POLLIN) != 0)
             {
                 ulong value;
                 LibC.read(_wakeFd, &value, sizeof(ulong));
+            }
+            if ((fds[0].Revents & LibC.POLLIN) == 0)
+            {
+                FlushPendingRelease(force: false);
             }
         }
     }
@@ -526,7 +543,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         {
             evt = _deferred[0];
             _deferred.RemoveAt(0);
-            ProcessEvent(ref evt);
+            RouteEvent(ref evt);
         }
         while (!_quit && Xlib.XPending(Display) > 0)
         {
@@ -537,7 +554,58 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
                 // Claim the cookie's data so it stays valid until ProcessEvent frees it.
                 Xlib.XGetEventData(Display, &evt);
             }
-            ProcessEvent(ref evt);
+            RouteEvent(ref evt);
+        }
+    }
+
+    /// <summary>
+    /// Without detectable auto-repeat the server reports a held key as release+press pairs with the
+    /// same timestamp. Drop such releases so the press is seen as held. When a release is the last
+    /// event read, its press may not have arrived yet: hold the release back briefly.
+    /// </summary>
+    private void RouteEvent(ref XEvent evt)
+    {
+        if (_hasPendingRelease)
+        {
+            _hasPendingRelease = false;
+            if (evt.Type == Xlib.KeyPress && IsRepeatOf(_pendingRelease, evt))
+            {
+                ProcessEvent(ref evt);
+                return;
+            }
+            XEvent release = _pendingRelease;
+            ProcessEvent(ref release);
+        }
+        if (evt.Type == Xlib.KeyRelease && !DetectableAutoRepeat)
+        {
+            if (_deferred.Count == 0 && Xlib.XEventsQueued(Display, Xlib.QueuedAfterReading) == 0)
+            {
+                _pendingRelease = evt;
+                _hasPendingRelease = true;
+                _pendingReleaseDeadline = Environment.TickCount64 + AutoRepeatPairingMilliseconds;
+                return;
+            }
+            if (IsAutoRepeatRelease(evt))
+            {
+                return;
+            }
+        }
+        ProcessEvent(ref evt);
+    }
+
+    /// <summary>How long a key release waits for an auto-repeat press before it's delivered.</summary>
+    private const int AutoRepeatPairingMilliseconds = 15;
+
+    private static bool IsRepeatOf(in XEvent release, in XEvent press) =>
+        press.Detail == release.Detail && press.Window == release.Window && press.Time - release.Time <= 20;
+
+    private void FlushPendingRelease(bool force)
+    {
+        if (_hasPendingRelease && (force || Environment.TickCount64 >= _pendingReleaseDeadline))
+        {
+            _hasPendingRelease = false;
+            XEvent release = _pendingRelease;
+            ProcessEvent(ref release);
         }
     }
 
@@ -607,10 +675,6 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
                     Xlib.XRefreshKeyboardMapping(p);
                 }
                 return;
-            case Xlib.KeyRelease when !DetectableAutoRepeat && IsAutoRepeatRelease(evt):
-                // The server reports auto-repeat as release+press pairs; drop the release so the
-                // press is recognized as a held key.
-                return;
             default:
                 break;
         }
@@ -646,8 +710,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
         XEvent next;
         Xlib.XPeekEvent(Display, &next);
-        return next.Type == Xlib.KeyPress && next.Detail == release.Detail && next.Window == release.Window
-            && next.Time - release.Time <= 20;
+        return next.Type == Xlib.KeyPress && IsRepeatOf(release, next);
     }
 
     /// <summary>
@@ -704,6 +767,18 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
             }
             var pollFd = new LibC.PollFd { Fd = fd, Events = LibC.POLLIN };
             LibC.poll(&pollFd, 1, (int)Math.Min(remaining, int.MaxValue));
+        }
+    }
+
+    /// <summary>Drops queued events matching <paramref name="match"/>.</summary>
+    internal void DiscardDeferred(XEventPredicate match)
+    {
+        for (int i = _deferred.Count - 1; i >= 0; i--)
+        {
+            if (match(_deferred[i]))
+            {
+                _deferred.RemoveAt(i);
+            }
         }
     }
 

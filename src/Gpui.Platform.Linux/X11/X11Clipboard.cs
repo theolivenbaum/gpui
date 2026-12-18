@@ -150,6 +150,9 @@ internal sealed unsafe class X11Clipboard : IDisposable
         bool incr = type == Atoms.Incr;
         if (incr)
         {
+            // Notifications queued before the transfer started (e.g. for the INCR header itself)
+            // are stale; drop them so they aren't mistaken for chunks.
+            _platform.DiscardDeferred((in XEvent e) => e.Type == Xlib.PropertyNotify && e.Window == window && e.PropertyAtom == property);
             // Deleting the INCR property (done above) asks the owner for the first chunk. Each chunk
             // arrives as a new value of the property; a zero-length chunk ends the transfer.
             using var buffer = new MemoryStream();
@@ -161,8 +164,14 @@ internal sealed unsafe class X11Clipboard : IDisposable
                     return ReadResult.TimedOut;
                 }
                 byte[]? chunk = _platform.GetProperty(window, property, Xlib.AnyPropertyType, true, out nuint chunkType, out _);
-                if (chunk is null || chunk.Length == 0)
+                if (chunk is null)
                 {
+                    // A notification for a value we already consumed: keep waiting.
+                    continue;
+                }
+                if (chunk.Length == 0)
+                {
+                    // A zero-length chunk ends the transfer.
                     break;
                 }
                 type = chunkType;

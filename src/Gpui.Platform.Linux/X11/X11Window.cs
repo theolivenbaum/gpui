@@ -31,6 +31,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private int _deviceWidth;
     private int _deviceHeight;
     private WmState _wmState;
+    private bool _stateChangePending;
     private bool _frameRequested;
     private bool _mapped;
     private bool _disposed;
@@ -314,6 +315,9 @@ internal sealed unsafe class X11Window : IPlatformWindow
         X11Atoms atoms = _platform.Atoms;
         if (_mapped)
         {
+            // The WM may resize before it updates _NET_WM_STATE: keep the windowed bounds as the
+            // restore bounds until the new state arrives.
+            _stateChangePending = true;
             const nint Toggle = 2;
             // Source indication 1: a normal application.
             _platform.SendClientMessage(_platform.Root, XWindow, atoms.NetWmState,
@@ -631,7 +635,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         _deviceWidth = Math.Max(1, evt.ConfigureWidth);
         _deviceHeight = Math.Max(1, evt.ConfigureHeight);
         _bounds = new Bounds<Pixels>(origin, new Size<Pixels>(_deviceWidth / s, _deviceHeight / s));
-        if (!_wmState.Fullscreen && !IsMaximized)
+        if (!_wmState.Fullscreen && !IsMaximized && !_stateChangePending)
         {
             _restoreBounds = _bounds;
         }
@@ -659,6 +663,11 @@ internal sealed unsafe class X11Window : IPlatformWindow
             else if (atom == atoms.NetWmStateFocused) state.Focused = true;
         }
         _wmState = state;
+        _stateChangePending = false;
+        if (!state.Fullscreen && !IsMaximized)
+        {
+            _restoreBounds = _bounds;
+        }
         if (state.Fullscreen != wasFullscreen)
         {
             Callbacks.Resize?.Invoke(_bounds.Size, ScaleFactor);
