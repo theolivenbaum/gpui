@@ -62,14 +62,6 @@ public sealed class FocusHandle
 
 public readonly record struct FocusId(ulong Value);
 
-/// <summary>A key context name such as <c>"Editor"</c>, matched by key binding contexts.</summary>
-public readonly record struct KeyContext(string Name)
-{
-    public static implicit operator KeyContext(string name) => new(name);
-}
-
-public partial class AppContextExtensions;
-
 public static class FocusExtensions
 {
     public static FocusHandle FocusHandle(this AppContextBase cx) => new();

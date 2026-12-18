@@ -247,6 +247,7 @@ public sealed partial class Window : IDisposable
         _renderedViews.UnionWith(_renderedFrame.RenderedViews);
         _app.TextSystemCore.FinishFrame();
         UpdateCursorStyle();
+        SyncPlatformInputHandler();
     }
 
     private void DrawElements()

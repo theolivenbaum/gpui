@@ -242,11 +242,39 @@ public sealed partial class Window
         return path;
     }
 
+    private readonly List<Keystroke> _pendingKeystrokes = [];
+    private int _pendingGeneration;
+
+    /// <summary>How long a partial multi-keystroke binding waits for its next keystroke.</summary>
+    public static TimeSpan PendingKeystrokeTimeout { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Keystrokes typed so far toward a multi-keystroke binding.</summary>
+    public IReadOnlyList<Keystroke> PendingKeystrokes => _pendingKeystrokes;
+
+    /// <summary>The key contexts along the focus path, root first, starting with the window's defaults.</summary>
+    public List<KeyContext> ContextStack()
+    {
+        List<int> path = DispatchPath();
+        var contexts = new List<KeyContext>(path.Count + 1) { s_defaultContext };
+        foreach (int index in path)
+        {
+            if (_renderedFrame.DispatchNodes[index].Context is { } context)
+            {
+                contexts.Add(context);
+            }
+        }
+        return contexts;
+    }
+
+    private static readonly KeyContext s_defaultContext = KeyContext.Parse(
+        OperatingSystem.IsMacOS() ? "os=macos" : OperatingSystem.IsWindows() ? "os=windows" : "os=linux");
+
     private void DispatchKeyEvent(PlatformInput input)
     {
         Frame frame = _renderedFrame;
         List<int> path = DispatchPath();
 
+        // Capture phase: root to focus.
         foreach (int index in path)
         {
             if (frame.DispatchNodes[index].KeyListeners is { } listeners)
@@ -261,6 +289,14 @@ public sealed partial class Window
                 }
             }
         }
+
+        // Key bindings, including multi-keystroke sequences.
+        if (input is KeyDownEvent keyDown && MatchKeyBindings(keyDown.Keystroke, path))
+        {
+            return;
+        }
+
+        // Bubble phase: focus to root.
         for (int i = path.Count - 1; i >= 0; i--)
         {
             if (frame.DispatchNodes[path[i]].KeyListeners is { } listeners)
@@ -276,29 +312,118 @@ public sealed partial class Window
             }
         }
 
-        if (input is not KeyDownEvent keyDown)
+        if (input is KeyDownEvent typed)
+        {
+            DispatchTextInput(typed.Keystroke);
+        }
+    }
+
+    /// <summary>Returns true if the keystroke was consumed by a binding (or is pending).</summary>
+    private bool MatchKeyBindings(Keystroke keystroke, List<int> path)
+    {
+        List<KeyContext> contexts = ContextStack();
+        _pendingKeystrokes.Add(keystroke);
+        KeymapMatch match = _app.Keymap.BindingsForInput(_pendingKeystrokes, contexts);
+        if (match.Bindings.Count == 0 && match.Pending)
+        {
+            int generation = ++_pendingGeneration;
+            _app.ForegroundExecutorCore.Spawn(async () =>
+            {
+                await _app.ForegroundExecutorCore.Timer(PendingKeystrokeTimeout);
+                if (generation == _pendingGeneration && _pendingKeystrokes.Count > 0 && !_disposed)
+                {
+                    _app.Updating(FlushPendingKeystrokes);
+                }
+            });
+            return true;
+        }
+        if (match.Bindings.Count > 0)
+        {
+            _pendingKeystrokes.Clear();
+            _pendingGeneration++;
+            foreach (KeyBinding binding in match.Bindings)
+            {
+                if (binding.Action is { } action && DispatchAction(action, path))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (_pendingKeystrokes.Count > 1)
+        {
+            // The sequence broke: replay the earlier keystrokes as input, then retry this one alone.
+            _pendingKeystrokes.RemoveAt(_pendingKeystrokes.Count - 1);
+            FlushPendingKeystrokes();
+            return MatchKeyBindings(keystroke, path);
+        }
+        _pendingKeystrokes.Clear();
+        return false;
+    }
+
+    /// <summary>
+    /// Registers the focused element's text input handler during paint. Only the handler of the
+    /// element whose <paramref name="focus"/> is focused takes effect.
+    /// </summary>
+    public void HandleInput(FocusHandle focus, IInputHandler handler)
+    {
+        if (focus.IsFocused(this))
+        {
+            _nextFrame.InputHandler = handler;
+        }
+    }
+
+    /// <summary>The text input handler from the last frame, if a text field is focused.</summary>
+    public IInputHandler? InputHandler => _renderedFrame.InputHandler;
+
+    private IInputHandler? _platformInputHandler;
+
+    /// <summary>Tells the platform which handler receives IME text after each frame.</summary>
+    internal void SyncPlatformInputHandler()
+    {
+        IInputHandler? handler = _renderedFrame.InputHandler;
+        if (ReferenceEquals(handler, _platformInputHandler))
         {
             return;
         }
-        var contexts = new List<KeyContext>(path.Count);
-        foreach (int index in path)
+        _platformInputHandler = handler;
+        PlatformWindow.SetInputHandler(handler is null ? null : new PlatformInputHandlerAdapter(this, handler));
+    }
+
+    /// <summary>
+    /// Inserts a typed character into the focused text input when no binding or listener
+    /// consumed the keystroke. Control/command chords never type text.
+    /// </summary>
+    private void DispatchTextInput(Keystroke keystroke)
+    {
+        if (keystroke.KeyChar is not { Length: > 0 } text || _renderedFrame.InputHandler is not { } handler)
         {
-            if (frame.DispatchNodes[index].Context is { } context)
-            {
-                contexts.Add(context);
-            }
+            return;
         }
-        IAction? action = _app.Keymap.Match(keyDown.Keystroke, contexts);
-        if (action is not null)
+        Modifiers blocking = OperatingSystem.IsMacOS() ? Modifiers.Control | Modifiers.Platform : Modifiers.Control | Modifiers.Platform | Modifiers.Alt;
+        if ((keystroke.Modifiers & blocking) != 0 && !(keystroke.Modifiers.Has(Modifiers.Control | Modifiers.Alt) && !OperatingSystem.IsMacOS()))
         {
-            DispatchAction(action, path);
+            return; // AltGr arrives as ctrl+alt on Windows and still types.
+        }
+        handler.ReplaceTextInRange(null, text, this, _app);
+    }
+
+    private void FlushPendingKeystrokes()
+    {
+        Keystroke[] pending = [.. _pendingKeystrokes];
+        _pendingKeystrokes.Clear();
+        _pendingGeneration++;
+        foreach (Keystroke keystroke in pending)
+        {
+            DispatchTextInput(keystroke);
         }
     }
 
     /// <summary>Dispatches an action through the focused element's path, then to app-level handlers.</summary>
-    public void DispatchAction(IAction action) => DispatchAction(action, DispatchPath());
+    public bool DispatchAction(IAction action) => DispatchAction(action, DispatchPath());
 
-    private void DispatchAction(IAction action, List<int> path)
+    /// <summary>Returns true if some handler took the action.</summary>
+    private bool DispatchAction(IAction action, List<int> path)
     {
         _propagateEvent = true;
         Frame frame = _renderedFrame;
@@ -314,7 +439,7 @@ public sealed partial class Window
                         handler(action, DispatchPhase.Capture, this, _app);
                         if (!_propagateEvent)
                         {
-                            return;
+                            return true;
                         }
                     }
                 }
@@ -329,12 +454,12 @@ public sealed partial class Window
                     if (actionType == type)
                     {
                         handler(action, DispatchPhase.Bubble, this, _app);
-                        // A bubble handler consumes the action unless it calls Propagate.
-                        return;
+                        // A bubble handler consumes the action.
+                        return true;
                     }
                 }
             }
         }
-        _app.DispatchGlobalAction(action);
+        return _app.DispatchGlobalAction(action);
     }
 }

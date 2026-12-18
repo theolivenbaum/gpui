@@ -136,9 +136,10 @@ public sealed class TestWindow(WindowParams options) : IPlatformWindow
         OnDraw?.Invoke(scene, this);
     }
 
-    public void SetInputHandler(IPlatformInputHandler? handler)
-    {
-    }
+    /// <summary>The text input handler GPUI registered, as IME would see it.</summary>
+    public IPlatformInputHandler? InputHandler { get; private set; }
+
+    public void SetInputHandler(IPlatformInputHandler? handler) => InputHandler = handler;
 
     /// <summary>Delivers input as the OS would.</summary>
     public DispatchEventResult SimulateInput(PlatformInput input) =>

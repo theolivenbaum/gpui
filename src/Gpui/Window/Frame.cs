@@ -114,9 +114,13 @@ internal sealed class Frame : IDisposable
     /// <summary>Elements created while this frame was drawn; recycled when the frame is cleared.</summary>
     public ElementArena Elements { get; } = new();
 
+    /// <summary>The focused element's text input handler, registered during paint.</summary>
+    public IInputHandler? InputHandler { get; set; }
+
     public void Clear()
     {
         Elements.Release();
+        InputHandler = null;
         Scene.Clear();
         Hitboxes.Clear();
         MouseListeners.Clear();

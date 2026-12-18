@@ -179,6 +179,14 @@ public interface IPlatformInputHandler
     void UnmarkText();
 
     Bounds<Pixels>? BoundsForRange(Range range);
+
+    Utf16Selection? SelectedTextRange();
+
+    Range? MarkedTextRange();
+
+    string? TextForRange(Range range);
+
+    int? CharacterIndexForPoint(Point<Pixels> point);
 }
 
 /// <summary>The OS integration: run loop, windows, displays, clipboard, text system.</summary>
