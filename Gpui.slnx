@@ -17,6 +17,7 @@
     <Project Path="tests/Gpui.Imaging.Tests/Gpui.Imaging.Tests.csproj" />
     <Project Path="tests/Gpui.Layout.Tests/Gpui.Layout.Tests.csproj" />
     <Project Path="tests/Gpui.Scheduler.Tests/Gpui.Scheduler.Tests.csproj" />
+    <Project Path="tests/Gpui.Svg.Tests/Gpui.Svg.Tests.csproj" />
     <Project Path="tests/Gpui.Tests/Gpui.Tests.csproj" />
     <Project Path="tests/Gpui.Util.Tests/Gpui.Util.Tests.csproj" />
   </Folder>
