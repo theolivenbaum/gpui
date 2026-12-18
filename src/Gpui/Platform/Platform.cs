@@ -1,0 +1,218 @@
+using Gpui.Scheduler;
+
+namespace Gpui;
+
+public readonly record struct WindowId(ulong Value);
+
+public readonly record struct DisplayId(uint Value);
+
+/// <summary>A typed handle to a window whose root view is <typeparamref name="TView"/>.</summary>
+public readonly record struct WindowHandle<TView>(WindowId Id) where TView : class
+{
+    public TResult Update<TResult>(App app, Func<Window, App, TResult> update) => app.UpdateWindow(Id, update);
+
+    public void Update(App app, Action<Window, App> update) => app.UpdateWindow(Id, (w, a) =>
+    {
+        update(w, a);
+        return 0;
+    });
+
+    public Entity<TView> RootView(App app) => (app.GetWindow(Id) ?? throw new InvalidOperationException("Window closed.")).RootView.Entity.Downcast<TView>();
+}
+
+public interface IPlatformDisplay
+{
+    DisplayId Id { get; }
+
+    /// <summary>Display bounds in global logical coordinates.</summary>
+    Bounds<Pixels> Bounds { get; }
+
+    /// <summary>Bounds excluding docks, taskbars and menu bars.</summary>
+    Bounds<Pixels> VisibleBounds { get; }
+
+    float ScaleFactor { get; }
+}
+
+public enum WindowKind : byte
+{
+    Normal,
+    PopUp,
+    Floating,
+    Dialog,
+}
+
+public enum WindowBoundsKind : byte
+{
+    Windowed,
+    Maximized,
+    Fullscreen,
+}
+
+public readonly record struct WindowBounds(WindowBoundsKind Kind, Bounds<Pixels> Bounds)
+{
+    public static WindowBounds Windowed(Bounds<Pixels> bounds) => new(WindowBoundsKind.Windowed, bounds);
+
+    public static WindowBounds Maximized(Bounds<Pixels> restoreBounds) => new(WindowBoundsKind.Maximized, restoreBounds);
+
+    public static WindowBounds Fullscreen(Bounds<Pixels> restoreBounds) => new(WindowBoundsKind.Fullscreen, restoreBounds);
+}
+
+public enum WindowBackgroundAppearance : byte
+{
+    Opaque,
+    Transparent,
+    Blurred,
+}
+
+public enum WindowDecorations : byte
+{
+    Server,
+    Client,
+}
+
+public sealed record TitlebarOptions(string? Title = null, bool AppearsTransparent = false, Point<Pixels>? TrafficLightPosition = null);
+
+/// <summary>Options for <see cref="AppContext.OpenWindow{TView}"/>.</summary>
+public sealed record WindowOptions
+{
+    public WindowBounds? WindowBounds { get; init; }
+    public TitlebarOptions? Titlebar { get; init; } = new();
+    public bool Focus { get; init; } = true;
+    public bool Show { get; init; } = true;
+    public WindowKind Kind { get; init; } = WindowKind.Normal;
+    public bool IsMovable { get; init; } = true;
+    public bool IsResizable { get; init; } = true;
+    public bool IsMinimizable { get; init; } = true;
+    public DisplayId? DisplayId { get; init; }
+    public WindowBackgroundAppearance WindowBackground { get; init; } = WindowBackgroundAppearance.Opaque;
+    public string? AppId { get; init; }
+    public Size<Pixels>? WindowMinSize { get; init; }
+    public WindowDecorations? WindowDecorations { get; init; }
+
+    public static Bounds<Pixels> DefaultBounds => new(new Point<Pixels>(0, 0), new Size<Pixels>(1024, 700));
+}
+
+/// <summary>What the platform needs to create a native window.</summary>
+public sealed record WindowParams(Bounds<Pixels> Bounds, WindowOptions Options);
+
+public enum WindowAppearance : byte
+{
+    Light,
+    VibrantLight,
+    Dark,
+    VibrantDark,
+}
+
+/// <summary>Clipboard contents. Only text is supported so far.</summary>
+public sealed record ClipboardItem(string Text);
+
+/// <summary>Callbacks a platform window invokes. All are called on the main thread.</summary>
+public sealed class PlatformWindowCallbacks
+{
+    public Action? RequestFrame;
+    public Func<PlatformInput, DispatchEventResult>? Input;
+    public Action<bool>? ActiveStatusChange;
+    public Action<bool>? HoverStatusChange;
+    public Action<Size<Pixels>, float>? Resize;
+    public Action? Moved;
+    public Func<bool>? ShouldClose;
+    public Action? Close;
+    public Action? AppearanceChanged;
+}
+
+/// <summary>A native window, as GPUI sees it.</summary>
+public interface IPlatformWindow : IDisposable
+{
+    PlatformWindowCallbacks Callbacks { get; }
+
+    Bounds<Pixels> Bounds { get; }
+
+    WindowBounds WindowBounds { get; }
+
+    Size<Pixels> ContentSize { get; }
+
+    float ScaleFactor { get; }
+
+    WindowAppearance Appearance { get; }
+
+    Point<Pixels> MousePosition { get; }
+
+    Modifiers Modifiers { get; }
+
+    bool IsActive { get; }
+
+    bool IsHovered { get; }
+
+    IPlatformAtlas SpriteAtlas { get; }
+
+    void SetTitle(string title);
+
+    void Activate();
+
+    void Minimize();
+
+    void Zoom();
+
+    void ToggleFullscreen();
+
+    void Resize(Size<Pixels> size);
+
+    void SetCursorStyle(CursorStyle style);
+
+    /// <summary>Asks for <see cref="PlatformWindowCallbacks.RequestFrame"/> at the next vsync.</summary>
+    void RequestFrame();
+
+    /// <summary>Presents a finished scene.</summary>
+    void Draw(Scene scene);
+
+    /// <summary>Sets where IME candidate windows appear and receives composed text.</summary>
+    void SetInputHandler(IPlatformInputHandler? handler);
+}
+
+/// <summary>Receives text input and IME composition from the platform.</summary>
+public interface IPlatformInputHandler
+{
+    void ReplaceTextInRange(Range? range, string text);
+
+    void ReplaceAndMarkTextInRange(Range? range, string text, Range? newSelectedRange);
+
+    void UnmarkText();
+
+    Bounds<Pixels>? BoundsForRange(Range range);
+}
+
+/// <summary>The OS integration: run loop, windows, displays, clipboard, text system.</summary>
+public interface IPlatform
+{
+    IDispatcher Dispatcher { get; }
+
+    IPlatformTextSystem TextSystem { get; }
+
+    /// <summary>Runs the platform's event loop, calling <paramref name="onFinishLaunching"/> once ready. Returns after <see cref="Quit"/>.</summary>
+    void Run(Action onFinishLaunching);
+
+    void Quit();
+
+    void Activate(bool ignoringOtherApps);
+
+    IReadOnlyList<IPlatformDisplay> Displays { get; }
+
+    IPlatformDisplay? PrimaryDisplay { get; }
+
+    IPlatformWindow OpenWindow(WindowId id, WindowParams options);
+
+    WindowAppearance WindowAppearance { get; }
+
+    void WriteToClipboard(ClipboardItem item);
+
+    ClipboardItem? ReadFromClipboard();
+
+    void OpenUrl(string url);
+
+    /// <summary>Shows an open dialog. Returns null if cancelled.</summary>
+    Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options);
+
+    Task<string?> PromptForNewPath(string directory, string? suggestedName);
+}
+
+public sealed record PathPromptOptions(bool Files = true, bool Directories = false, bool Multiple = false, string? Prompt = null);

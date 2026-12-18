@@ -1,0 +1,485 @@
+using Gpui.Scheduler;
+
+namespace Gpui;
+
+/// <summary>
+/// The application: owns every entity, window and global, and runs effects (notifications,
+/// events, deferred callbacks) after each top-level update. Lives on the main thread.
+/// </summary>
+public sealed class App : AppContext
+{
+    private readonly Queue<Effect> _pendingEffects = new();
+    private readonly HashSet<EntityId> _pendingNotifications = [];
+    private readonly HashSet<Type> _pendingGlobalNotifications = [];
+    private readonly SubscriberSet<EntityId, Func<App, bool>> _observers = new();
+    private readonly SubscriberSet<EntityId, (Type EventType, Func<object, App, bool> Handler)> _eventListeners = new();
+    private readonly Dictionary<EntityId, List<Action<object, App>>> _releaseListeners = [];
+    private readonly SubscriberSet<Type, Func<App, bool>> _globalObservers = new();
+    private readonly Dictionary<Type, object> _globals = [];
+    private readonly Dictionary<WindowId, Window> _windows = [];
+    private readonly List<Action<App>> _quitHandlers = [];
+    private int _pendingUpdates;
+    private bool _flushingEffects;
+    private ulong _nextWindowId = 1;
+
+    public App(IPlatform platform)
+    {
+        PlatformCore = platform;
+        ForegroundExecutorCore = new ForegroundExecutor(platform.Dispatcher);
+        BackgroundExecutorCore = new BackgroundExecutor(platform.Dispatcher);
+        TextSystemCore = new TextSystem(platform.TextSystem);
+        Keymap = new Keymap();
+        AsyncApp = new AsyncApp(this);
+    }
+
+    internal override App Core => this;
+
+    internal IPlatform PlatformCore { get; }
+    internal ForegroundExecutor ForegroundExecutorCore { get; }
+    internal BackgroundExecutor BackgroundExecutorCore { get; }
+    internal TextSystem TextSystemCore { get; }
+    internal EntityMap Entities { get; } = new();
+
+    public Keymap Keymap { get; }
+
+    public AsyncApp AsyncApp { get; }
+
+    public bool IsQuitting { get; private set; }
+
+    public IReadOnlyCollection<Window> Windows => _windows.Values;
+
+    public int EntityCount => Entities.Count;
+
+    // ---- Entities --------------------------------------------------------------------------
+
+    internal Entity<T> NewEntity<T>(Func<Context<T>, T> build) where T : class
+    {
+        return Updating(() =>
+        {
+            // Reserve the slot first so the builder can capture its own handle.
+            (EntitySlot slot, EntityToken token) = Entities.Insert(Placeholder.Instance);
+            var entity = new Entity<T>(token);
+            Context<T> cx = ContextFor(slot, entity);
+            slot.Leased = true;
+            try
+            {
+                slot.State = build(cx);
+            }
+            finally
+            {
+                slot.Leased = false;
+            }
+            return entity;
+        });
+    }
+
+    private sealed class Placeholder
+    {
+        public static readonly Placeholder Instance = new();
+    }
+
+    internal T ReadEntity<T>(Entity<T> entity) where T : class
+    {
+        EntitySlot slot = Entities.Get(entity.EntityId);
+        if (slot.Leased)
+        {
+            throw new InvalidOperationException($"Cannot read {typeof(T).Name} while it is being updated.");
+        }
+        return (T)slot.State!;
+    }
+
+    internal void UpdateEntity<T>(Entity<T> entity, Action<T, Context<T>> update) where T : class =>
+        UpdateEntity(entity, (state, cx) =>
+        {
+            update(state, cx);
+            return 0;
+        });
+
+    internal TResult UpdateEntity<T, TResult>(Entity<T> entity, Func<T, Context<T>, TResult> update) where T : class
+    {
+        _pendingUpdates++;
+        EntitySlot slot = Entities.Get(entity.EntityId);
+        if (slot.Leased)
+        {
+            _pendingUpdates--;
+            throw new InvalidOperationException($"Cannot update {typeof(T).Name} while it is already being updated.");
+        }
+        slot.Leased = true;
+        TResult result;
+        try
+        {
+            result = update((T)slot.State!, ContextFor(slot, entity));
+        }
+        finally
+        {
+            slot.Leased = false;
+            _pendingUpdates--;
+        }
+        if (_pendingUpdates == 0)
+        {
+            FlushEffects();
+        }
+        return result;
+    }
+
+    private Context<T> ContextFor<T>(EntitySlot slot, Entity<T> entity) where T : class
+    {
+        if (slot.Context is Context<T> cached)
+        {
+            return cached;
+        }
+        var cx = new Context<T>(this, entity, new WeakEntity<T>(slot.Id, slot.Token));
+        slot.Context = cx;
+        return cx;
+    }
+
+    /// <summary>Runs <paramref name="work"/> as one update: effects flush once at the end.</summary>
+    public TResult Updating<TResult>(Func<TResult> work)
+    {
+        _pendingUpdates++;
+        TResult result;
+        try
+        {
+            result = work();
+        }
+        finally
+        {
+            _pendingUpdates--;
+        }
+        if (_pendingUpdates == 0)
+        {
+            FlushEffects();
+        }
+        return result;
+    }
+
+    public void Updating(Action work) => Updating(() =>
+    {
+        work();
+        return 0;
+    });
+
+    /// <summary>
+    /// Forces a GC so entities without strong handles are released now. Releases otherwise
+    /// happen whenever the GC notices. Intended for tests and leak checks.
+    /// </summary>
+    public void CollectReleasedEntities()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Updating(() => { });
+    }
+
+    private void ReleaseDroppedEntities()
+    {
+        while (Entities.TryTakeReleased(out EntitySlot? slot))
+        {
+            _observers.RemoveKey(slot.Id);
+            _eventListeners.RemoveKey(slot.Id);
+            if (_releaseListeners.Remove(slot.Id, out List<Action<object, App>>? listeners) && slot.State is { } state)
+            {
+                foreach (Action<object, App> listener in listeners)
+                {
+                    listener(state, this);
+                }
+            }
+            if (slot.State is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+            slot.State = null;
+            slot.Context = null;
+        }
+    }
+
+    // ---- Effects ---------------------------------------------------------------------------
+
+    private abstract record Effect
+    {
+        public sealed record Notify(EntityId Emitter) : Effect;
+        public sealed record Emit(EntityId Emitter, Type EventType, object Event) : Effect;
+        public sealed record RefreshWindows : Effect;
+        public sealed record NotifyGlobalObservers(Type GlobalType) : Effect;
+        public sealed record Defer(Action<App> Callback) : Effect;
+    }
+
+    internal void NotifyCore(EntityId entityId)
+    {
+        foreach (Window window in _windows.Values)
+        {
+            window.InvalidateIfRendered(entityId);
+        }
+        if (_pendingNotifications.Add(entityId))
+        {
+            PushEffect(new Effect.Notify(entityId));
+        }
+    }
+
+    internal void EmitCore(EntityId emitter, Type eventType, object evt) => PushEffect(new Effect.Emit(emitter, eventType, evt));
+
+    internal void DeferCore(Action<App> callback) => PushEffect(new Effect.Defer(callback));
+
+    internal void RefreshCore() => PushEffect(new Effect.RefreshWindows());
+
+    private void PushEffect(Effect effect)
+    {
+        _pendingEffects.Enqueue(effect);
+        if (_pendingUpdates == 0)
+        {
+            FlushEffects();
+        }
+    }
+
+    private void FlushEffects()
+    {
+        if (_flushingEffects)
+        {
+            return;
+        }
+        _flushingEffects = true;
+        _pendingUpdates++;
+        try
+        {
+            while (true)
+            {
+                ReleaseDroppedEntities();
+                if (_pendingEffects.TryDequeue(out Effect? effect))
+                {
+                    Apply(effect);
+                    continue;
+                }
+
+                // Test apps draw synchronously so assertions see the result of an update.
+                if (IsTest)
+                {
+                    foreach (Window window in _windows.Values.ToArray())
+                    {
+                        if (window.IsDirty)
+                        {
+                            window.Draw();
+                        }
+                    }
+                }
+                if (_pendingEffects.Count == 0)
+                {
+                    foreach (Window window in _windows.Values)
+                    {
+                        if (window.IsDirty)
+                        {
+                            window.PlatformWindow.RequestFrame();
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            _pendingUpdates--;
+            _flushingEffects = false;
+        }
+    }
+
+    private void Apply(Effect effect)
+    {
+        switch (effect)
+        {
+            case Effect.Notify notify:
+                _pendingNotifications.Remove(notify.Emitter);
+                _observers.Retain(notify.Emitter, handler => handler(this));
+                break;
+            case Effect.Emit emit:
+                _eventListeners.Retain(emit.Emitter, listener => listener.EventType != emit.EventType || listener.Handler(emit.Event, this));
+                break;
+            case Effect.RefreshWindows:
+                foreach (Window window in _windows.Values)
+                {
+                    window.Invalidate();
+                }
+                break;
+            case Effect.NotifyGlobalObservers notify:
+                _pendingGlobalNotifications.Remove(notify.GlobalType);
+                _globalObservers.Retain(notify.GlobalType, handler => handler(this));
+                break;
+            case Effect.Defer defer:
+                defer.Callback(this);
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown effect {effect}.");
+        }
+    }
+
+    internal Subscription ObserveCore(EntityId emitter, Func<App, bool> handler) => _observers.Insert(emitter, handler);
+
+    internal Subscription SubscribeCore(EntityId emitter, Type eventType, Func<object, App, bool> handler) =>
+        _eventListeners.Insert(emitter, (eventType, handler));
+
+    internal void ObserveReleaseCore(EntityId entity, Action<object, App> callback)
+    {
+        if (!_releaseListeners.TryGetValue(entity, out List<Action<object, App>>? list))
+        {
+            list = [];
+            _releaseListeners.Add(entity, list);
+        }
+        list.Add(callback);
+    }
+
+    // ---- Globals ---------------------------------------------------------------------------
+
+    internal TGlobal SetGlobalCore<TGlobal>(TGlobal value) where TGlobal : class, IGlobal
+    {
+        _globals[typeof(TGlobal)] = value;
+        NotifyGlobal(typeof(TGlobal));
+        return value;
+    }
+
+    internal TGlobal GlobalCore<TGlobal>() where TGlobal : class, IGlobal =>
+        TryGlobalCore<TGlobal>() ?? throw new InvalidOperationException($"No global of type {typeof(TGlobal).Name} has been set.");
+
+    internal TGlobal? TryGlobalCore<TGlobal>() where TGlobal : class, IGlobal => _globals.TryGetValue(typeof(TGlobal), out object? value) ? (TGlobal)value : null;
+
+    internal void UpdateGlobalCore<TGlobal>(Action<TGlobal, App> update) where TGlobal : class, IGlobal
+    {
+        Updating(() => update(GlobalCore<TGlobal>(), this));
+        NotifyGlobal(typeof(TGlobal));
+    }
+
+    internal Subscription ObserveGlobalCore<TGlobal>(Action<App> callback) where TGlobal : class, IGlobal =>
+        _globalObservers.Insert(typeof(TGlobal), app =>
+        {
+            callback(app);
+            return true;
+        });
+
+    private void NotifyGlobal(Type type)
+    {
+        if (_pendingGlobalNotifications.Add(type))
+        {
+            PushEffect(new Effect.NotifyGlobalObservers(type));
+        }
+    }
+
+    // ---- Async -----------------------------------------------------------------------------
+
+    internal Task SpawnCore(Func<AsyncApp, Task> work) => ForegroundExecutorCore.Spawn(() => work(AsyncApp));
+
+    internal Task<TResult> SpawnCore<TResult>(Func<AsyncApp, Task<TResult>> work) => ForegroundExecutorCore.Spawn(() => work(AsyncApp));
+
+    // ---- Windows ---------------------------------------------------------------------------
+
+    internal Task<WindowHandle<TView>> OpenWindowCore<TView>(WindowOptions options, Func<Window, App, Entity<TView>> buildRootView)
+        where TView : class, IRender<TView>
+    {
+        WindowHandle<TView> handle = Updating(() =>
+        {
+            var id = new WindowId(_nextWindowId++);
+            var window = new Window(id, options, this);
+            _windows.Add(id, window);
+            Entity<TView> root = buildRootView(window, this);
+            window.SetRootView(new AnyView(root.ToAny(), RenderThunk<TView>.Instance));
+            window.Invalidate();
+            return new WindowHandle<TView>(id);
+        });
+        return Task.FromResult(handle);
+    }
+
+    public Window? GetWindow(WindowId id) => _windows.GetValueOrDefault(id);
+
+    public TResult UpdateWindow<TResult>(WindowId id, Func<Window, App, TResult> update)
+    {
+        Window window = _windows.GetValueOrDefault(id) ?? throw new InvalidOperationException($"Window {id.Value} is closed.");
+        return Updating(() => update(window, this));
+    }
+
+    internal void RemoveWindow(WindowId id)
+    {
+        if (_windows.Remove(id, out Window? window))
+        {
+            window.Dispose();
+        }
+        if (_windows.Count == 0 && QuitMode == QuitMode.LastWindowClosed)
+        {
+            Quit();
+        }
+    }
+
+    public QuitMode QuitMode { get; set; } = QuitMode.LastWindowClosed;
+
+    public void OnQuit(Action<App> handler) => _quitHandlers.Add(handler);
+
+    /// <summary>Asks the platform to leave its run loop.</summary>
+    public void Quit()
+    {
+        if (IsQuitting)
+        {
+            return;
+        }
+        foreach (Action<App> handler in _quitHandlers)
+        {
+            handler(this);
+        }
+        IsQuitting = true;
+        PlatformCore.Quit();
+    }
+
+    /// <summary>Brings the app to the foreground.</summary>
+    public void Activate(bool ignoringOtherApps) => PlatformCore.Activate(ignoringOtherApps);
+
+    public IReadOnlyList<IPlatformDisplay> Displays => PlatformCore.Displays;
+
+    public IPlatformDisplay? PrimaryDisplay => PlatformCore.PrimaryDisplay;
+
+    public void WriteToClipboard(ClipboardItem item) => PlatformCore.WriteToClipboard(item);
+
+    public ClipboardItem? ReadFromClipboard() => PlatformCore.ReadFromClipboard();
+
+    public void OpenUrl(string url) => PlatformCore.OpenUrl(url);
+
+    // ---- Actions ---------------------------------------------------------------------------
+
+    public void BindKeys(params KeyBinding[] bindings) => Keymap.Add(bindings);
+
+    private readonly Dictionary<Type, List<Action<IAction, App>>> _globalActionListeners = [];
+
+    /// <summary>Registers a handler for an action that isn't handled by any focused element.</summary>
+    public void OnAction<TAction>(Action<TAction, App> handler) where TAction : IAction
+    {
+        if (!_globalActionListeners.TryGetValue(typeof(TAction), out List<Action<IAction, App>>? list))
+        {
+            list = [];
+            _globalActionListeners.Add(typeof(TAction), list);
+        }
+        list.Add((action, app) => handler((TAction)action, app));
+    }
+
+    internal bool DispatchGlobalAction(IAction action)
+    {
+        if (!_globalActionListeners.TryGetValue(action.GetType(), out List<Action<IAction, App>>? list))
+        {
+            return false;
+        }
+        Updating(() =>
+        {
+            foreach (Action<IAction, App> listener in list.ToArray())
+            {
+                listener(action, this);
+            }
+        });
+        return true;
+    }
+
+    private sealed class RenderThunk<TView> : IViewRenderer where TView : class, IRender<TView>
+    {
+        public static readonly RenderThunk<TView> Instance = new();
+
+        public IIntoElement Render(AnyEntity entity, Window window, App app) =>
+            app.UpdateEntity(entity.Downcast<TView>(), (view, cx) => view.Render(window, cx));
+    }
+}
+
+public enum QuitMode : byte
+{
+    LastWindowClosed,
+    Explicit,
+}

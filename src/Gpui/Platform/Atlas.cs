@@ -1,0 +1,46 @@
+namespace Gpui;
+
+public enum AtlasKeyKind : byte
+{
+    Glyph,
+    Svg,
+    Image,
+}
+
+/// <summary>
+/// What a sprite atlas caches. A struct so per-frame lookups don't allocate: glyph keys carry
+/// <see cref="RenderGlyphParams"/>; SVG and image keys carry an id, a size and a frame index.
+/// </summary>
+public readonly record struct AtlasKey(AtlasKeyKind Kind, RenderGlyphParams Glyph, ulong Id, Size<DevicePixels> Size, int Frame)
+{
+    public static AtlasKey ForGlyph(in RenderGlyphParams glyph) => new(AtlasKeyKind.Glyph, glyph, 0, default, 0);
+
+    public static AtlasKey ForSvg(ulong pathHash, Size<DevicePixels> size) => new(AtlasKeyKind.Svg, default, pathHash, size, 0);
+
+    public static AtlasKey ForImage(ulong imageId, int frame) => new(AtlasKeyKind.Image, default, imageId, default, frame);
+
+    public AtlasTextureKind TextureKind => Kind switch
+    {
+        AtlasKeyKind.Glyph => Glyph.IsEmoji ? AtlasTextureKind.Polychrome : AtlasTextureKind.Monochrome,
+        AtlasKeyKind.Svg => AtlasTextureKind.Monochrome,
+        AtlasKeyKind.Image => AtlasTextureKind.Polychrome,
+    };
+}
+
+/// <summary>
+/// Pixels for a new tile: one byte of coverage per pixel for monochrome tiles, or
+/// premultiplied BGRA for polychrome tiles, rows tightly packed.
+/// </summary>
+public sealed record RasterizedTile(Size<DevicePixels> Size, byte[] Bytes);
+
+/// <summary>Caches rasterized sprites in GPU (or CPU) textures.</summary>
+public interface IPlatformAtlas
+{
+    /// <summary>
+    /// Returns the cached tile for <paramref name="key"/>, calling <paramref name="build"/> on a
+    /// miss. Returns null when the build produced nothing (e.g. a whitespace glyph).
+    /// </summary>
+    AtlasTile? GetOrInsertWith(in AtlasKey key, Func<AtlasKey, RasterizedTile?> build);
+
+    void Remove(in AtlasKey key);
+}

@@ -1,0 +1,538 @@
+namespace Gpui;
+
+/// <summary>Cross-frame state for an interactive div.</summary>
+internal sealed class InteractiveState
+{
+    public bool Hovered;
+    public bool Pressed;
+    public Point<Pixels> ScrollOffset;
+    public Size<Pixels> ContentSize;
+}
+
+/// <summary>
+/// The workhorse container: a styled flexbox/block box with children, mouse and keyboard
+/// handlers, hover/active styles, focus and scrolling. Create with <see cref="Elements.Div"/>.
+/// </summary>
+public class Div : Element, IStyled
+{
+    private readonly List<Element> _children = [];
+    private readonly List<LayoutId> _childLayouts = [];
+    private ElementId? _id;
+    private StyleRefinement? _hoverStyle;
+    private StyleRefinement? _activeStyle;
+    private StyleRefinement? _focusStyle;
+    private List<Action<ClickEvent, Window, App>>? _clickListeners;
+    private List<(MouseButton Button, Action<MouseDownEvent, Window, App> Handler)>? _mouseDownListeners;
+    private List<(MouseButton Button, Action<MouseUpEvent, Window, App> Handler)>? _mouseUpListeners;
+    private List<Action<MouseMoveEvent, Window, App>>? _mouseMoveListeners;
+    private List<Action<ScrollWheelEvent, Window, App>>? _scrollListeners;
+    private List<Action<KeyDownEvent, Window, App>>? _keyDownListeners;
+    private List<Action<KeyUpEvent, Window, App>>? _keyUpListeners;
+    private List<Action<Window, App>>? _actionRegistrations;
+    private Action<bool, Window, App>? _hoverListener;
+    private FocusHandle? _focusHandle;
+    private KeyContext? _keyContext;
+    private bool _occlude;
+
+    private Style _style;
+    private Hitbox? _hitbox;
+    private InteractiveState? _state;
+
+    public StyleRefinement Style { get; } = new();
+
+    public override ElementId? Id => _id;
+
+    public Div WithId(ElementId id)
+    {
+        _id = id;
+        return this;
+    }
+
+    public Div Child(IIntoElement child)
+    {
+        _children.Add(child.IntoElement());
+        return this;
+    }
+
+    public Div Child(string text) => Child(new TextElement(text));
+
+    public Div Children(IEnumerable<IIntoElement> children)
+    {
+        foreach (IIntoElement child in children)
+        {
+            _children.Add(child.IntoElement());
+        }
+        return this;
+    }
+
+    public Div Children(params ReadOnlySpan<IIntoElement> children)
+    {
+        foreach (IIntoElement child in children)
+        {
+            _children.Add(child.IntoElement());
+        }
+        return this;
+    }
+
+    /// <summary>Applies <paramref name="f"/> only if <paramref name="condition"/> holds.</summary>
+    public Div When(bool condition, Func<Div, Div> f) => condition ? f(this) : this;
+
+    public Div Hover(Action<StyleRefinement> refine)
+    {
+        refine(_hoverStyle ??= new StyleRefinement());
+        return this;
+    }
+
+    /// <summary>Style while the mouse is pressed on this element. Requires an id.</summary>
+    public Div Active(Action<StyleRefinement> refine)
+    {
+        refine(_activeStyle ??= new StyleRefinement());
+        return this;
+    }
+
+    public Div Focus(Action<StyleRefinement> refine)
+    {
+        refine(_focusStyle ??= new StyleRefinement());
+        return this;
+    }
+
+    public Div OnClick(Action<ClickEvent, Window, App> handler)
+    {
+        (_clickListeners ??= []).Add(handler);
+        return this;
+    }
+
+    public Div OnMouseDown(MouseButton button, Action<MouseDownEvent, Window, App> handler)
+    {
+        (_mouseDownListeners ??= []).Add((button, handler));
+        return this;
+    }
+
+    public Div OnMouseUp(MouseButton button, Action<MouseUpEvent, Window, App> handler)
+    {
+        (_mouseUpListeners ??= []).Add((button, handler));
+        return this;
+    }
+
+    public Div OnMouseMove(Action<MouseMoveEvent, Window, App> handler)
+    {
+        (_mouseMoveListeners ??= []).Add(handler);
+        return this;
+    }
+
+    public Div OnScrollWheel(Action<ScrollWheelEvent, Window, App> handler)
+    {
+        (_scrollListeners ??= []).Add(handler);
+        return this;
+    }
+
+    public Div OnHover(Action<bool, Window, App> handler)
+    {
+        _hoverListener = handler;
+        return this;
+    }
+
+    public Div OnKeyDown(Action<KeyDownEvent, Window, App> handler)
+    {
+        (_keyDownListeners ??= []).Add(handler);
+        return this;
+    }
+
+    public Div OnKeyUp(Action<KeyUpEvent, Window, App> handler)
+    {
+        (_keyUpListeners ??= []).Add(handler);
+        return this;
+    }
+
+    public Div OnAction<TAction>(Action<TAction, Window, App> handler) where TAction : IAction
+    {
+        (_actionRegistrations ??= []).Add((window, _) => window.OnAction(handler));
+        return this;
+    }
+
+    public Div TrackFocus(FocusHandle handle)
+    {
+        _focusHandle = handle;
+        return this;
+    }
+
+    public Div KeyContext(KeyContext context)
+    {
+        _keyContext = context;
+        return this;
+    }
+
+    /// <summary>Blocks mouse interaction with elements behind this one.</summary>
+    public Div Occlude()
+    {
+        _occlude = true;
+        return this;
+    }
+
+    private bool IsInteractive =>
+        _clickListeners is not null || _mouseDownListeners is not null || _mouseUpListeners is not null || _mouseMoveListeners is not null
+        || _scrollListeners is not null || _hoverStyle is not null || _activeStyle is not null || _hoverListener is not null
+        || _focusHandle is not null || _occlude || Style.MouseCursor is not null;
+
+    private bool IsScrollable => Style.OverflowX == Overflow.Scroll || Style.OverflowY == Overflow.Scroll;
+
+    protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
+    {
+        _state = id is { } gid && (IsInteractive || IsScrollable) ? window.ElementState<InteractiveState>(gid) : null;
+        _style = ComputeStyle(window);
+
+        _childLayouts.Clear();
+        window.WithTextStyle(_style.Text, () =>
+        {
+            foreach (Element child in _children)
+            {
+                _childLayouts.Add(child.RequestLayoutInternal(window, cx));
+            }
+        });
+        return window.RequestLayout(_style, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_childLayouts));
+    }
+
+    private Style ComputeStyle(Window window)
+    {
+        Style style = Gpui.Style.Default;
+        style.Refine(Style);
+        if (_focusStyle is not null && _focusHandle is not null && _focusHandle.IsFocused(window))
+        {
+            style.Refine(_focusStyle);
+        }
+        if (_hoverStyle is not null && _state is { Hovered: true })
+        {
+            style.Refine(_hoverStyle);
+        }
+        if (_activeStyle is not null && _state is { Pressed: true })
+        {
+            style.Refine(_activeStyle);
+        }
+        return style;
+    }
+
+    protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        _hitbox = IsInteractive || IsScrollable
+            ? window.InsertHitbox(bounds, _occlude ? HitboxBehavior.BlockMouse : HitboxBehavior.Normal)
+            : null;
+
+        ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
+        Point<Pixels> scroll = _state?.ScrollOffset ?? default;
+        if (_state is not null && IsScrollable)
+        {
+            _state.ContentSize = window.LayoutEngine.ContentSize(LayoutId);
+            // Clamp in case content shrank.
+            Point<Pixels> max = MaxScroll(bounds);
+            scroll = scroll.Clamp(new Point<Pixels>(-max.X, -max.Y), default);
+            _state.ScrollOffset = scroll;
+        }
+        window.WithContentMask(mask, () => window.WithElementOffset(scroll, () =>
+        {
+            foreach (Element child in _children)
+            {
+                child.PrepaintInternal(window, cx);
+            }
+        }));
+    }
+
+    private Point<Pixels> MaxScroll(Bounds<Pixels> bounds)
+    {
+        Size<Pixels> content = _state?.ContentSize ?? default;
+        return new Point<Pixels>(
+            Pixels.Max(content.Width - bounds.Size.Width, 0),
+            Pixels.Max(content.Height - bounds.Size.Height, 0));
+    }
+
+    protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        if (_style.Display == Display.None || _style.Visibility == Visibility.Hidden)
+        {
+            return;
+        }
+        bool pushedNode = _focusHandle is not null || _keyContext is not null || _keyDownListeners is not null || _keyUpListeners is not null || _actionRegistrations is not null;
+        if (pushedNode)
+        {
+            window.PushDispatchNode(_keyContext, _focusHandle);
+            RegisterKeyListeners(window, cx);
+        }
+        window.WithElementOpacity(_style.Opacity, () =>
+        {
+            if (_hitbox is { } hitbox)
+            {
+                RegisterMouseListeners(hitbox, bounds, window);
+                if (_style.MouseCursor is { } cursor)
+                {
+                    window.SetCursorStyle(cursor, hitbox);
+                }
+            }
+            PaintStyle(bounds, window, () =>
+            {
+                ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
+                window.WithContentMask(mask, () => window.WithTextStyle(_style.Text, () =>
+                {
+                    foreach (Element child in _children)
+                    {
+                        child.PaintInternal(window, cx);
+                    }
+                }));
+            });
+        });
+        if (pushedNode)
+        {
+            window.PopDispatchNode();
+        }
+    }
+
+    /// <summary>Paints shadows, background, children (via <paramref name="paintChildren"/>) and border, like Rust's <c>Style::paint</c>.</summary>
+    private void PaintStyle(Bounds<Pixels> bounds, Window window, Action paintChildren)
+    {
+        ref Style style = ref _style;
+        Pixels rem = window.RemSize;
+        Corners<Pixels> radii = style.CornerRadii.Map(r => r.ToPixels(rem)).ClampRadiiForQuadSize(bounds.Size);
+        if (style.BoxShadow is { Length: > 0 } shadows)
+        {
+            window.PaintDropShadows(bounds, radii, shadows);
+        }
+        if (style.Background is { IsTransparent: false } background)
+        {
+            window.PaintQuad(new PaintQuad(bounds, radii, background, default, default, style.BorderStyle));
+        }
+        if (style.BoxShadow is { Length: > 0 } inset)
+        {
+            window.PaintInsetShadows(bounds, radii, inset);
+        }
+        paintChildren();
+        if (style.IsBorderVisible)
+        {
+            Edges<Pixels> widths = style.BorderWidths.Map(w => w.ToPixels(rem));
+            Hsla color = style.BorderColor ?? default;
+            window.PaintQuad(new PaintQuad(bounds, radii, color with { A = 0 }, widths, color, style.BorderStyle));
+        }
+        if (style.Debug)
+        {
+            window.PaintQuad(PaintQuad.Outline(bounds, Hsla.Red));
+        }
+    }
+
+    private void RegisterMouseListeners(Hitbox hitbox, Bounds<Pixels> bounds, Window window)
+    {
+        InteractiveState? state = _state;
+        bool hasHoverStyle = _hoverStyle is not null;
+        Action<bool, Window, App>? hoverListener = _hoverListener;
+        if (state is not null || hoverListener is not null)
+        {
+            bool wasHovered = state?.Hovered ?? hitbox.IsHovered(window);
+            if (state is not null)
+            {
+                state.Hovered = hitbox.IsHovered(window);
+                wasHovered = state.Hovered;
+            }
+            window.OnMouseEvent<MouseMoveEvent>((e, phase, w, cx) =>
+            {
+                if (phase != DispatchPhase.Capture)
+                {
+                    return;
+                }
+                bool hovered = hitbox.IsHovered(w);
+                if (hovered == wasHovered)
+                {
+                    return;
+                }
+                wasHovered = hovered;
+                if (state is not null)
+                {
+                    state.Hovered = hovered;
+                }
+                hoverListener?.Invoke(hovered, w, cx);
+                if (hasHoverStyle)
+                {
+                    w.Refresh();
+                }
+            });
+        }
+
+        if (_mouseDownListeners is { } downs)
+        {
+            window.OnMouseEvent<MouseDownEvent>((e, phase, w, cx) =>
+            {
+                if (phase == DispatchPhase.Bubble && hitbox.IsHovered(w))
+                {
+                    foreach (var (button, handler) in downs)
+                    {
+                        if (button == e.Button)
+                        {
+                            handler(e, w, cx);
+                        }
+                    }
+                }
+            });
+        }
+        if (_mouseUpListeners is { } ups)
+        {
+            window.OnMouseEvent<MouseUpEvent>((e, phase, w, cx) =>
+            {
+                if (phase == DispatchPhase.Bubble && hitbox.IsHovered(w))
+                {
+                    foreach (var (button, handler) in ups)
+                    {
+                        if (button == e.Button)
+                        {
+                            handler(e, w, cx);
+                        }
+                    }
+                }
+            });
+        }
+        if (_mouseMoveListeners is { } moves)
+        {
+            window.OnMouseEvent<MouseMoveEvent>((e, phase, w, cx) =>
+            {
+                if (phase == DispatchPhase.Bubble && hitbox.IsHovered(w))
+                {
+                    foreach (var handler in moves)
+                    {
+                        handler(e, w, cx);
+                    }
+                }
+            });
+        }
+
+        FocusHandle? focus = _focusHandle;
+        List<Action<ClickEvent, Window, App>>? clicks = _clickListeners;
+        bool hasActiveStyle = _activeStyle is not null;
+        if (clicks is not null || focus is not null || hasActiveStyle)
+        {
+            MouseDownEvent? pendingDown = null;
+            window.OnMouseEvent<MouseDownEvent>((e, phase, w, cx) =>
+            {
+                if (phase != DispatchPhase.Bubble || e.Button != MouseButton.Left || !hitbox.IsHovered(w))
+                {
+                    return;
+                }
+                pendingDown = e;
+                if (focus is not null)
+                {
+                    w.Focus(focus);
+                }
+                if (state is not null && hasActiveStyle)
+                {
+                    state.Pressed = true;
+                    w.Refresh();
+                }
+                if (clicks is not null)
+                {
+                    w.StopPropagation();
+                }
+            });
+            window.OnMouseEvent<MouseUpEvent>((e, phase, w, cx) =>
+            {
+                if (phase != DispatchPhase.Capture)
+                {
+                    return;
+                }
+                if (state is { Pressed: true })
+                {
+                    state.Pressed = false;
+                    w.Refresh();
+                }
+                if (pendingDown is { } down && e.Button == MouseButton.Left && hitbox.IsHovered(w) && clicks is not null)
+                {
+                    pendingDown = null;
+                    var click = new ClickEvent(down, e);
+                    foreach (var handler in clicks)
+                    {
+                        handler(click, w, cx);
+                    }
+                }
+                pendingDown = null;
+            });
+        }
+
+        List<Action<ScrollWheelEvent, Window, App>>? scrolls = _scrollListeners;
+        bool scrollable = IsScrollable && state is not null;
+        if (scrolls is not null || scrollable)
+        {
+            bool scrollX = Style.OverflowX == Overflow.Scroll;
+            bool scrollY = Style.OverflowY == Overflow.Scroll;
+            window.OnMouseEvent<ScrollWheelEvent>((e, phase, w, cx) =>
+            {
+                if (phase != DispatchPhase.Bubble || !hitbox.ShouldHandleScroll(w))
+                {
+                    return;
+                }
+                if (scrolls is not null)
+                {
+                    foreach (var handler in scrolls)
+                    {
+                        handler(e, w, cx);
+                    }
+                }
+                if (scrollable)
+                {
+                    Point<Pixels> delta = e.Delta.PixelDelta(w.TextStyle().LineHeightInPixels(w.RemSize));
+                    Point<Pixels> max = MaxScroll(bounds);
+                    Point<Pixels> old = state!.ScrollOffset;
+                    var next = new Point<Pixels>(
+                        scrollX ? Pixels.Min(Pixels.Max(old.X + delta.X, -max.X), 0) : old.X,
+                        scrollY ? Pixels.Min(Pixels.Max(old.Y + delta.Y, -max.Y), 0) : old.Y);
+                    if (next != old)
+                    {
+                        state.ScrollOffset = next;
+                        w.Refresh();
+                        w.StopPropagation();
+                    }
+                }
+            });
+        }
+    }
+
+    private void RegisterKeyListeners(Window window, App cx)
+    {
+        if (_keyDownListeners is { } downs)
+        {
+            window.OnKeyEvent<KeyDownEvent>((e, phase, w, app) =>
+            {
+                if (phase == DispatchPhase.Bubble)
+                {
+                    foreach (var handler in downs)
+                    {
+                        handler(e, w, app);
+                    }
+                }
+            });
+        }
+        if (_keyUpListeners is { } ups)
+        {
+            window.OnKeyEvent<KeyUpEvent>((e, phase, w, app) =>
+            {
+                if (phase == DispatchPhase.Bubble)
+                {
+                    foreach (var handler in ups)
+                    {
+                        handler(e, w, app);
+                    }
+                }
+            });
+        }
+        if (_actionRegistrations is { } actions)
+        {
+            foreach (var register in actions)
+            {
+                register(window, cx);
+            }
+        }
+    }
+}
+
+/// <summary>Element constructors. Use with <c>using static Gpui.Elements;</c>.</summary>
+public static class Elements
+{
+    public static Div Div() => new();
+
+    public static TextElement Text(string text) => new(text);
+
+    public static Canvas Canvas(Action<Bounds<Pixels>, Window, App> paint) => new(paint);
+
+    public static Empty Empty() => new();
+}

@@ -1,0 +1,104 @@
+namespace Gpui;
+
+/// <summary>
+/// The context passed while updating an entity of type <typeparamref name="T"/>. It offers
+/// everything <see cref="AppContext"/> does plus operations on the entity itself.
+/// One instance is cached per entity, so updates don't allocate.
+/// </summary>
+public sealed class Context<T> : AppContext where T : class
+{
+    private readonly App _app;
+
+    internal Context(App app, Entity<T> entity, WeakEntity<T> weak)
+    {
+        _app = app;
+        Entity = entity;
+        WeakEntity = weak;
+    }
+
+    internal override App Core => _app;
+
+    public App App => _app;
+
+    /// <summary>A strong handle to this entity.</summary>
+    public Entity<T> Entity { get; }
+
+    public WeakEntity<T> WeakEntity { get; }
+
+    public EntityId EntityId => Entity.EntityId;
+
+    /// <summary>Marks this entity as changed so observers run and windows that render it redraw.</summary>
+    public void Notify() => _app.NotifyCore(EntityId);
+
+    /// <summary>Emits an event to subscribers of this entity.</summary>
+    public void Emit<TEvent>(TEvent evt) where TEvent : notnull => _app.EmitCore(EntityId, typeof(TEvent), evt);
+
+    /// <summary>Observes another entity; the callback receives this entity's state and context.</summary>
+    public Subscription Observe<TOther>(Entity<TOther> other, Action<T, Entity<TOther>, Context<T>> callback) where TOther : class
+    {
+        WeakEntity<T> self = WeakEntity;
+        WeakEntity<TOther> weakOther = other.Downgrade(this);
+        return _app.ObserveCore(other.EntityId, app =>
+        {
+            if (!self.TryUpgrade(out Entity<T> me) || !weakOther.TryUpgrade(out Entity<TOther> them))
+            {
+                return false;
+            }
+            app.UpdateEntity(me, (state, cx) => callback(state, them, cx));
+            return true;
+        });
+    }
+
+    /// <summary>Subscribes to events of another entity.</summary>
+    public Subscription Subscribe<TOther, TEvent>(Entity<TOther> other, Action<T, Entity<TOther>, TEvent, Context<T>> callback)
+        where TOther : class, IEventEmitter<TEvent>
+    {
+        WeakEntity<T> self = WeakEntity;
+        WeakEntity<TOther> weakOther = other.Downgrade(this);
+        return _app.SubscribeCore(other.EntityId, typeof(TEvent), (evt, app) =>
+        {
+            if (!self.TryUpgrade(out Entity<T> me) || !weakOther.TryUpgrade(out Entity<TOther> them))
+            {
+                return false;
+            }
+            app.UpdateEntity(me, (state, cx) => callback(state, them, (TEvent)evt, cx));
+            return true;
+        });
+    }
+
+    /// <summary>Runs <paramref name="callback"/> with this entity after the current effect cycle.</summary>
+    public void Defer(Action<T, Context<T>> callback)
+    {
+        WeakEntity<T> self = WeakEntity;
+        _app.DeferCore(app => self.Update(app, callback));
+    }
+
+    /// <summary>
+    /// Spawns async work bound to this entity. The callback gets a weak handle so the task
+    /// doesn't keep the entity alive.
+    /// </summary>
+    public Task Spawn(Func<WeakEntity<T>, AsyncApp, Task> work)
+    {
+        WeakEntity<T> self = WeakEntity;
+        return _app.SpawnCore(cx => work(self, cx));
+    }
+
+    public Task<TResult> Spawn<TResult>(Func<WeakEntity<T>, AsyncApp, Task<TResult>> work)
+    {
+        WeakEntity<T> self = WeakEntity;
+        return _app.SpawnCore(cx => work(self, cx));
+    }
+
+    /// <summary>
+    /// Wraps an event handler so it updates this entity when invoked. Use for element listeners:
+    /// <c>.OnClick(cx.Listener&lt;ClickEvent&gt;((view, e, window, cx) =&gt; ...))</c>.
+    /// </summary>
+    public Action<TEvent, Window, App> Listener<TEvent>(Action<T, TEvent, Window, Context<T>> handler)
+    {
+        WeakEntity<T> self = WeakEntity;
+        return (evt, window, app) => self.Update(app, (state, cx) => handler(state, evt, window, cx));
+    }
+
+    /// <summary>Runs <paramref name="callback"/> when this entity is released.</summary>
+    public void OnRelease(Action<T, App> callback) => _app.ObserveReleaseCore(EntityId, (state, app) => callback((T)state, app));
+}

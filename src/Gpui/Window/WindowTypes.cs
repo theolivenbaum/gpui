@@ -1,0 +1,76 @@
+namespace Gpui;
+
+public readonly record struct HitboxId(ulong Value);
+
+public enum HitboxBehavior : byte
+{
+    /// <summary>Doesn't affect hitboxes below it.</summary>
+    Normal,
+    /// <summary>Hitboxes below are not hovered and receive no mouse events.</summary>
+    BlockMouse,
+    /// <summary>Like <see cref="BlockMouse"/>, but scroll events still reach hitboxes below.</summary>
+    BlockMouseExceptScroll,
+}
+
+/// <summary>A rectangle registered during prepaint that can be hovered and receive mouse events.</summary>
+public readonly record struct Hitbox(HitboxId Id, Bounds<Pixels> Bounds, ContentMask<Pixels> ContentMask, HitboxBehavior Behavior)
+{
+    /// <summary>True if the mouse is over this hitbox and nothing above blocks it.</summary>
+    public bool IsHovered(Window window) => window.IsHitboxHovered(Id);
+
+    /// <summary>True if scroll events at the mouse position should reach this hitbox.</summary>
+    public bool ShouldHandleScroll(Window window) => window.IsHitboxHoveredForScroll(Id);
+}
+
+/// <summary>Arguments for <see cref="Window.PaintQuad"/>.</summary>
+public readonly record struct PaintQuad(
+    Bounds<Pixels> Bounds,
+    Corners<Pixels> CornerRadii,
+    Background Background,
+    Edges<Pixels> BorderWidths,
+    Hsla BorderColor,
+    BorderStyle BorderStyle)
+{
+    public static PaintQuad Fill(Bounds<Pixels> bounds, Background background) =>
+        new(bounds, default, background, default, default, BorderStyle.Solid);
+
+    public static PaintQuad Outline(Bounds<Pixels> bounds, Hsla color, BorderStyle style = BorderStyle.Solid) =>
+        new(bounds, default, Hsla.TransparentBlack, Edges<Pixels>.All(1), color, style);
+
+    public PaintQuad WithCornerRadii(Corners<Pixels> radii) => this with { CornerRadii = radii };
+}
+
+/// <summary>A focusable target. Create with <see cref="AppContext.FocusHandle"/> and keep it in your view.</summary>
+public sealed class FocusHandle
+{
+    private static long s_nextId;
+
+    public FocusHandle() => Id = new FocusId((ulong)Interlocked.Increment(ref s_nextId));
+
+    public FocusId Id { get; }
+
+    /// <summary>Order among siblings for tab navigation; null means not a tab stop.</summary>
+    public int? TabIndex { get; init; }
+
+    public void Focus(Window window) => window.Focus(this);
+
+    public bool IsFocused(Window window) => window.FocusedId == Id;
+
+    /// <summary>True if this handle or a descendant in the dispatch tree is focused.</summary>
+    public bool ContainsFocused(Window window) => window.FocusPathContains(Id);
+}
+
+public readonly record struct FocusId(ulong Value);
+
+/// <summary>A key context name such as <c>"Editor"</c>, matched by key binding contexts.</summary>
+public readonly record struct KeyContext(string Name)
+{
+    public static implicit operator KeyContext(string name) => new(name);
+}
+
+public partial class AppContextExtensions;
+
+public static class FocusExtensions
+{
+    public static FocusHandle FocusHandle(this AppContext cx) => new();
+}

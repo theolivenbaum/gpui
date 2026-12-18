@@ -1,0 +1,320 @@
+using Gpui.Layout.Tests.Fixtures;
+
+namespace Gpui.Layout.Tests;
+
+public sealed class LayoutTreeTests
+{
+    private static LayoutStyle Fixed(float width, float height) => new()
+    {
+        Size = new Size<Dimension>(Dimension.Length(width), Dimension.Length(height)),
+    };
+
+    [Fact]
+    public void DefaultStyleMatchesTaffyDefaults()
+    {
+        var style = LayoutStyle.Default;
+        Assert.Equal(Display.Flex, style.Display);
+        Assert.Equal(Position.Relative, style.Position);
+        Assert.Equal(FlexDirection.Row, style.FlexDirection);
+        Assert.Equal(FlexWrap.NoWrap, style.FlexWrap);
+        Assert.Equal(0f, style.FlexGrow);
+        Assert.Equal(1f, style.FlexShrink);
+        Assert.True(style.FlexBasis.IsAuto);
+        Assert.True(style.Size.Width.IsAuto && style.Size.Height.IsAuto);
+        Assert.True(style.MinSize.Width.IsAuto && style.MaxSize.Height.IsAuto);
+        Assert.True(style.Inset.Left.IsAuto);
+        Assert.Equal(LengthPercentageAuto.Zero, style.Margin.Top);
+        Assert.Equal(new Point<Overflow>(Overflow.Visible, Overflow.Visible), style.Overflow);
+        Assert.Null(style.AlignItems);
+        Assert.Null(style.AspectRatio);
+        Assert.Equal(style, new LayoutStyle());
+    }
+
+    [Fact]
+    public void FlexGrowDistributesFreeSpace()
+    {
+        var tree = new LayoutTree();
+        var a = tree.NewLeaf(new LayoutStyle { FlexGrow = 1 });
+        var b = tree.NewLeaf(new LayoutStyle { FlexGrow = 3 });
+        var root = tree.NewWithChildren(Fixed(400, 100), [a, b]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+
+        Assert.Equal(new Size<float>(100, 100), tree.GetLayout(a).Size);
+        Assert.Equal(new Size<float>(300, 100), tree.GetLayout(b).Size);
+        Assert.Equal(new Point<float>(100, 0), tree.GetLayout(b).Location);
+    }
+
+    [Fact]
+    public void LocationIsRelativeToParentBorderBox()
+    {
+        var tree = new LayoutTree();
+        var leaf = tree.NewLeaf(Fixed(10, 10));
+        var inner = tree.NewWithChildren(
+            new LayoutStyle
+            {
+                Padding = new Rect<LengthPercentage>(LengthPercentage.Length(5), LengthPercentage.Zero, LengthPercentage.Length(7), LengthPercentage.Zero),
+                Border = new Rect<LengthPercentage>(LengthPercentage.Length(1), LengthPercentage.Length(1), LengthPercentage.Length(2), LengthPercentage.Length(2)),
+            },
+            [leaf]);
+        var root = tree.NewWithChildren(
+            new LayoutStyle { Padding = new Rect<LengthPercentage>(LengthPercentage.Length(20), LengthPercentage.Zero, LengthPercentage.Length(30), LengthPercentage.Zero) },
+            [inner]);
+        tree.ComputeLayout(root, LayoutSize.Definite(200, 200));
+
+        Assert.Equal(new Point<float>(20, 30), tree.GetLayout(inner).Location);
+        Assert.Equal(new Point<float>(6, 9), tree.GetLayout(leaf).Location);
+        Assert.Equal(1f, tree.GetLayout(inner).Border.Left);
+        Assert.Equal(5f, tree.GetLayout(inner).Padding.Left);
+    }
+
+    [Fact]
+    public void MeasureFunctionSizesLeafAndWrapsUnderDefiniteWidth()
+    {
+        var tree = new LayoutTree();
+        // Ten 3-letter words: 300 wide on one line, 30 wide at min-content.
+        var text = tree.NewLeafWithMeasure(new LayoutStyle(), new AhemTextMeasure(string.Join('\u200b', Enumerable.Repeat("HHH", 10)), WritingMode.Horizontal));
+        var root = tree.NewWithChildren(new LayoutStyle { Size = new Size<Dimension>(Dimension.Length(100), Dimension.Auto), FlexDirection = FlexDirection.Column }, [text]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+
+        // Three words per line at 100 wide: ten words wrap onto four lines.
+        Assert.Equal(new Size<float>(100, 40), tree.GetLayout(text).Size);
+        Assert.Equal(new Size<float>(100, 40), tree.GetLayout(root).Size);
+    }
+
+    [Fact]
+    public void MeasureResultsAreCachedWithinALayoutPass()
+    {
+        var tree = new LayoutTree();
+        var measure = new AhemTextMeasure("HHHH\u200bHHHH", WritingMode.Horizontal);
+        var text = tree.NewLeafWithMeasure(new LayoutStyle(), measure);
+        var root = tree.NewWithChildren(new LayoutStyle(), [text]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        var afterFirst = measure.Count;
+        Assert.InRange(afterFirst, 1, 4);
+
+        // Same inputs: every result comes from the cache.
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        Assert.Equal(afterFirst, measure.Count);
+
+        // A style change invalidates the node and its ancestors.
+        tree.SetStyle(text, new LayoutStyle { FlexGrow = 1 });
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        Assert.True(measure.Count > afterFirst);
+    }
+
+    [Fact]
+    public void DisplayNoneHidesSubtree()
+    {
+        var tree = new LayoutTree();
+        var grandchild = tree.NewLeaf(Fixed(50, 50));
+        var hidden = tree.NewWithChildren(new LayoutStyle { Display = Display.None, Size = new Size<Dimension>(Dimension.Length(80), Dimension.Length(80)) }, [grandchild]);
+        var visible = tree.NewLeaf(Fixed(30, 30));
+        var root = tree.NewWithChildren(new LayoutStyle(), [hidden, visible]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+
+        Assert.Equal(default, tree.GetLayout(hidden).Size);
+        Assert.Equal(default, tree.GetLayout(grandchild).Size);
+        Assert.Equal(default, tree.GetLayout(grandchild).Location);
+        Assert.Equal(new Point<float>(0, 0), tree.GetLayout(visible).Location);
+        Assert.Equal(new Size<float>(30, 30), tree.GetLayout(root).Size);
+    }
+
+    [Fact]
+    public void AbsoluteChildIsPositionedByInsetsAndDoesNotAffectFlow()
+    {
+        var tree = new LayoutTree();
+        var abs = tree.NewLeaf(new LayoutStyle
+        {
+            Position = Position.Absolute,
+            Size = new Size<Dimension>(Dimension.Length(10), Dimension.Length(10)),
+            Inset = new Rect<LengthPercentageAuto>(LengthPercentageAuto.Auto, LengthPercentageAuto.Length(5), LengthPercentageAuto.Auto, LengthPercentageAuto.Percent(0.1f)),
+        });
+        var inFlow = tree.NewLeaf(Fixed(20, 20));
+        var root = tree.NewWithChildren(Fixed(100, 100), [abs, inFlow]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+
+        Assert.Equal(new Point<float>(85, 80), tree.GetLayout(abs).Location);
+        Assert.Equal(new Point<float>(0, 0), tree.GetLayout(inFlow).Location);
+    }
+
+    [Fact]
+    public void ScrollContainerHasZeroAutomaticMinimumSizeAndReportsContentSize()
+    {
+        var tree = new LayoutTree();
+        var content = tree.NewLeaf(Fixed(50, 300) with { FlexShrink = 0 });
+        var scroller = tree.NewWithChildren(
+            new LayoutStyle { FlexGrow = 1, Overflow = new Point<Overflow>(Overflow.Visible, Overflow.Scroll), ScrollbarWidth = 8, FlexDirection = FlexDirection.Column },
+            [content]);
+        var root = tree.NewWithChildren(new LayoutStyle { Size = new Size<Dimension>(Dimension.Length(100), Dimension.Length(100)), FlexDirection = FlexDirection.Column }, [scroller]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+
+        ref readonly var layout = ref tree.GetLayout(scroller);
+        Assert.Equal(new Size<float>(100, 100), layout.Size);
+        Assert.Equal(new Size<float>(8, 0), layout.ScrollbarSize);
+        Assert.Equal(300f, layout.ContentSize.Height);
+        Assert.Equal(200f, layout.ScrollHeight);
+
+        // Without overflow the content's min-content size keeps the item from shrinking.
+        tree.SetStyle(scroller, new LayoutStyle { FlexGrow = 1, FlexDirection = FlexDirection.Column });
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        Assert.Equal(300f, tree.GetLayout(scroller).Size.Height);
+    }
+
+    [Fact]
+    public void RoundingCanBeDisabled()
+    {
+        var tree = new LayoutTree { UseRounding = false };
+        var a = tree.NewLeaf(new LayoutStyle { FlexGrow = 1 });
+        var b = tree.NewLeaf(new LayoutStyle { FlexGrow = 1 });
+        var c = tree.NewLeaf(new LayoutStyle { FlexGrow = 1 });
+        var root = tree.NewWithChildren(Fixed(100, 10), [a, b, c]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        Assert.Equal(100f / 3f, tree.GetLayout(a).Size.Width, 0.0001f);
+        Assert.Equal(200f / 3f, tree.GetLayout(c).Location.X, 0.0001f);
+
+        tree.UseRounding = true;
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        Assert.Equal(33f, tree.GetLayout(a).Size.Width);
+        Assert.Equal(34f, tree.GetLayout(b).Size.Width);
+        Assert.Equal(67f, tree.GetLayout(c).Location.X);
+    }
+
+    [Fact]
+    public void BaselineFromMeasureAlignsItems()
+    {
+        var tree = new LayoutTree();
+        var small = tree.NewLeafWithMeasure(new LayoutStyle(), new BaselineMeasure(new Size<float>(20, 10), 8));
+        var large = tree.NewLeafWithMeasure(
+            new LayoutStyle { Padding = new Rect<LengthPercentage>(LengthPercentage.Zero, LengthPercentage.Zero, LengthPercentage.Length(4), LengthPercentage.Zero) },
+            new BaselineMeasure(new Size<float>(20, 30), 24));
+        var root = tree.NewWithChildren(new LayoutStyle { AlignItems = AlignItems.Baseline }, [small, large]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+
+        // The large item's baseline is 4 + 24 = 28 from its top; the small one's is 8.
+        Assert.Equal(20f, tree.GetLayout(small).Location.Y);
+        Assert.Equal(0f, tree.GetLayout(large).Location.Y);
+        Assert.Equal(34f, tree.GetLayout(root).Size.Height);
+    }
+
+    [Fact]
+    public void MeasureSeesFinalLayoutMode()
+    {
+        var tree = new LayoutTree();
+        var measure = new BaselineMeasure(new Size<float>(20, 10), null);
+        var leaf = tree.NewLeafWithMeasure(new LayoutStyle(), measure);
+        var root = tree.NewWithChildren(new LayoutStyle(), [leaf]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        Assert.Equal(1, measure.FinalLayoutCalls);
+    }
+
+    [Fact]
+    public void TreeStructureQueries()
+    {
+        var tree = new LayoutTree(initialCapacity: 1);
+        var a = tree.NewLeaf(new LayoutStyle());
+        var b = tree.NewLeaf(new LayoutStyle());
+        var root = tree.NewWithChildren(new LayoutStyle(), [a, b]);
+
+        Assert.Equal(3, tree.Count);
+        Assert.Equal([a, b], tree.GetChildren(root).ToArray());
+        Assert.Equal(root, tree.GetParent(a));
+        Assert.Null(tree.GetParent(root));
+        Assert.Throws<InvalidOperationException>(() => tree.NewWithChildren(new LayoutStyle(), [a]));
+
+        tree.Clear();
+        Assert.Equal(0, tree.Count);
+        Assert.Throws<ArgumentOutOfRangeException>(() => tree.GetLayout(a));
+    }
+
+    [Fact]
+    public void MeasureCannotMutateTreeDuringLayout()
+    {
+        var tree = new LayoutTree();
+        var leaf = tree.NewLeafWithMeasure(new LayoutStyle(), new MutatingMeasure(tree));
+        Assert.Throws<InvalidOperationException>(() => tree.ComputeLayout(leaf, LayoutSize.MaxContent));
+
+        // The tree is usable again afterwards.
+        tree.Clear();
+        var ok = tree.NewLeaf(Fixed(1, 1));
+        tree.ComputeLayout(ok, LayoutSize.MaxContent);
+        Assert.Equal(new Size<float>(1, 1), tree.GetLayout(ok).Size);
+    }
+
+    [Fact]
+    public void RebuildingTheTreeEveryFrameDoesNotAllocate()
+    {
+        var tree = new LayoutTree();
+        var measure = new BaselineMeasure(new Size<float>(40, 12), 10);
+
+        void BuildAndLayout()
+        {
+            tree.Clear();
+            Span<NodeId> row = stackalloc NodeId[8];
+            for (var i = 0; i < row.Length; i++)
+            {
+                var text = tree.NewLeafWithMeasure(new LayoutStyle { FlexShrink = 1 }, measure);
+                var block = tree.NewWithChildren(new LayoutStyle { Display = Display.Block, Margin = new Rect<LengthPercentageAuto>(LengthPercentageAuto.Zero, LengthPercentageAuto.Zero, LengthPercentageAuto.Length(3), LengthPercentageAuto.Length(3)) }, [text]);
+                row[i] = tree.NewWithChildren(new LayoutStyle { FlexGrow = 1, FlexWrap = FlexWrap.Wrap, Gap = new Size<LengthPercentage>(LengthPercentage.Length(2), LengthPercentage.Length(2)) }, [block]);
+            }
+
+            var abs = tree.NewLeaf(new LayoutStyle { Position = Position.Absolute, Inset = new Rect<LengthPercentageAuto>(LengthPercentageAuto.Length(0), LengthPercentageAuto.Length(0), LengthPercentageAuto.Auto, LengthPercentageAuto.Auto) });
+            var body = tree.NewWithChildren(new LayoutStyle { FlexWrap = FlexWrap.Wrap, AlignItems = AlignItems.Baseline }, row);
+            var root = tree.NewWithChildren(new LayoutStyle { FlexDirection = FlexDirection.Column, Size = new Size<Dimension>(Dimension.Length(300), Dimension.Length(200)) }, [body, abs]);
+            tree.ComputeLayout(root, LayoutSize.Definite(300, 200));
+        }
+
+        // Warm up: grow the node arrays and the array pools.
+        for (var i = 0; i < 3; i++)
+        {
+            BuildAndLayout();
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 10; i++)
+        {
+            BuildAndLayout();
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void GridFallsBackToFlexLayout()
+    {
+        // TODO(grid): replace with grid fixtures once CSS grid is ported.
+        var tree = new LayoutTree();
+        var a = tree.NewLeaf(Fixed(10, 10));
+        var b = tree.NewLeaf(Fixed(10, 10));
+        var root = tree.NewWithChildren(new LayoutStyle { Display = Display.Grid }, [a, b]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        Assert.Equal(new Point<float>(10, 0), tree.GetLayout(b).Location);
+    }
+
+    private sealed class BaselineMeasure(Size<float> size, float? baseline) : ILayoutMeasure
+    {
+        public int FinalLayoutCalls { get; private set; }
+
+        public Size<float> Measure(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace) =>
+            new(knownDimensions.Width ?? size.Width, knownDimensions.Height ?? size.Height);
+
+        public LeafMeasurement MeasureLeaf(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace, LeafMeasureMode mode)
+        {
+            if (mode == LeafMeasureMode.PerformLayout)
+            {
+                FinalLayoutCalls++;
+            }
+
+            return new LeafMeasurement(Measure(knownDimensions, availableSpace), baseline);
+        }
+    }
+
+    private sealed class MutatingMeasure(LayoutTree tree) : ILayoutMeasure
+    {
+        public Size<float> Measure(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace)
+        {
+            tree.NewLeaf(new LayoutStyle());
+            return default;
+        }
+    }
+}
