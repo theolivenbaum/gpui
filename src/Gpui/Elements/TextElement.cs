@@ -1,16 +1,49 @@
 namespace Gpui;
 
 /// <summary>Text that inherits its style from ancestors and wraps to its container.</summary>
-public sealed class TextElement(string text) : Element, IMeasurable
+public sealed class TextElement : Element, IMeasurable
 {
+    public TextElement()
+    {
+        Text = string.Empty;
+    }
+
+    public TextElement(string text) => Text = text;
+
+    /// <summary>Creates a text element, from the frame's pool while a window draws.</summary>
+    public static TextElement Create(string text)
+    {
+        TextElement element = ElementArena.Rent<TextElement>();
+        element.Text = text;
+        return element;
+    }
+
+    protected override void Reset()
+    {
+        base.Reset();
+        Text = string.Empty;
+        _style = null;
+        _lines = null;
+        _lineHeight = default;
+        _wrapWidth = null;
+        _probe0 = _probe1 = _probe2 = default;
+        _nextProbe = 0;
+    }
+
+    internal override void ReturnToPool()
+    {
+        Reset();
+        ElementArena.Pool<TextElement>.Items.Push(this);
+    }
+
     private TextStyle? _style;
     private WrappedLine[]? _lines;
     private Pixels _lineHeight;
     private Pixels? _wrapWidth;
 
-    public string Text { get; } = text;
+    public string Text { get; private set; }
 
-    public static implicit operator TextElement(string text) => new(text);
+    public static implicit operator TextElement(string text) => Create(text);
 
     protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
     {
@@ -47,17 +80,30 @@ public sealed class TextElement(string text) : Element, IMeasurable
         return new Size<Pixels>(width.Ceil(), _lineHeight * lineCount);
     }
 
+    // Layout probes text at several widths (min-content, max-content, final); keep the last few.
+    private (Pixels? Width, WrappedLine[] Lines) _probe0, _probe1, _probe2;
+    private int _nextProbe;
+
     private void Shape(TextStyle style, Pixels? wrapWidth, Window window)
     {
         if (_lines is not null && _wrapWidth == wrapWidth)
         {
             return;
         }
+        _wrapWidth = wrapWidth;
+        if (_probe0.Lines is not null && _probe0.Width == wrapWidth) { _lines = _probe0.Lines; return; }
+        if (_probe1.Lines is not null && _probe1.Width == wrapWidth) { _lines = _probe1.Lines; return; }
+        if (_probe2.Lines is not null && _probe2.Width == wrapWidth) { _lines = _probe2.Lines; return; }
         Pixels fontSize = style.FontSize.ToPixels(window.RemSize);
         _lineHeight = style.LineHeightInPixels(window.RemSize);
         TextRun run = style.ToRun(Text.Length);
         _lines = window.App.TextSystem.ShapeText(Text, fontSize, [run], wrapWidth, style.LineClamp);
-        _wrapWidth = wrapWidth;
+        switch (_nextProbe++ % 3)
+        {
+            case 0: _probe0 = (wrapWidth, _lines); break;
+            case 1: _probe1 = (wrapWidth, _lines); break;
+            default: _probe2 = (wrapWidth, _lines); break;
+        }
     }
 
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)

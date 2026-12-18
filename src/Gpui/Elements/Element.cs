@@ -166,6 +166,20 @@ public abstract class Element : IIntoElement
 
     private Bounds<Pixels> _bounds;
 
+    /// <summary>Clears per-frame state so a pooled element can be reused. Overrides call base.</summary>
+    protected virtual void Reset()
+    {
+        _phase = ElementPhase.Start;
+        _layoutId = default;
+        _globalId = null;
+        _bounds = default;
+    }
+
+    /// <summary>Resets the element and pushes it on its type's pool. Only pooled types override this.</summary>
+    internal virtual void ReturnToPool()
+    {
+    }
+
     /// <summary>Bounds computed during prepaint (including any element offset).</summary>
     public Bounds<Pixels> Bounds => _bounds;
 

@@ -118,15 +118,15 @@ public readonly struct Entity<T> : IEquatable<Entity<T>> where T : class
 
     public EntityId EntityId => Token.Id;
 
-    public WeakEntity<T> Downgrade(AppContext cx) => new(Token.Id, cx.Core.Entities.Get(Token.Id).Token);
+    public WeakEntity<T> Downgrade(AppContextBase cx) => new(Token.Id, cx.Core.Entities.Get(Token.Id).Token);
 
     public AnyEntity ToAny() => new(Token, typeof(T));
 
-    public T Read(AppContext cx) => cx.Core.ReadEntity(this);
+    public T Read(AppContextBase cx) => cx.Core.ReadEntity(this);
 
-    public void Update(AppContext cx, Action<T, Context<T>> update) => cx.Core.UpdateEntity(this, update);
+    public void Update(AppContextBase cx, Action<T, Context<T>> update) => cx.Core.UpdateEntity(this, update);
 
-    public TResult Update<TResult>(AppContext cx, Func<T, Context<T>, TResult> update) => cx.Core.UpdateEntity(this, update);
+    public TResult Update<TResult>(AppContextBase cx, Func<T, Context<T>, TResult> update) => cx.Core.UpdateEntity(this, update);
 
     public bool Equals(Entity<T> other) => ReferenceEquals(Token, other.Token);
 
@@ -171,7 +171,7 @@ public readonly struct WeakEntity<T> : IEquatable<WeakEntity<T>> where T : class
     public Entity<T>? Upgrade() => TryUpgrade(out Entity<T> entity) ? entity : null;
 
     /// <summary>Updates the entity if it is still alive. Returns false if it was released.</summary>
-    public bool Update(AppContext cx, Action<T, Context<T>> update)
+    public bool Update(AppContextBase cx, Action<T, Context<T>> update)
     {
         if (!TryUpgrade(out Entity<T> entity))
         {

@@ -89,6 +89,10 @@ Last updated: 2026-12-18 (Linux container session).
 - ✅ Flexbox, block (with margin collapsing), leaf/measure, absolute positioning, caching, rounding (disabled by GPUI).
 - ⬜ **CSS Grid** (`grid_cols`/`grid_rows`/`grid_location` → `repeat(N, minmax(...))`). Currently laid out as flex.
 - ⬜ Cross-frame layout reuse (GPUI's `LayoutCache`).
+- ⚠️ **Behavior divergence from GPUI:** the port is Taffy 0.9.2, GPUI ships Taffy 0.16.1, and they lay out nested
+  `flex-wrap` + `space-between` trees differently (`benchmarks/`, `GPUI_BENCH_CHECK=1`). Chromium agrees with the port
+  in the sized case. Decide whether to port 0.16.1 (match GPUI) or keep CSS-correct behavior, and report the 0.16.1
+  difference to Taffy upstream if it's a regression.
 
 ## Text (`src/Gpui.Text.OpenType`, `src/Gpui.Text`)
 - ✅ TrueType/CFF outlines, cmap 0/4/6/12/13, kern, GDEF/GSUB/GPOS, HarfBuzz-matching shaping for Latin/Cyrillic/Greek,
@@ -116,6 +120,9 @@ Last updated: 2026-12-18 (Linux container session).
 - ⬜ CI for the .NET port (Linux/Windows/macOS matrix running build + tests + headless screenshot). The original Rust workflows
   are disabled (`*.yml.disabled`).
 - ⬜ Visual regression tests: port scenes from `crates/gpui_visual_tests` and compare PNGs from the headless platform.
-- ⬜ Benchmarks with BenchmarkDotNet (layout, scene building, rendering, shaping).
+- ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Remaining gaps to close:
+  `frame/labels_200` is 2.8× Rust (per-glyph paint, text measure during layout), `layout/flex_grid` 1.5×,
+  glyph rasterization 1.4×.
+- ⬜ Add the benchmarks to CI and track regressions; add scroll/hover/input-latency scenarios.
 - ⬜ NuGet packaging.
 - ⬜ More examples ported from `crates/gpui/examples` (input, scrollable, uniform_list, animation, painting...).

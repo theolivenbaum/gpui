@@ -19,6 +19,15 @@ public readonly record struct AtlasKey(AtlasKeyKind Kind, RenderGlyphParams Glyp
 
     public static AtlasKey ForImage(ulong imageId, int frame) => new(AtlasKeyKind.Image, default, imageId, default, frame);
 
+    public bool Equals(AtlasKey other) =>
+        Kind == other.Kind && Glyph.Equals(other.Glyph) && Id == other.Id && Size == other.Size && Frame == other.Frame;
+
+    public override int GetHashCode() => Kind switch
+    {
+        AtlasKeyKind.Glyph => Glyph.GetHashCode(),
+        AtlasKeyKind.Svg or AtlasKeyKind.Image => HashCode.Combine(Kind, Id, Size, Frame),
+    };
+
     public AtlasTextureKind TextureKind => Kind switch
     {
         AtlasKeyKind.Glyph => Glyph.IsEmoji ? AtlasTextureKind.Polychrome : AtlasTextureKind.Monochrome,

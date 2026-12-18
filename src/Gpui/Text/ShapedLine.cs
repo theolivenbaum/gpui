@@ -34,10 +34,13 @@ public sealed class WrappedLine(string text, LineLayout layout, int[] wrapIndice
 
     public int Length => Layout.Length;
 
+    private Pixels? _width;
+
     /// <summary>Width of the widest visual line.</summary>
-    public Pixels Width
+    public Pixels Width => _width ??= ComputeWidth();
+
+    private Pixels ComputeWidth()
     {
-        get
         {
             if (WrapIndices.Length == 0)
             {

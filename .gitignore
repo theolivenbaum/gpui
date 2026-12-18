@@ -7,3 +7,4 @@ artifacts/
 TestResults/
 *.png.actual
 .DS_Store
+target/

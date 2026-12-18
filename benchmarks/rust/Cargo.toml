@@ -1,0 +1,20 @@
+[package]
+name = "gpui-port-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone workspace: benchmarks the original Rust GPUI from .references against the same
+# workloads as benchmarks/Gpui.Benchmarks (C#). Cargo.lock is copied from .references so
+# dependency versions match what GPUI ships with.
+[workspace]
+
+[dependencies]
+gpui = { path = "../../.references/gpui/crates/gpui", features = ["test-support"] }
+gpui_renderer_wgpu = { path = "../../.references/gpui/crates/gpui_renderer_wgpu" }
+taffy = "=0.16.1"
+
+[profile.release]
+debug = false
+lto = "thin"
+codegen-units = 1

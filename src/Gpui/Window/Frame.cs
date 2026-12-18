@@ -111,8 +111,12 @@ internal sealed class Frame : IDisposable
     public List<int> DispatchStack { get; } = [];
     public List<FocusId> FocusPath { get; } = [];
 
+    /// <summary>Elements created while this frame was drawn; recycled when the frame is cleared.</summary>
+    public ElementArena Elements { get; } = new();
+
     public void Clear()
     {
+        Elements.Release();
         Scene.Clear();
         Hitboxes.Clear();
         MouseListeners.Clear();

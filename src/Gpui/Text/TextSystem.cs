@@ -16,8 +16,11 @@ public sealed class TextSystem(IPlatformTextSystem platform)
 
     private readonly Dictionary<Font, FontId> _fontIds = [];
     private readonly Dictionary<FontId, FontMetrics> _metrics = [];
+    private readonly Dictionary<RenderGlyphParams, Bounds<DevicePixels>> _rasterBounds = [];
     private Dictionary<LineKey, LineLayout> _currentFrame = [];
     private Dictionary<LineKey, LineLayout> _previousFrame = [];
+    private Dictionary<TextKey, (TextRun[] Runs, WrappedLine[] Lines)> _currentText = [];
+    private Dictionary<TextKey, (TextRun[] Runs, WrappedLine[] Lines)> _previousText = [];
 
     public IPlatformTextSystem Platform { get; } = platform;
 
@@ -45,6 +48,20 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             _metrics.Add(fontId, metrics);
         }
         return metrics;
+    }
+
+    /// <summary>
+    /// The glyph's raster bounds, cached: computing them decodes the outline, and every painted
+    /// glyph needs them every frame (Rust caches them in the window's glyph cache).
+    /// </summary>
+    public Bounds<DevicePixels> GlyphRasterBounds(in RenderGlyphParams glyph)
+    {
+        if (!_rasterBounds.TryGetValue(glyph, out Bounds<DevicePixels> bounds))
+        {
+            bounds = Platform.GlyphRasterBounds(glyph);
+            _rasterBounds.Add(glyph, bounds);
+        }
+        return bounds;
     }
 
     public Pixels Ascent(FontId fontId, Pixels fontSize) => Metrics(fontId).AscentFor(fontSize);
@@ -94,6 +111,8 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     {
         (_previousFrame, _currentFrame) = (_currentFrame, _previousFrame);
         _currentFrame.Clear();
+        (_previousText, _currentText) = (_currentText, _previousText);
+        _currentText.Clear();
     }
 
     private static ulong HashRuns(ReadOnlySpan<FontRun> runs)
@@ -109,11 +128,42 @@ public sealed class TextSystem(IPlatformTextSystem platform)
 
     private readonly record struct LineKey(string Text, Pixels FontSize, ulong RunsHash);
 
+    private readonly record struct TextKey(string Text, Pixels FontSize, int RunsHash, Pixels? WrapWidth, int? LineClamp);
+
+    private static int HashTextRuns(ReadOnlySpan<TextRun> runs)
+    {
+        var hash = new HashCode();
+        foreach (TextRun run in runs)
+        {
+            hash.Add(run);
+        }
+        return hash.ToHashCode();
+    }
+
     /// <summary>
     /// Shapes <paramref name="text"/> into lines split at newlines and, when
     /// <paramref name="wrapWidth"/> is set, wrapped at word boundaries.
     /// </summary>
     public WrappedLine[] ShapeText(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp = null)
+    {
+        // Layout measures text at several widths per frame and every frame rebuilds its elements,
+        // so shaped paragraphs are cached for this and the previous frame.
+        var key = new TextKey(text, fontSize, HashTextRuns(runs), wrapWidth, lineClamp);
+        if (_currentText.TryGetValue(key, out var hit) && runs.SequenceEqual(hit.Runs))
+        {
+            return hit.Lines;
+        }
+        if (_previousText.Remove(key, out hit) && runs.SequenceEqual(hit.Runs))
+        {
+            _currentText[key] = hit;
+            return hit.Lines;
+        }
+        WrappedLine[] lines = ShapeTextUncached(text, fontSize, runs, wrapWidth, lineClamp);
+        _currentText[key] = (runs.ToArray(), lines);
+        return lines;
+    }
+
+    private WrappedLine[] ShapeTextUncached(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp)
     {
         var lines = new List<WrappedLine>();
         int lineStart = 0;

@@ -269,13 +269,19 @@ public sealed class LayoutTreeTests
             BuildAndLayout();
         }
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 10; i++)
+        // One-time runtime allocations (tiered JIT, a thread's first ArrayPool bucket when the test
+        // runner moves us to a new thread) can land in any single window, so a steady state is any
+        // window that allocates nothing.
+        long allocated = long.MaxValue;
+        for (var attempt = 0; attempt < 5 && allocated != 0; attempt++)
         {
-            BuildAndLayout();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 10; i++)
+            {
+                BuildAndLayout();
+            }
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         }
-
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
     }
 

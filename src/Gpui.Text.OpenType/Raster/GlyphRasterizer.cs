@@ -41,21 +41,19 @@ public sealed class GlyphRasterizer : IDisposable
     public RasterBounds GetRasterBounds(FontFace face, GlyphId glyph, float pixelSize, Vector2 subpixelOffset)
     {
         ArgumentNullException.ThrowIfNull(face);
-        var sink = new FlatteningSink<LineBounds>(default, DeviceTransform(face, pixelSize, subpixelOffset, 0, 0));
+        var sink = new CurveBounds(DeviceTransform(face, pixelSize, subpixelOffset, 0, 0));
         if (!face.GetGlyphOutline(glyph, ref sink))
         {
             return default;
         }
-        sink.Close();
-        var b = sink.Lines;
-        if (!b.Any || b.XMax <= b.XMin || b.YMax <= b.YMin)
+        if (!sink.Any || sink.Max.X <= sink.Min.X || sink.Max.Y <= sink.Min.Y)
         {
             return default;
         }
-        int left = (int)MathF.Floor(b.XMin);
-        int top = (int)MathF.Floor(b.YMin);
-        int right = (int)MathF.Ceiling(b.XMax);
-        int bottom = (int)MathF.Ceiling(b.YMax);
+        int left = (int)MathF.Floor(sink.Min.X);
+        int top = (int)MathF.Floor(sink.Min.Y);
+        int right = (int)MathF.Ceiling(sink.Max.X);
+        int bottom = (int)MathF.Ceiling(sink.Max.Y);
         return new RasterBounds(left, top, right - left, bottom - top);
     }
 

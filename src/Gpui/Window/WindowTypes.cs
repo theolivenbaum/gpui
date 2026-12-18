@@ -40,7 +40,7 @@ public readonly record struct PaintQuad(
     public PaintQuad WithCornerRadii(Corners<Pixels> radii) => this with { CornerRadii = radii };
 }
 
-/// <summary>A focusable target. Create with <see cref="AppContext.FocusHandle"/> and keep it in your view.</summary>
+/// <summary>A focusable target. Create with <see cref="AppContextBase.FocusHandle"/> and keep it in your view.</summary>
 public sealed class FocusHandle
 {
     private static long s_nextId;
@@ -72,5 +72,5 @@ public partial class AppContextExtensions;
 
 public static class FocusExtensions
 {
-    public static FocusHandle FocusHandle(this AppContext cx) => new();
+    public static FocusHandle FocusHandle(this AppContextBase cx) => new();
 }

@@ -194,6 +194,67 @@ public sealed class StyleRefinement
     /// <summary>The text refinement, created on first write.</summary>
     public TextStyleRefinement TextMut => _text ??= new TextStyleRefinement();
 
+    /// <summary>Clears every field, for reuse from a pool.</summary>
+    public void Reset()
+    {
+        Display = null;
+        Visibility = null;
+        OverflowX = null;
+        OverflowY = null;
+        ScrollbarWidth = null;
+        AllowConcurrentScroll = null;
+        RestrictScrollToAxis = null;
+        Position = null;
+        InsetTop = null;
+        InsetRight = null;
+        InsetBottom = null;
+        InsetLeft = null;
+        Width = null;
+        Height = null;
+        MinWidth = null;
+        MinHeight = null;
+        MaxWidth = null;
+        MaxHeight = null;
+        AspectRatio = null;
+        MarginTop = null;
+        MarginRight = null;
+        MarginBottom = null;
+        MarginLeft = null;
+        PaddingTop = null;
+        PaddingRight = null;
+        PaddingBottom = null;
+        PaddingLeft = null;
+        BorderTop = null;
+        BorderRight = null;
+        BorderBottom = null;
+        BorderLeft = null;
+        AlignItems = null;
+        AlignSelf = null;
+        AlignContent = null;
+        JustifyContent = null;
+        ColumnGap = null;
+        RowGap = null;
+        FlexDirection = null;
+        FlexWrap = null;
+        FlexBasis = null;
+        FlexGrow = null;
+        FlexShrink = null;
+        Background = null;
+        BorderColor = null;
+        BorderStyle = null;
+        RadiusTopLeft = null;
+        RadiusTopRight = null;
+        RadiusBottomRight = null;
+        RadiusBottomLeft = null;
+        BoxShadow = null;
+        MouseCursor = null;
+        Opacity = null;
+        GridCols = null;
+        GridRows = null;
+        Debug = null;
+        _text = null;
+    }
+
     /// <summary>Applies <paramref name="other"/>'s set fields on top of this refinement.</summary>
     public void Refine(StyleRefinement other)
     {

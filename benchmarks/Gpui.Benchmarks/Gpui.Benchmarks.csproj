@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
+    <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../.references/gpui/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf" Link="Fonts/IBMPlexSans-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.references/gpui/assets/fonts/lilex/Lilex-Regular.ttf" Link="Fonts/Lilex-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

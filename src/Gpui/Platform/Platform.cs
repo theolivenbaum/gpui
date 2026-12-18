@@ -72,7 +72,7 @@ public enum WindowDecorations : byte
 
 public sealed record TitlebarOptions(string? Title = null, bool AppearsTransparent = false, Point<Pixels>? TrafficLightPosition = null);
 
-/// <summary>Options for <see cref="AppContext.OpenWindow{TView}"/>.</summary>
+/// <summary>Options for <see cref="AppContextBase.OpenWindow{TView}"/>.</summary>
 public sealed record WindowOptions
 {
     public WindowBounds? WindowBounds { get; init; }

@@ -16,7 +16,7 @@ public sealed partial class Window : IDisposable
     private readonly List<GlobalElementId> _elementIdStack = [];
     private readonly List<Point<Pixels>> _elementOffsetStack = [];
     private readonly List<ContentMask<Pixels>> _contentMaskStack = [];
-    private readonly List<TextStyleRefinement> _textStyleStack = [];
+    private readonly List<TextStyle> _textStyleStack = [];
     private readonly List<float> _opacityStack = [];
     private readonly HashSet<EntityId> _renderedViews = [];
     private readonly Stack<EntityId> _renderingViews = new();
@@ -218,6 +218,11 @@ public sealed partial class Window : IDisposable
         ViewportSize = PlatformWindow.ContentSize;
         _nextFrame.Clear();
         _nextHitboxId = 0;
+        if (!ReferenceEquals(_glyphCacheAtlas, PlatformWindow.SpriteAtlas))
+        {
+            _glyphCacheAtlas = PlatformWindow.SpriteAtlas;
+            _glyphCache.Clear();
+        }
         LayoutEngine.Clear();
         _elementIdStack.Clear();
         _elementOffsetStack.Clear();
@@ -225,6 +230,27 @@ public sealed partial class Window : IDisposable
         _textStyleStack.Clear();
         _opacityStack.Clear();
 
+        ElementArena? previousArena = ElementArena.Enter(_nextFrame.Elements);
+        try
+        {
+            DrawElements();
+        }
+        finally
+        {
+            ElementArena.Exit(previousArena);
+        }
+
+        _nextFrame.Scene.Finish();
+        ResolveFocusPath(_nextFrame);
+        (_renderedFrame, _nextFrame) = (_nextFrame, _renderedFrame);
+        _renderedViews.Clear();
+        _renderedViews.UnionWith(_renderedFrame.RenderedViews);
+        _app.TextSystemCore.FinishFrame();
+        UpdateCursorStyle();
+    }
+
+    private void DrawElements()
+    {
         Element root = _rootView!.IntoElement();
         var available = new SizeOf<AvailableSpace>(AvailableSpace.Definite(ViewportSize.Width), AvailableSpace.Definite(ViewportSize.Height));
 
@@ -242,14 +268,6 @@ public sealed partial class Window : IDisposable
         root.PaintInternal(this, _app);
         PopDispatchNode();
         _phase = DrawPhase.None;
-
-        _nextFrame.Scene.Finish();
-        ResolveFocusPath(_nextFrame);
-        (_renderedFrame, _nextFrame) = (_nextFrame, _renderedFrame);
-        _renderedViews.Clear();
-        _renderedViews.UnionWith(_renderedFrame.RenderedViews);
-        _app.TextSystemCore.FinishFrame();
-        UpdateCursorStyle();
     }
 
     // ---- Element ids and state -------------------------------------------------------------
@@ -326,6 +344,56 @@ public sealed partial class Window : IDisposable
     }
 
     // ---- Content masks, text style, opacity -----------------------------------------------
+    // Push/Pop pairs are the allocation-free primitives; the With* helpers wrap them for
+    // convenience at the cost of a closure. Push returns whether something was pushed.
+
+    public bool PushContentMask(ContentMask<Pixels>? mask)
+    {
+        if (mask is not { } m)
+        {
+            return false;
+        }
+        _contentMaskStack.Add(ContentMask.Intersect(m));
+        return true;
+    }
+
+    public void PopContentMask() => _contentMaskStack.RemoveAt(_contentMaskStack.Count - 1);
+
+    public bool PushTextStyle(TextStyleRefinement? refinement)
+    {
+        if (refinement is null || refinement.IsEmpty)
+        {
+            return false;
+        }
+        _textStyleStack.Add(TextStyle().Refined(refinement));
+        return true;
+    }
+
+    public void PopTextStyle() => _textStyleStack.RemoveAt(_textStyleStack.Count - 1);
+
+    public bool PushElementOpacity(float? opacity)
+    {
+        if (opacity is not { } o)
+        {
+            return false;
+        }
+        _opacityStack.Add(ElementOpacity * Math.Clamp(o, 0f, 1f));
+        return true;
+    }
+
+    public void PopElementOpacity() => _opacityStack.RemoveAt(_opacityStack.Count - 1);
+
+    public bool PushElementOffset(Point<Pixels> offset)
+    {
+        if (offset == default)
+        {
+            return false;
+        }
+        _elementOffsetStack.Add(ElementOffset + offset);
+        return true;
+    }
+
+    public void PopElementOffset() => _elementOffsetStack.RemoveAt(_elementOffsetStack.Count - 1);
 
     public ContentMask<Pixels> ContentMask =>
         _contentMaskStack.Count > 0 ? _contentMaskStack[^1] : new ContentMask<Pixels>(new Bounds<Pixels>(default, ViewportSize));
@@ -350,15 +418,7 @@ public sealed partial class Window : IDisposable
     }
 
     /// <summary>The inherited text style at this point of the tree.</summary>
-    public TextStyle TextStyle()
-    {
-        TextStyle style = Gpui.TextStyle.Default;
-        foreach (TextStyleRefinement refinement in _textStyleStack)
-        {
-            style = style.Refined(refinement);
-        }
-        return style;
-    }
+    public TextStyle TextStyle() => _textStyleStack.Count > 0 ? _textStyleStack[^1] : Gpui.TextStyle.Default;
 
     public void WithTextStyle(TextStyleRefinement? refinement, Action body)
     {
@@ -367,7 +427,8 @@ public sealed partial class Window : IDisposable
             body();
             return;
         }
-        _textStyleStack.Add(refinement);
+        // Each level stores the resolved style, so reading it is O(1) and allocation-free.
+        _textStyleStack.Add(TextStyle().Refined(refinement));
         try
         {
             body();
@@ -465,7 +526,22 @@ public sealed partial class Window : IDisposable
         return new Bounds<ScaledPixels>(new(new(left), new(top)), new(new(right - left), new(bottom - top)));
     }
 
-    private ContentMask<ScaledPixels> ScaledContentMask() => new(SnapBounds(ContentMask.Bounds));
+    private ContentMask<Pixels> _scaledMaskSource;
+    private float _scaledMaskScale;
+    private ContentMask<ScaledPixels> _scaledMask;
+
+    /// <summary>The current content mask snapped to device pixels, memoized: it's needed per primitive.</summary>
+    private ContentMask<ScaledPixels> ScaledContentMask()
+    {
+        ContentMask<Pixels> mask = ContentMask;
+        if (mask != _scaledMaskSource || ScaleFactor != _scaledMaskScale || _scaledMask == default)
+        {
+            _scaledMaskSource = mask;
+            _scaledMaskScale = ScaleFactor;
+            _scaledMask = new ContentMask<ScaledPixels>(SnapBounds(mask.Bounds));
+        }
+        return _scaledMask;
+    }
 
     private Edges<ScaledPixels> SnapBorderWidths(Edges<Pixels> widths)
     {
@@ -584,13 +660,7 @@ public sealed partial class Window : IDisposable
         byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
         byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false);
-        IPlatformTextSystem text = _app.TextSystemCore.Platform;
-        Bounds<DevicePixels> rasterBounds = text.GlyphRasterBounds(glyph);
-        if (rasterBounds.Size.Width.Value <= 0 || rasterBounds.Size.Height.Value <= 0)
-        {
-            return;
-        }
-        AtlasTile? tile = PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForGlyph(glyph), key => text.RasterizeGlyph(key.Glyph, text.GlyphRasterBounds(key.Glyph)));
+        (Bounds<DevicePixels> rasterBounds, AtlasTile? tile) = ResolveGlyph(glyph);
         if (tile is not { } t)
         {
             return;
@@ -615,9 +685,8 @@ public sealed partial class Window : IDisposable
         float gx = RoundHalfTowardZero(origin.X.Value * s);
         float gy = RoundHalfTowardZero(origin.Y.Value * s);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, 0, 0, s, IsEmoji: true);
-        IPlatformTextSystem text = _app.TextSystemCore.Platform;
-        Bounds<DevicePixels> rasterBounds = text.GlyphRasterBounds(glyph);
-        AtlasTile? tile = PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForGlyph(glyph), key => text.RasterizeGlyph(key.Glyph, text.GlyphRasterBounds(key.Glyph)));
+        Bounds<DevicePixels> rasterBounds = _app.TextSystemCore.GlyphRasterBounds(glyph);
+        AtlasTile? tile = PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForGlyph(glyph), _rasterizeGlyph ??= CreateGlyphRasterizer());
         if (tile is not { } t)
         {
             return;
@@ -643,6 +712,34 @@ public sealed partial class Window : IDisposable
             scaled[i] = source[i] * s;
         }
         Scene.InsertPath(scaled, path.ContourEnds.AsReadOnlySpan(), color.Opacity(ElementOpacity), path.FillRule, ScaledContentMask());
+    }
+
+    // Cached so painting a glyph doesn't allocate a closure.
+    private Func<AtlasKey, RasterizedTile?>? _rasterizeGlyph;
+
+    // Per-window glyph cache, as in Rust: one lookup resolves both raster bounds and atlas tile.
+    // TODO(port): invalidate when the atlas evicts tiles (none of the atlases evict yet).
+    private readonly Dictionary<RenderGlyphParams, (Bounds<DevicePixels> RasterBounds, AtlasTile? Tile)> _glyphCache = [];
+    private IPlatformAtlas? _glyphCacheAtlas;
+
+    private (Bounds<DevicePixels> RasterBounds, AtlasTile? Tile) ResolveGlyph(in RenderGlyphParams glyph)
+    {
+        if (_glyphCache.TryGetValue(glyph, out var cached))
+        {
+            return cached;
+        }
+        Bounds<DevicePixels> rasterBounds = _app.TextSystemCore.GlyphRasterBounds(glyph);
+        AtlasTile? tile = rasterBounds.Size.Width.Value <= 0 || rasterBounds.Size.Height.Value <= 0
+            ? null
+            : PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForGlyph(glyph), _rasterizeGlyph ??= CreateGlyphRasterizer());
+        _glyphCache[glyph] = (rasterBounds, tile);
+        return (rasterBounds, tile);
+    }
+
+    private Func<AtlasKey, RasterizedTile?> CreateGlyphRasterizer()
+    {
+        TextSystem textSystem = _app.TextSystemCore;
+        return key => textSystem.Platform.RasterizeGlyph(key.Glyph, textSystem.GlyphRasterBounds(key.Glyph));
     }
 
     private static float RoundHalfTowardZero(float value) => value >= 0 ? MathF.Ceiling(value - 0.5f) : MathF.Floor(value + 0.5f);

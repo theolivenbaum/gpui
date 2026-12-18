@@ -19,6 +19,9 @@
     <Project Path="tests/Gpui.Text.OpenType.Tests/Gpui.Text.OpenType.Tests.csproj" />
     <Project Path="tests/Gpui.Util.Tests/Gpui.Util.Tests.csproj" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Gpui.Benchmarks/Gpui.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/examples/">
     <Project Path="examples/HelloWorld/HelloWorld.csproj" />
   </Folder>

@@ -29,6 +29,7 @@ src/Gpui.Platform               Application facade (picks the OS backend) and th
 scripts/GenerateStyled.cs       generates src/Gpui/Styling/Styled.Generated.cs (dotnet run scripts/GenerateStyled.cs)
 tests/*                         xUnit v3 test projects (Microsoft Testing Platform)
 examples/*                      runnable samples (HelloWorld, ...)
+benchmarks/                     C# port vs original Rust GPUI, same workloads and harness (./run.sh)
 ```
 
 Rust crate → C# project mapping is in TODO.md.

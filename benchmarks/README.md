@@ -1,0 +1,75 @@
+# Benchmarks: C# port vs. original Rust GPUI
+
+Both sides run the **same workloads with the same harness**: 500 ms warm-up, then the median of
+25 timed batches of ~80 ms each. `run.sh` runs each side 3 times, interleaved, and
+`Compare.cs` reports the median of the per-run medians.
+
+- **Rust:** `rust/` builds the original GPUI from `.references/gpui` (Cargo.lock copied from there),
+  `--release` with thin LTO. It calls GPUI's own APIs: `taffy` 0.16.1 (GPUI's layout engine),
+  `CosmicTextSystem` from `gpui_renderer_wgpu` (GPUI's Linux/Windows text system: cosmic-text +
+  swash), and `TestAppContext` with that text system for whole frames.
+- **C#:** `Gpui.Benchmarks/` calls `Gpui.Layout`, `OpenTypeTextSystem` and `TestAppContext`,
+  Release build with tiered PGO.
+
+Run with `./run.sh` (set `RUNS` to change the run count). `GPUI_BENCH_CHECK=1` makes both
+binaries print layout results instead, to check they compute the same thing.
+
+## Results
+
+Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3. Lower is better;
+**C# / Rust < 1 means the port is faster.**
+
+| Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
+|---|---:|---:|---:|---:|
+| `frame/boxes_1000` | 1.33 ms | 1.27 ms | 0.95× | 4.6 KB |
+| `frame/labels_200` | 883.6 µs | 2.44 ms | 2.76× | 10.1 KB |
+| `layout/flex_grid_100x10` | 621.7 µs | 912.6 µs | 1.47× | 0 B |
+| `layout/nested_wrap_d5_b4` | 7.39 ms | 3.35 ms | 0.45× | 0 B |
+| `port_only/software_render_labels_1280x800` | — | 838.4 µs | — | 0 B |
+| `text/layout_line_code_ligatures` | 60.1 µs | 33.1 µs | 0.55× | 4.5 KB |
+| `text/layout_line_latin_80` | 27.8 µs | 19.9 µs | 0.72× | 5.3 KB |
+| `text/rasterize_glyph_16px_2x` | 6.5 µs | 9.2 µs | 1.41× | 472 B |
+
+### What each benchmark measures
+
+| Benchmark | Workload |
+|---|---|
+| `layout/flex_grid_100x10` | Build and lay out a 1,111-node flex tree (100 rows × 10 cells with grow, margins, gap, padding) |
+| `layout/nested_wrap_d5_b4` | Build and lay out a 1,365-node tree, 5 levels of alternating row/column `flex-wrap` with `space-between` |
+| `text/layout_line_latin_80` | Shape an 81-character Latin line in IBM Plex Sans at 16 px (platform `layout_line`, uncached) |
+| `text/layout_line_code_ligatures` | Shape a 69-character code line in Lilex (heavy `calt` ligatures) at 14 px |
+| `text/rasterize_glyph_16px_2x` | Raster bounds + rasterize 'g' at 16 px, 2× scale |
+| `frame/boxes_1000` | Re-render a view of 1,000 bordered, rounded divs: render + layout + prepaint + paint into a Scene |
+| `frame/labels_200` | Re-render a view of 200 flex rows with two text labels each (~10k glyphs) |
+| `port_only/software_render_labels_1280x800` | C# only: CPU-rasterize a 60-row label scene to a 1280×800 framebuffer. GPUI has no CPU renderer to compare with. |
+
+## Reading the results
+
+- **Whole frames:** `boxes_1000` is on par with Rust. `labels_200` is 2.8× slower: per-glyph paint
+  work (cache lookups, sprite emission) and text measurement during layout are the remaining gaps.
+  Both frame benchmarks are allocation-light in C# (≈5–10 KB per frame) thanks to per-frame element
+  pooling, which mirrors Rust's element arena.
+- **Text shaping** is faster in the port, but **not like for like**: the port's shaper skips work
+  that cosmic-text does (bidi analysis, script itemization for complex scripts). Rasterization is
+  1.4× slower, mostly because the port flattens curves at 0.01 px for FreeType-matching coverage.
+- **Layout:** `flex_grid` (identical results on both sides) is 1.5× slower in C#, mostly in the
+  flexbox algorithm's large per-item structs and nullable-float arithmetic.
+- ⚠️ **`nested_wrap` is not comparable.** The port is a translation of Taffy **0.9.2**; GPUI uses
+  Taffy **0.16.1**, and they **compute different layouts** for this tree (with no size on the root:
+  Rust 212×818, C# 422×598). With the root sized 800×600, the port matches Chromium exactly (children
+  399×180 at y = 1 and y = 210), while Taffy 0.16.1 gives 399×204 at y = 1 and y = 395. So this row
+  times different amounts of work. The divergence is tracked in [TODO.md](../TODO.md).
+
+## Optimizations these benchmarks drove
+
+Before tuning, `frame/labels_200` took **12.7 ms** (14× Rust) and `frame/boxes_1000` allocated
+2.5 MB per frame. Fixes, in order of impact:
+
+1. Cache glyph raster bounds instead of decoding each outline every frame (12.7 → 4.1 ms).
+2. Cache shaped paragraphs across frames and layout probes, and cache the resolved inherited
+   `TextStyle` per stack level (4.1 → 3.6 ms).
+3. Replace closures on the paint path with push/pop stacks, and pool elements per frame the way
+   Rust's element arena does (boxes: 2.5 MB → 4.6 KB allocated per frame).
+4. A per-window glyph cache like Rust's, so one lookup with a hand-written hash resolves a glyph's
+   bounds and atlas tile, and a memoized device-pixel content mask (3.2 → 2.4 ms).
+5. Exact curve-extrema glyph bounds instead of flattening the outline (bounds 3.5 µs → 0.9 µs).

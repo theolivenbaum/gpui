@@ -2,10 +2,10 @@ namespace Gpui;
 
 /// <summary>
 /// The context passed while updating an entity of type <typeparamref name="T"/>. It offers
-/// everything <see cref="AppContext"/> does plus operations on the entity itself.
+/// everything <see cref="AppContextBase"/> does plus operations on the entity itself.
 /// One instance is cached per entity, so updates don't allocate.
 /// </summary>
-public sealed class Context<T> : AppContext where T : class
+public sealed class Context<T> : AppContextBase where T : class
 {
     private readonly App _app;
 

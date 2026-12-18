@@ -27,6 +27,7 @@ public readonly record struct FontMetrics(
 }
 
 /// <summary>Everything that determines a rasterized glyph bitmap. Used as the atlas key.</summary>
+/// <remarks>Equality and hashing are hand-written: this is looked up for every painted glyph.</remarks>
 public readonly record struct RenderGlyphParams(
     FontId FontId,
     GlyphId GlyphId,
@@ -36,7 +37,26 @@ public readonly record struct RenderGlyphParams(
     float ScaleFactor,
     bool IsEmoji,
     bool SubpixelRendering = false,
-    byte Dilation = 0);
+    byte Dilation = 0)
+{
+    private ulong PackedFlags =>
+        SubpixelVariantX | ((ulong)SubpixelVariantY << 8) | ((ulong)Dilation << 16) | (IsEmoji ? 1UL << 24 : 0) | (SubpixelRendering ? 1UL << 25 : 0);
+
+    public bool Equals(RenderGlyphParams other) =>
+        FontId.Value == other.FontId.Value
+        && GlyphId.Value == other.GlyphId.Value
+        && BitConverter.SingleToUInt32Bits(FontSize.Value) == BitConverter.SingleToUInt32Bits(other.FontSize.Value)
+        && BitConverter.SingleToUInt32Bits(ScaleFactor) == BitConverter.SingleToUInt32Bits(other.ScaleFactor)
+        && PackedFlags == other.PackedFlags;
+
+    public override int GetHashCode()
+    {
+        ulong a = ((ulong)FontId.Value << 32) | GlyphId.Value;
+        ulong b = ((ulong)BitConverter.SingleToUInt32Bits(FontSize.Value) << 32) | BitConverter.SingleToUInt32Bits(ScaleFactor);
+        ulong h = (a * 0x9E3779B97F4A7C15UL) ^ (b * 0xC2B2AE3D27D4EB4FUL) ^ (PackedFlags * 0x165667B19E3779F9UL);
+        return (int)(h ^ (h >> 32));
+    }
+}
 
 /// <summary>A run of text in one font; <see cref="Length"/> is in UTF-16 code units.</summary>
 public readonly record struct FontRun(int Length, FontId FontId);

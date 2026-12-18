@@ -42,6 +42,43 @@ public class Div : Element, IStyled
 
     public override ElementId? Id => _id;
 
+    protected override void Reset()
+    {
+        base.Reset();
+        _children.Clear();
+        _childLayouts.Clear();
+        _id = null;
+        _hoverStyle = null;
+        _activeStyle = null;
+        _focusStyle = null;
+        _clickListeners = null;
+        _mouseDownListeners = null;
+        _mouseUpListeners = null;
+        _mouseMoveListeners = null;
+        _scrollListeners = null;
+        _keyDownListeners = null;
+        _keyUpListeners = null;
+        _actionRegistrations = null;
+        _hoverListener = null;
+        _focusHandle = null;
+        _keyContext = null;
+        _occlude = false;
+        _style = default;
+        _hitbox = null;
+        _state = null;
+        Style.Reset();
+    }
+
+    internal override void ReturnToPool()
+    {
+        // Subclasses aren't pooled as Div.
+        if (GetType() == typeof(Div))
+        {
+            Reset();
+            ElementArena.Pool<Div>.Items.Push(this);
+        }
+    }
+
     public Div WithId(ElementId id)
     {
         _id = id;
@@ -54,7 +91,11 @@ public class Div : Element, IStyled
         return this;
     }
 
-    public Div Child(string text) => Child(new TextElement(text));
+    public Div Child(string text)
+    {
+        _children.Add(TextElement.Create(text));
+        return this;
+    }
 
     public Div Children(IEnumerable<IIntoElement> children)
     {
@@ -182,13 +223,21 @@ public class Div : Element, IStyled
         _style = ComputeStyle(window);
 
         _childLayouts.Clear();
-        window.WithTextStyle(_style.Text, () =>
+        bool pushedText = window.PushTextStyle(_style.Text);
+        try
         {
             foreach (Element child in _children)
             {
                 _childLayouts.Add(child.RequestLayoutInternal(window, cx));
             }
-        });
+        }
+        finally
+        {
+            if (pushedText)
+            {
+                window.PopTextStyle();
+            }
+        }
         return window.RequestLayout(_style, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_childLayouts));
     }
 
@@ -227,13 +276,26 @@ public class Div : Element, IStyled
             scroll = scroll.Clamp(new Point<Pixels>(-max.X, -max.Y), default);
             _state.ScrollOffset = scroll;
         }
-        window.WithContentMask(mask, () => window.WithElementOffset(scroll, () =>
+        bool pushedMask = window.PushContentMask(mask);
+        bool pushedOffset = window.PushElementOffset(scroll);
+        try
         {
             foreach (Element child in _children)
             {
                 child.PrepaintInternal(window, cx);
             }
-        }));
+        }
+        finally
+        {
+            if (pushedOffset)
+            {
+                window.PopElementOffset();
+            }
+            if (pushedMask)
+            {
+                window.PopContentMask();
+            }
+        }
     }
 
     private Point<Pixels> MaxScroll(Bounds<Pixels> bounds)
@@ -256,7 +318,8 @@ public class Div : Element, IStyled
             window.PushDispatchNode(_keyContext, _focusHandle);
             RegisterKeyListeners(window, cx);
         }
-        window.WithElementOpacity(_style.Opacity, () =>
+        bool pushedOpacity = window.PushElementOpacity(_style.Opacity);
+        try
         {
             if (_hitbox is { } hitbox)
             {
@@ -266,30 +329,51 @@ public class Div : Element, IStyled
                     window.SetCursorStyle(cursor, hitbox);
                 }
             }
-            PaintStyle(bounds, window, () =>
+            PaintBackground(bounds, window, out Corners<Pixels> radii);
+            ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
+            bool pushedMask = window.PushContentMask(mask);
+            bool pushedText = window.PushTextStyle(_style.Text);
+            try
             {
-                ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
-                window.WithContentMask(mask, () => window.WithTextStyle(_style.Text, () =>
+                foreach (Element child in _children)
                 {
-                    foreach (Element child in _children)
-                    {
-                        child.PaintInternal(window, cx);
-                    }
-                }));
-            });
-        });
+                    child.PaintInternal(window, cx);
+                }
+            }
+            finally
+            {
+                if (pushedText)
+                {
+                    window.PopTextStyle();
+                }
+                if (pushedMask)
+                {
+                    window.PopContentMask();
+                }
+            }
+            PaintBorder(bounds, radii, window);
+        }
+        finally
+        {
+            if (pushedOpacity)
+            {
+                window.PopElementOpacity();
+            }
+        }
         if (pushedNode)
         {
             window.PopDispatchNode();
         }
     }
 
-    /// <summary>Paints shadows, background, children (via <paramref name="paintChildren"/>) and border, like Rust's <c>Style::paint</c>.</summary>
-    private void PaintStyle(Bounds<Pixels> bounds, Window window, Action paintChildren)
+    /// <summary>Shadows and background: the part of Rust's <c>Style::paint</c> before the children.</summary>
+    private void PaintBackground(Bounds<Pixels> bounds, Window window, out Corners<Pixels> radii)
     {
         ref Style style = ref _style;
         Pixels rem = window.RemSize;
-        Corners<Pixels> radii = style.CornerRadii.Map(r => r.ToPixels(rem)).ClampRadiiForQuadSize(bounds.Size);
+        Corners<AbsoluteLength> r = style.CornerRadii;
+        radii = new Corners<Pixels>(r.TopLeft.ToPixels(rem), r.TopRight.ToPixels(rem), r.BottomRight.ToPixels(rem), r.BottomLeft.ToPixels(rem))
+            .ClampRadiiForQuadSize(bounds.Size);
         if (style.BoxShadow is { Length: > 0 } shadows)
         {
             window.PaintDropShadows(bounds, radii, shadows);
@@ -302,10 +386,17 @@ public class Div : Element, IStyled
         {
             window.PaintInsetShadows(bounds, radii, inset);
         }
-        paintChildren();
+    }
+
+    /// <summary>Border and debug outline: the part of Rust's <c>Style::paint</c> after the children.</summary>
+    private void PaintBorder(Bounds<Pixels> bounds, Corners<Pixels> radii, Window window)
+    {
+        ref Style style = ref _style;
         if (style.IsBorderVisible)
         {
-            Edges<Pixels> widths = style.BorderWidths.Map(w => w.ToPixels(rem));
+            Pixels rem = window.RemSize;
+            Edges<AbsoluteLength> w = style.BorderWidths;
+            var widths = new Edges<Pixels>(w.Top.ToPixels(rem), w.Right.ToPixels(rem), w.Bottom.ToPixels(rem), w.Left.ToPixels(rem));
             Hsla color = style.BorderColor ?? default;
             window.PaintQuad(new PaintQuad(bounds, radii, color with { A = 0 }, widths, color, style.BorderStyle));
         }
@@ -528,9 +619,9 @@ public class Div : Element, IStyled
 /// <summary>Element constructors. Use with <c>using static Gpui.Elements;</c>.</summary>
 public static class Elements
 {
-    public static Div Div() => new();
+    public static Div Div() => ElementArena.Rent<Div>();
 
-    public static TextElement Text(string text) => new(text);
+    public static TextElement Text(string text) => TextElement.Create(text);
 
     public static Canvas Canvas(Action<Bounds<Pixels>, Window, App> paint) => new(paint);
 

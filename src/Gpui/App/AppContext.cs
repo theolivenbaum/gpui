@@ -2,7 +2,7 @@ using Gpui.Scheduler;
 
 namespace Gpui;
 
-/// <summary>Marker for types stored as app-wide globals with <see cref="AppContext.SetGlobal{TGlobal}"/>.</summary>
+/// <summary>Marker for types stored as app-wide globals with <see cref="AppContextBase.SetGlobal{TGlobal}"/>.</summary>
 public interface IGlobal;
 
 /// <summary>Entities that emit events of type <typeparamref name="TEvent"/>.</summary>
@@ -10,9 +10,9 @@ public interface IEventEmitter<TEvent>;
 
 /// <summary>
 /// Operations available from both <see cref="App"/> and an entity's <see cref="Context{T}"/>,
-/// the C# counterpart of Rust's <c>AppContext</c> trait and <c>Context: DerefMut&lt;Target = App&gt;</c>.
+/// the C# counterpart of Rust's <c>AppContextBase</c> trait and <c>Context: DerefMut&lt;Target = App&gt;</c>.
 /// </summary>
-public abstract class AppContext
+public abstract class AppContextBase
 {
     /// <summary>The app this context belongs to.</summary>
     internal abstract App Core { get; }
