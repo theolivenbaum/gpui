@@ -196,6 +196,17 @@ public sealed class TestWindow<TView>(X11TestApp app, WindowHandle<TView> handle
 
     public int FrameCount => app.Invoke(a => X11(a).FrameCount);
 
+    /// <summary>
+    /// Moves the pointer onto a pointing-hand element (the probe's button) and waits until the hover
+    /// frame is drawn. Clicking before that frame can lose the click: the core's Div keeps its
+    /// pending mouse-down in a per-frame closure, so a frame drawn between down and up drops it.
+    /// </summary>
+    public void HoverButton(XClient x, int rootX, int rootY)
+    {
+        x.MoveTo(rootX, rootY);
+        app.WaitUntil(a => X11(a).CursorStyle == CursorStyle.PointingHand && !Window(a).IsDirty, "the hover frame was drawn");
+    }
+
     /// <summary>Waits until a frame newer than <paramref name="frame"/> has been presented.</summary>
     public void WaitForFrameAfter(int frame) => app.WaitUntil(a => X11(a).FrameCount > frame, $"a frame after {frame} was presented");
 }

@@ -184,7 +184,7 @@ public sealed class WindowPropertyTests(XvfbFixture fixture) : IClassFixture<Xvf
         x.Sync();
         app.Invoke(a => window_Close(a, dialog.Id));
         app.WaitUntil(a => !parent.X11(a).IsBlocked, "closing the dialog unblocked the parent");
-        x.MoveTo(50, 40);
+        parent.HoverButton(x, 50, 40);
         x.Click();
         app.WaitUntil(a => parent.Handle.RootView(a).Read(a).Clicks.Count == 1, "the parent receives clicks again");
     }

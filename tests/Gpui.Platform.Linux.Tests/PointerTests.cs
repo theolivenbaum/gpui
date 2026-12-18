@@ -21,7 +21,7 @@ public sealed class PointerTests(XvfbFixture fixture) : IClassFixture<XvfbFixtur
         var window = app.OpenWindow(() => new ProbeView());
         using var x = new XClient(Server.Display!);
 
-        x.MoveTo(50, 40);
+        window.HoverButton(x, 50, 40);
         x.Click();
         app.WaitUntil(a => window.Handle.RootView(a).Read(a).Clicks.Count == 1, "the click reached the handler");
         ClickEvent click = window.Read(v => v.Clicks[0]);
@@ -31,7 +31,7 @@ public sealed class PointerTests(XvfbFixture fixture) : IClassFixture<XvfbFixtur
         // A click outside the button does nothing.
         x.MoveTo(250, 150);
         x.Click();
-        x.MoveTo(50, 40);
+        window.HoverButton(x, 50, 40);
         x.Click();
         app.WaitUntil(a => window.Handle.RootView(a).Read(a).Clicks.Count >= 2, "the second click arrived");
         Assert.Equal(2, window.Read(v => v.Clicks.Count));
@@ -43,7 +43,7 @@ public sealed class PointerTests(XvfbFixture fixture) : IClassFixture<XvfbFixtur
         using X11TestApp app = X11TestApp.Start(Server);
         var window = app.OpenWindow(() => new ProbeView());
         using var x = new XClient(Server.Display!);
-        x.MoveTo(60, 45);
+        window.HoverButton(x, 60, 45);
         x.Click();
         x.Click();
         app.WaitUntil(a => window.Handle.RootView(a).Read(a).Clicks.Count == 2, "both clicks arrived");
