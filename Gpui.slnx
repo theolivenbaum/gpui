@@ -15,6 +15,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Gpui.Layout.Tests/Gpui.Layout.Tests.csproj" />
     <Project Path="tests/Gpui.Renderer.Vulkan.Tests/Gpui.Renderer.Vulkan.Tests.csproj" />
+    <Project Path="tests/Gpui.Platform.Wayland.Tests/Gpui.Platform.Wayland.Tests.csproj" />
     <Project Path="tests/Gpui.Scheduler.Tests/Gpui.Scheduler.Tests.csproj" />
     <Project Path="tests/Gpui.Tests/Gpui.Tests.csproj" />
     <Project Path="tests/Gpui.Util.Tests/Gpui.Util.Tests.csproj" />

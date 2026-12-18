@@ -9,6 +9,7 @@ Last updated: 2026-12-18 (Linux container session).
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
 | Linux (X11) | ✅ | ✅ all passing | ✅ HelloWorld under Xvfb | Software renderer + XPutImage; Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
+| Linux (Wayland) | ✅ | ✅ 36 passing (`Gpui.Platform.Wayland.Tests`, private Weston) | ✅ HelloWorld on Weston | Software renderer + wl_shm, xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
 | macOS | ✅ (cross-compiled) | ⬜ run them | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
@@ -38,7 +39,7 @@ Last updated: 2026-12-18 (Linux container session).
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
 | `sum_tree` | — | ⬜ (needed for `List` element and text) |
 | `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan` | 🟡 Vulkan ✅ on Linux/X11, D3D11/Metal ⬜ |
-| `gpui_platform_linux` | `Gpui.Platform.Linux` (X11) | 🟡 Wayland ⬜ |
+| `gpui_platform_linux` | `Gpui.Platform.Linux` (X11, Wayland) | 🟡 |
 | `gpui_platform_windows` | `Gpui.Platform.Windows` | 🧪 |
 | `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` | 🧪 |
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
@@ -160,7 +161,20 @@ Last updated: 2026-12-18 (Linux container session).
 ## Platforms
 - Linux X11: ✅ windows, input (mouse, wheel, keys via XLookupString), cursors, Xft.dpi scale, eventfd wakeups.
   ⬜ selections/clipboard (in-process only), XIM, XShm present, _NET_WM_STATE (maximize/fullscreen), multiple monitors (XRandR), drag & drop.
-- Linux Wayland: ⬜ (libwayland-client P/Invoke, xdg-shell, wl_shm buffers, xkbcommon).
+- Linux Wayland: 🟡 `src/Gpui.Platform.Linux/Wayland/`, pure P/Invoke to libwayland-client (protocol tables built in
+  native memory, `wl_proxy_marshal_array_flags`, `[UnmanagedCallersOnly]` listener tables), libwayland-cursor, libxkbcommon.
+  ✅ xdg-shell toplevels (configure/ack, close, maximize/fullscreen/minimize requests, min/max size, title/app id),
+  wl_shm double buffering from memfd, wl_surface.frame pacing, integer scale (wl_output scale / preferred_buffer_scale) and
+  fractional-scale-v1 + viewporter (🧪 Weston 13 lacks fractional scale), xdg-decoration (server-side requested; 🧪 Weston
+  has none), pointer (enter/leave/motion/buttons/click counts, wheel lines/continuous pixels), xkb keyboard (keymap fd,
+  modifiers, keystroke translation ported from `keystroke_from_xkb`, key repeat from repeat_info), cursor themes,
+  CLIPBOARD via wl_data_device (both directions, text), outputs as displays, eventfd wakeups, protocol errors surface as
+  exceptions after dispatch. Verified against Weston 13 (headless + X11 backend in Xvfb): pixels via shm buffer and
+  `weston-screenshooter`, wl-copy/wl-paste round-trip, xdotool-injected clicks/keys/wheel.
+  ⬜ primary selection, drag and drop (FileDropEvent), xdg-activation (`Activate`), text-input-v3 IME, dead keys/compose,
+  client-side decorations and resize edges when the compositor has no xdg-decoration, popups/layer-shell, touch, pointer
+  gestures, cursor animation, appearance/file dialogs via xdg-desktop-portal, damage tracking, Vulkan renderer.
+  Integer HiDPI verified on a Weston scale-2 output. Untested here: KDE/GNOME/wlroots compositors, fractional scaling.
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
 

@@ -22,8 +22,12 @@ src/Gpui.Text                   IPlatformTextSystem over HarfBuzz.Net (font matc
 packages/                       local NuGet feed (nuget.config) for packages not yet published
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
+<<<<<<< HEAD
 src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
 src/Gpui.Platform.Linux         X11 (and later Wayland) backend
+=======
+src/Gpui.Platform.Linux         X11 and Wayland backends (Application picks Wayland when WAYLAND_DISPLAY is set)
+>>>>>>> worktree-agent-acc3ad3dafa960f5b
 src/Gpui.Platform.Windows       Win32 backend
 src/Gpui.Platform.MacOS         AppKit backend
 src/Gpui.Platform               Application facade (picks the OS backend) and the headless platform
@@ -58,6 +62,12 @@ dotnet test --solution Gpui.slnx          # Microsoft Testing Platform runner (s
 dotnet run --project examples/HelloWorld   # needs a display; on Linux CI use xvfb-run
 dotnet run --project examples/HelloWorld -- --screenshot out.png   # headless, writes a PNG
 ```
+
+Wayland check used in this container (Weston is installed; `--debug` enables `weston-screenshooter`):
+`mkdir -m 700 -p /tmp/xdg && XDG_RUNTIME_DIR=/tmp/xdg weston --backend=headless-backend.so --renderer=pixman --socket=wl-test --idle-time=0 --debug &`
+then `XDG_RUNTIME_DIR=/tmp/xdg WAYLAND_DISPLAY=wl-test examples/HelloWorld/bin/Debug/net11.0/HelloWorld`.
+`GPUI_PLATFORM=wayland|x11|headless` forces a Linux backend. `tests/Gpui.Platform.Wayland.Tests` starts its
+own Weston per test class (headless, and the X11 backend inside Xvfb for a seat driven by xdotool/wl-clipboard).
 
 To run a built app host directly (e.g. under `xvfb-run`), also export `DOTNET_ROOT=/root/.dotnet`.
 X11 check used in this container:
