@@ -4,6 +4,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Text/Gpui.Text.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
     <ProjectReference Include="../Gpui.Platform.Linux/Gpui.Platform.Linux.csproj" />
     <ProjectReference Include="../Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
     <ProjectReference Include="../Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />

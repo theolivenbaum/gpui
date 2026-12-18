@@ -1,0 +1,384 @@
+using System.Runtime.Versioning;
+using Gpui.Renderer.Software;
+
+namespace Gpui.Platform.Windows;
+
+/// <summary>A Win32 window that presents software-rendered frames with <c>SetDIBitsToDevice</c>.</summary>
+/// <remarks>UNTESTED. TODO(port): D3D11 renderer (DirectComposition), IME (IMM32/TSF), DirectWrite text.</remarks>
+[SupportedOSPlatform("windows")]
+internal sealed unsafe class Win32Window : IPlatformWindow
+{
+    private readonly SoftwareRenderer _renderer = new();
+    private readonly Framebuffer _framebuffer = new();
+    private readonly Queue<Action> _pending = new();
+    private Bounds<Pixels> _bounds;
+    private float _scale;
+    private bool _frameRequested = true;
+    private bool _trackingMouse;
+    private bool _disposed;
+    private MouseButton? _pressed;
+    private (long Time, MouseButton Button, int Count) _lastClick;
+    private CursorStyle _cursor = CursorStyle.Arrow;
+
+    public Win32Window(Win32Platform platform, WindowParams options)
+    {
+        _bounds = options.Bounds;
+        uint dpi = User32.GetDpiForSystem();
+        _scale = dpi / 96f;
+        var rect = new RECT
+        {
+            Left = (int)(_bounds.Left.Value * _scale),
+            Top = (int)(_bounds.Top.Value * _scale),
+            Right = (int)(_bounds.Right.Value * _scale),
+            Bottom = (int)(_bounds.Bottom.Value * _scale),
+        };
+        User32.AdjustWindowRectExForDpi(&rect, User32.WS_OVERLAPPEDWINDOW, false, 0, dpi);
+        Hwnd = User32.CreateWindowEx(0, Win32Platform.WindowClassName, options.Options.Titlebar?.Title ?? "", User32.WS_OVERLAPPEDWINDOW,
+            rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, 0, 0, platform.Instance, 0);
+        if (Hwnd == 0)
+        {
+            throw new InvalidOperationException("CreateWindowEx failed.");
+        }
+        Win32Platform.Register(Hwnd, this);
+        _scale = User32.GetDpiForWindow(Hwnd) / 96f;
+        UpdateClientSize();
+        if (options.Options.Show)
+        {
+            User32.ShowWindow(Hwnd, User32.SW_SHOW);
+        }
+    }
+
+    internal nint Hwnd { get; }
+
+    public PlatformWindowCallbacks Callbacks { get; } = new();
+
+    public Bounds<Pixels> Bounds => _bounds;
+
+    public WindowBounds WindowBounds => Gpui.WindowBounds.Windowed(_bounds);
+
+    public Size<Pixels> ContentSize => _bounds.Size;
+
+    public float ScaleFactor => _scale;
+
+    public WindowAppearance Appearance => WindowAppearance.Light;
+
+    public Point<Pixels> MousePosition { get; private set; }
+
+    public Modifiers Modifiers => CurrentModifiers();
+
+    public bool IsActive { get; private set; }
+
+    public bool IsHovered { get; private set; }
+
+    public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
+
+    private void UpdateClientSize()
+    {
+        RECT client;
+        User32.GetClientRect(Hwnd, &client);
+        _bounds = _bounds with { Size = new Size<Pixels>((client.Right - client.Left) / _scale, (client.Bottom - client.Top) / _scale) };
+    }
+
+    public void SetTitle(string title) => User32.SetWindowText(Hwnd, title);
+
+    public void Activate()
+    {
+        User32.SetForegroundWindow(Hwnd);
+        User32.SetFocus(Hwnd);
+    }
+
+    public void Minimize() => User32.ShowWindow(Hwnd, User32.SW_MINIMIZE);
+
+    public void Zoom() => User32.ShowWindow(Hwnd, User32.SW_MAXIMIZE);
+
+    public void ToggleFullscreen()
+    {
+        // TODO(port): borderless fullscreen via SetWindowLongPtr + monitor bounds.
+    }
+
+    public void Resize(Size<Pixels> size) =>
+        User32.SetWindowPos(Hwnd, 0, 0, 0, (int)(size.Width.Value * _scale), (int)(size.Height.Value * _scale), User32.SWP_NOMOVE | User32.SWP_NOZORDER | User32.SWP_NOACTIVATE);
+
+    public void SetCursorStyle(CursorStyle style) => _cursor = style;
+
+    private static nint CursorHandle(CursorStyle style) => User32.LoadCursor(0, style switch
+    {
+        CursorStyle.Arrow or CursorStyle.ContextualMenu or CursorStyle.None or CursorStyle.DragCopy => 32512,
+        CursorStyle.IBeam or CursorStyle.IBeamCursorForVerticalLayout => 32513,
+        CursorStyle.Crosshair => 32515,
+        CursorStyle.PointingHand or CursorStyle.DragLink => 32649,
+        CursorStyle.ClosedHand or CursorStyle.OpenHand => 32646,
+        CursorStyle.ResizeLeft or CursorStyle.ResizeRight or CursorStyle.ResizeLeftRight or CursorStyle.ResizeColumn => 32644,
+        CursorStyle.ResizeUp or CursorStyle.ResizeDown or CursorStyle.ResizeUpDown or CursorStyle.ResizeRow => 32645,
+        CursorStyle.ResizeUpLeftDownRight => 32642,
+        CursorStyle.ResizeUpRightDownLeft => 32643,
+        CursorStyle.OperationNotAllowed => 32648,
+    });
+
+    public void RequestFrame() => _frameRequested = true;
+
+    internal bool PresentIfRequested()
+    {
+        if (!_frameRequested || _disposed)
+        {
+            return false;
+        }
+        _frameRequested = false;
+        Callbacks.RequestFrame?.Invoke();
+        return _frameRequested;
+    }
+
+    public void Draw(Scene scene)
+    {
+        int width = Math.Max(1, (int)MathF.Round(_bounds.Size.Width.Value * _scale));
+        int height = Math.Max(1, (int)MathF.Round(_bounds.Size.Height.Value * _scale));
+        _framebuffer.Resize(width, height);
+        _renderer.Draw(scene, _framebuffer);
+        Present();
+    }
+
+    private void Present()
+    {
+        nint hdc = User32.GetDC(Hwnd);
+        if (hdc == 0)
+        {
+            return;
+        }
+        var info = new BITMAPINFO
+        {
+            bmiHeader = new BITMAPINFOHEADER
+            {
+                biSize = (uint)sizeof(BITMAPINFOHEADER),
+                biWidth = _framebuffer.Width,
+                biHeight = -_framebuffer.Height, // top-down rows
+                biPlanes = 1,
+                biBitCount = 32,
+            },
+        };
+        fixed (uint* bits = _framebuffer.Pixels)
+        {
+            // SAFETY: bits covers Width*Height BGRA pixels and is only read during the call.
+            Gdi32.SetDIBitsToDevice(hdc, 0, 0, (uint)_framebuffer.Width, (uint)_framebuffer.Height, 0, 0, 0, (uint)_framebuffer.Height, bits, &info, 0);
+        }
+        User32.ReleaseDC(Hwnd, hdc);
+    }
+
+    public void SetInputHandler(IPlatformInputHandler? handler)
+    {
+    }
+
+    internal void ApplyPendingEvents()
+    {
+        while (_pending.TryDequeue(out Action? action))
+        {
+            action();
+        }
+    }
+
+    private void Defer(Action action) => _pending.Enqueue(action);
+
+    private void DeferInput(PlatformInput input) => Defer(() => Callbacks.Input?.Invoke(input));
+
+    private Point<Pixels> PointFromLParam(nint lParam) =>
+        new((short)(lParam & 0xFFFF) / _scale, (short)((lParam >> 16) & 0xFFFF) / _scale);
+
+    private static Modifiers CurrentModifiers()
+    {
+        Modifiers m = Modifiers.None;
+        if (User32.GetKeyState(0x10) < 0) m |= Modifiers.Shift;
+        if (User32.GetKeyState(0x11) < 0) m |= Modifiers.Control;
+        if (User32.GetKeyState(0x12) < 0) m |= Modifiers.Alt;
+        if (User32.GetKeyState(0x5B) < 0 || User32.GetKeyState(0x5C) < 0) m |= Modifiers.Platform;
+        return m;
+    }
+
+    /// <summary>Called from the window procedure. Records events; never re-enters GPUI.</summary>
+    internal bool HandleMessage(uint msg, nuint wParam, nint lParam, out nint result)
+    {
+        result = 0;
+        switch (msg)
+        {
+            case User32.WM_PAINT:
+            {
+                PAINTSTRUCT ps;
+                User32.BeginPaint(Hwnd, &ps);
+                User32.EndPaint(Hwnd, &ps);
+                if (_framebuffer.Width > 0)
+                {
+                    Present();
+                }
+                _frameRequested = true;
+                return true;
+            }
+            case User32.WM_ERASEBKGND:
+                result = 1;
+                return true;
+            case User32.WM_SIZE:
+                UpdateClientSize();
+                Defer(() => Callbacks.Resize?.Invoke(_bounds.Size, _scale));
+                return true;
+            case User32.WM_MOVE:
+                Defer(() => Callbacks.Moved?.Invoke());
+                return true;
+            case User32.WM_DPICHANGED:
+            {
+                _scale = (uint)(wParam & 0xFFFF) / 96f;
+                var suggested = *(RECT*)lParam;
+                User32.SetWindowPos(Hwnd, 0, suggested.Left, suggested.Top, suggested.Right - suggested.Left, suggested.Bottom - suggested.Top, User32.SWP_NOZORDER | User32.SWP_NOACTIVATE);
+                UpdateClientSize();
+                Defer(() => Callbacks.Resize?.Invoke(_bounds.Size, _scale));
+                return true;
+            }
+            case User32.WM_SETFOCUS:
+            case User32.WM_KILLFOCUS:
+            {
+                bool active = msg == User32.WM_SETFOCUS;
+                IsActive = active;
+                Defer(() => Callbacks.ActiveStatusChange?.Invoke(active));
+                return true;
+            }
+            case User32.WM_SETCURSOR:
+                if ((lParam & 0xFFFF) == 1) // HTCLIENT
+                {
+                    User32.SetCursor(CursorHandle(_cursor));
+                    result = 1;
+                    return true;
+                }
+                return false;
+            case User32.WM_MOUSEMOVE:
+                if (!_trackingMouse)
+                {
+                    var tme = new TRACKMOUSEEVENT { cbSize = (uint)sizeof(TRACKMOUSEEVENT), dwFlags = User32.TME_LEAVE, hwndTrack = Hwnd };
+                    User32.TrackMouseEvent(&tme);
+                    _trackingMouse = true;
+                    IsHovered = true;
+                    Defer(() => Callbacks.HoverStatusChange?.Invoke(true));
+                }
+                MousePosition = PointFromLParam(lParam);
+                DeferInput(new MouseMoveEvent(MousePosition, _pressed, CurrentModifiers()));
+                return true;
+            case User32.WM_MOUSELEAVE:
+                _trackingMouse = false;
+                IsHovered = false;
+                Defer(() => Callbacks.HoverStatusChange?.Invoke(false));
+                DeferInput(new MouseExitEvent(MousePosition, _pressed, CurrentModifiers()));
+                return true;
+            case User32.WM_LBUTTONDOWN or User32.WM_RBUTTONDOWN or User32.WM_MBUTTONDOWN or User32.WM_XBUTTONDOWN:
+            {
+                MouseButton button = ButtonFor(msg, wParam);
+                long time = Environment.TickCount64;
+                int count = _lastClick.Button == button && time - _lastClick.Time <= User32.GetDoubleClickTime() ? _lastClick.Count + 1 : 1;
+                _lastClick = (time, button, count);
+                _pressed = button;
+                User32.SetCapture(Hwnd);
+                DeferInput(new MouseDownEvent(button, PointFromLParam(lParam), CurrentModifiers(), count));
+                return true;
+            }
+            case User32.WM_LBUTTONUP or User32.WM_RBUTTONUP or User32.WM_MBUTTONUP or User32.WM_XBUTTONUP:
+            {
+                MouseButton button = ButtonFor(msg, wParam);
+                _pressed = null;
+                User32.ReleaseCapture();
+                DeferInput(new MouseUpEvent(button, PointFromLParam(lParam), CurrentModifiers(), _lastClick.Count));
+                return true;
+            }
+            case User32.WM_MOUSEWHEEL or User32.WM_MOUSEHWHEEL:
+            {
+                float delta = (short)((wParam >> 16) & 0xFFFF) / 120f;
+                ScrollDelta scroll = msg == User32.WM_MOUSEWHEEL ? ScrollDelta.FromLines(0, delta) : ScrollDelta.FromLines(-delta, 0);
+                DeferInput(new ScrollWheelEvent(MousePosition, scroll, CurrentModifiers()));
+                return true;
+            }
+            case User32.WM_KEYDOWN or User32.WM_SYSKEYDOWN or User32.WM_KEYUP or User32.WM_SYSKEYUP:
+            {
+                bool down = msg is User32.WM_KEYDOWN or User32.WM_SYSKEYDOWN;
+                if (KeyFor((uint)wParam, (uint)((lParam >> 16) & 0xFF), out string key, out string? keyChar))
+                {
+                    var keystroke = new Keystroke(CurrentModifiers(), key, keyChar);
+                    bool held = down && (lParam & (1 << 30)) != 0;
+                    DeferInput(down ? new KeyDownEvent(keystroke, held) : new KeyUpEvent(keystroke));
+                }
+                return msg is User32.WM_KEYDOWN or User32.WM_KEYUP;
+            }
+            case User32.WM_CHAR:
+                // Text arrives with the key event's KeyChar. TODO(port): IME composition.
+                return true;
+            case User32.WM_CLOSE:
+                Defer(() =>
+                {
+                    if (Callbacks.ShouldClose?.Invoke() ?? true)
+                    {
+                        Callbacks.Close?.Invoke();
+                    }
+                });
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static MouseButton ButtonFor(uint msg, nuint wParam) => msg switch
+    {
+        User32.WM_LBUTTONDOWN or User32.WM_LBUTTONUP => MouseButton.Left,
+        User32.WM_RBUTTONDOWN or User32.WM_RBUTTONUP => MouseButton.Right,
+        User32.WM_MBUTTONDOWN or User32.WM_MBUTTONUP => MouseButton.Middle,
+        _ => ((wParam >> 16) & 0xFFFF) == 1 ? MouseButton.Back : MouseButton.Forward,
+    };
+
+    private static bool KeyFor(uint vk, uint scanCode, out string key, out string? keyChar)
+    {
+        keyChar = null;
+        string? named = vk switch
+        {
+            0x08 => "backspace",
+            0x09 => "tab",
+            0x0D => "enter",
+            0x1B => "escape",
+            0x20 => "space",
+            0x21 => "pageup",
+            0x22 => "pagedown",
+            0x23 => "end",
+            0x24 => "home",
+            0x25 => "left",
+            0x26 => "up",
+            0x27 => "right",
+            0x28 => "down",
+            0x2D => "insert",
+            0x2E => "delete",
+            >= 0x70 and <= 0x7B => "f" + (vk - 0x6F),
+            0x10 or 0x11 or 0x12 or 0x5B or 0x5C or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5 => "",
+            _ => null,
+        };
+        if (named is not null)
+        {
+            key = named;
+            keyChar = named == "space" ? " " : null;
+            return named.Length > 0;
+        }
+        byte* state = stackalloc byte[256];
+        char* buffer = stackalloc char[8];
+        User32.GetKeyboardState(state);
+        // SAFETY: buffers sized for the call; flag 4 keeps ToUnicode from changing dead-key state.
+        int typed = User32.ToUnicode(vk, scanCode, state, buffer, 8, 4);
+        if (typed > 0 && buffer[0] >= 0x20)
+        {
+            keyChar = new string(buffer, 0, typed);
+        }
+        // The key name is the unmodified character.
+        state[0x10] = state[0x11] = state[0x12] = 0;
+        int plain = User32.ToUnicode(vk, scanCode, state, buffer, 8, 4);
+        key = plain > 0 && buffer[0] >= 0x20 ? char.ToLowerInvariant(buffer[0]).ToString() : $"vk{vk}";
+        return true;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        Win32Platform.Unregister(Hwnd);
+        User32.DestroyWindow(Hwnd);
+    }
+}

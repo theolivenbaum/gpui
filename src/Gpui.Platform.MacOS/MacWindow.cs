@@ -1,0 +1,407 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Gpui.Renderer.Software;
+
+namespace Gpui.Platform.MacOS;
+
+/// <summary>An NSWindow with a layer-backed GPUI view presenting software-rendered CGImages.</summary>
+/// <remarks>UNTESTED. TODO(port): CAMetalLayer renderer, NSTextInputClient, cursor rects.</remarks>
+[SupportedOSPlatform("macos")]
+internal sealed unsafe class MacWindow : IPlatformWindow
+{
+    private static readonly Dictionary<nint, MacWindow> s_byHandle = [];
+    private static nint s_viewClass;
+    private static nint s_delegateClass;
+
+    private readonly MacPlatform _platform;
+    private readonly SoftwareRenderer _renderer = new();
+    private readonly Framebuffer _framebuffer = new();
+    private readonly Queue<Action> _pending = new();
+    private readonly nint _window;
+    private readonly nint _view;
+    private readonly nint _delegate;
+    private bool _frameRequested = true;
+    private bool _disposed;
+    private MouseButton? _pressed;
+    private CursorStyle _cursor = CursorStyle.Arrow;
+
+    public MacWindow(MacPlatform platform, WindowParams options)
+    {
+        _platform = platform;
+        RegisterClasses();
+        Bounds<Pixels> b = options.Bounds;
+        var rect = new CGRect(b.Origin.X.Value, b.Origin.Y.Value, b.Size.Width.Value, b.Size.Height.Value);
+        const ulong style = 1 | 2 | 4 | 8; // titled | closable | miniaturizable | resizable
+        _window = ObjC.SendInitWindow(ObjC.Send(ObjC.Class("NSWindow"), "alloc"), rect, style, 2 /* buffered */, false);
+        ObjC.SendBool(_window, "setReleasedWhenClosed:", false);
+        _view = ObjC.Send(ObjC.Send(s_viewClass, "alloc"), "init");
+        ObjC.SendBool(_view, "setWantsLayer:", true);
+        ObjC.Send(_window, "setContentView:", _view);
+        ObjC.SendBool(_window, "setAcceptsMouseMovedEvents:", true);
+        _delegate = ObjC.Send(ObjC.Send(s_delegateClass, "alloc"), "init");
+        ObjC.Send(_window, "setDelegate:", _delegate);
+        s_byHandle[_view] = this;
+        s_byHandle[_delegate] = this;
+        if (options.Options.Titlebar?.Title is { } title)
+        {
+            SetTitle(title);
+        }
+        if (options.Options.WindowBounds is null)
+        {
+            ObjC.Send(_window, "center");
+        }
+        if (options.Options.Show)
+        {
+            ObjC.Send(_window, "makeKeyAndOrderFront:", 0);
+        }
+    }
+
+    public PlatformWindowCallbacks Callbacks { get; } = new();
+
+    public Bounds<Pixels> Bounds
+    {
+        get
+        {
+            CGRect frame = ObjC.SendReturnRect(_window, "frame");
+            CGRect content = ObjC.SendReturnRect(_view, "bounds");
+            return new Bounds<Pixels>(new Point<Pixels>((float)frame.Origin.X, (float)frame.Origin.Y), new Size<Pixels>((float)content.Size.Width, (float)content.Size.Height));
+        }
+    }
+
+    public WindowBounds WindowBounds => Gpui.WindowBounds.Windowed(Bounds);
+
+    public Size<Pixels> ContentSize
+    {
+        get
+        {
+            CGRect content = ObjC.SendReturnRect(_view, "bounds");
+            return new Size<Pixels>((float)content.Size.Width, (float)content.Size.Height);
+        }
+    }
+
+    public float ScaleFactor => (float)ObjC.SendReturnDouble(_window, "backingScaleFactor");
+
+    public WindowAppearance Appearance => WindowAppearance.Light;
+
+    public Point<Pixels> MousePosition { get; private set; }
+
+    public Modifiers Modifiers { get; private set; }
+
+    public bool IsActive { get; private set; }
+
+    public bool IsHovered { get; private set; }
+
+    public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
+
+    public void SetTitle(string title) => ObjC.Send(_window, "setTitle:", ObjC.NSString(title));
+
+    public void Activate() => ObjC.Send(_window, "makeKeyAndOrderFront:", 0);
+
+    public void Minimize() => ObjC.Send(_window, "miniaturize:", 0);
+
+    public void Zoom() => ObjC.Send(_window, "zoom:", 0);
+
+    public void ToggleFullscreen() => ObjC.Send(_window, "toggleFullScreen:", 0);
+
+    public void Resize(Size<Pixels> size) => ObjC.SendSize(_window, "setContentSize:", new CGSize(size.Width.Value, size.Height.Value));
+
+    public void SetCursorStyle(CursorStyle style)
+    {
+        if (style == _cursor)
+        {
+            return;
+        }
+        _cursor = style;
+        string selector = style switch
+        {
+            CursorStyle.IBeam or CursorStyle.IBeamCursorForVerticalLayout => "IBeamCursor",
+            CursorStyle.PointingHand or CursorStyle.DragLink => "pointingHandCursor",
+            CursorStyle.Crosshair => "crosshairCursor",
+            CursorStyle.ClosedHand => "closedHandCursor",
+            CursorStyle.OpenHand => "openHandCursor",
+            CursorStyle.ResizeLeft => "resizeLeftCursor",
+            CursorStyle.ResizeRight => "resizeRightCursor",
+            CursorStyle.ResizeLeftRight or CursorStyle.ResizeColumn => "resizeLeftRightCursor",
+            CursorStyle.ResizeUp => "resizeUpCursor",
+            CursorStyle.ResizeDown => "resizeDownCursor",
+            CursorStyle.ResizeUpDown or CursorStyle.ResizeRow => "resizeUpDownCursor",
+            CursorStyle.OperationNotAllowed => "operationNotAllowedCursor",
+            CursorStyle.DragCopy => "dragCopyCursor",
+            CursorStyle.ContextualMenu => "contextualMenuCursor",
+            CursorStyle.Arrow or CursorStyle.ResizeUpLeftDownRight or CursorStyle.ResizeUpRightDownLeft or CursorStyle.None => "arrowCursor",
+        };
+        ObjC.Send(ObjC.Send(ObjC.Class("NSCursor"), selector), "set");
+    }
+
+    public void RequestFrame() => _frameRequested = true;
+
+    internal bool PresentIfRequested()
+    {
+        if (!_frameRequested || _disposed)
+        {
+            return false;
+        }
+        _frameRequested = false;
+        Callbacks.RequestFrame?.Invoke();
+        return _frameRequested;
+    }
+
+    public void Draw(Scene scene)
+    {
+        float scale = ScaleFactor;
+        Size<Pixels> size = ContentSize;
+        int width = Math.Max(1, (int)MathF.Round(size.Width.Value * scale));
+        int height = Math.Max(1, (int)MathF.Round(size.Height.Value * scale));
+        _framebuffer.Resize(width, height);
+        _renderer.Draw(scene, _framebuffer);
+        nint colorSpace = CoreGraphics.CGColorSpaceCreateDeviceRGB();
+        fixed (uint* pixels = _framebuffer.Pixels)
+        {
+            // SAFETY: the context only reads the pinned pixels until CGBitmapContextCreateImage copies them.
+            nint context = CoreGraphics.CGBitmapContextCreate(pixels, (nuint)width, (nuint)height, 8, (nuint)(width * 4), colorSpace, CoreGraphics.BitmapInfoBgraPremultiplied);
+            if (context != 0)
+            {
+                nint image = CoreGraphics.CGBitmapContextCreateImage(context);
+                nint layer = ObjC.Send(_view, "layer");
+                if (layer != 0 && image != 0)
+                {
+                    ObjC.SendDouble(layer, "setContentsScale:", scale);
+                    ObjC.Send(layer, "setContents:", image);
+                }
+                if (image != 0)
+                {
+                    CoreGraphics.CGImageRelease(image);
+                }
+                CoreGraphics.CGContextRelease(context);
+            }
+        }
+        CoreGraphics.CGColorSpaceRelease(colorSpace);
+    }
+
+    public void SetInputHandler(IPlatformInputHandler? handler)
+    {
+    }
+
+    internal void ApplyPendingEvents()
+    {
+        while (_pending.TryDequeue(out Action? action))
+        {
+            action();
+        }
+    }
+
+    private void Defer(Action action) => _pending.Enqueue(action);
+
+    private void DeferInput(PlatformInput input) => Defer(() => Callbacks.Input?.Invoke(input));
+
+    // ---- Objective-C classes ---------------------------------------------------------------
+
+    private static void RegisterClasses()
+    {
+        if (s_viewClass != 0)
+        {
+            return;
+        }
+        nint view = ObjC.AllocateClass("NSView", "GpuiView");
+        ObjC.AddMethod(view, "isFlipped", (delegate* unmanaged<nint, nint, byte>)&ReturnYes, "c@:");
+        ObjC.AddMethod(view, "acceptsFirstResponder", (delegate* unmanaged<nint, nint, byte>)&ReturnYes, "c@:");
+        ObjC.AddMethod(view, "acceptsFirstMouse:", (delegate* unmanaged<nint, nint, nint, byte>)&ReturnYesWithArg, "c@:@");
+        foreach (string selector in new[] { "mouseDown:", "mouseUp:", "rightMouseDown:", "rightMouseUp:", "otherMouseDown:", "otherMouseUp:", "mouseMoved:", "mouseDragged:", "rightMouseDragged:", "otherMouseDragged:", "mouseExited:", "scrollWheel:", "keyDown:", "keyUp:", "flagsChanged:" })
+        {
+            ObjC.AddMethod(view, selector, (delegate* unmanaged<nint, nint, nint, void>)&HandleViewEvent, "v@:@");
+        }
+        ObjC.objc_registerClassPair(view);
+        s_viewClass = view;
+
+        nint windowDelegate = ObjC.AllocateClass("NSObject", "GpuiWindowDelegate");
+        ObjC.AddMethod(windowDelegate, "windowShouldClose:", (delegate* unmanaged<nint, nint, nint, byte>)&WindowShouldClose, "c@:@");
+        ObjC.AddMethod(windowDelegate, "windowDidResize:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidResize, "v@:@");
+        ObjC.AddMethod(windowDelegate, "windowDidChangeBackingProperties:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidResize, "v@:@");
+        ObjC.AddMethod(windowDelegate, "windowDidBecomeKey:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidBecomeKey, "v@:@");
+        ObjC.AddMethod(windowDelegate, "windowDidResignKey:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidResignKey, "v@:@");
+        ObjC.objc_registerClassPair(windowDelegate);
+        s_delegateClass = windowDelegate;
+    }
+
+    [UnmanagedCallersOnly]
+    private static byte ReturnYes(nint self, nint sel) => 1;
+
+    [UnmanagedCallersOnly]
+    private static byte ReturnYesWithArg(nint self, nint sel, nint arg) => 1;
+
+    [UnmanagedCallersOnly]
+    private static byte WindowShouldClose(nint self, nint sel, nint sender)
+    {
+        if (s_byHandle.TryGetValue(self, out MacWindow? window))
+        {
+            window.Defer(() =>
+            {
+                if (window.Callbacks.ShouldClose?.Invoke() ?? true)
+                {
+                    window.Callbacks.Close?.Invoke();
+                }
+            });
+        }
+        return 0; // GPUI closes the window itself.
+    }
+
+    [UnmanagedCallersOnly]
+    private static void WindowDidResize(nint self, nint sel, nint notification)
+    {
+        if (s_byHandle.TryGetValue(self, out MacWindow? window))
+        {
+            window.Defer(() => window.Callbacks.Resize?.Invoke(window.ContentSize, window.ScaleFactor));
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void WindowDidBecomeKey(nint self, nint sel, nint notification)
+    {
+        if (s_byHandle.TryGetValue(self, out MacWindow? window))
+        {
+            window.IsActive = true;
+            window.Defer(() => window.Callbacks.ActiveStatusChange?.Invoke(true));
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void WindowDidResignKey(nint self, nint sel, nint notification)
+    {
+        if (s_byHandle.TryGetValue(self, out MacWindow? window))
+        {
+            window.IsActive = false;
+            window.Defer(() => window.Callbacks.ActiveStatusChange?.Invoke(false));
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void HandleViewEvent(nint self, nint sel, nint evt)
+    {
+        if (evt != 0 && s_byHandle.TryGetValue(self, out MacWindow? window))
+        {
+            window.TranslateEvent(evt);
+        }
+    }
+
+    private static Modifiers ToModifiers(ulong flags)
+    {
+        Modifiers m = Modifiers.None;
+        if ((flags & (1 << 17)) != 0) m |= Modifiers.Shift;
+        if ((flags & (1 << 18)) != 0) m |= Modifiers.Control;
+        if ((flags & (1 << 19)) != 0) m |= Modifiers.Alt;
+        if ((flags & (1 << 20)) != 0) m |= Modifiers.Platform;
+        if ((flags & (1 << 23)) != 0) m |= Modifiers.Function;
+        return m;
+    }
+
+    private void TranslateEvent(nint evt)
+    {
+        ulong type = ObjC.SendReturnULong(evt, "type");
+        Modifiers = ToModifiers(ObjC.SendReturnULong(evt, "modifierFlags"));
+        CGPoint location = ObjC.SendConvertPoint(_view, ObjC.SendReturnPoint(evt, "locationInWindow"), 0);
+        var position = new Point<Pixels>((float)location.X, (float)location.Y);
+        switch (type)
+        {
+            case 1 or 3 or 25: // left/right/other mouse down
+            {
+                MouseButton button = type switch { 1 => MouseButton.Left, 3 => MouseButton.Right, _ => ButtonNumber(evt) };
+                _pressed = button;
+                MousePosition = position;
+                DeferInput(new MouseDownEvent(button, position, Modifiers, (int)ObjC.SendReturnLong(evt, "clickCount")));
+                break;
+            }
+            case 2 or 4 or 26: // mouse up
+            {
+                MouseButton button = type switch { 2 => MouseButton.Left, 4 => MouseButton.Right, _ => ButtonNumber(evt) };
+                _pressed = null;
+                DeferInput(new MouseUpEvent(button, position, Modifiers, (int)ObjC.SendReturnLong(evt, "clickCount")));
+                break;
+            }
+            case 5 or 6 or 7 or 27: // moved / dragged
+                MousePosition = position;
+                IsHovered = true;
+                DeferInput(new MouseMoveEvent(position, _pressed, Modifiers));
+                break;
+            case 9: // exited
+                IsHovered = false;
+                DeferInput(new MouseExitEvent(position, _pressed, Modifiers));
+                break;
+            case 22: // scroll wheel
+            {
+                float dx = (float)ObjC.SendReturnDouble(evt, "scrollingDeltaX");
+                float dy = (float)ObjC.SendReturnDouble(evt, "scrollingDeltaY");
+                ScrollDelta delta = ObjC.SendReturnBool(evt, "hasPreciseScrollingDeltas")
+                    ? ScrollDelta.FromPixels(new Point<Pixels>(dx, dy))
+                    : ScrollDelta.FromLines(dx, dy);
+                DeferInput(new ScrollWheelEvent(position, delta, Modifiers));
+                break;
+            }
+            case 10 or 11: // key down / up
+            {
+                string? characters = ObjC.ToManagedString(ObjC.Send(evt, "characters"));
+                string? plain = ObjC.ToManagedString(ObjC.Send(evt, "charactersIgnoringModifiers"));
+                string? key = KeyName((ushort)ObjC.SendReturnULong(evt, "keyCode"), plain);
+                if (key is null)
+                {
+                    break;
+                }
+                string? keyChar = characters is { Length: > 0 } && characters[0] >= 0x20 && characters[0] < 0xF700 ? characters : null;
+                var keystroke = new Keystroke(Modifiers, key, keyChar);
+                DeferInput(type == 10 ? new KeyDownEvent(keystroke, ObjC.SendReturnBool(evt, "isARepeat")) : new KeyUpEvent(keystroke));
+                break;
+            }
+            case 12: // flags changed
+                DeferInput(new ModifiersChangedEvent(Modifiers));
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static MouseButton ButtonNumber(nint evt) => ObjC.SendReturnLong(evt, "buttonNumber") switch
+    {
+        2 => MouseButton.Middle,
+        3 => MouseButton.Back,
+        4 => MouseButton.Forward,
+        _ => MouseButton.Middle,
+    };
+
+    private static string? KeyName(ushort keyCode, string? plain) => keyCode switch
+    {
+        36 or 76 => "enter",
+        48 => "tab",
+        49 => "space",
+        51 => "backspace",
+        53 => "escape",
+        117 => "delete",
+        123 => "left",
+        124 => "right",
+        125 => "down",
+        126 => "up",
+        115 => "home",
+        119 => "end",
+        116 => "pageup",
+        121 => "pagedown",
+        122 => "f1", 120 => "f2", 99 => "f3", 118 => "f4", 96 => "f5", 97 => "f6",
+        98 => "f7", 100 => "f8", 101 => "f9", 109 => "f10", 103 => "f11", 111 => "f12",
+        _ => plain is { Length: > 0 } ? plain.ToLowerInvariant() : null,
+    };
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        _platform.Forget(this);
+        s_byHandle.Remove(_view);
+        s_byHandle.Remove(_delegate);
+        ObjC.Send(_window, "setDelegate:", 0);
+        ObjC.Send(_window, "close");
+        ObjC.Send(_window, "release");
+        ObjC.Send(_delegate, "release");
+        ObjC.Send(_view, "release");
+        _ = Marshal.SizeOf<CGRect>();
+    }
+}

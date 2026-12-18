@@ -2,4 +2,7 @@
   <PropertyGroup>
     <RootNamespace>Gpui.Text.OpenType</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Text.OpenType.Tests" />
+  </ItemGroup>
 </Project>

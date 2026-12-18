@@ -1,0 +1,184 @@
+using Gpui.Renderer.Software;
+using Gpui.Scheduler;
+
+namespace Gpui.Platform;
+
+/// <summary>
+/// A real-time platform with no display: windows render with the software renderer into
+/// framebuffers, which can be saved as PNG. Useful on CI and for screenshots.
+/// </summary>
+public sealed class HeadlessPlatform(IPlatformTextSystem textSystem) : IPlatform
+{
+    private readonly MainThreadDispatcher _dispatcher = new();
+    private readonly List<HeadlessWindow> _windows = [];
+    private ClipboardItem? _clipboard;
+    private bool _quit;
+
+    public IDispatcher Dispatcher => _dispatcher;
+
+    public IPlatformTextSystem TextSystem { get; } = textSystem;
+
+    public IReadOnlyList<HeadlessWindow> Windows => _windows;
+
+    public IReadOnlyList<IPlatformDisplay> Displays { get; } = [new HeadlessDisplay()];
+
+    public IPlatformDisplay? PrimaryDisplay => Displays[0];
+
+    public WindowAppearance WindowAppearance => WindowAppearance.Light;
+
+    public void Run(Action onFinishLaunching)
+    {
+        onFinishLaunching();
+        while (!_quit)
+        {
+            _dispatcher.DrainMainThreadQueue(TimeSpan.FromMilliseconds(16));
+            bool pending = false;
+            foreach (HeadlessWindow window in _windows.ToArray())
+            {
+                pending |= window.PresentIfRequested();
+            }
+            if (!_quit && !_dispatcher.HasMainThreadWork)
+            {
+                _dispatcher.WaitForWork(pending ? TimeSpan.FromMilliseconds(16) : TimeSpan.FromMilliseconds(250));
+            }
+        }
+    }
+
+    public void Quit()
+    {
+        _quit = true;
+        _dispatcher.DispatchOnMainThread(new Runnable(static _ => { }, null), Priority.High);
+    }
+
+    public void Activate(bool ignoringOtherApps)
+    {
+    }
+
+    public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
+    {
+        var window = new HeadlessWindow(options);
+        _windows.Add(window);
+        return window;
+    }
+
+    public void WriteToClipboard(ClipboardItem item) => _clipboard = item;
+
+    public ClipboardItem? ReadFromClipboard() => _clipboard;
+
+    public void OpenUrl(string url)
+    {
+    }
+
+    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Task.FromResult<IReadOnlyList<string>?>(null);
+
+    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Task.FromResult<string?>(null);
+
+    private sealed class HeadlessDisplay : IPlatformDisplay
+    {
+        public DisplayId Id => new(0);
+
+        public Bounds<Pixels> Bounds => new(default, new Size<Pixels>(1920, 1080));
+
+        public Bounds<Pixels> VisibleBounds => Bounds;
+
+        public float ScaleFactor => 1f;
+    }
+}
+
+/// <summary>A window that renders into an in-memory framebuffer.</summary>
+public sealed class HeadlessWindow(WindowParams options) : IPlatformWindow
+{
+    private readonly SoftwareRenderer _renderer = new();
+    private Bounds<Pixels> _bounds = options.Bounds;
+    private bool _frameRequested = true;
+
+    public Framebuffer Framebuffer { get; } = new();
+
+    public int FramesPresented { get; private set; }
+
+    /// <summary>Raised after each presented frame.</summary>
+    public event Action<HeadlessWindow>? Presented;
+
+    public PlatformWindowCallbacks Callbacks { get; } = new();
+
+    public Bounds<Pixels> Bounds => _bounds;
+
+    public WindowBounds WindowBounds => Gpui.WindowBounds.Windowed(_bounds);
+
+    public Size<Pixels> ContentSize => _bounds.Size;
+
+    public float ScaleFactor { get; init; } = float.TryParse(Environment.GetEnvironmentVariable("GPUI_SCALE_FACTOR"), System.Globalization.CultureInfo.InvariantCulture, out float s) && s > 0 ? s : 1f;
+
+    public WindowAppearance Appearance => WindowAppearance.Light;
+
+    public Point<Pixels> MousePosition { get; set; } = new(-1, -1);
+
+    public Modifiers Modifiers => Modifiers.None;
+
+    public bool IsActive => true;
+
+    public bool IsHovered => false;
+
+    public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
+
+    public string? Title { get; private set; }
+
+    public void SetTitle(string title) => Title = title;
+
+    public void Activate()
+    {
+    }
+
+    public void Minimize()
+    {
+    }
+
+    public void Zoom()
+    {
+    }
+
+    public void ToggleFullscreen()
+    {
+    }
+
+    public void Resize(Size<Pixels> size)
+    {
+        _bounds = _bounds with { Size = size };
+        Callbacks.Resize?.Invoke(size, ScaleFactor);
+    }
+
+    public void SetCursorStyle(CursorStyle style)
+    {
+    }
+
+    public void RequestFrame() => _frameRequested = true;
+
+    internal bool PresentIfRequested()
+    {
+        if (!_frameRequested)
+        {
+            return false;
+        }
+        _frameRequested = false;
+        Callbacks.RequestFrame?.Invoke();
+        return _frameRequested;
+    }
+
+    public void Draw(Scene scene)
+    {
+        Framebuffer.Resize((int)MathF.Round(_bounds.Size.Width.Value * ScaleFactor), (int)MathF.Round(_bounds.Size.Height.Value * ScaleFactor));
+        _renderer.Draw(scene, Framebuffer);
+        FramesPresented++;
+        Presented?.Invoke(this);
+    }
+
+    public void SavePng(string path) => PngWriter.Write(path, Framebuffer);
+
+    public void SetInputHandler(IPlatformInputHandler? handler)
+    {
+    }
+
+    public void Dispose()
+    {
+    }
+}
