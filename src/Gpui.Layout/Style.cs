@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Gpui.Layout;
 
 /// <summary>Which layout algorithm a node uses for its children. Port of <c>taffy::style::Display</c>.</summary>
@@ -7,9 +9,7 @@ public enum Display : byte
     Block,
     /// <summary>CSS flexbox layout. Taffy's default.</summary>
     Flex,
-    /// <summary>
-    /// CSS grid layout. TODO(grid): not ported yet; laid out with the flexbox algorithm in the meantime.
-    /// </summary>
+    /// <summary>CSS grid layout (without named lines and areas).</summary>
     Grid,
     /// <summary>The node and its subtree generate no boxes and are laid out with zero size.</summary>
     None,
@@ -171,6 +171,24 @@ public struct LayoutStyle : IEquatable<LayoutStyle>
     public Dimension FlexBasis { get; set; } = Dimension.Auto;
     public float FlexGrow { get; set; }
     public float FlexShrink { get; set; } = 1f;
+    /// <summary>The tracks of the explicit grid's rows (<c>grid-template-rows</c>). Default (or empty) means none.</summary>
+    public ImmutableArray<GridTemplateComponent> GridTemplateRows { get; set; }
+    /// <summary>The tracks of the explicit grid's columns (<c>grid-template-columns</c>).</summary>
+    public ImmutableArray<GridTemplateComponent> GridTemplateColumns { get; set; }
+    /// <summary>The sizes of implicitly created rows, cycled (<c>grid-auto-rows</c>). Empty means auto.</summary>
+    public ImmutableArray<TrackSizingFunction> GridAutoRows { get; set; }
+    /// <summary>The sizes of implicitly created columns, cycled (<c>grid-auto-columns</c>). Empty means auto.</summary>
+    public ImmutableArray<TrackSizingFunction> GridAutoColumns { get; set; }
+    /// <summary>How auto-placed items flow into the grid.</summary>
+    public GridAutoFlow GridAutoFlow { get; set; }
+    /// <summary>The item's row placement (<c>grid-row-start</c>/<c>grid-row-end</c>).</summary>
+    public Line<GridPlacement> GridRow { get; set; }
+    /// <summary>The item's column placement (<c>grid-column-start</c>/<c>grid-column-end</c>).</summary>
+    public Line<GridPlacement> GridColumn { get; set; }
+    /// <summary>Default inline-axis alignment of a grid container's items. Null means the algorithm's default.</summary>
+    public AlignItems? JustifyItems { get; set; }
+    /// <summary>Inline-axis alignment of one grid item, overriding its container's <see cref="JustifyItems"/>.</summary>
+    public AlignSelf? JustifySelf { get; set; }
 
     public readonly bool Equals(LayoutStyle other)
     {
@@ -198,7 +216,16 @@ public struct LayoutStyle : IEquatable<LayoutStyle>
             && FlexWrap == other.FlexWrap
             && FlexBasis == other.FlexBasis
             && FlexGrow.Equals(other.FlexGrow)
-            && FlexShrink.Equals(other.FlexShrink);
+            && FlexShrink.Equals(other.FlexShrink)
+            && GridTemplateRows.AsSpan().SequenceEqual(other.GridTemplateRows.AsSpan())
+            && GridTemplateColumns.AsSpan().SequenceEqual(other.GridTemplateColumns.AsSpan())
+            && GridAutoRows.AsSpan().SequenceEqual(other.GridAutoRows.AsSpan())
+            && GridAutoColumns.AsSpan().SequenceEqual(other.GridAutoColumns.AsSpan())
+            && GridAutoFlow == other.GridAutoFlow
+            && GridRow == other.GridRow
+            && GridColumn == other.GridColumn
+            && JustifyItems == other.JustifyItems
+            && JustifySelf == other.JustifySelf;
     }
 
     public override readonly bool Equals(object? obj) => obj is LayoutStyle other && Equals(other);
@@ -229,6 +256,15 @@ public struct LayoutStyle : IEquatable<LayoutStyle>
         hash.Add(FlexBasis);
         hash.Add(FlexGrow);
         hash.Add(FlexShrink);
+        hash.Add(GridTemplateRows.AsSpan().Length);
+        hash.Add(GridTemplateColumns.AsSpan().Length);
+        hash.Add(GridAutoRows.AsSpan().Length);
+        hash.Add(GridAutoColumns.AsSpan().Length);
+        hash.Add(GridAutoFlow);
+        hash.Add(GridRow);
+        hash.Add(GridColumn);
+        hash.Add(JustifyItems);
+        hash.Add(JustifySelf);
         return hash.ToHashCode();
     }
 

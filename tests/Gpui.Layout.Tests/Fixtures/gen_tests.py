@@ -4,9 +4,10 @@
 The fixtures come from https://github.com/DioxusLabs/taffy at tag v0.9.2 (the version Gpui.Layout ports):
 
     git clone --depth 1 --branch v0.9.2 https://github.com/DioxusLabs/taffy.git taffy
-    python3 -I gen_tests.py taffy/tests/generated . flex,block,blockflex,leaf
+    python3 -I gen_tests.py taffy/tests/generated . flex,block,blockflex,leaf,grid,blockgrid,gridflex
 
-Tests that use features Gpui.Layout does not port (grid, content-box sizing, text-align) are skipped and listed.
+Tests that use features Gpui.Layout does not port (content-box sizing, text-align, named grid lines and areas)
+are skipped and listed.
 """
 import os
 import re
@@ -26,6 +27,7 @@ TOKEN_RE = re.compile(r'''
     (?P<ws>\s+)
   | (?P<str>"(?:\\.|[^"\\])*")
   | (?P<num>-?\d+(?:\.\d+)?(?:e-?\d+)?f32)
+  | (?P<int>-?\d+(?:i16|u16))
   | (?P<path>[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)
   | (?P<dotdot>\.\.)
   | (?P<punct>[{}()\[\],:&;!.=])
@@ -74,6 +76,9 @@ class Parser:
         if kind == 'str':
             self.next()
             return ('str', val)
+        if kind == 'int':
+            self.next()
+            return ('int', int(val[:-3]))
         if kind == 'punct' and val == '&':
             self.next()
             return self.expr()
@@ -88,6 +93,9 @@ class Parser:
             return ('array', items)
         if kind == 'path':
             self.next()
+            if val == 'vec' and self.peek()[1] == '!':
+                self.next()
+                return self.expr()
             if self.peek()[1] == '(':
                 self.next()
                 args = []
@@ -189,11 +197,125 @@ def num_of(e):
 
 
 SUPPORTED_ENUMS = {
-    'Display': {'Block', 'Flex', 'None'},
+    'Display': {'Block', 'Flex', 'Grid', 'None'},
     'Position': {'Relative', 'Absolute'},
     'FlexDirection': {'Row', 'Column', 'RowReverse', 'ColumnReverse'},
     'FlexWrap': {'NoWrap', 'Wrap', 'WrapReverse'},
 }
+
+
+# ---------------- grid ----------------
+def track_fn(e):
+    """A TrackSizingFunction expression."""
+    if e[0] == 'call':
+        name = e[1].split('::')[-1]
+        args = e[2]
+        if name in ('length', 'from_length'):
+            return f"TrackSizingFunction.Length({fnum(args[0][1])})"
+        if name in ('percent', 'from_percent'):
+            return f"TrackSizingFunction.Percent({fnum(args[0][1])})"
+        if name in ('fr', 'from_fr'):
+            return f"TrackSizingFunction.Fr({fnum(args[0][1])})"
+        if name == 'auto':
+            return "TrackSizingFunction.Auto"
+        if name == 'min_content':
+            return "TrackSizingFunction.MinContent"
+        if name == 'max_content':
+            return "TrackSizingFunction.MaxContent"
+        if name == 'fit_content':
+            return f"TrackSizingFunction.FitContent({scalar(args[0], 'LengthPercentage')})"
+        if name == 'minmax':
+            return f"TrackSizingFunction.MinMax({min_track(args[0])}, {max_track(args[1])})"
+    raise Unsupported(f"track {e}")
+
+
+def min_track(e):
+    if e[0] == 'call':
+        name = e[1].split('::')[-1]
+        args = e[2]
+        if name in ('length', 'from_length'):
+            return f"MinTrackSizingFunction.Length({fnum(args[0][1])})"
+        if name in ('percent', 'from_percent'):
+            return f"MinTrackSizingFunction.Percent({fnum(args[0][1])})"
+        if name == 'auto':
+            return "MinTrackSizingFunction.Auto"
+        if name == 'min_content':
+            return "MinTrackSizingFunction.MinContent"
+        if name == 'max_content':
+            return "MinTrackSizingFunction.MaxContent"
+    raise Unsupported(f"mintrack {e}")
+
+
+def max_track(e):
+    if e[0] == 'call':
+        name = e[1].split('::')[-1]
+        args = e[2]
+        if name in ('length', 'from_length'):
+            return f"MaxTrackSizingFunction.Length({fnum(args[0][1])})"
+        if name in ('percent', 'from_percent'):
+            return f"MaxTrackSizingFunction.Percent({fnum(args[0][1])})"
+        if name in ('fr', 'from_fr'):
+            return f"MaxTrackSizingFunction.Fr({fnum(args[0][1])})"
+        if name == 'auto':
+            return "MaxTrackSizingFunction.Auto"
+        if name == 'min_content':
+            return "MaxTrackSizingFunction.MinContent"
+        if name == 'max_content':
+            return "MaxTrackSizingFunction.MaxContent"
+        if name == 'fit_content':
+            return f"MaxTrackSizingFunction.FitContent({scalar(args[0], 'LengthPercentage')})"
+    raise Unsupported(f"maxtrack {e}")
+
+
+def template_component(e):
+    if e[0] == 'call' and e[1].split('::')[-1] == 'repeat':
+        count, tracks = e[2]
+        if count[0] == 'call' and count[1].endswith('Count'):
+            rc = f"RepetitionCount.Count({count[2][0][1]})"
+        elif count[0] == 'path' and count[1].endswith('AutoFill'):
+            rc = "RepetitionCount.AutoFill"
+        elif count[0] == 'path' and count[1].endswith('AutoFit'):
+            rc = "RepetitionCount.AutoFit"
+        else:
+            raise Unsupported(f"repeat {count}")
+        inner = ', '.join(track_fn(t) for t in tracks[1])
+        return f"GridTemplateComponent.Repeat({rc}, {inner})"
+    return f"GridTemplateComponent.Track({track_fn(e)})"
+
+
+def template_of(e):
+    if e[0] != 'array':
+        raise Unsupported(f"template {e}")
+    return '[' + ', '.join(template_component(x) for x in e[1]) + ']'
+
+
+def auto_tracks_of(e):
+    if e[0] != 'array':
+        raise Unsupported(f"autotracks {e}")
+    return '[' + ', '.join(track_fn(x) for x in e[1]) + ']'
+
+
+def placement_of(e):
+    if e[0] == 'call':
+        name = e[1].split('::')[-1]
+        if name in ('line', 'Line'):
+            return f"GridPlacement.Line({e[2][0][1]})"
+        if name in ('span', 'Span'):
+            return f"GridPlacement.Span({e[2][0][1]})"
+    if e[0] == 'path' and e[1].split('::')[-1] == 'Auto':
+        return "GridPlacement.Auto"
+    if e[0] == 'call' and e[1].split('::')[-1] == 'auto':
+        return "GridPlacement.Auto"
+    raise Unsupported(f"placement {e}")
+
+
+def grid_line_of(e):
+    if e[0] != 'struct' or not e[1].endswith('Line'):
+        raise Unsupported(f"gridline {e}")
+    f = e[2]
+    start = placement_of(f['start']) if 'start' in f else 'GridPlacement.Auto'
+    end = placement_of(f['end']) if 'end' in f else 'GridPlacement.Auto'
+    return f"new Line<GridPlacement>({start}, {end})"
 
 
 def style_of(e):
@@ -227,6 +349,18 @@ def style_of(e):
             out.append(f"{camel(name)} = {rect_of(v, 'LengthPercentageAuto')}")
         elif name in ('padding', 'border'):
             out.append(f"{camel(name)} = {rect_of(v, 'LengthPercentage')}")
+        elif name in ('grid_template_rows', 'grid_template_columns'):
+            out.append(f"{camel(name)} = {template_of(v)}")
+        elif name in ('grid_auto_rows', 'grid_auto_columns'):
+            out.append(f"{camel(name)} = {auto_tracks_of(v)}")
+        elif name in ('grid_row', 'grid_column'):
+            out.append(f"{camel(name)} = {grid_line_of(v)}")
+        elif name == 'grid_auto_flow':
+            out.append(f"GridAutoFlow = {enum_of(v, 'GridAutoFlow')}")
+        elif name == 'justify_items':
+            out.append(f"JustifyItems = {enum_of(v, 'JustifyItems').replace('JustifyItems.', 'AlignItems.')}")
+        elif name == 'justify_self':
+            out.append(f"JustifySelf = {enum_of(v, 'JustifySelf').replace('JustifySelf.', 'AlignSelf.')}")
         elif name == 'flex_basis':
             out.append(f"FlexBasis = {scalar(v, 'Dimension')}")
         else:
