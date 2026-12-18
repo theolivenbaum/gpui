@@ -42,7 +42,7 @@ Last updated: 2026-12-18 (Linux container session).
 | `gpui_platform_windows` | `Gpui.Platform.Windows` | 🧪 |
 | `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` | 🧪 |
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
-| cosmic-text / swash / font-kit | `Gpui.Text.OpenType` + `Gpui.Text` | 🟡 |
+| cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
 | `gpui_visual_tests` | — | ⬜ |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
@@ -94,7 +94,9 @@ Last updated: 2026-12-18 (Linux container session).
   in the sized case. Decide whether to port 0.16.1 (match GPUI) or keep CSS-correct behavior, and report the 0.16.1
   difference to Taffy upstream if it's a regression.
 
-## Text (`src/Gpui.Text.OpenType`, `src/Gpui.Text`)
+## Text (`HarfBuzz.Net` package, `src/Gpui.Text`)
+- Shaping/parsing/rasterization moved to the HarfBuzz.Net repository (curiosity-ai/harfbuzz), a full C# port of
+  HarfBuzz in progress; consumed from the local feed `packages/` until published. Its own TODO.md tracks shaping work.
 - ✅ TrueType/CFF outlines, cmap 0/4/6/12/13, kern, GDEF/GSUB/GPOS, HarfBuzz-matching shaping for Latin/Cyrillic/Greek,
   font collections and CSS matching, fallback, SIMD coverage rasterizer, zero steady-state allocations.
 - ⬜ Variable fonts (fvar/gvar/HVAR/CFF2) — common for system UI fonts.

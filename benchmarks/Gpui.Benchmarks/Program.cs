@@ -6,7 +6,7 @@ using Gpui;
 using Gpui.Renderer.Software;
 using Gpui.Testing;
 using Gpui.Text;
-using Gpui.Text.OpenType.Collection;
+using HarfBuzz.Collection;
 using static Gpui.ColorFunctions;
 using static Gpui.Elements;
 using static Gpui.Units;

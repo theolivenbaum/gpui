@@ -4,6 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Gpui/Gpui.csproj" />
-    <ProjectReference Include="../Gpui.Text.OpenType/Gpui.Text.OpenType.csproj" />
+    <PackageReference Include="HarfBuzz.Net" />
   </ItemGroup>
 </Project>

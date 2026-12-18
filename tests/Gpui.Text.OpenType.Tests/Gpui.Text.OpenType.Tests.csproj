@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <ItemGroup>
-    <ProjectReference Include="../../src/Gpui.Text.OpenType/Gpui.Text.OpenType.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="Fonts/**/*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="HarfBuzzReference.txt" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
-</Project>

@@ -18,8 +18,8 @@ Gpui.slnx                       solution (all projects)
 src/Gpui.Util                   SharedString, pooled collections, hashing, small helpers
 src/Gpui.Scheduler              executors, dispatchers, deterministic test scheduler
 src/Gpui.Layout                 flexbox/block layout engine (port of the subset of Taffy GPUI uses)
-src/Gpui.Text.OpenType          pure C# OpenType/TrueType parser, shaper and glyph rasterizer
-src/Gpui.Text                   IPlatformTextSystem over Gpui.Text.OpenType (font matching, fallback)
+src/Gpui.Text                   IPlatformTextSystem over HarfBuzz.Net (font matching, fallback)
+packages/                       local NuGet feed (nuget.config) for packages not yet published
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
 src/Gpui.Platform.Linux         X11 (and later Wayland) backend
@@ -33,6 +33,18 @@ benchmarks/                     C# port vs original Rust GPUI, same workloads an
 ```
 
 Rust crate → C# project mapping is in TODO.md.
+
+## Text shaping: HarfBuzz.Net
+
+Font parsing, shaping and glyph rasterization come from **HarfBuzz.Net**, a pure C#
+port of HarfBuzz developed in its own repository,
+[curiosity-ai/harfbuzz](https://github.com/curiosity-ai/harfbuzz) (no native code).
+Until it is published on nuget.org, its locally built `.nupkg` is committed under
+`packages/` and resolved through `nuget.config`. To update it: in the harfbuzz
+repo bump `<Version>` in `src/HarfBuzz/HarfBuzz.csproj`, run `./pack.sh`, copy
+`artifacts/packages/HarfBuzz.Net.<version>.nupkg` into `packages/` here (delete the
+old one), and bump `HarfBuzz.Net` in `Directory.Packages.props`. Shaping bugs are
+fixed there, not here.
 
 ## Building and testing
 

@@ -1,9 +1,9 @@
 using System.Numerics;
-using Gpui.Text.OpenType;
-using Gpui.Text.OpenType.Collection;
-using Gpui.Text.OpenType.Raster;
-using Gpui.Text.OpenType.Shaping;
-using OT = Gpui.Text.OpenType;
+using HarfBuzz;
+using HarfBuzz.Collection;
+using HarfBuzz.Raster;
+using HarfBuzz.Shaping;
+using OT = HarfBuzz;
 
 namespace Gpui.Text;
 
