@@ -14,6 +14,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Gpui.Layout.Tests/Gpui.Layout.Tests.csproj" />
+    <Project Path="tests/Gpui.Platform.Linux.Tests/Gpui.Platform.Linux.Tests.csproj" />
     <Project Path="tests/Gpui.Scheduler.Tests/Gpui.Scheduler.Tests.csproj" />
     <Project Path="tests/Gpui.Tests/Gpui.Tests.csproj" />
     <Project Path="tests/Gpui.Text.OpenType.Tests/Gpui.Text.OpenType.Tests.csproj" />

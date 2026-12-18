@@ -6,4 +6,7 @@
     <ProjectReference Include="../Gpui/Gpui.csproj" />
     <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.Linux.Tests" />
+  </ItemGroup>
 </Project>
