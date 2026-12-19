@@ -149,15 +149,33 @@ Last updated: 2026-12-18 (Linux container session).
   direction and laid out in visual order, per-cluster font fallback in both directions,
   direction-aware `XForIndex`/`ClosestIndexForX` (`ShapedRun.Direction`); tests in
   `tests/Gpui.Tests/BidiTextTests.cs` (Hebrew/Arabic/Devanagari via Noto fonts when installed).
-- 🟡 Wrapping (`TextSystem.ComputeWraps`) and wrapped-line painting split lines at visual x
-  positions, which is only right for left-to-right lines. Lines with right-to-left runs should be
-  wrapped in logical order and each visual line re-ordered (UAX #9 L1–L2 per line). Paragraph
-  direction is always taken from the first strong character (no explicit RTL paragraphs or
-  right alignment by default). Pre/post context is not passed across font-run boundaries, so
-  Arabic joining breaks where the font changes mid-word.
-- ⬜ Variable font instances from GPUI's font API (HarfBuzz.Net shapes with variations; GPUI passes none),
-  gvar outlines in the rasterizer, CFF2.
-- ⬜ Color glyphs (COLR/CPAL, CBDT, sbix) → polychrome emoji sprites.
+- ✅ HarfBuzz.Net 0.1.0-preview.3. Wrapping of mixed-direction lines: `TextSystem.ComputeWraps`
+  chooses wraps in logical order from each cluster's advance, and `WrappedLine.Rows` re-orders every
+  visual row on its own (UAX #9 L1 for trailing whitespace, L2 over per-run embedding levels, now
+  kept in `ShapedRun.BidiLevel`); rows are `LineLayout`s covering `[Start, Length)` of the paragraph.
+  Painting, decorations (per visual span of a decoration run, so backgrounds and underlines of
+  right-to-left text and glyph colors in right-to-left runs are right), `WrappedLine.PositionForIndex`
+  (with `WrapAffinity`) and `ClosestIndexForPosition` (with alignment) use the rows. Tests:
+  `tests/Gpui.Tests/WrappedBidiTextTests.cs`. Rust GPUI has no paragraph-direction option (it wraps at
+  visual positions, "a workaround for the lack of complete UAX #9 support"), so the paragraph
+  direction stays first-strong (`LineLayout.ParagraphDirection`) and alignment stays left/center/right.
+- ✅ Pre/post context across font runs and fallback runs (`TextShaper.Shape(text, offset, length, …)`,
+  `hb_buffer_add_utf16`'s context): Arabic joining survives a font change inside a word.
+- ✅ Color glyphs: COLRv0/v1 + CPAL, sbix and CBDT painted by HarfBuzz.Net (`Font.PaintGlyph`,
+  differential-tested against native HarfBuzz) and rasterized to premultiplied BGRA by its
+  `ColorGlyphRasterizer` (PNG bitmaps decoded with `Gpui.Imaging`); `OpenTypeTextSystem` marks color
+  glyphs `IsEmoji`, so they paint as polychrome sprites (software and Vulkan renderers). Emoji
+  presentation (Emoji_Presentation ranges or VS16) falls back to a color "… Emoji" family first, fallback
+  runs stop where the fallback face stops covering, and grapheme clusters (ZWJ sequences, flags) are
+  reshaped whole. Noto Color Emoji renders in color. Layers in the text color use black (atlas tiles
+  are shared by every color).
+- ✅ Variable font instances: `FontId(Font)` maps weight to the wght axis and italic/oblique to ital
+  (or slnt) of a matched variable face (`FontFace.WithVariations`, cached per weight and style):
+  shaping, advances, glyf outlines (gvar, ported in HarfBuzz.Net) and raster bounds follow the instance.
+  GPUI's `Font` has no width, so wdth is not set. CFF2 outlines are not varied (no CFF2 in HarfBuzz.Net).
+- ⬜ Text: a missing mark after a covered base reshapes only the mark's glyphs (the base stays from the
+  primary font); fallback-run splitting is left-to-right only; color glyph extents (COLR) are not
+  used for line metrics; SVG color glyphs.
 - ⬜ Hinting, LCD subpixel AA.
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 

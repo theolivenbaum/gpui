@@ -20,8 +20,40 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     private readonly List<FontFace> _faces = [];
     private readonly Dictionary<FontFace, FontId> _ids = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(FontId, int), FontId?> _fallbacks = [];
+    private readonly Dictionary<(FontFace, float, Gpui.FontStyle), FontFace> _instances = [];
+    private readonly Dictionary<(FontId, uint), bool> _colorGlyphs = [];
 
-    public OpenTypeTextSystem(FontCollection? collection = null) => _collection = collection ?? FontCollection.CreateSystem();
+    public OpenTypeTextSystem(FontCollection? collection = null)
+    {
+        _collection = collection ?? FontCollection.CreateSystem();
+        // Bitmap color glyphs (sbix, CBDT) are PNGs; HarfBuzz.Net decodes no images itself.
+        ColorGlyphRasterizer.ImageDecoder ??= PngImageDecoder.Instance;
+    }
+
+    /// <summary>Decodes PNG glyph images with GPUI's decoders (premultiplied BGRA, as the rasterizer wants).</summary>
+    private sealed class PngImageDecoder : IPaintImageDecoder
+    {
+        public static readonly PngImageDecoder Instance = new();
+
+        public bool TryDecode(ReadOnlySpan<byte> data, Tag format, out int width, out int height, out byte[] premultipliedBgra)
+        {
+            (width, height, premultipliedBgra) = (0, 0, []);
+            try
+            {
+                if (Gpui.Imaging.ImageDecoder.TryDecode(data) is not { Frames.Count: > 0 } image)
+                {
+                    return false;
+                }
+                Gpui.Imaging.ImageFrame frame = image.Frames[0];
+                (width, height, premultipliedBgra) = (frame.Width, frame.Height, frame.Pixels);
+                return true;
+            }
+            catch (Gpui.Imaging.ImageFormatException)
+            {
+                return false;
+            }
+        }
+    }
 
     public FontCollection Collection => _collection;
 
@@ -74,7 +106,66 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             {
                 throw new InvalidOperationException("No fonts are available. Install fonts or call TextSystem.AddFonts.");
             }
-            return IdFor(face);
+            return IdFor(Instance(face, font.Weight.Value, font.Style));
+        }
+    }
+
+    /// <summary>
+    /// The instance of a variable face for the requested weight (wght axis) and style (ital, or
+    /// slnt for oblique-only families, as CSS's font-style does); the face itself when it is not
+    /// variable or has none of those axes. Instances are cached, so equal requests share a FontId.
+    /// </summary>
+    private FontFace Instance(FontFace face, float weight, Gpui.FontStyle style)
+    {
+        if (!face.IsVariable)
+        {
+            return face;
+        }
+        if (_instances.TryGetValue((face, weight, style), out FontFace? cached))
+        {
+            return cached;
+        }
+        IReadOnlyList<VariationAxis> axes = face.VariationAxes;
+        var variations = new List<Variation>(3);
+        bool hasItal = axes.Any(a => a.Tag == ItalTag);
+        foreach (VariationAxis axis in axes)
+        {
+            if (axis.Tag == WghtTag)
+            {
+                variations.Add(new Variation(axis.Tag, Math.Clamp(weight, axis.Min, axis.Max)));
+            }
+            else if (axis.Tag == ItalTag && style != Gpui.FontStyle.Normal)
+            {
+                variations.Add(new Variation(axis.Tag, Math.Clamp(1f, axis.Min, axis.Max)));
+            }
+            else if (axis.Tag == SlntTag && style != Gpui.FontStyle.Normal && !hasItal)
+            {
+                // CSS: oblique without an angle is 14 degrees; slnt is counter-clockwise.
+                variations.Add(new Variation(axis.Tag, Math.Clamp(-14f, axis.Min, axis.Max)));
+            }
+        }
+        FontFace instance = face.WithVariations(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(variations));
+        _instances[(face, weight, style)] = instance;
+        return instance;
+    }
+
+    private static readonly Tag WghtTag = Tag.Create('w', 'g', 'h', 't');
+    private static readonly Tag ItalTag = Tag.Create('i', 't', 'a', 'l');
+    private static readonly Tag SlntTag = Tag.Create('s', 'l', 'n', 't');
+
+    /// <summary>True when the glyph paints in color (COLR, sbix or CBDT); cached per font and glyph.</summary>
+    private bool IsColorGlyph(FontId font, Gpui.GlyphId glyph)
+    {
+        lock (_lock)
+        {
+            if (_colorGlyphs.TryGetValue((font, glyph.Value), out bool color))
+            {
+                return color;
+            }
+            FontFace face = _faces[(int)font.Value];
+            color = face.HasColorGlyphs && ColorGlyphRasterizer.HasColorGlyph(face, new OT.GlyphId((ushort)glyph.Value));
+            _colorGlyphs[(font, glyph.Value)] = color;
+            return color;
         }
     }
 
@@ -135,6 +226,12 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     public Bounds<DevicePixels> GlyphRasterBounds(in RenderGlyphParams glyph)
     {
         FontFace face = Face(glyph.FontId);
+        if (glyph.IsEmoji)
+        {
+            RasterBounds c = ColorGlyphRasterizer.Shared.GetRasterBounds(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor,
+                Vector2.Zero, face.Variations);
+            return new Bounds<DevicePixels>(new Point<DevicePixels>(c.X, c.Y), new Size<DevicePixels>(c.Width, c.Height));
+        }
         RasterBounds b = GlyphRasterizer.Shared.GetRasterBounds(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, SubpixelOffset(glyph));
         return new Bounds<DevicePixels>(new Point<DevicePixels>(b.X, b.Y), new Size<DevicePixels>(b.Width, b.Height));
     }
@@ -149,6 +246,16 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         }
         FontFace face = Face(glyph.FontId);
         var bounds = new RasterBounds(rasterBounds.Origin.X.Value, rasterBounds.Origin.Y.Value, width, height);
+        if (glyph.IsEmoji)
+        {
+            // Premultiplied BGRA for the polychrome atlas. Layers in the text color use black:
+            // atlas tiles are shared by every color the glyph is painted in.
+            byte[] bgra = new byte[width * height * 4];
+            return ColorGlyphRasterizer.Shared.Rasterize(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, Vector2.Zero,
+                bounds, bgra, width * 4, 0, OT.Color.Black, face.Variations)
+                ? new RasterizedTile(rasterBounds.Size, bgra)
+                : null;
+        }
         byte[] bytes = new byte[width * height];
         if (!GlyphRasterizer.Shared.Rasterize(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, SubpixelOffset(glyph), bounds, bytes, width))
         {
@@ -173,7 +280,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         float ascent = 0;
         float descent = 0;
         var segments = new List<Segment>(runs.Length + 2);
-        Itemize(text, runs, segments);
+        byte paragraphLevel = Itemize(text, runs, segments);
 
         // Shape every segment in logical order into pieces (one per font) in visual order within the segment.
         var pieces = new List<Piece>(segments.Count);
@@ -197,7 +304,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         var shapedRuns = new List<ShapedRun>(pieces.Count);
         var runGlyphs = new List<Gpui.ShapedGlyph>(glyphs.Count);
         FontId currentFont = default;
-        TextDirection currentDirection = TextDirection.LeftToRight;
+        byte currentLevel = 0;
         float x = 0;
         foreach (int s in order)
         {
@@ -207,25 +314,26 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 {
                     continue;
                 }
-                TextDirection direction = (segments[s].Level & 1) != 0 ? TextDirection.RightToLeft : TextDirection.LeftToRight;
-                if (runGlyphs.Count > 0 && (piece.Font != currentFont || direction != currentDirection))
+                byte level = segments[s].Level;
+                if (runGlyphs.Count > 0 && (piece.Font != currentFont || level != currentLevel))
                 {
-                    shapedRuns.Add(new ShapedRun(currentFont, [.. runGlyphs], currentDirection));
+                    shapedRuns.Add(new ShapedRun(currentFont, [.. runGlyphs], DirectionOf(currentLevel), currentLevel));
                     runGlyphs.Clear();
                 }
                 currentFont = piece.Font;
-                currentDirection = direction;
+                currentLevel = level;
+                bool colorFont = Face(piece.Font).HasColorGlyphs;
                 for (int g = piece.Start; g < piece.End; g++)
                 {
                     PendingGlyph p = glyphs[g];
-                    runGlyphs.Add(new Gpui.ShapedGlyph(p.Id, new Point<Pixels>(x + p.XOffset, -p.YOffset), p.Index, false));
+                    runGlyphs.Add(new Gpui.ShapedGlyph(p.Id, new Point<Pixels>(x + p.XOffset, -p.YOffset), p.Index, colorFont && IsColorGlyph(piece.Font, p.Id)));
                     x += p.XAdvance;
                 }
             }
         }
         if (runGlyphs.Count > 0)
         {
-            shapedRuns.Add(new ShapedRun(currentFont, [.. runGlyphs], currentDirection));
+            shapedRuns.Add(new ShapedRun(currentFont, [.. runGlyphs], DirectionOf(currentLevel), currentLevel));
         }
         return new LineLayout
         {
@@ -235,8 +343,11 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             Descent = descent,
             Runs = [.. shapedRuns],
             Length = text.Length,
+            ParagraphDirection = DirectionOf(paragraphLevel),
         };
     }
+
+    private static TextDirection DirectionOf(byte level) => (level & 1) != 0 ? TextDirection.RightToLeft : TextDirection.LeftToRight;
 
     /// <summary>A logical range of one font, script and bidi level.</summary>
     private readonly record struct Segment(int Start, int End, FontId Font, OT.Script Script, byte Level);
@@ -246,10 +357,11 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
 
     private readonly record struct PendingGlyph(Gpui.GlyphId Id, float XOffset, float YOffset, float XAdvance, int Index);
 
-    /// <summary>Intersects the font runs with the itemizer's script and bidi runs.</summary>
-    private static void Itemize(ReadOnlySpan<char> text, ReadOnlySpan<FontRun> runs, List<Segment> segments)
+    /// <summary>Intersects the font runs with the itemizer's script and bidi runs; returns the paragraph level.</summary>
+    private static byte Itemize(ReadOnlySpan<char> text, ReadOnlySpan<FontRun> runs, List<Segment> segments)
     {
         ReadOnlySpan<TextItem> items = TextItemizer.Shared.Itemize(text);
+        byte paragraphLevel = TextItemizer.Shared.ParagraphLevel;
         int item = 0;
         int offset = 0;
         foreach (FontRun run in runs)
@@ -277,15 +389,22 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             segments.Add(new Segment(0, 0, runs[0].FontId, OT.Script.Invalid, 0));
         }
+        return paragraphLevel;
     }
 
     private void ShapeSegment(ReadOnlySpan<char> text, int index, Segment segment, FontFace face, Pixels fontSize, List<PendingGlyph> glyphs,
         List<Piece> pieces, ref float ascent, ref float descent)
     {
         OT.Direction direction = (segment.Level & 1) != 0 ? OT.Direction.RightToLeft : OT.Direction.LeftToRight;
-        ReadOnlySpan<char> slice = text[segment.Start..segment.End];
-        // Copy: the shaper's span is reused by the fallback shaping below.
-        OT.Shaping.ShapedGlyph[] primary = TextShaper.Shared.Shape(slice, face, fontSize.Value, direction, segment.Script, OT.Language.Invalid).ToArray();
+        // The rest of the line is the pre/post context, so joining continues across font and
+        // script changes. Clusters come back relative to the segment start. Copy: the shaper's
+        // span is reused by the fallback shaping below.
+        OT.Shaping.ShapedGlyph[] primary = TextShaper.Shared.Shape(text, segment.Start, segment.End - segment.Start, face, fontSize.Value, direction,
+            segment.Script, OT.Language.Invalid).ToArray();
+        for (int i = 0; i < primary.Length; i++)
+        {
+            primary[i] = primary[i] with { Cluster = primary[i].Cluster - segment.Start };
+        }
         int pieceStart = glyphs.Count;
         FontId pieceFont = segment.Font;
         for (int i = 0; i < primary.Length; i++)
@@ -344,6 +463,22 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             clusterStart = Math.Min(clusterStart, primary[i].Cluster);
             clusterMax = Math.Max(clusterMax, primary[i].Cluster);
         }
+        // Glyphs the primary font has for the same clusters (such as the joiners of an emoji ZWJ
+        // sequence, which form one grapheme cluster) are replaced along with the missing ones.
+        while (last + 1 < primary.Length && primary[last + 1].Cluster >= clusterStart && primary[last + 1].Cluster <= clusterMax)
+        {
+            last++;
+            if (primary[last].IsMissing)
+            {
+                continue;
+            }
+            while (last + 1 < primary.Length && primary[last + 1].IsMissing)
+            {
+                last++;
+                clusterStart = Math.Min(clusterStart, primary[last].Cluster);
+                clusterMax = Math.Max(clusterMax, primary[last].Cluster);
+            }
+        }
         int clusterEnd = segment.End - segment.Start;
         foreach (OT.Shaping.ShapedGlyph g in primary)
         {
@@ -352,45 +487,141 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 clusterEnd = g.Cluster;
             }
         }
-        ReadOnlySpan<char> run = text.Slice(segment.Start + clusterStart, clusterEnd - clusterStart);
+        int runStart = segment.Start + clusterStart;
+        ReadOnlySpan<char> run = text.Slice(runStart, clusterEnd - clusterStart);
         if (run.IsEmpty || char.IsWhiteSpace(run[0]))
         {
             return false;
         }
         int codepoint = char.IsHighSurrogate(run[0]) && run.Length > 1 ? char.ConvertToUtf32(run[0], run[1]) : run[0];
-        FontId? fallback = Fallback(segment.Font, codepoint);
+        bool emoji = IsEmojiPresentation(run, 0);
+        FontId? fallback = Fallback(segment.Font, codepoint, emoji);
         if (fallback is not { } fallbackId)
         {
             return false;
         }
         FontFace face = Face(fallbackId);
+        consumed = last - index + 1;
+        if (direction == OT.Direction.LeftToRight)
+        {
+            // Keep only the leading clusters the fallback face covers (marks, joiners and variation
+            // selectors stay with their base); the rest gets a fallback of its own.
+            int covered = CoveredPrefix(run, face, emoji);
+            if (covered > 0 && covered < run.Length)
+            {
+                run = run[..covered];
+                consumed = 0;
+                while (index + consumed <= last && primary[index + consumed].Cluster < clusterStart + covered)
+                {
+                    consumed++;
+                }
+            }
+        }
+        if (consumed == 0)
+        {
+            return false;
+        }
         UpdateExtents(face, fontSize.Value, ref ascent, ref descent);
         if (pieceFont != fallbackId)
         {
             ClosePiece(pieces, segmentIndex, pieceFont, ref pieceStart, glyphs.Count);
             pieceFont = fallbackId;
         }
-        foreach (OT.Shaping.ShapedGlyph g in TextShaper.Shared.Shape(run, face, fontSize.Value, direction, segment.Script, OT.Language.Invalid))
+        foreach (OT.Shaping.ShapedGlyph g in TextShaper.Shared.Shape(text, runStart, run.Length, face, fontSize.Value, direction, segment.Script,
+            OT.Language.Invalid))
         {
-            glyphs.Add(new PendingGlyph(new Gpui.GlyphId(g.Glyph.Value), g.XOffset, g.YOffset, g.XAdvance, segment.Start + clusterStart + g.Cluster));
+            glyphs.Add(new PendingGlyph(new Gpui.GlyphId(g.Glyph.Value), g.XOffset, g.YOffset, g.XAdvance, g.Cluster));
         }
-        consumed = last - index + 1;
         return true;
     }
 
-    private FontId? Fallback(FontId primary, int codepoint)
+    /// <summary>The length of the prefix of <paramref name="run"/> whose base characters <paramref name="face"/> maps (and, for emoji, presents in color).</summary>
+    private static int CoveredPrefix(ReadOnlySpan<char> run, FontFace face, bool emoji)
+    {
+        int i = 0;
+        while (i < run.Length)
+        {
+            int cp = char.IsHighSurrogate(run[i]) && i + 1 < run.Length ? char.ConvertToUtf32(run[i], run[i + 1]) : run[i];
+            int width = cp > 0xFFFF ? 2 : 1;
+            System.Globalization.UnicodeCategory category = System.Globalization.CharUnicodeInfo.GetUnicodeCategory(cp);
+            bool attached = i > 0 && (category is System.Globalization.UnicodeCategory.NonSpacingMark or System.Globalization.UnicodeCategory.EnclosingMark
+                or System.Globalization.UnicodeCategory.SpacingCombiningMark or System.Globalization.UnicodeCategory.Format
+                || cp is (>= 0xFE00 and <= 0xFE0F) or (>= 0x1F3FB and <= 0x1F3FF) or (>= 0xE0020 and <= 0xE007F));
+            if (!attached && (!face.HasGlyph(cp) || (i > 0 && emoji != IsEmojiPresentation(run, i))))
+            {
+                return i;
+            }
+            i += width;
+        }
+        return i;
+    }
+
+    /// <summary>
+    /// True when the character at <paramref name="i"/> is presented as an emoji: followed by
+    /// VS16, or Emoji_Presentation (the pictograph blocks and the BMP emoji that default to it).
+    /// </summary>
+    internal static bool IsEmojiPresentation(ReadOnlySpan<char> text, int i)
+    {
+        int cp = char.IsHighSurrogate(text[i]) && i + 1 < text.Length ? char.ConvertToUtf32(text[i], text[i + 1]) : text[i];
+        int next = i + (cp > 0xFFFF ? 2 : 1);
+        if (next < text.Length && text[next] == '\uFE0F')
+        {
+            return true;
+        }
+        if (next < text.Length && text[next] == '\uFE0E')
+        {
+            return false;
+        }
+        return cp switch
+        {
+            >= 0x1F300 and <= 0x1F5FF => true, // Misc symbols and pictographs
+            >= 0x1F600 and <= 0x1F64F => true, // Emoticons
+            >= 0x1F680 and <= 0x1F6FF => true, // Transport and map
+            >= 0x1F900 and <= 0x1FAFF => true, // Supplemental symbols and pictographs, extended-A
+            >= 0x1F1E6 and <= 0x1F1FF => true, // Regional indicators
+            0x1F004 or 0x1F0CF or 0x1F18E or (>= 0x1F191 and <= 0x1F19A) or 0x1F201 or 0x1F21A or 0x1F22F or (>= 0x1F232 and <= 0x1F236)
+                or (>= 0x1F238 and <= 0x1F23A) or 0x1F250 or 0x1F251 => true,
+            0x231A or 0x231B or (>= 0x23E9 and <= 0x23EC) or 0x23F0 or 0x23F3 or 0x25FD or 0x25FE or 0x2614 or 0x2615 or (>= 0x2648 and <= 0x2653)
+                or 0x267F or 0x2693 or 0x26A1 or 0x26AA or 0x26AB or 0x26BD or 0x26BE or 0x26C4 or 0x26C5 or 0x26CE or 0x26D4 or 0x26EA or 0x26F2
+                or 0x26F3 or 0x26F5 or 0x26FA or 0x26FD or 0x2705 or 0x270A or 0x270B or 0x2728 or 0x274C or 0x274E or (>= 0x2753 and <= 0x2755)
+                or 0x2757 or (>= 0x2795 and <= 0x2797) or 0x27B0 or 0x27BF or 0x2B1B or 0x2B1C or 0x2B50 or 0x2B55 => true,
+            _ => false,
+        };
+    }
+
+    private FontId? Fallback(FontId primary, int codepoint, bool emoji)
     {
         lock (_lock)
         {
-            if (_fallbacks.TryGetValue((primary, codepoint), out FontId? cached))
+            int key = emoji ? -codepoint - 1 : codepoint;
+            if (_fallbacks.TryGetValue((primary, key), out FontId? cached))
             {
                 return cached;
             }
             FontFace face = _faces[(int)primary.Value];
-            FontFace? fallback = _collection.FindFallback(codepoint, face.Weight, face.Style, [face]);
+            FontFace? fallback = emoji ? ColorEmojiFace(codepoint) : null;
+            fallback ??= _collection.FindFallback(codepoint, face.Weight, face.Style, [face]);
             FontId? id = fallback is null ? null : IdFor(fallback);
-            _fallbacks[(primary, codepoint)] = id;
+            _fallbacks[(primary, key)] = id;
             return id;
         }
+    }
+
+    /// <summary>A color font of the collection (by family name: "… Emoji") that maps <paramref name="codepoint"/>.</summary>
+    private FontFace? ColorEmojiFace(int codepoint)
+    {
+        foreach (FontDescriptor descriptor in _collection.Descriptors)
+        {
+            if (!descriptor.FamilyName.Contains("Emoji", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            FontFace? face = _collection.LoadFace(descriptor);
+            if (face is { HasColorGlyphs: true } && face.HasGlyph(codepoint))
+            {
+                return face;
+            }
+        }
+        return null;
     }
 }
