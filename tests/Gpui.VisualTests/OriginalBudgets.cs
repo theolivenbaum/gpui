@@ -34,7 +34,7 @@ public static class OriginalBudgets
         ["subpixel_position@1x-light"] = 0.00,
         ["text_baselines@1x-light"] = 0.00,
         ["text_contrast@1x-light"] = 0.00,
-        ["text_decorations@1x-light"] = 0.01,
+        ["text_decorations@1x-light"] = 0.00,
         ["text_scripts@1x-light"] = 0.57, // Rust wraps right-to-left paragraphs at visual positions; the CJK fallback rows sit a pixel lower
         ["text_shaping@1x-light"] = 0.07, // color glyph edges in the color glyph and face fallback rows
         ["text_sizes@1x-light"] = 0.00,

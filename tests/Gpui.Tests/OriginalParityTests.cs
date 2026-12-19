@@ -119,6 +119,26 @@ public class OriginalParityTests
         Assert.Equal((2f, 3f, 4f, 4f), Box(MarkerQuad(window.Scene)));
     }
 
+    // Rust's paint_line keeps one underline going across decoration runs with the same underline
+    // style, so the line is snapped once at its ends rather than once per run. An underline without a
+    // color takes the run's color and is compared unresolved, so it starts again at every run.
+    [Fact]
+    public void UnderlinesWithTheSameStyleContinueAcrossRuns()
+    {
+        var underline = new UnderlineStyle(Px(1), Rgb(0x0000ff), false);
+        Underline[] Paint(UnderlineStyle style)
+        {
+            var cx = new TestAppContext(0);
+            var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() =>
+                Div().Child(StyledText("plain bold").WithHighlights([(0..6, new HighlightStyle(Underline: style)), (6..10, new HighlightStyle(Underline: style, Color: Rgb(0xff0000)))])))));
+            return window.Scene.Underlines.AsSpan().ToArray();
+        }
+
+        Underline whole = Assert.Single(Paint(underline));
+        Assert.Equal(0f, whole.Bounds.Origin.X.Value);
+        Assert.Equal(2, Paint(underline with { Color = null }).Length);
+    }
+
     // Rust paints a strikethrough as a snapped underline primitive (`paint_strikethrough`) halfway
     // between the baseline and half the ascent, not as a quad 0.35 ascent above the baseline.
     [Fact]
