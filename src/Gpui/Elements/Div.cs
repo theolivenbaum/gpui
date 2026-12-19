@@ -390,7 +390,7 @@ public partial class Div : Element, IStyled
         Point<Pixels> scroll = _state?.ScrollOffset ?? default;
         if (_state is not null && IsScrollable)
         {
-            _state.ContentSize = window.LayoutEngine.ContentSize(LayoutId, window.ScaleFactor);
+            _state.ContentSize = ScrollContentSize(bounds, window);
             // Clamp in case content shrank.
             Point<Pixels> max = MaxScroll(bounds);
             scroll = scroll.Clamp(new Point<Pixels>(-max.X, -max.Y), default);
@@ -445,12 +445,37 @@ public partial class Div : Element, IStyled
         }
     }
 
+    /// <summary>
+    /// What a scrollable div scrolls over, as in Rust's <c>Div::prepaint</c>: the union of its children's layout
+    /// bounds (zero-sized children included, unlike Taffy's content size), plus its padding; its own size when it
+    /// has no children.
+    /// </summary>
+    private Size<Pixels> ScrollContentSize(Bounds<Pixels> bounds, Window window)
+    {
+        if (_childLayouts.Count == 0)
+        {
+            return bounds.Size;
+        }
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = 0, maxY = 0;
+        foreach (LayoutId child in _childLayouts)
+        {
+            Bounds<Pixels> childBounds = window.LayoutBounds(child);
+            minX = MathF.Min(minX, childBounds.Origin.X.Value);
+            minY = MathF.Min(minY, childBounds.Origin.Y.Value);
+            maxX = MathF.Max(maxX, childBounds.Origin.X.Value + childBounds.Size.Width.Value);
+            maxY = MathF.Max(maxY, childBounds.Origin.Y.Value + childBounds.Size.Height.Value);
+        }
+        Edges<Pixels> padding = window.LayoutPadding(LayoutId);
+        return new Size<Pixels>(maxX - minX + padding.Left + padding.Right, maxY - minY + padding.Top + padding.Bottom);
+    }
+
     private Point<Pixels> MaxScroll(Bounds<Pixels> bounds)
     {
         Size<Pixels> content = _state?.ContentSize ?? default;
+        // Rounded to hundredths like Rust's `scroll_extent`, so layout float noise doesn't make a div scrollable.
         return new Point<Pixels>(
-            Pixels.Max(content.Width - bounds.Size.Width, 0),
-            Pixels.Max(content.Height - bounds.Size.Height, 0));
+            Pixels.Max(MathF.Round((content.Width - bounds.Size.Width).Value * 100) / 100, 0),
+            Pixels.Max(MathF.Round((content.Height - bounds.Size.Height).Value * 100) / 100, 0));
     }
 
     protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)

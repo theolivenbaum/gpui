@@ -35,7 +35,7 @@ Last updated: 2026-12-19 (Linux container session).
 | Rust crate (`.references/gpui/crates`) | C# project | Status |
 |---|---|---|
 | `gpui_util`, `gpui_shared_string` | `Gpui.Util` (pooled collections, FxHash); strings are `string` | 🟡 |
-| `gpui_scheduler` | `Gpui.Scheduler` (executors, `TestDispatcher`, `MainThreadDispatcher`, pooled timers) | 🟡 |
+| `gpui_scheduler` | `Gpui.Scheduler` (executors, `TestDispatcher` = `TestScheduler` incl. sessions, blocking, determinism checks, pending traces, `MainThreadDispatcher`, pooled timers) | 🟡 dedicated executors ⬜ |
 | `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/grid/leaf; 1022 fixture tests) | 🟡 cross-frame node reuse missing (named grid lines/areas: n/a, GPUI doesn't expose them) |
 | `gpui` | `Gpui` | 🟡 see below |
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
@@ -83,8 +83,40 @@ Last updated: 2026-12-19 (Linux container session).
   parked, forbid parking, quit, drain); `TestDispatcher.AllowParking/ForbidParking/DrainTasks` + `BackgroundExecutor.
   AllowParking/ForbidParking/RunUntilParked/AdvanceClock` (blocking on a task parks for outside work, advancing the clock
   by real time, 15 s timeout, as gpui_scheduler's `park`; "Parking forbidden" otherwise). Tests: `ViewAndTestSupportTests`,
-  `ParkingTests` (mutation-checked). Not ported: the scheduler's wrong-thread non-determinism detection, pending-task
-  traces, `spawn_blocking` pools, per-session foreground ordering, `#[gpui::property_test]` (proptest).
+  `ParkingTests` (mutation-checked).
+  ✅ Test-scheduler parity with `gpui_scheduler`'s `TestScheduler` (`TestDispatcher`): one queue of runnables, each
+  foreground executor a session (`SessionId`, `IDispatcher.AllocateSessionId/DispatchOnMainThread(…, session)`) whose
+  tasks keep their order while sessions and background tasks interleave (new tasks inserted at random positions after
+  their session's last, priority-weighted choice among each session's first task and every background task, as in
+  Rust); `Tick` fires due timers like `step`, `TickBackgroundOnly`, `PendingTaskCounts`, `HasPendingTasks`,
+  `AdvanceClockToNextTimer`, `RunWithClockAdvancement`, `YieldRandom`; `IsMainThread` is false inside background
+  tasks; zero-duration timers are ready without scheduling. `ForegroundExecutor.BlockOn(task | body)` blocks its own
+  session (other sessions and background work run; a body runs as an inline future in a session of its own) and
+  `BlockWithTimeout` (random tick budget `SetTimeoutTicks`, default 1..=1000, real-time deadline while parked; the task
+  isn't cancelled). Wrong-thread non-determinism detection: work queued from another thread is recorded and
+  `EndTest()` (called by `GpuiTest` and property tests) throws "Your test is not deterministic", unless parking was
+  ever allowed or the thread is a blocking worker; after `EndTest` it throws on the offending thread. Pending traces:
+  `PENDING_TRACES=1`/`CapturePendingTraces` records each spawned task's stack until it completes, and "Parking
+  forbidden" lists the pending ones (otherwise it suggests the variable); C# has no wakers, so traces are of spawn
+  sites, not of `Waker::clone`. `BackgroundExecutor.SpawnBlocking` (+ `TestAppContext.SpawnBlocking`): production runs
+  it on a dedicated long-running thread (`IDispatcher.DispatchBlocking`, GPUI's separate blocking pool); tests queue it
+  on the test thread unless `AllowBlockingThreads()` (real worker threads, allowed to wake test tasks, parking allowed
+  while one is outstanding); a cancellation token cancelled before start skips it (Rust drops the task). Tests:
+  `TestSchedulerParityTests` (ports of `tests.rs`: foreground ordering, randomize order, block/parking/timeouts incl.
+  the off-thread deadlock regression, same-session blocking, non-determinism detection, priority scheduling,
+  spawn_blocking incl. `spawn_blocking_can_wait_for_test_thread`; mutation-checked). Not ported: waker-drop detection
+  (no wakers in .NET), `spawn_dedicated`/`DedicatedExecutor`, `set_num_cpus`.
+  ✅ `#[gpui::property_test]`: `GpuiTest.Property(strategy, (cx, input) => …)` over a proptest port
+  (`Testing/PropertyTest.cs`: `Strategy.Range/RangeInclusive/Bool/UInt64/Index/Just/Select/Vec/Tuple`, `Map`,
+  `NoShrink`; value trees with proptest's binary-search integer shrinking, vec element removal then element shrinking,
+  tuple component order; runner with `Cases` (256) and `MaxShrinkIterations`, failures reported as
+  `PropertyTestFailedException` with the minimal input). As in gpui, the scheduler seed is injected as an unshrunk
+  input (`SEED` pins it and the case generator, which otherwise starts from seed 0), each case gets a fresh dispatcher,
+  the usual teardown and `EndTest`. Tests: `PropertyTestTests` (shrinking, reproducibility, ports of
+  `property_test_runs_shutdown`, `sync/async_property_test_drains_tasks_before_checking_leaks`,
+  `scroll_handle_tracks_variable_rows_across_layouts`; mutation-checked). The last one found a parity bug, fixed:
+  a scrollable `Div` now scrolls over the union of its children's bounds plus padding (Rust's `Div::prepaint` +
+  `scroll_extent`, rounded to hundredths) instead of Taffy's content size, which skips zero-sized children.
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA
