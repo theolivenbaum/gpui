@@ -351,11 +351,8 @@ internal sealed class WebPLossless
                 {
                     data[index + i] = data[index + i - dist];
                 }
+                // A copy may cross into the next block; its group is looked up at the next symbol.
                 index += length;
-                if (index < total && index >= nextBlockStart)
-                {
-                    // The group may change inside a copy; it is looked up again at the next pixel.
-                }
             }
             else
             {
@@ -557,8 +554,6 @@ internal sealed class WebPLossless
         private ulong _buffer;
         private int _count;
         private int _position;
-
-        public bool PastEnd => _position >= data.Length && _count < 0;
 
         private void Fill()
         {

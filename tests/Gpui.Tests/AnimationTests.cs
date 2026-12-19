@@ -287,7 +287,7 @@ public class AnimationTests
             cx.AdvanceClock(TimeSpan.FromMilliseconds(10));
             window.DrawIfDirty();
         }
-        float[] expected = [.. new[] { 0, 0, 1, 2, 3, 4, 5, 6, 0 }.Select(step => step / 7f)];
+        float[] expected = [0, 0, 1 / 7f, 2 / 7f, 3 / 7f, 4 / 7f, 5 / 7f, 6 / 7f, 0];
         Assert.Equal(expected, view.Deltas);
     }
 

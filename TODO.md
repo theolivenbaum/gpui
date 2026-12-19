@@ -15,13 +15,14 @@ Last updated: 2026-12-19 (Linux container session).
 | macOS | ✅ (cross-compiled) | ⬜ run them | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
 
 ### Next session on Windows
-1. `dotnet test --solution Gpui.slnx` (all suites should be platform-neutral).
+1. `dotnet test --solution Gpui.slnx` (all suites should be platform-neutral; `Gpui.VisualTests` compares software
+   renders with references made on Linux x64, so a mismatch there is either a determinism bug or a real difference).
 2. `dotnet run --project examples/HelloWorld`: check window opens, DPI scaling, resize redraw, close quits.
 3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes.
 4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs.
 
 ### Next session on macOS
-1. `dotnet test --solution Gpui.slnx`.
+1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
 3. Verify `objc_msgSend` signatures (NSRect returns use `_stret` on x86-64 only), `isFlipped` coordinates,
    `postEvent:atStart:` wake from background threads, `windowShouldClose:` close flow.
@@ -257,8 +258,13 @@ Last updated: 2026-12-19 (Linux container session).
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
 
 ## Infrastructure
-- ⬜ CI for the .NET port (Linux/Windows/macOS matrix running build + tests + headless screenshot). The original Rust workflows
-  are disabled (`*.yml.disabled`).
+- 🧪 CI for the .NET port: `.github/workflows/dotnet.yml` (ubuntu-24.04/windows/macos matrix; .NET from `global.json`
+  via `actions/setup-dotnet`; Linux installs Xvfb/X11 tools, Weston, sway, wtype + wl-clipboard, lavapipe and Noto fonts and runs the
+  tests under `xvfb-run`; every example's headless `--screenshot` is uploaded as `screenshots-<os>`, visual-test
+  failures as `visual-failures-<os>`). Validated here: YAML parses, the apt packages resolve, and the Linux
+  restore/build/test/screenshot commands pass in this container. Not yet run on GitHub: check that setup-dotnet finds
+  the preview SDK and that the visual references match on Windows/macOS (x64 vs arm64 float paths). The original
+  Rust workflows stay disabled (`*.yml.disabled`).
 - ✅ Visual regression tests (`tests/Gpui.VisualTests`, see its README): every scene of `gpui_visual_tests` on the test
   platform with the bundled fonts, software-rendered and compared with `References/*.png` (±2 per channel);
   `GPUI_UPDATE_VISUAL_REFERENCES=1` rewrites them. Each scene is also Vulkan-rendered (lavapipe) and compared with
