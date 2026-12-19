@@ -127,6 +127,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         TextSystem = textSystem;
         SelfHandle = GCHandle.Alloc(this);
         Clipboard = new WaylandClipboard(this);
+        Notifications = new Gpui.Platform.Linux.DBus.FreedesktopNotifications(_dispatcher);
         byte[]? name = displayName is null ? null : Encoding.UTF8.GetBytes(displayName + "\0");
         fixed (byte* p = name)
         {
@@ -299,6 +300,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     /// <summary>The XDG desktop portal on the session bus (connected on first use), shared with X11's implementation.</summary>
     internal Gpui.Platform.Linux.DBus.XdgDesktopPortal Portal { get; } = new();
+
+    /// <summary>System notifications over <c>org.freedesktop.Notifications</c>.</summary>
+    internal Gpui.Platform.Linux.DBus.FreedesktopNotifications Notifications { get; }
 
     /// <summary>The AT-SPI bridge (connects to the accessibility bus only once assistive technology is enabled).</summary>
     internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; } = new();
@@ -662,6 +666,15 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             }
         }
     }
+
+    public void SetAppIdentity(string identifier, string name) => Notifications.AppName = name;
+
+    public void ShowSystemNotification(SystemNotification notification) => Notifications.Show(notification);
+
+    /// <summary>Does nothing, as in Rust: notifications age out of the shade.</summary>
+    public Task DismissSystemNotification(string tag) => Task.CompletedTask;
+
+    public void OnSystemNotificationResponse(Action<SystemNotificationResponse> callback) => Notifications.OnResponse(callback);
 
     public void Quit()
     {
@@ -1820,6 +1833,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         _appearanceWatch?.Dispose();
         Portal.Dispose();
         Accessibility.Dispose();
+        Notifications.Dispose();
         if (_cursorSurface != 0)
         {
             Proxy.Destroy(_cursorSurface, Op.SurfaceDestroy);

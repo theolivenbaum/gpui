@@ -3,7 +3,7 @@ using Gpui.Scheduler;
 namespace Gpui.Testing;
 
 /// <summary>A deterministic in-memory platform for tests: no OS windows, a fake text system, a virtual clock.</summary>
-public sealed class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem? textSystem = null) : IPlatform
+public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem? textSystem = null) : IPlatform
 {
     private ClipboardItem? _clipboard;
 

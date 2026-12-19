@@ -137,6 +137,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         Clipboard = new X11Clipboard(this);
         Portal = new XdgDesktopPortal(options.SessionBusAddress);
         Accessibility = new Gpui.Platform.Linux.Accessibility.AtSpiBridge(options.SessionBusAddress, options.Accessibility);
+        Notifications = new FreedesktopNotifications(_dispatcher, options.SessionBusAddress);
         _wakeFd = LibC.eventfd(0, LibC.EFD_NONBLOCK | LibC.EFD_CLOEXEC);
         _dispatcher.Wake += WakeLoop;
     }
@@ -159,6 +160,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     /// <summary>The XDG desktop portal (connected on first use).</summary>
     internal XdgDesktopPortal Portal { get; }
+
+    /// <summary>System notifications over <c>org.freedesktop.Notifications</c>.</summary>
+    internal FreedesktopNotifications Notifications { get; }
 
     /// <summary>The AT-SPI bridge (connects to the accessibility bus only once assistive technology is enabled).</summary>
     internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; }
@@ -1160,6 +1164,15 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
     }
 
+    public void SetAppIdentity(string identifier, string name) => Notifications.AppName = name;
+
+    public void ShowSystemNotification(SystemNotification notification) => Notifications.Show(notification);
+
+    /// <summary>Does nothing, as in Rust: notifications age out of the shade.</summary>
+    public Task DismissSystemNotification(string tag) => Task.CompletedTask;
+
+    public void OnSystemNotificationResponse(Action<SystemNotificationResponse> callback) => Notifications.OnResponse(callback);
+
     public void Quit()
     {
         _quit = true;
@@ -1381,6 +1394,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         _appearanceWatch?.Dispose();
         Portal.Dispose();
         Accessibility.Dispose();
+        Notifications.Dispose();
         InputMethod?.Dispose();
         foreach (nuint cursor in _cursors.Values)
         {

@@ -501,6 +501,8 @@ Last updated: 2026-12-19 (Linux container session).
   registered-event filtering (`GetRegisteredEvents`), window screen position on Wayland (unknown to clients: reported as 0,0).
   🧪 against Orca itself (not installed here).
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
+  ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend
+  uses the `IPlatform` defaults, so nothing is shown).
   🧪 `StartWindowMove` (caption drag via `WM_NCLBUTTONDOWN`/`HTCAPTION`) skipped when `IsMovable` is false. ⬜ the rest of
   Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
   ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
@@ -508,6 +510,8 @@ Last updated: 2026-12-19 (Linux container session).
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
   `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
+  ⬜ System notifications (Rust: `UNUserNotificationCenter`, delivered only from an app bundle; the C# backend uses
+  the `IPlatform` defaults).
   ⬜ Accessibility: NSAccessibility elements (an `NSAccessibilityElement` subclass per node under the content view,
   `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
 
@@ -563,8 +567,12 @@ Last updated: 2026-12-19 (Linux container session).
   load the gallery on the real-time headless platform from a loopback `HttpListener` through the default client;
   verified on X11), ImageLoading (custom `IAsset` with loading/fallback elements, click to reload; needed GPUI's
   redraw when a clickable element with an id is pressed/released, and `ImageCacheErrorKind.Other`; verified on X11).
-  ⬜ Skipped: a11y, native_view, native_view_appkit_field,
-  system_notifications, layer_shell, toggle_headless (switching platforms at runtime), testing,
+  SystemNotifications (`App.SetAppIdentity`/`ShowSystemNotification`/`DismissSystemNotification`/
+  `OnSystemNotificationResponse`, recorded by the test platform like Rust's; on Linux `FreedesktopNotifications` posts
+  to `org.freedesktop.Notifications` as notify-rust does — `default` + `gpui-action-N` actions, first
+  `ActionInvoked`/`NotificationClosed` wins, tags don't replace and dismiss is a no-op, as in Rust; tested against a
+  fake daemon on a private bus (`NotificationTests`, also through an X11 app), round trip verified on X11).
+  ⬜ Skipped: a11y, native_view, native_view_appkit_field, layer_shell, toggle_headless (switching platforms at runtime), testing,
   view_example (an editor/text-area demo; candidates for a later pass).
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all

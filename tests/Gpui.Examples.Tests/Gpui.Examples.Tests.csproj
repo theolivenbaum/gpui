@@ -40,5 +40,6 @@
     <ProjectReference Include="../../examples/MousePressure/MousePressure.csproj" />
     <ProjectReference Include="../../examples/ImageGallery/ImageGallery.csproj" />
     <ProjectReference Include="../../examples/ImageLoading/ImageLoading.csproj" />
+    <ProjectReference Include="../../examples/SystemNotifications/SystemNotifications.csproj" />
   </ItemGroup>
 </Project>

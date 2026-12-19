@@ -71,5 +71,6 @@
     <Project Path="examples/MousePressure/MousePressure.csproj" />
     <Project Path="examples/ImageGallery/ImageGallery.csproj" />
     <Project Path="examples/ImageLoading/ImageLoading.csproj" />
+    <Project Path="examples/SystemNotifications/SystemNotifications.csproj" />
   </Folder>
 </Solution>

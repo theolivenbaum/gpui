@@ -392,6 +392,24 @@ public interface IPlatform
     void OnButtonLayoutChange(Action callback)
     {
     }
+
+    /// <summary>Sets the app's identifier and user-visible name (Rust's <c>set_app_identity</c>).</summary>
+    void SetAppIdentity(string identifier, string name)
+    {
+    }
+
+    /// <summary>Posts a notification to the OS's notification center; a no-op where there is none.</summary>
+    void ShowSystemNotification(SystemNotification notification)
+    {
+    }
+
+    /// <summary>Removes the notification with this tag where the platform can. Completes once the platform calls return.</summary>
+    Task DismissSystemNotification(string tag) => Task.CompletedTask;
+
+    /// <summary>The platform calls <paramref name="callback"/> on the main thread when the user activates a notification.</summary>
+    void OnSystemNotificationResponse(Action<SystemNotificationResponse> callback)
+    {
+    }
 }
 
 /// <summary>A keyboard layout (Rust's <c>PlatformKeyboardLayout</c>): a unique id and a display name.</summary>
