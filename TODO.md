@@ -8,7 +8,7 @@ Last updated: 2026-12-19 (Linux container session).
 
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
-| Linux (X11) | ✅ | ✅ all passing, incl. 114 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
+| Linux (X11) | ✅ | ✅ all passing, incl. 117 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon, at-spi2-core) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
 | Linux (Wayland) | ✅ | ✅ 66 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
@@ -19,14 +19,16 @@ Last updated: 2026-12-19 (Linux container session).
    renders with references made on Linux x64, so a mismatch there is either a determinism bug or a real difference).
 2. `dotnet run --project examples/HelloWorld`: check window opens, DPI scaling, resize redraw, close quits.
 3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes.
-4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs.
+4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs; no UI Automation provider (accessibility
+   seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
 3. Verify `objc_msgSend` signatures (NSRect returns use `_stret` on x86-64 only), `isFlipped` coordinates,
    `postEvent:atStart:` wake from background threads, `windowShouldClose:` close flow.
-4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal.
+4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal, no NSAccessibility
+   (accessibility seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
 
 ## Rust crate → C# project map
 
@@ -94,7 +96,7 @@ Last updated: 2026-12-19 (Linux container session).
   left, and `Div` hover styles notify the current view as in GPUI; `RequestAnimationFrame` re-renders the requesting
   view. Tests: `CachedViewTests` (17, mutation-checked). Bench: `frame/labels_200_cached` (both sides).
   ⬜ Not ported: upstream's outer-group bindings (a `GroupHover` inside a cached child of the group's view doesn't
-  update until that child re-renders), a11y/inspector bypass, accessed-entity tracking (notifying a model a cached
+  update until that child re-renders), inspector bypass (a11y is handled: reused views copy their nodes), accessed-entity tracking (notifying a model a cached
   view reads doesn't re-render it: the view must observe the model and notify itself), `ImageCacheElement`.
 - ✅ Elements: `UniformList`, `List` (Fenwick height index instead of `SumTree`), `Anchored`, `Deferred`,
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
@@ -119,7 +121,24 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Keymap: multi-keystroke sequences, context predicate grammar, NoAction, pending input timeout.
 - ✅ Tab stops: `FocusHandle.TabIndex/TabStop`, `Div.TabIndex/TabGroup`, `Window.FocusNext/FocusPrev` (port of `TabStopMap`).
   ⬜ `FocusHandle` release tracking, focus-in/out listeners.
-- ⬜ Accessibility (AccessKit equivalent: UIA on Windows, NSAccessibility, AT-SPI).
+- 🟡 Accessibility (port of `window/a11y.rs` and AccessKit's data model; `src/Gpui/Accessibility`, `Window.Accessibility.cs`,
+  `Div.Accessibility.cs`): ✅ `Role`/`AccessibleAction`/`Toggled`/`Orientation`, `A11yNode` (label, description, value,
+  placeholder, shortcut, author id, disabled/selected/expanded/toggled, numeric value/min/max/step, orientation, level,
+  position/size of set, row/column index/count, actions), `Element.A11yRole/WriteA11yInfo/A11ySyntheticChildren`
+  (`A11ySubtreeBuilder`), `Div.Role/Aria*/AriaActiveDescendant/OnA11yAction/A11ySyntheticChildren`, labels from
+  `Elements.Text(id, …)`/`AccessibleText(…)` (GPUI's `text!`), `Window.OnA11yAction/IsA11yActive/IsA11yEnabled/A11yNodes/
+  A11yFocus/DebugA11yTree`, built-in Click (clicks the node's center)/Focus/Blur, focus and active descendant,
+  root labelled with the window title, `GPUI_A11Y=0` disables. The tree is built in prepaint into an append-only
+  per-frame node list (pooled nodes; a reused cached view copies its recorded node range with its listeners, and
+  activation forces a refresh so no reused range lacks nodes) and diffed against what the adapter has: only new/changed
+  nodes, removed ids and focus changes are sent, nothing when nothing changed, no allocation in steady state.
+  Seam: `IPlatformWindow.A11yInit(A11yCallbacks)/A11yTreeUpdate/A11yUpdateWindowBounds` (callbacks from any thread,
+  queued on the foreground executor). Tests: `AccessibilityTests` (22, mutation-checked, incl. steady-state allocation),
+  example `InteractionTests.AccessibilityExampleExposesItsTreeAndActions`.
+  ⬜ Not ported: transactional rollback of nodes on a failed prepaint (no `Window::transact` here yet), the debug JSON
+  dump with per-node provenance (`DebugA11yTree` is a text dump), `Application::new_inaccessible`, text selection/
+  caret ranges (AccessKit `TextPosition`/`text_runs`), scroll actions, hit-testing from the platform (`a11y` bounds only).
+  Platforms: ✅ Linux AT-SPI2 (below); ⬜ Windows UI Automation and ⬜ macOS NSAccessibility (seam only, see Platforms).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
   🟡 Native prompt dialogs: X11 uses zenity/kdialog when installed (`LinuxFileDialogs.Prompt`); ⬜ NSAlert, TaskDialog, XDG portal, Wayland.
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
@@ -332,8 +351,30 @@ Last updated: 2026-12-19 (Linux container session).
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
   dialogs get no parent window yet — ⬜ xdg-foreign handle).
+- Linux accessibility (`src/Gpui.Platform.Linux/Accessibility/`, shared by X11 and Wayland): ✅ `AtSpiBridge`, a pure C#
+  AT-SPI2 adapter on the D-Bus client (what `accesskit_unix` does for Rust). Lazy start: the first window asks the session
+  bus's `org.a11y.Status` (IsEnabled/ScreenReaderEnabled, followed through `PropertiesChanged`, so a screen reader starting
+  later turns it on and off) — or `GPUI_A11Y=1`/`X11PlatformOptions.Accessibility`, `AT_SPI_BUS_ADDRESS` — and only then
+  connects to the accessibility bus (`org.a11y.Bus.GetAddress`), embeds the app in the registry (`Socket.Embed`) and
+  exports `Accessible`, `Application`, `Component` (extents in screen/window/parent coordinates, hit test, GrabFocus),
+  `Action` (DoAction → `A11yCallbacks.Action` → foreground executor), `Text` (basic: text, characters, char boundaries),
+  `Value` (incl. setting it → SetValue), `Properties`, `Introspectable`, an empty `Cache`. The window trees are mirrored
+  under a lock (D-Bus calls arrive on reader threads) and changes are announced in order: `ChildrenChanged`,
+  `PropertyChange` (name/description/value), `StateChanged` (focused, checked, expanded, selected, enabled, …), window
+  `Activate`/`Deactivate`. Tests (`Gpui.Platform.Linux.Tests/AccessibilityTests`, mutation-checked): a real at-spi2-core
+  stack (`at-spi-bus-launcher` + `at-spi2-registryd` on a private session bus, `GSETTINGS_BACKEND=memory`) with an X11 app
+  under Xvfb, walked and driven by a C# AT-SPI client (roles, names, states, extents, hit test, actions, focus, events) and
+  by libatspi through python3-pyatspi when installed; lazy start/stop through `IsEnabled`. Wayland checked by hand
+  (Weston + pyatspi dump of `examples/Accessibility`), no automated Wayland test. ⬜ Text caret/selection/attributes and
+  `Text` change events, `EditableText`, `Selection`/`Table` interfaces, relations (labelled-by), `Cache.GetItems` contents,
+  registered-event filtering (`GetRegisteredEvents`), window screen position on Wayland (unknown to clients: reported as 0,0).
+  🧪 against Orca itself (not installed here).
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
+  ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
+  implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops today, so Windows windows never build a tree).
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
+  ⬜ Accessibility: NSAccessibility elements (an `NSAccessibilityElement` subclass per node under the content view,
+  `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
 
 ## Infrastructure
 - 🧪 CI for the .NET port: `.github/workflows/dotnet.yml` (ubuntu-24.04/windows/macos matrix; .NET from `global.json`

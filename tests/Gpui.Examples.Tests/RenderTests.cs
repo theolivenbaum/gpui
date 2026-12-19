@@ -1,3 +1,4 @@
+using Gpui.Examples.Accessibility;
 using Gpui.Examples.Anchor;
 using Gpui.Examples.DataTable;
 using Gpui.Examples.DragDrop;
@@ -52,6 +53,7 @@ public class RenderTests
     [Fact] public void Anchor() => Render(AnchorDemo.Build, 750, 600);
     [Fact] public void Popover() => Render(PopoverExample.Build, 1024, 700);
     [Fact] public void TabStop() => Render(TabStopExample.Build, 800, 600, TabStopExample.BindKeys);
+    [Fact] public void Accessibility() => Render(AccessibilityExample.Build, 500, 400, AccessibilityExample.BindKeys);
     [Fact] public void DragDrop() => Render(DragDropExample.Build, 800, 600);
     [Fact] public void Painting() => Assert.True(Render(PaintingViewer.Build, 1024, 700).Scene.Paths.Count > 0);
 

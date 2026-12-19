@@ -44,7 +44,9 @@ public sealed partial class Window : IDisposable
         if (options.Titlebar?.Title is { } title)
         {
             PlatformWindow.SetTitle(title);
+            _a11yTitle = title;
         }
+        InitA11y();
     }
 
     private static Bounds<Pixels> CenteredDefaultBounds(App app)
@@ -94,7 +96,11 @@ public sealed partial class Window : IDisposable
 
     internal void SetRootView(AnyView view) => _rootView = view;
 
-    public void SetTitle(string title) => PlatformWindow.SetTitle(title);
+    public void SetTitle(string title)
+    {
+        PlatformWindow.SetTitle(title);
+        SetA11yTitle(title);
+    }
 
     public void Activate() => PlatformWindow.Activate();
 
@@ -262,6 +268,7 @@ public sealed partial class Window : IDisposable
         _refreshing = _refreshRequested;
         _refreshRequested = false;
         ComputeDirtyViews();
+        BeginA11yFrame();
         if (!ReferenceEquals(_glyphCacheAtlas, PlatformWindow.SpriteAtlas))
         {
             _glyphCacheAtlas = PlatformWindow.SpriteAtlas;
@@ -284,6 +291,7 @@ public sealed partial class Window : IDisposable
             ElementArena.Exit(previousArena);
         }
 
+        EndA11yFrame();
         _dirtyViews.Clear();
         _refreshing = false;
         _nextFrame.Scene.Finish();

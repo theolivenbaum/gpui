@@ -107,6 +107,30 @@ public abstract class Element : IIntoElement
 
     protected abstract void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx);
 
+    /// <summary>
+    /// The element's accessible role, or null to leave it out of the accessibility tree (its
+    /// descendants' nodes then attach to the nearest ancestor that has one). Only elements with an
+    /// <see cref="Id"/> get a node. Port of <c>Element::a11y_role</c>.
+    /// </summary>
+    public virtual Role? A11yRole => null;
+
+    /// <summary>
+    /// Fills in the element's accessibility node (label, states, actions). Called during prepaint,
+    /// before <see cref="Prepaint"/>, only when <see cref="A11yRole"/> is set and the tree is being
+    /// built. Port of <c>Element::write_a11y_info</c>.
+    /// </summary>
+    protected internal virtual void WriteA11yInfo(A11yNode node, Window window)
+    {
+    }
+
+    /// <summary>
+    /// Adds nodes no element backs (e.g. the runs of a custom text field) under this element's node,
+    /// after <see cref="Prepaint"/>. Port of <c>Element::a11y_synthetic_children</c>.
+    /// </summary>
+    protected internal virtual void A11ySyntheticChildren(A11ySubtreeBuilder builder)
+    {
+    }
+
     /// <summary>The layout id from this frame's <see cref="RequestLayout"/>.</summary>
     public LayoutId LayoutId => _phase >= ElementPhase.RequestedLayout ? _layoutId : throw new InvalidOperationException("Layout was not requested.");
 
@@ -149,13 +173,28 @@ public abstract class Element : IIntoElement
         {
             window.PushElementId(elementId);
         }
+        bool pushedA11y = false;
         try
         {
+            if (window.A11yActiveThisFrame && _globalId is { } globalId && A11yRole is { } role && role != Role.GenericContainer
+                && window.A11yPushNode(globalId, role, bounds) is { } node)
+            {
+                pushedA11y = true;
+                WriteA11yInfo(node, window);
+            }
             Prepaint(_globalId, bounds, window, cx);
             _bounds = bounds;
+            if (pushedA11y)
+            {
+                A11ySyntheticChildren(window.A11ySubtree(_globalId!.Value));
+            }
         }
         finally
         {
+            if (pushedA11y)
+            {
+                window.A11yPopNode();
+            }
             if (id is not null)
             {
                 window.PopElementId();

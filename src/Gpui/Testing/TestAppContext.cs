@@ -132,4 +132,31 @@ public sealed class TestWindowHandle<TView>(TestAppContext cx, WindowHandle<TVie
 
     public void SimulateScroll(Point<Pixels> position, Point<Pixels> delta) =>
         SimulateInput(new ScrollWheelEvent(position, ScrollDelta.FromPixels(delta), Modifiers.None));
+
+    /// <summary>Connects assistive technology and draws the frame that sends the first full tree.</summary>
+    public void SimulateA11yActivation()
+    {
+        PlatformWindow.SimulateA11yActivation();
+        cx.RunUntilParked();
+        DrawIfDirty();
+    }
+
+    /// <summary>Disconnects assistive technology and draws the next frame.</summary>
+    public void SimulateA11yDeactivation()
+    {
+        PlatformWindow.SimulateA11yDeactivation();
+        cx.RunUntilParked();
+        DrawIfDirty();
+    }
+
+    /// <summary>Requests an accessible action, runs it on the foreground executor and draws what it changed.</summary>
+    public void SimulateA11yAction(A11yNodeId target, AccessibleAction action, A11yActionData? data = null)
+    {
+        PlatformWindow.SimulateA11yAction(new A11yActionRequest(target, action, data));
+        cx.RunUntilParked();
+        DrawIfDirty();
+    }
+
+    /// <summary>The last accessibility tree update the window sent.</summary>
+    public TestA11yUpdate? LastA11yUpdate => PlatformWindow.A11yUpdates.Count > 0 ? PlatformWindow.A11yUpdates[^1] : null;
 }

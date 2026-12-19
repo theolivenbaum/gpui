@@ -4,7 +4,9 @@ using Gpui.Renderer.Software;
 namespace Gpui.Platform.Windows;
 
 /// <summary>A Win32 window that presents software-rendered frames with <c>SetDIBitsToDevice</c>.</summary>
-/// <remarks>UNTESTED. TODO(port): D3D11 renderer (DirectComposition), IME (IMM32/TSF), DirectWrite text.</remarks>
+/// <remarks>UNTESTED. TODO(port): D3D11 renderer (DirectComposition), IME (IMM32/TSF), DirectWrite text, a UI Automation provider
+/// (<c>WM_GETOBJECT</c> → <c>IRawElementProviderSimple</c>/<c>Fragment</c>) fed by <see cref="IPlatformWindow.A11yInit"/> and
+/// <see cref="IPlatformWindow.A11yTreeUpdate"/> (the defaults do nothing, so no tree is built yet).</remarks>
 [SupportedOSPlatform("windows")]
 internal sealed unsafe class Win32Window : IPlatformWindow
 {

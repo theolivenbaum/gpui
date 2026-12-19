@@ -1,3 +1,4 @@
+using Gpui.Examples.Accessibility;
 using Gpui.Examples.DragDrop;
 using Gpui.Examples.FocusVisible;
 using Gpui.Examples.Painting;
@@ -9,6 +10,67 @@ namespace Gpui.Examples.Tests;
 /// <summary>Drives the interactive examples through simulated input.</summary>
 public class InteractionTests
 {
+    [Fact]
+    public void AccessibilityExampleExposesItsTreeAndActions()
+    {
+        (TestAppContext cx, TestWindowHandle<AccessibilityExample> window) = ExampleHarness.Open(AccessibilityExample.Build, 500, 400, AccessibilityExample.BindKeys);
+        cx.Update(_ => window.Window.SetTitle("GPUI Accessibility Demo"));
+        window.SimulateA11yActivation();
+        Assert.Equal(
+            """
+            Window "GPUI Accessibility Demo"
+              Application "Accessibility Demo" (focused)
+                Heading "Accessibility Demo"
+                  Label value="Accessibility Demo"
+                SpinButton "Counter: 0"
+                  Label value="Count: 0"
+                Button "Reset counter"
+                  Label value="Reset"
+                Switch "Enable feature"
+                Label value="Enable feature"
+                List "Tasks"
+                  ListItem "Write code"
+                    Label value="1. Write code"
+                  ListItem "Run tests"
+                    Label value="2. Run tests"
+                  ListItem "Ship it"
+                    Label value="3. Ship it"
+
+            """.Replace("\r", "", StringComparison.Ordinal),
+            window.Window.DebugA11yTree());
+        AccessibilityExample view = window.RootView.Read(cx.App);
+        A11yNode Node(string label) => window.Window.A11yNodes.Values.Single(n => n.Label == label);
+
+        A11yNodeId counter = Node("Counter: 0").Id;
+        window.SimulateA11yAction(counter, AccessibleAction.Increment);
+        window.SimulateA11yAction(counter, AccessibleAction.Increment);
+        Assert.Equal(2, view.Count);
+        Assert.Equal((2d, "Counter: 2"), (window.Window.A11yNodes[counter].NumericValue, window.Window.A11yNodes[counter].Label));
+        window.SimulateA11yAction(counter, AccessibleAction.Decrement);
+        window.SimulateA11yAction(counter, AccessibleAction.Decrement);
+        window.SimulateA11yAction(counter, AccessibleAction.Decrement);
+        Assert.Equal(0, view.Count); // clamped at 0
+        window.SimulateA11yAction(counter, AccessibleAction.Click); // the built-in click
+        Assert.Equal(1, view.Count);
+        window.SimulateA11yAction(Node("Reset counter").Id, AccessibleAction.Click);
+        Assert.Equal(0, view.Count);
+
+        A11yNodeId toggle = Node("Enable feature").Id;
+        Assert.Equal(Toggled.False, window.Window.A11yNodes[toggle].Toggled);
+        window.SimulateA11yAction(toggle, AccessibleAction.Click);
+        Assert.True(view.Enabled);
+        Assert.Equal(Toggled.True, window.Window.A11yNodes[toggle].Toggled);
+
+        // Tab moves focus between the focusable controls, and the tree reports it.
+        window.SimulateKeystrokes("tab");
+        Assert.Equal(counter, window.Window.A11yFocus);
+        window.SimulateA11yAction(toggle, AccessibleAction.Focus);
+        Assert.Equal(toggle, window.Window.A11yFocus);
+        A11yNode tasks = Node("Tasks");
+        Assert.Equal(3, tasks.SizeOfSet);
+        Assert.Equal([0, 1, 2], tasks.Children.Select(id => window.Window.A11yNodes[id].PositionInSet ?? -1));
+    }
+
     [Fact]
     public void TabStopCyclesThroughTabIndexOrder()
     {

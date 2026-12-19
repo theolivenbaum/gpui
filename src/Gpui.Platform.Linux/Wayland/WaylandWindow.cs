@@ -201,6 +201,19 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     internal IPlatformInputHandler? InputHandler => _inputHandler;
 
+    /// <summary>This window in the platform's AT-SPI bridge (after <see cref="A11yInit"/>).</summary>
+    internal Gpui.Platform.Linux.Accessibility.AtSpiWindow? A11y { get; private set; }
+
+    public void A11yInit(A11yCallbacks callbacks)
+    {
+        A11y = _platform.Accessibility.AddWindow(callbacks);
+        // Wayland doesn't tell clients where their windows are: screen coordinates are window coordinates.
+        A11y.SetScreenOrigin(0, 0);
+        A11y.SetWindowActive(IsActive);
+    }
+
+    public void A11yTreeUpdate(A11yTreeUpdate update) => A11y?.Update(update);
+
     public void SetTitle(string title)
     {
         if (_toplevel != 0)
@@ -766,6 +779,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             return;
         }
         _disposed = true;
+        A11y?.Dispose();
         _platform.ForgetWindow(this);
         _vulkan?.Dispose();
         _vulkan = null;

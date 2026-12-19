@@ -12,7 +12,8 @@ internal readonly record struct PrepaintIndex(
     int ElementStates,
     int ViewEdges,
     int Elements,
-    TextSystem.LineLayoutIndex Lines);
+    TextSystem.LineLayoutIndex Lines,
+    int A11yNodes);
 
 /// <summary>A position in every per-frame buffer written during paint (GPUI's <c>PaintIndex</c>).</summary>
 internal readonly record struct PaintIndex(
@@ -155,7 +156,8 @@ public sealed partial class Window
             frame.AccessedElementStates.Count,
             frame.ViewEdges.Count,
             frame.Elements.Count,
-            _app.TextSystemCore.LayoutIndex());
+            _app.TextSystemCore.LayoutIndex(),
+            frame.A11y.Count);
     }
 
     internal PaintIndex CurrentPaintIndex()
@@ -197,6 +199,10 @@ public sealed partial class Window
         ReuseViewEdges(start.ViewEdges, end.ViewEdges);
         next.Elements.TakeFrom(previous.Elements, start.Elements, end.Elements);
         _app.TextSystemCore.ReuseLayouts(start.Lines, end.Lines);
+        if (_a11yActiveThisFrame)
+        {
+            next.A11y.CopyRange(previous.A11y, start.A11yNodes, end.A11yNodes);
+        }
 
         // Cached views nested in the range now have their output at new positions.
         for (int i = start.ElementStates; i < end.ElementStates; i++)
@@ -219,7 +225,8 @@ public sealed partial class Window
         index.ElementStates - from.ElementStates + to.ElementStates,
         index.ViewEdges - from.ViewEdges + to.ViewEdges,
         index.Elements - from.Elements + to.Elements,
-        Shift(index.Lines, from.Lines, to.Lines));
+        Shift(index.Lines, from.Lines, to.Lines),
+        index.A11yNodes - from.A11yNodes + to.A11yNodes);
 
     private static PaintIndex Shift(in PaintIndex index, in PaintIndex from, in PaintIndex to) => new(
         index.SceneOperations - from.SceneOperations + to.SceneOperations,

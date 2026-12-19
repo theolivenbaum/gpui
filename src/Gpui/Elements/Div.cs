@@ -77,6 +77,7 @@ public partial class Div : Element, IStyled
         _state = null;
         ResetInteractions();
         ResetOutsideListeners();
+        ResetAccessibility();
         Style.Reset();
     }
 
@@ -731,6 +732,16 @@ public static partial class Elements
     public static Div Div() => ElementArena.Rent<Div>();
 
     public static TextElement Text(string text) => TextElement.Create(text);
+
+    /// <summary>Text with an id, so it's exposed to assistive technology as a label.</summary>
+    public static TextElement Text(ElementId id, string text) => TextElement.Create(text).WithId(id);
+
+    /// <summary>
+    /// Text exposed to assistive technology as a label, with an id from its call site (GPUI's
+    /// <c>text!</c> macro). Texts created on the same line need parents with distinct ids.
+    /// </summary>
+    public static TextElement AccessibleText(string text, [System.Runtime.CompilerServices.CallerFilePath] string file = "", [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) =>
+        TextElement.Create(text).WithId(ElementId.Named(file, (ulong)line));
 
     public static Canvas Canvas(Action<Bounds<Pixels>, Window, App> paint) => new(paint);
 

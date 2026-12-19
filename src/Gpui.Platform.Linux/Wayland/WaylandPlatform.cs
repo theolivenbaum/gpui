@@ -246,6 +246,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     /// <summary>The XDG desktop portal on the session bus (connected on first use), shared with X11's implementation.</summary>
     internal Gpui.Platform.Linux.DBus.XdgDesktopPortal Portal { get; } = new();
 
+    /// <summary>The AT-SPI bridge (connects to the accessibility bus only once assistive technology is enabled).</summary>
+    internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; } = new();
+
     private WindowAppearance _appearance = WindowAppearance.Light;
     private IDisposable? _appearanceWatch;
 
@@ -501,6 +504,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                     break;
                 case PendingEventKind.ActiveChanged:
                     window.IsActive = pending.Flag;
+                    window.A11y?.SetWindowActive(pending.Flag);
                     window.Callbacks.ActiveStatusChange?.Invoke(pending.Flag);
                     break;
                 case PendingEventKind.HoverChanged:
@@ -1520,6 +1524,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         Clipboard.Dispose();
         _appearanceWatch?.Dispose();
         Portal.Dispose();
+        Accessibility.Dispose();
         if (_cursorSurface != 0)
         {
             Proxy.Destroy(_cursorSurface, Op.SurfaceDestroy);

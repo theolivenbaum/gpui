@@ -5,7 +5,9 @@ using Gpui.Renderer.Software;
 namespace Gpui.Platform.MacOS;
 
 /// <summary>An NSWindow with a layer-backed GPUI view presenting software-rendered CGImages.</summary>
-/// <remarks>UNTESTED. TODO(port): CAMetalLayer renderer, NSTextInputClient, cursor rects.</remarks>
+/// <remarks>UNTESTED. TODO(port): CAMetalLayer renderer, NSTextInputClient, cursor rects, NSAccessibility (an
+/// <c>NSAccessibilityElement</c> per node under the content view) fed by <see cref="IPlatformWindow.A11yInit"/> and
+/// <see cref="IPlatformWindow.A11yTreeUpdate"/> (the defaults do nothing, so no tree is built yet).</remarks>
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class MacWindow : IPlatformWindow
 {
