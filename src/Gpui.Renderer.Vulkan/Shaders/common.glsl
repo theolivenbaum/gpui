@@ -69,7 +69,7 @@ struct Path {
     vec4 color1;
     vec4 bg_params;
     uvec4 flags;        // background tag, color space, fill rule, unused
-    uvec4 edges;        // first edge, edge count, unused, unused
+    uvec4 bands;        // first band, band count, first pixel row, rows per band (PathBinning.cs)
 };
 
 layout(std430, set = 0, binding = 0) readonly buffer Quads { Quad quads[]; };
@@ -79,6 +79,7 @@ layout(std430, set = 0, binding = 3) readonly buffer MonoSprites { MonoSprite mo
 layout(std430, set = 0, binding = 4) readonly buffer PolySprites { PolySprite poly_sprites[]; };
 layout(std430, set = 0, binding = 5) readonly buffer Paths { Path paths[]; };
 layout(std430, set = 0, binding = 6) readonly buffer PathEdges { vec4 path_edges[]; };
+layout(std430, set = 0, binding = 7) readonly buffer PathBands { uvec2 path_bands[]; }; // first edge, edge count
 
 #ifdef STAGE_VERTEX
 vec2 unit_vertex() {

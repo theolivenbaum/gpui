@@ -80,7 +80,7 @@ internal struct GpuPath
     public Vector4 Color1;
     public Vector4 BackgroundParams;
     public UInt4 Flags;
-    public UInt4 Edges;
+    public UInt4 Bands;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -220,7 +220,8 @@ internal static class GpuConvert
         gpu.Params = new(sprite.Opacity, sprite.Grayscale ? 1 : 0, sprite.CornerRadii != default ? 1 : 0, 0);
     }
 
-    public static void Write(in PaintedPath path, uint firstEdge, uint edgeCount, ref GpuPath gpu)
+    /// <summary>Writes a path whose row bands are (first band, band count, first pixel row, rows per band).</summary>
+    public static void Write(in PaintedPath path, UInt4 bands, ref GpuPath gpu)
     {
         (Vector4 c0, Vector4 c1) = PrepareBackground(path.Color);
         gpu.Bounds = Rect(path.Bounds);
@@ -229,7 +230,7 @@ internal static class GpuConvert
         gpu.Color1 = c1;
         gpu.BackgroundParams = BackgroundParams(path.Color);
         gpu.Flags = new((uint)path.Color.Tag, (uint)path.Color.ColorSpace, (uint)path.FillRule, 0);
-        gpu.Edges = new(firstEdge, edgeCount, 0, 0);
+        gpu.Bands = bands;
     }
 
     private static float SrgbToLinear(float a) => a < 0.04045f ? a / 12.92f : MathF.Pow((a + 0.055f) / 1.055f, 2.4f);

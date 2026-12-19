@@ -219,8 +219,9 @@ Last updated: 2026-12-19 (Linux container session).
     fractional mask coverage in the shader. Shaders (`Shaders/*.vert|frag`, GLSL) port the software renderer's math
     (itself a port of the WGSL); SPIR-V is committed in `Shaders/Spirv.g.cs`, regenerate with `Shaders/compile.sh`
     (needs `glslang-tools`).
-  - ✅ Paths: exact area coverage per pixel in the fragment shader (loops the path's edges, same result as the software
-    accumulation), nonzero + even-odd, solid and gradient fills. No intermediate texture.
+  - ✅ Paths: exact area coverage per pixel in the fragment shader (same result as the software accumulation),
+    nonzero + even-odd, solid and gradient fills. No intermediate texture (an MSAA atlas like wgpu's would quantize
+    coverage and break parity with the software renderer).
   - ✅ GPU atlas (`VulkanAtlas`: R8 mono/subpixel, BGRA8 poly, staged uploads flushed at frame start, new textures
     cleared). Texture ids are never reused, so sprites referring to evicted textures (`Clear`, device loss) are
     skipped instead of sampling the wrong pixels.
@@ -233,8 +234,11 @@ Last updated: 2026-12-19 (Linux container session).
     recreation on resize / out-of-date). X11 windows use it with `GPUI_RENDERER=vulkan`
     (`X11/X11VulkanPresenter.cs`), falling back to software if init fails or the device is lost. Smoke-tested under
     Xvfb + lavapipe (pixels read back with XGetImage, resize recreates the swapchain).
-  - ⬜ Paths loop over all of a path's edges per pixel: fine for UI icons/charts, slow for huge paths. Bin edges into
-    tiles/rows (compute pass) like the WGSL path tiles.
+  - ✅ Path edges are binned into row bands on the CPU (`PathBinning`: counting sort into a band table, binding 7);
+    each pixel sums only the edges crossing its row. A band per row unless that would copy more than
+    max(65,536, 8 × edges) edges, then taller power-of-two bands (≤ 64 rows). `port_only/vulkan_render_paths_1280x800`
+    (2,000-point area chart + 300 icons) went from 477 ms to 25 ms on lavapipe. ⬜ Column tiles with a per-tile
+    backdrop winding (as the WGSL path tiles) would make interior pixels O(1).
   - ⬜ Device-loss recovery that recreates the device in place (today: the X11 window falls back to software).
   - ✅ Wayland windows use it with `GPUI_RENDERER=vulkan` (`Wayland/WaylandVulkanPresenter.cs`; frame callback requested
     before the present so pacing still works), tested on headless Weston + lavapipe with screenshots. ⬜ Win32/Metal surfaces.
