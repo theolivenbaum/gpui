@@ -36,7 +36,7 @@ Last updated: 2026-12-19 (Linux container session).
 |---|---|---|
 | `gpui_util`, `gpui_shared_string` | `Gpui.Util` (pooled collections, FxHash); strings are `string` | 🟡 |
 | `gpui_scheduler` | `Gpui.Scheduler` (executors, `TestDispatcher`, `MainThreadDispatcher`, pooled timers) | 🟡 |
-| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/grid/leaf; 1022 fixture tests) | 🟡 named grid lines/areas missing |
+| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/grid/leaf; 1022 fixture tests) | 🟡 cross-frame node reuse missing (named grid lines/areas: n/a, GPUI doesn't expose them) |
 | `gpui` | `Gpui` | 🟡 see below |
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
@@ -96,9 +96,22 @@ Last updated: 2026-12-19 (Linux container session).
   `App.Refresh`), `Invalidate()` redraws with caching; hover changes dirty the views owning the hitboxes entered or
   left, and `Div` hover styles notify the current view as in GPUI; `RequestAnimationFrame` re-renders the requesting
   view. Tests: `CachedViewTests` (17, mutation-checked). Bench: `frame/labels_200_cached` (both sides).
-  ⬜ Not ported: upstream's outer-group bindings (a `GroupHover` inside a cached child of the group's view doesn't
-  update until that child re-renders), inspector bypass (a11y is handled: reused views copy their nodes), accessed-entity tracking (notifying a model a cached
-  view reads doesn't re-render it: the view must observe the model and notify itself), `ImageCacheElement`.
+  ✅ Accessed-entity tracking (`Frame.AccessedEntities`, append-only and replayed with cached ranges; GPUI's
+  `accessed_entities`/`record_frame_entity_accesses`): every entity read or updated while a window draws keeps that
+  window subscribed, so notifying it redraws the window even if no view observes it. As in GPUI this redraws
+  rather than re-rendering cached views that read it (they still need a notify). Tests: `AccessedEntityTests` (6).
+  ✅ Outer-group bindings (GPUI's `OuterGroupBinding`/`outer_groups_match`/`rebind_reused_outer_groups`): paint-time
+  group lookups are recorded (`Frame.GroupBindings`), prepaint keeps a group stack with mouse containment, and a
+  cached view whose output styled itself from a group outside it renders again when that group appears, disappears,
+  or changes containment/hover; replayed bindings are rebound to the group's current hitbox, and a replay painted
+  with a stale hover is redrawn next frame. Tests: `CachedGroupTests` (4, port of
+  `nested_cached_child_updates_when_ancestor_group_changes` plus occlusion cases).
+  ✅ Cache bypass hook: `Window.BeginViewCacheBypass/EndViewCacheBypass(ViewCacheBypass.Accessibility|Inspector)`
+  (internal; GPUI's `is_a11y_active`/`is_inspector_picking` checks) renders every cached view while set — for a
+  future inspector (the accessibility tree copies reused views' nodes instead). Test in `CachedViewTests`.
+  ✅ Line layouts are cached per window (`TextSystem.LayoutCache`, active while a window draws; GPUI's per-window
+  `WindowTextSystem`), so the layout ranges cached views replay keep their generation when other windows draw in
+  between; text shaped outside draws uses the app's cache. Tests: `MultiWindowTextLayoutTests`.
 - ✅ Elements: `UniformList`, `List` (Fenwick height index instead of `SumTree`), `Anchored`, `Deferred`,
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
   flip), drag & drop (`OnDrag`/`OnDrop`/`DragOver`/`CanDrop`, 2 px threshold, preview overlay), `Group`/`GroupHover`/
@@ -111,7 +124,9 @@ Last updated: 2026-12-19 (Linux container session).
   `fetch_remote_image`: `BadStatus` with the body's first line, 32 MiB cap from Content-Length or the body, network
   errors/timeouts), cached per URI like every resource, and cancelled when the cache entry goes (`AssetLoad.CancellationToken`,
   `AssetCache.Remove`, `RetainAllImageCache.Remove/Clear`). Tests: `HttpImageTests` (fake handler, deterministic).
-  ⬜ `ImageCacheElement` (cache for a subtree), re-rasterizing SVG images at paint size.
+  ✅ Subtree image caches (GPUI's `image_cache` element): `Elements.ImageCache(provider)` / `Div.ImageCache(...)` with
+  `IImageCacheProvider` (entities or `ImageCaches.RetainAll(id)`, kept in element state), `Window.WithImageCache`; an
+  `Img`'s own cache wins. ⬜ re-rasterizing SVG images at paint size, APNG.
 - ✅ Animations (`Elements/Animation.cs`, `Elements/Spring.cs`): `WithSpring` (`SpringAnimation.New(config).To(...)`,
   analytic `SpringConfig.Step/StepRamp/SettleTime/SampledEasing`, `SpringPlayback` running/paused/stopped/completed/
   cancelled, `AnimationPhase` interpolation incl. shortest-hue `Hsla`), `Animation.RepeatSynced()` (phase from
@@ -119,13 +134,21 @@ Last updated: 2026-12-19 (Linux container session).
   `SvgElement.WithTimedTransformation(TimedTransformation)` (per-value easing, alternate, max fps). Tests:
   `AnimationTests` (ports of the Rust animation/spring/svg tests). Difference: Rust animates timed SVGs in the
   retained scene (`SpriteAnimation`) without rendering views; the port redraws the window each animation frame.
-- ⬜ Elements: `Surface`, hoverable tooltips,
-  external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
+- ✅ Hoverable tooltips (`Div.HoverableTooltip`, port of `hoverable_tooltip`/`ActiveTooltip::WaitingForHide`): the
+  tooltip stays while the mouse is over its drawn bounds, survives clicks and scrolls, and hides
+  `HoverableTooltipHideDelay` (500 ms) after the mouse leaves both it and its element; returning cancels the hide.
+  Tests in `InteractionTests`. Not ported: GPUI's prepaint-time visibility check for tooltips whose owner stops
+  being painted, and long-press tooltips (no touch input).
+- n/a `Surface`: GPUI's surface element only exists on macOS/iOS (`CVPixelBuffer`); revisit with the Metal renderer.
+- ⬜ Elements: external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
 - 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition on
   every backend remains.
 - ✅ Keymap: multi-keystroke sequences, context predicate grammar, NoAction, pending input timeout.
 - ✅ Tab stops: `FocusHandle.TabIndex/TabStop`, `Div.TabIndex/TabGroup`, `Window.FocusNext/FocusPrev` (port of `TabStopMap`).
-  ⬜ `FocusHandle` release tracking, focus-in/out listeners.
+  ✅ `FocusHandle` release tracking: the window holds its focused handle weakly and is blurred at the next effect
+  flush once the handle is garbage collected (GPUI's ref-counted `release_dropped_focus_handles`; GC-assisted like
+  entities, `App.CollectReleasedEntities()` forces it). Test: `FocusReleaseTests` (port of
+  `test_dropped_focus_handle_blurs_only_its_windows`). Focus-in/out listeners: ✅ (`Window.OnFocusIn/OnFocusOut/...`).
 - 🟡 Accessibility (port of `window/a11y.rs` and AccessKit's data model; `src/Gpui/Accessibility`, `Window.Accessibility.cs`,
   `Div.Accessibility.cs`): ✅ `Role`/`AccessibleAction`/`Toggled`/`Orientation`, `A11yNode` (label, description, value,
   placeholder, shortcut, author id, disabled/selected/expanded/toggled, numeric value/min/max/step, orientation, level,
@@ -164,6 +187,31 @@ Last updated: 2026-12-19 (Linux container session).
   `UniformListScrollHandle.Bounds/Offset/SetOffset/ContentHeight`, `PathBuilder.Stroke/Fill/WithStyle/DashArray/ArcTo/AddPolygon`
   (strokes via `Gpui.Svg`'s stroker), `TestWindowHandle.SimulateInput(string)`. Fixes: `Div` pushes its text style during
   prepaint too (custom elements shaping text there saw the parent's size); fill paths close their last contour implicitly; element pools are per thread (parallel test apps raced on the shared stacks); a key the window typed as text is reported as handled, so X11 (which types unhandled keys itself, as in Rust) no longer inserts it twice.
+- 🟡 **App/Window API gaps** (diff of the public `fn`s of `app.rs`, `app/context.rs`, `window.rs`, `styled.rs`,
+  `interactive.rs`, `element.rs`, `elements/interactivity.rs` against the port, 2026-12):
+  ✅ added: `App.OnWindowClosed`, `App.ObserveNew<T>` (with the creating window), `App.RemoveGlobal`,
+  `App.PromptForPaths/PromptForNewPath`, `App.WithWindow` + entities' current window (`current_window_by_entity`,
+  from accessed-entity tracking or the creation window), `Context.SubscribeIn/ObserveIn/SpawnIn`,
+  `WeakEntity.UpdateIn`, `Context.ObserveWindowBounds/Activation/Appearance` (and `Window.Observe…`),
+  `Window.OnWindowShouldClose`, `Window.ReplaceRoot`, `Window.UseState/UseKeyedState`, `Window.Bounds/WindowBounds/
+  IsFullscreen/IsHovered/Display`, `Window.PreventDefault/DefaultPrevented` (focus transfer on mouse down honors it,
+  so nested focusables focus the innermost), `Window.WithRemSize/WithId/WithGlobalId`; `Div.OnAnyMouseDown/Up`,
+  `CaptureAnyMouseDown/Up`, `CaptureKeyDown/Up`, `OnModifiersChanged`, `TooltipDelay` (GPUI's
+  `tooltip_show_delay`), `HoverableTooltip`; styled `FlexGrow0/1`, `FlexShrink1`, `FlexNowrap`, `SelfFlexStart/End`,
+  `SelfBaseline`, `ContentNormal`, `ScrollbarWidth`, `TextAlign`. Tests: `AppWindowApiTests`.
+  ⬜ still missing, core: `App.hide/hide_other_apps/unhide_other_apps`, `restart`/`set_restart_path`, `app_path`, credentials, `register_url_scheme`, `read/write_primary` on `App` (the Linux
+  platforms have them), `set_cursor_hide_mode`, `text_rendering_mode`,
+  `should_auto_hide_scrollbars`, thermal/power/sleep notifications, `window_stack`,
+  `active_display/find_display`, `set_window_appearance`, `intercept_keystrokes`, action registry
+  (`all_action_names`, `build_action`, schemas: no derive macros), `clear_key_bindings`, `drop_image`,
+  `observe_release_in/on_release_in`, `on_app_restart`, `on_open_urls`; window: `visibility`/`observe_window_visibility`,
+  `observe_window_display`, `set_window_edited`, `set_app_id`, `set_background_appearance`,
+  `show_character_palette`, virtual keyboard, `capture_pointer/release_pointer`, `on_action_when`,
+  `bindings_for_action*`, `available_actions`, `request_autoscroll`, `transact`, `paint_layer`,
+  `paint_strikethrough`, `render_to_image`, `pixel_snap*`, `insets/inner_window_bounds`, native tabs (macOS); elements: scroll handles/anchors (`ScrollHandle`, `scroll_to_item`, `anchor_scroll`), keyboard
+  activation (Enter/Space clicks the focused element), `on_aux_click`, `on_drag_move`, `on_file_drop_exit`,
+  `block_mouse_except_scroll`, `text_ellipsis_middle`, `with_dynamic_prepaint_order`, pressure/touch/back
+  gestures, `debug`/`debug_below`. Most window items need platform-window methods.
 - ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
 - 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
   back gesture.
@@ -171,7 +219,9 @@ Last updated: 2026-12-19 (Linux container session).
   `TextScaleFactor`/`OnTextScaleFactorChange`, `ButtonLayout`/`OnButtonLayoutChange` (`WindowButtonLayout.TryParse`, GNOME
   syntax, ported tests), `RevealPath`/`OpenWithSystem`, `Window.SetInputRegion`/`PlaySystemBell`, `ClipboardItem.Image`.
   Backends: see Platforms (Linux); ⬜ Windows/macOS.
-- ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.
+- ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ✅ `ColorSpace`: GPUI's only use is the gradient
+  interpolation space (`ColorSpace::Srgb/Oklab`, `Background.color_space(...)`), already ported in `Colors.cs`;
+  there's no wider color-space notion in GPUI core to port.
 - ⬜ `SharedString`/`SharedUri` decision: currently plain `string`.
 - 🟡 `AppContext` name collides with `System.AppContext` (use `System.AppContext` explicitly in apps); consider renaming.
 
@@ -183,11 +233,19 @@ Last updated: 2026-12-19 (Linux container session).
   absolutely positioned children with grid-line insets, first-baseline. 280 Taffy grid fixtures (grid, blockgrid, gridflex,
   border-box variants) pass; zero steady-state allocations. GPUI's `GridCols`/`GridRows`(`MinContent`/`MaxContent`) map to
   `repeat(N, minmax(...))` (track lists cached per template), `ColSpan`/`ColStart`/`RowSpan`/... to `grid-row`/`grid-column`.
-- ⬜ Grid: named lines and `grid-template-areas` (Taffy's `NamedLineResolver`), `item_is_replaced`, calc(). GPUI doesn't
-  expose them, so the port stops at line numbers and spans. GPUI also doesn't map justify-items/justify-self (the layout
-  engine supports them).
+- n/a Grid named lines and `grid-template-areas` (Taffy's `NamedLineResolver`), `item_is_replaced`, calc(): GPUI's
+  `Style` only has `grid_cols`/`grid_rows` (`GridTemplate { repeat, min_size }`) and `GridLocation` lines/spans
+  (checked `style.rs`/`styled.rs`), so there is nothing to expose. GPUI also doesn't map justify-items/justify-self
+  (the layout engine supports them).
 - ⬜ Content-box fixture variants: the generator translates only Taffy's `__border_box` tests (GPUI is border-box only).
-- ⬜ Cross-frame layout reuse (GPUI's `LayoutCache`).
+- ⬜ Cross-frame layout reuse (GPUI's `taffy.rs` `LayoutCache`): GPUI keeps Taffy nodes alive across frames, keyed by
+  element-id path scope + request order (`acquire_node`), re-sets style/children only when they differ, keeps a
+  keyed measure's cached sizes when its key says the measure is unchanged (`request_keyed_measure`), evicts nodes no
+  element requested (`evict_unrequested`, scoped when cached views keep theirs) and clears on scale changes. The port
+  rebuilds the tree every frame (`LayoutEngine.Clear`). Needs in `Gpui.Layout`: `SetChildren` with child-range
+  reallocation, node removal + free list; in core: scope hashes from the element id stack, a reuse key on
+  `IMeasurable` (text/image measures), eviction that respects reused cached views. Not started: perf only, and
+  risky to do halfway.
 - ⚠️ **Behavior divergence from GPUI:** the port is Taffy 0.9.2, GPUI ships Taffy 0.16.1, and they lay out nested
   `flex-wrap` + `space-between` trees differently (`benchmarks/`, `GPUI_BENCH_CHECK=1`). Chromium agrees with the port
   in the sized case. Decide whether to port 0.16.1 (match GPUI) or keep CSS-correct behavior, and report the 0.16.1
@@ -484,10 +542,16 @@ Last updated: 2026-12-19 (Linux container session).
   `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
   changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
   implemented by `TextElement` yet); Text's emoji/CJK fall back to tofu without system fonts.
-  ⬜ Skipped: image_gallery/image_loading (HTTP image loading; could use `file://`), a11y, native_view,
-  native_view_appkit_field, set_menus (native menus), system_notifications, layer_shell, mouse_pressure (pressure
-  events), window_positioning, window_movable, move_entity_between_windows, toggle_headless, on_window_close_quit
-  (needs `App.OnWindowClosed`), ownership_post, paths_bench, testing, view_example.
+  ✅ Also ported (tests in `WindowingExampleTests`): OnWindowCloseQuit (`App.OnWindowClosed`), OwnershipPost (also
+  opens a window showing the counts, so the screenshot harness has a frame; the check runs after the launch update
+  because the port's launch callback is itself an update), MoveEntityBetweenWindows (`SpawnIn`/`SubscribeIn`/
+  `UpdateIn` follow the entity to its new window), WindowPositioning (nine pop-ups per display; X11/Wayland
+  placement of pop-ups is up to the backends), SetMenus (menus are stored and re-installed on toggle; no visible
+  menu bar on Linux).
+  ⬜ Skipped: image_gallery/image_loading (HTTP image loading), a11y, native_view, native_view_appkit_field,
+  system_notifications, layer_shell, mouse_pressure (pressure events), window_movable (`is_movable` and window
+  dragging are backend work), toggle_headless (switching platforms at runtime), paths_bench, testing,
+  view_example (an editor/text-area demo; candidates for a later pass).
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all
   intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),

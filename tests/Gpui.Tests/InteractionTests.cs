@@ -60,10 +60,14 @@ public class InteractionTests
 
     private sealed class TooltipView : IRender<TooltipView>
     {
-        public IIntoElement Render(Window window, Context<TooltipView> cx) =>
-            Div().Size(Px(400)).Child(
-                Div().WithId("button").Size(Px(50)).Bg(Rgb(0x0000ff))
-                    .Tooltip((_, _) => Div().W(Px(80)).H(Px(20)).Bg(Rgb(0x00ff00))));
+        public TimeSpan? Delay;
+
+        public IIntoElement Render(Window window, Context<TooltipView> cx)
+        {
+            Div button = Div().WithId("button").Size(Px(50)).Bg(Rgb(0x0000ff))
+                .Tooltip((_, _) => Div().W(Px(80)).H(Px(20)).Bg(Rgb(0x00ff00)));
+            return Div().Size(Px(400)).Child(Delay is { } delay ? button.TooltipDelay(delay) : button);
+        }
     }
 
     [Fact]
@@ -91,6 +95,20 @@ public class InteractionTests
     }
 
     [Fact]
+    public void TooltipDelayOverridesTheDefaultShowDelay()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new TooltipView { Delay = TimeSpan.FromSeconds(2) }));
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        cx.AdvanceClock(TimeSpan.FromSeconds(2) - TimeSpan.FromMilliseconds(1));
+        window.DrawIfDirty();
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(1));
+        window.DrawIfDirty();
+        Assert.Single(QuadsWithColor(window, 0x00ff00));
+    }
+
+    [Fact]
     public void LeavingBeforeTheDelayCancelsTheTooltip()
     {
         var cx = new TestAppContext(0);
@@ -101,6 +119,86 @@ public class InteractionTests
         window.SimulateMouseMove(new Point<Pixels>(200, 200));
         cx.AdvanceClock(TimeSpan.FromSeconds(2));
         window.DrawIfDirty();
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+    }
+
+    private sealed class HoverableTooltipView : IRender<HoverableTooltipView>
+    {
+        public bool Hoverable = true;
+
+        public IIntoElement Render(Window window, Context<HoverableTooltipView> cx)
+        {
+            Div button = Div().WithId("button").Size(Px(50)).Bg(Rgb(0x0000ff));
+            Func<Window, App, IIntoElement> tip = (_, _) => Div().W(Px(80)).H(Px(20)).Bg(Rgb(0x00ff00));
+            return Div().Size(Px(400)).Child(Hoverable ? button.HoverableTooltip(tip) : button.Tooltip(tip));
+        }
+    }
+
+    private static TestWindowHandle<HoverableTooltipView> ShowHoverableTooltip(TestAppContext cx, bool hoverable = true)
+    {
+        var window = cx.OpenWindow((_, app) => app.New(() => new HoverableTooltipView { Hoverable = hoverable }));
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        cx.AdvanceClock(Div.TooltipShowDelay);
+        window.DrawIfDirty();
+        Assert.Single(QuadsWithColor(window, 0x00ff00)); // at (11, 11), 80×20
+        return window;
+    }
+
+    [Fact]
+    public void HoverableTooltipStaysWhileTheMouseIsOverIt()
+    {
+        var cx = new TestAppContext(0);
+        var window = ShowHoverableTooltip(cx);
+
+        window.SimulateMouseMove(new Point<Pixels>(70, 20)); // off the button, on the tooltip
+        cx.AdvanceClock(TimeSpan.FromSeconds(2));
+        window.DrawIfDirty();
+        Assert.Single(QuadsWithColor(window, 0x00ff00));
+        window.SimulateClick(new Point<Pixels>(70, 20));
+        Assert.Single(QuadsWithColor(window, 0x00ff00));
+    }
+
+    [Fact]
+    public void HoverableTooltipHidesAfterADelayOnceTheMouseLeavesBoth()
+    {
+        var cx = new TestAppContext(0);
+        var window = ShowHoverableTooltip(cx);
+
+        window.SimulateMouseMove(new Point<Pixels>(200, 200));
+        cx.AdvanceClock(Div.HoverableTooltipHideDelay - TimeSpan.FromMilliseconds(1));
+        window.DrawIfDirty();
+        Assert.Single(QuadsWithColor(window, 0x00ff00));
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(1));
+        window.DrawIfDirty();
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+    }
+
+    [Fact]
+    public void ReturningToAHoverableTooltipCancelsItsHide()
+    {
+        var cx = new TestAppContext(0);
+        var window = ShowHoverableTooltip(cx);
+
+        window.SimulateMouseMove(new Point<Pixels>(200, 200));
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(300));
+        window.SimulateMouseMove(new Point<Pixels>(70, 20));
+        cx.AdvanceClock(TimeSpan.FromSeconds(1));
+        window.DrawIfDirty();
+        Assert.Single(QuadsWithColor(window, 0x00ff00));
+
+        window.SimulateMouseMove(new Point<Pixels>(10, 10)); // back on the button
+        cx.AdvanceClock(TimeSpan.FromSeconds(1));
+        window.DrawIfDirty();
+        Assert.Single(QuadsWithColor(window, 0x00ff00));
+    }
+
+    [Fact]
+    public void PlainTooltipHidesAsSoonAsTheMouseLeavesTheElement()
+    {
+        var cx = new TestAppContext(0);
+        var window = ShowHoverableTooltip(cx, hoverable: false);
+
+        window.SimulateMouseMove(new Point<Pixels>(70, 20));
         Assert.Empty(QuadsWithColor(window, 0x00ff00));
     }
 

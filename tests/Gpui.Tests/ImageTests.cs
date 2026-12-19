@@ -289,6 +289,62 @@ public class ImageTests
     }
 
     [Fact]
+    public void ImageCacheElementGivesItsSubtreesImagesTheCache()
+    {
+        var assets = new MemoryAssets();
+        assets.Files["c.png"] = Png(3, 3, 0xFF123456);
+        assets.Files["d.png"] = Png(2, 2, 0xFF654321);
+        Entity<RetainAllImageCache>? cache = null;
+        (var cx, var window, _) = Open(() => cache is { } c
+            ? Div().Child(ImageCache(c).Child(Div().Child(Img("c.png"))).Child(Img("d.png"))).Child(Img("d.png"))
+            : Div(), assets);
+        cache = cx.New(() => new RetainAllImageCache());
+        window.Refresh();
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        Assert.Equal(3, window.Scene.PolychromeSprites.Count);
+        Assert.Equal(2, cx.App.Read(cache.Value).Count);
+        // The image outside the cache element loaded through the app's asset cache.
+        Assert.False(cx.App.AssetCache().Contains<ImageResourceLoader, Resource>(new Resource.Embedded("c.png")));
+        Assert.True(cx.App.AssetCache().Contains<ImageResourceLoader, Resource>(new Resource.Embedded("d.png")));
+    }
+
+    [Fact]
+    public void ImageCacheOnADivAndAnExplicitCacheOnTheImageWins()
+    {
+        var assets = new MemoryAssets();
+        assets.Files["c.png"] = Png(3, 3, 0xFF123456);
+        Entity<RetainAllImageCache>? outer = null;
+        Entity<RetainAllImageCache>? own = null;
+        (var cx, var window, _) = Open(() => outer is { } o && own is { } i
+            ? Div().ImageCache(o).Child(Img("c.png").ImageCache(i))
+            : Div(), assets);
+        outer = cx.New(() => new RetainAllImageCache());
+        own = cx.New(() => new RetainAllImageCache());
+        window.Refresh();
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        Assert.Equal(0, cx.App.Read(outer.Value).Count);
+        Assert.Equal(1, cx.App.Read(own.Value).Count);
+    }
+
+    [Fact]
+    public void RetainAllProviderKeepsOneCachePerElementIdAcrossFrames()
+    {
+        var assets = new MemoryAssets();
+        assets.Files["c.png"] = Png(3, 3, 0xFF123456);
+        (var cx, var window, _) = Open(() => Div().Child(ImageCache(Gpui.ImageCaches.RetainAll("images")).Child(Img("c.png"))), assets);
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        window.Refresh();
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        Assert.Single(window.Scene.PolychromeSprites.AsSpan().ToArray());
+        Assert.Equal(1, assets.Loads);
+        Assert.False(cx.App.AssetCache().Contains<ImageResourceLoader, Resource>(new Resource.Embedded("c.png")));
+    }
+
+    [Fact]
     public void RemovingAnAssetReloadsIt()
     {
         var assets = new MemoryAssets();

@@ -66,7 +66,7 @@ public sealed class Img : Div
     }
 
     /// <summary>Loads resources through <paramref name="cache"/> instead of the app-wide asset cache.</summary>
-    public Img ImageCache<TCache>(Entity<TCache> cache) where TCache : class, IImageCache
+    public new Img ImageCache<TCache>(Entity<TCache> cache) where TCache : class, IImageCache
     {
         _imageCache = new EntityImageCache<TCache>(cache);
         return this;
@@ -76,7 +76,7 @@ public sealed class Img : Div
     {
         ImgState? state = id is { } gid ? window.ElementState<ImgState>(gid) : null;
         int frameIndex = state?.FrameIndex ?? 0;
-        ImageResult? result = _source.UseData(_imageCache, window, cx);
+        ImageResult? result = _source.UseData(window.ResolveImageCache(_imageCache), window, cx);
         _hasReplacement = false;
         switch (result)
         {
@@ -197,7 +197,7 @@ public sealed class Img : Div
         {
             return; // the replacement child paints instead
         }
-        if (_source.UseData(_imageCache, window, cx) is not { Image: { } data } || data.FrameCount == 0)
+        if (_source.UseData(window.ResolveImageCache(_imageCache), window, cx) is not { Image: { } data } || data.FrameCount == 0)
         {
             return;
         }

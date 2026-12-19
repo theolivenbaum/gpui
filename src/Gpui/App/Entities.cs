@@ -181,6 +181,19 @@ public readonly struct WeakEntity<T> : IEquatable<WeakEntity<T>> where T : class
         return true;
     }
 
+    /// <summary>
+    /// Updates the entity in its current window (the last window that drew it). Returns false if it
+    /// was released or has no open window (GPUI's <c>update_in</c>).
+    /// </summary>
+    public bool UpdateIn(AppContextBase cx, Action<T, Window, Context<T>> update)
+    {
+        if (!TryUpgrade(out Entity<T> entity))
+        {
+            return false;
+        }
+        return cx.Core.WithWindow(EntityId, (window, app) => app.UpdateEntity(entity, (state, ecx) => update(state, window, ecx)));
+    }
+
     public bool Equals(WeakEntity<T> other) => EntityId == other.EntityId;
 
     public override bool Equals(object? obj) => obj is WeakEntity<T> other && Equals(other);

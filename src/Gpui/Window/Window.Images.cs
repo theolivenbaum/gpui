@@ -5,6 +5,42 @@ namespace Gpui;
 // Images, SVGs and asynchronously loaded assets (Rust: window.rs paint_image/paint_svg/use_asset).
 public sealed partial class Window
 {
+    private readonly List<IImageCache> _imageCacheStack = [];
+
+    /// <summary>Makes <paramref name="cache"/> the image cache of elements drawn until <see cref="PopImageCache"/>; false (nothing pushed) for null.</summary>
+    internal bool PushImageCache(IImageCache? cache)
+    {
+        if (cache is null)
+        {
+            return false;
+        }
+        _imageCacheStack.Add(cache);
+        return true;
+    }
+
+    internal void PopImageCache() => _imageCacheStack.RemoveAt(_imageCacheStack.Count - 1);
+
+    /// <summary>Runs <paramref name="draw"/> with <paramref name="cache"/> as the image cache of the elements it draws (GPUI's <c>with_image_cache</c>).</summary>
+    public void WithImageCache(IImageCache? cache, Action draw)
+    {
+        bool pushed = PushImageCache(cache);
+        try
+        {
+            draw();
+        }
+        finally
+        {
+            if (pushed)
+            {
+                PopImageCache();
+            }
+        }
+    }
+
+    /// <summary>The cache an image loads through: its own, else the innermost one an ancestor provides, else none (GPUI's <c>resolve_image_cache</c>).</summary>
+    internal IImageCache? ResolveImageCache(IImageCache? explicitCache) =>
+        explicitCache ?? (_imageCacheStack.Count > 0 ? _imageCacheStack[^1] : null);
+
     /// <summary>The view being rendered (or the root view), which redraws when an asset it used finishes loading.</summary>
     public EntityId? CurrentView => _renderingViews.Count > 0 ? _renderingViews.Peek() : _rootView?.Entity.Id;
 

@@ -65,6 +65,54 @@ public sealed class Context<T> : AppContextBase where T : class
         });
     }
 
+    /// <summary>
+    /// Subscribes to events of another entity, calling back in this entity's current window (the
+    /// last window that drew it; <paramref name="window"/> until it's drawn) — GPUI's <c>subscribe_in</c>.
+    /// </summary>
+    public Subscription SubscribeIn<TOther, TEvent>(Entity<TOther> other, Window window, Action<T, Entity<TOther>, TEvent, Window, Context<T>> callback)
+        where TOther : class, IEventEmitter<TEvent>
+    {
+        WeakEntity<T> self = WeakEntity;
+        WeakEntity<TOther> weakOther = other.Downgrade(this);
+        _app.EnsureWindow(EntityId, window.Id);
+        return _app.SubscribeCore(other.EntityId, typeof(TEvent), (evt, app) =>
+        {
+            if (!self.TryUpgrade(out Entity<T> me) || !weakOther.TryUpgrade(out Entity<TOther> them))
+            {
+                return false;
+            }
+            app.WithWindow(me.EntityId, (w, a) => a.UpdateEntity(me, (state, cx) => callback(state, them, (TEvent)evt, w, cx)));
+            return true;
+        });
+    }
+
+    /// <summary>Observes another entity, calling back in this entity's current window (GPUI's <c>observe_in</c>).</summary>
+    public Subscription ObserveIn<TOther>(Entity<TOther> other, Window window, Action<T, Entity<TOther>, Window, Context<T>> callback) where TOther : class
+    {
+        WeakEntity<T> self = WeakEntity;
+        WeakEntity<TOther> weakOther = other.Downgrade(this);
+        _app.EnsureWindow(EntityId, window.Id);
+        return _app.ObserveCore(other.EntityId, app =>
+        {
+            if (!self.TryUpgrade(out Entity<T> me) || !weakOther.TryUpgrade(out Entity<TOther> them))
+            {
+                return false;
+            }
+            app.WithWindow(me.EntityId, (w, a) => a.UpdateEntity(me, (state, cx) => callback(state, them, w, cx)));
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Spawns async work bound to this entity and window; use <see cref="WeakEntity{T}.UpdateIn"/> inside it
+    /// to reach the entity in its current window (GPUI's <c>spawn_in</c>).
+    /// </summary>
+    public Task SpawnIn(Window window, Func<WeakEntity<T>, AsyncApp, Task> work)
+    {
+        _app.EnsureWindow(EntityId, window.Id);
+        return Spawn(work);
+    }
+
     /// <summary>Runs <paramref name="callback"/> with this entity after the current effect cycle.</summary>
     public void Defer(Action<T, Context<T>> callback)
     {
@@ -96,6 +144,25 @@ public sealed class Context<T> : AppContextBase where T : class
     {
         WeakEntity<T> self = WeakEntity;
         return (evt, window, app) => self.Update(app, (state, cx) => handler(state, evt, window, cx));
+    }
+
+    /// <summary>Calls <paramref name="callback"/> with this entity when <paramref name="window"/> moves or resizes (GPUI's <c>observe_window_bounds</c>).</summary>
+    public Subscription ObserveWindowBounds(Window window, Action<T, Window, Context<T>> callback) =>
+        window.ObserveWindowBoundsCore(WindowCallback(callback));
+
+    /// <summary>Calls <paramref name="callback"/> with this entity when <paramref name="window"/> is activated or deactivated (GPUI's <c>observe_window_activation</c>).</summary>
+    public Subscription ObserveWindowActivation(Window window, Action<T, Window, Context<T>> callback) =>
+        window.ObserveWindowActivationCore(WindowCallback(callback));
+
+    /// <summary>Calls <paramref name="callback"/> with this entity when <paramref name="window"/>'s appearance changes (GPUI's <c>observe_window_appearance</c>).</summary>
+    public Subscription ObserveWindowAppearance(Window window, Action<T, Window, Context<T>> callback) =>
+        window.ObserveWindowAppearanceCore(WindowCallback(callback));
+
+    // The observer goes away with the entity, like GPUI's window observers on a Context.
+    private Func<Window, App, bool> WindowCallback(Action<T, Window, Context<T>> callback)
+    {
+        WeakEntity<T> self = WeakEntity;
+        return (window, app) => self.Update(app, (state, cx) => callback(state, window, cx));
     }
 
     /// <summary>Runs <paramref name="callback"/> when this entity is released.</summary>

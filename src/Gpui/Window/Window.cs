@@ -21,6 +21,9 @@ public sealed partial class Window : IDisposable
     private readonly HashSet<EntityId> _renderedViews = [];
     private readonly Stack<EntityId> _renderingViews = new();
     private readonly List<Action<Window, App>> _nextFrameCallbacks = [];
+
+    // This window's line layouts, so cached views' layout ranges stay valid while other windows draw.
+    private readonly TextSystem.LayoutCache _textLayouts = new();
     private ulong _nextHitboxId;
     private bool _dirty = true;
     private bool _drawing;
@@ -151,6 +154,13 @@ public sealed partial class Window : IDisposable
         if (_renderedViews.Contains(entity))
         {
             MarkViewNotified(entity);
+        }
+        else if (!_drawing && _trackedEntities.Contains(entity))
+        {
+            // Read during the last draw: redraw. Cached views that read it are still reused
+            // unless they're notified themselves, as in GPUI. Notifications during a draw don't
+            // dirty the window again (GPUI only invalidates outside its draw phases).
+            Invalidate();
         }
     }
 
@@ -285,14 +295,23 @@ public sealed partial class Window : IDisposable
         _contentMaskStack.Clear();
         _textStyleStack.Clear();
         _opacityStack.Clear();
+        _groupHitboxes.Clear();
+        _prepaintGroups.Clear();
+        _imageCacheStack.Clear();
 
         ElementArena? previousArena = ElementArena.Enter(_nextFrame.Elements);
+        Window? previousDrawing = _app.DrawingWindow;
+        _app.DrawingWindow = this;
+        TextSystem.LayoutCache? previousLayouts = _app.TextSystemCore.EnterWindowCache(_textLayouts);
         try
         {
             DrawElements();
+            _app.TextSystemCore.FinishFrame();
         }
         finally
         {
+            _app.TextSystemCore.ExitWindowCache(previousLayouts);
+            _app.DrawingWindow = previousDrawing;
             ElementArena.Exit(previousArena);
         }
 
@@ -302,13 +321,13 @@ public sealed partial class Window : IDisposable
         _nextFrame.Scene.Finish();
         ResolveFocusPath(_nextFrame);
         (_renderedFrame, _nextFrame) = (_nextFrame, _renderedFrame);
+        TrackAccessedEntities();
         _renderedViews.Clear();
         // Not UnionWith: on an empty set it rebuilds the backing arrays from the source set.
         foreach (EntityId view in _renderedFrame.RenderedViews)
         {
             _renderedViews.Add(view);
         }
-        _app.TextSystemCore.FinishFrame();
         UpdateCursorStyle();
         SyncPlatformInputHandler();
     }

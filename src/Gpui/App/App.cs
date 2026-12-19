@@ -43,6 +43,9 @@ public sealed partial class App : AppContextBase
     internal TextSystem TextSystemCore { get; }
     internal EntityMap Entities { get; } = new();
 
+    /// <summary>The window whose frame is being drawn: entity reads and updates are recorded into it.</summary>
+    internal Window? DrawingWindow { get; set; }
+
     public Keymap Keymap { get; }
 
     /// <summary>The drag in progress, started by an element's <c>OnDrag</c> (GPUI's <c>cx.active_drag</c>).</summary>
@@ -90,6 +93,7 @@ public sealed partial class App : AppContextBase
             {
                 slot.Leased = false;
             }
+            NotifyEntityCreated(entity);
             return entity;
         });
     }
@@ -102,6 +106,7 @@ public sealed partial class App : AppContextBase
     internal T ReadEntity<T>(Entity<T> entity) where T : class
     {
         EntitySlot slot = Entities.Get(entity.EntityId);
+        DrawingWindow?.RecordAccessedEntity(slot.Id);
         if (slot.Leased)
         {
             throw new InvalidOperationException($"Cannot read {typeof(T).Name} while it is being updated.");
@@ -120,6 +125,7 @@ public sealed partial class App : AppContextBase
     {
         _pendingUpdates++;
         EntitySlot slot = Entities.Get(entity.EntityId);
+        DrawingWindow?.RecordAccessedEntity(slot.Id);
         if (slot.Leased)
         {
             _pendingUpdates--;
@@ -203,6 +209,14 @@ public sealed partial class App : AppContextBase
         Updating(() => { });
     }
 
+    private void ReleaseDroppedFocusHandles()
+    {
+        foreach (Window window in _windows.Values)
+        {
+            window.BlurIfFocusReleased();
+        }
+    }
+
     private void ReleaseDroppedEntities()
     {
         while (Entities.TryTakeReleased(out EntitySlot? slot))
@@ -276,6 +290,7 @@ public sealed partial class App : AppContextBase
             while (true)
             {
                 ReleaseDroppedEntities();
+                ReleaseDroppedFocusHandles();
                 if (_pendingEffects.TryDequeue(out Effect? effect))
                 {
                     Apply(effect);
@@ -424,7 +439,18 @@ public sealed partial class App : AppContextBase
     public TResult UpdateWindow<TResult>(WindowId id, Func<Window, App, TResult> update)
     {
         Window window = _windows.GetValueOrDefault(id) ?? throw new InvalidOperationException($"Window {id.Value} is closed.");
-        return Updating(() => update(window, this));
+        return Updating(() =>
+        {
+            _windowUpdateStack.Add(window);
+            try
+            {
+                return update(window, this);
+            }
+            finally
+            {
+                _windowUpdateStack.RemoveAt(_windowUpdateStack.Count - 1);
+            }
+        });
     }
 
     internal void RemoveWindow(WindowId id)
@@ -432,6 +458,7 @@ public sealed partial class App : AppContextBase
         if (_windows.Remove(id, out Window? window))
         {
             window.Dispose();
+            NotifyWindowClosed(id);
         }
         if (_windows.Count == 0 && QuitMode == QuitMode.LastWindowClosed)
         {

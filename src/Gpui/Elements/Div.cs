@@ -12,6 +12,8 @@ internal sealed class InteractiveState
     public MouseDownEvent? PendingClick;
     public bool TooltipPending;
     public int TooltipGeneration;
+    public bool TooltipHidePending;
+    public int TooltipHideGeneration;
 }
 
 /// <summary>
@@ -40,6 +42,11 @@ public partial class Div : Element, IStyled
     private FocusHandle? _focusHandle;
     private KeyContext? _keyContext;
     private bool _occlude;
+    // Listeners added by the less common registration helpers (Div.Listeners.cs), run during paint.
+    private List<Action<Hitbox, Window>>? _extraMouseRegistrations;
+    private List<Action<Window>>? _extraKeyRegistrations;
+    private IImageCacheProvider? _imageCacheProvider;
+    private IImageCache? _imageCache;
 
     private Style _style;
     private Hitbox? _hitbox;
@@ -49,12 +56,28 @@ public partial class Div : Element, IStyled
 
     public override ElementId? Id => _id;
 
+    /// <summary>
+    /// Makes images in this div's subtree load through the cache <paramref name="provider"/> gives,
+    /// unless they name their own (GPUI's <c>Div::image_cache</c>).
+    /// </summary>
+    public Div ImageCache(IImageCacheProvider provider)
+    {
+        _imageCacheProvider = provider;
+        return this;
+    }
+
+    /// <summary>Makes images in this div's subtree load through <paramref name="cache"/>.</summary>
+    public Div ImageCache<TCache>(Entity<TCache> cache) where TCache : class, IImageCache =>
+        ImageCache(new EntityImageCacheProvider<TCache>(cache));
+
     protected override void Reset()
     {
         base.Reset();
         _children.Clear();
         _childLayouts.Clear();
         _id = null;
+        _imageCacheProvider = null;
+        _imageCache = null;
         _hoverStyle = null;
         _activeStyle = null;
         _focusStyle = null;
@@ -67,6 +90,8 @@ public partial class Div : Element, IStyled
         _scrollListeners = null;
         _keyDownListeners = null;
         _keyUpListeners = null;
+        _extraMouseRegistrations = null;
+        _extraKeyRegistrations = null;
         _actionRegistrations = null;
         _hoverListener = null;
         _focusHandle = null;
@@ -240,6 +265,7 @@ public partial class Div : Element, IStyled
         _clickListeners is not null || _mouseDownListeners is not null || _mouseUpListeners is not null || _mouseMoveListeners is not null
         || _scrollListeners is not null || _hoverStyle is not null || _activeStyle is not null || _hoverListener is not null
         || _focusHandle is not null || _occlude || Style.MouseCursor is not null || HasExtendedInteractivity
+        || _extraMouseRegistrations is not null
         || HasOutsideListeners;
 
     /// <summary>
@@ -266,6 +292,9 @@ public partial class Div : Element, IStyled
 
         _childLayouts.Clear();
         bool pushedText = window.PushTextStyle(_style.Text);
+        // Provided once per frame, during layout (GPUI provides it in each phase).
+        _imageCache = _imageCacheProvider?.Provide(window, cx);
+        bool pushedCache = window.PushImageCache(_imageCache);
         try
         {
             foreach (Element child in _children)
@@ -275,6 +304,10 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            if (pushedCache)
+            {
+                window.PopImageCache();
+            }
             if (pushedText)
             {
                 window.PopTextStyle();
@@ -333,6 +366,13 @@ public partial class Div : Element, IStyled
         bool pushedOffset = window.PushElementOffset(scroll);
         // Children see this div's text style during prepaint too (custom elements shape text there).
         bool pushedText = window.PushTextStyle(_style.Text);
+        // Cached views inside compare the groups around them with the ones they were painted in.
+        bool pushedGroup = _group is not null && _hitbox is not null;
+        if (pushedGroup)
+        {
+            window.PushPrepaintGroup(_group!, _hitbox!.Value);
+        }
+        bool pushedCache = window.PushImageCache(_imageCache);
         try
         {
             foreach (Element child in _children)
@@ -342,6 +382,14 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            if (pushedCache)
+            {
+                window.PopImageCache();
+            }
+            if (pushedGroup)
+            {
+                window.PopPrepaintGroup();
+            }
             if (pushedText)
             {
                 window.PopTextStyle();
@@ -371,7 +419,7 @@ public partial class Div : Element, IStyled
         {
             return;
         }
-        bool pushedNode = _focusHandle is not null || _keyContext is not null || _keyDownListeners is not null || _keyUpListeners is not null || _actionRegistrations is not null;
+        bool pushedNode = _focusHandle is not null || _keyContext is not null || _keyDownListeners is not null || _keyUpListeners is not null || _actionRegistrations is not null || _extraKeyRegistrations is not null;
         if (pushedNode)
         {
             window.PushDispatchNode(_keyContext, _focusHandle);
@@ -403,6 +451,13 @@ public partial class Div : Element, IStyled
             {
                 RegisterMouseListeners(hitbox, bounds, window);
                 RegisterExtendedMouseListeners(hitbox, window);
+                if (_extraMouseRegistrations is { } extra)
+                {
+                    foreach (Action<Hitbox, Window> register in extra)
+                    {
+                        register(hitbox, window);
+                    }
+                }
                 RegisterOutsideListeners(hitbox, window);
                 if (_style.MouseCursor is { } cursor)
                 {
@@ -413,6 +468,7 @@ public partial class Div : Element, IStyled
             ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
             bool pushedMask = window.PushContentMask(mask);
             bool pushedText = window.PushTextStyle(_style.Text);
+            bool pushedCache = window.PushImageCache(_imageCache);
             try
             {
                 PaintContent(bounds, _style, window, cx);
@@ -423,6 +479,10 @@ public partial class Div : Element, IStyled
             }
             finally
             {
+                if (pushedCache)
+                {
+                    window.PopImageCache();
+                }
                 if (pushedText)
                 {
                     window.PopTextStyle();
@@ -608,9 +668,11 @@ public partial class Div : Element, IStyled
                 {
                     localPending = e;
                 }
-                if (focus is not null)
+                if (focus is not null && !w.DefaultPrevented)
                 {
                     w.Focus(focus);
+                    // A focusable ancestor must not take the focus back (GPUI prevents the default).
+                    w.PreventDefault();
                 }
                 if (state is not null && hasActiveStyle)
                 {
@@ -690,6 +752,13 @@ public partial class Div : Element, IStyled
 
     private void RegisterKeyListeners(Window window, App cx)
     {
+        if (_extraKeyRegistrations is { } extra)
+        {
+            foreach (Action<Window> register in extra)
+            {
+                register(window);
+            }
+        }
         if (_keyDownListeners is { } downs)
         {
             window.OnKeyEvent<KeyDownEvent>((e, phase, w, app) =>

@@ -28,5 +28,10 @@
     <ProjectReference Include="../../examples/SvgAnimation/SvgAnimation.csproj" />
     <ProjectReference Include="../../examples/GifViewer/GifViewer.csproj" />
     <ProjectReference Include="../../examples/ActiveStateBug/ActiveStateBug.csproj" />
+    <ProjectReference Include="../../examples/SetMenus/SetMenus.csproj" />
+    <ProjectReference Include="../../examples/WindowPositioning/WindowPositioning.csproj" />
+    <ProjectReference Include="../../examples/MoveEntityBetweenWindows/MoveEntityBetweenWindows.csproj" />
+    <ProjectReference Include="../../examples/OwnershipPost/OwnershipPost.csproj" />
+    <ProjectReference Include="../../examples/OnWindowCloseQuit/OnWindowCloseQuit.csproj" />
   </ItemGroup>
 </Project>

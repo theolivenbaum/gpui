@@ -94,6 +94,13 @@ internal sealed class DispatchNode
     }
 }
 
+/// <summary>
+/// An element styled from the group <see cref="Name"/> while painting: the group's depth in the
+/// paint-time group stack (-1 if no such group was found), its hitbox, and whether the mouse was
+/// inside it and it was hovered (GPUI's <c>OuterGroupBinding</c>).
+/// </summary>
+internal readonly record struct GroupBinding(string Name, int ProviderDepth, HitboxId Hitbox, bool WasContaining, bool WasHovered);
+
 /// <summary>A view rendered inside <see cref="Parent"/> (null for the root), linked to the view's previous edge.</summary>
 internal readonly record struct ViewEdge(EntityId View, EntityId? Parent, int PreviousOfView);
 
@@ -139,6 +146,15 @@ internal sealed class Frame : IDisposable
     /// <summary>Element state keys written this frame, in order (GPUI's <c>accessed_element_states</c>).</summary>
     public List<(GlobalElementId Id, Type Type)> AccessedElementStates { get; } = [];
 
+    /// <summary>
+    /// Entities read or updated while this frame was drawn, append-only so cached views replay
+    /// theirs (GPUI's <c>accessed_entities</c>). The window redraws when one of them notifies.
+    /// </summary>
+    public List<EntityId> AccessedEntities { get; } = [];
+
+    /// <summary>Group lookups made while painting, append-only so cached views replay theirs.</summary>
+    public List<GroupBinding> GroupBindings { get; } = [];
+
     /// <summary>Draws deferred to after the main tree, with the ranges they recorded.</summary>
     public List<DeferredDraw> DeferredDraws { get; } = [];
     public HitTest HitTest { get; } = new();
@@ -176,6 +192,8 @@ internal sealed class Frame : IDisposable
         ViewEdges.Clear();
         ViewEdgeHeads.Clear();
         AccessedElementStates.Clear();
+        AccessedEntities.Clear();
+        GroupBindings.Clear();
         DeferredDraws.Clear();
         MouseListeners.Clear();
         CursorStyles.Clear();

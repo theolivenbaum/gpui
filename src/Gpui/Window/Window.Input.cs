@@ -9,7 +9,10 @@ public sealed partial class Window
     public FocusId? FocusedId => _focusedId;
 
     /// <summary>The focused handle, if any (GPUI's <c>window.focused()</c>).</summary>
-    public FocusHandle? FocusedHandle { get; private set; }
+    public FocusHandle? FocusedHandle => _focusedHandle is { } weak && weak.TryGetTarget(out FocusHandle? handle) ? handle : null;
+
+    // Weak, like GPUI's ref-counted focus handles: once no one holds the handle, the window blurs.
+    private WeakReference<FocusHandle>? _focusedHandle;
 
     private void HookPlatformCallbacks()
     {
@@ -27,26 +30,45 @@ public sealed partial class Window
             ViewportSize = size;
             ScaleFactor = scale;
             Refresh();
+            NotifyObservers(_boundsObservers);
         };
+        callbacks.Moved = () => NotifyObservers(_boundsObservers);
         callbacks.ActiveStatusChange = active =>
         {
             IsActive = active;
             Refresh();
+            NotifyObservers(_activationObservers);
         };
         callbacks.HoverStatusChange = _ => Invalidate();
-        callbacks.ShouldClose = () => true;
+        callbacks.ShouldClose = ShouldClose;
         callbacks.Close = () => _app.Updating(() => _app.RemoveWindow(Id));
-        callbacks.AppearanceChanged = Refresh;
+        callbacks.AppearanceChanged = () =>
+        {
+            Refresh();
+            NotifyObservers(_appearanceObservers);
+        };
         callbacks.HitTestWindowControl = () => WindowControlAreaAt(PlatformWindow.MousePosition);
     }
 
     /// <summary>Stops the current event from reaching further listeners.</summary>
     public void StopPropagation() => _propagateEvent = false;
 
+    private bool _defaultPrevented;
+
+    /// <summary>
+    /// Marks the current event's default action as handled, e.g. stops focusable ancestors from
+    /// taking focus on this mouse down (GPUI's <c>prevent_default</c>).
+    /// </summary>
+    public void PreventDefault() => _defaultPrevented = true;
+
+    /// <summary>Whether a listener called <see cref="PreventDefault"/> for the current event.</summary>
+    public bool DefaultPrevented => _defaultPrevented;
+
     /// <summary>Feeds an input event to the window, as the platform does. Public for tests and simulators.</summary>
     public DispatchEventResult DispatchEvent(PlatformInput input)
     {
         _propagateEvent = true;
+        _defaultPrevented = false;
         switch (input)
         {
             case MouseDownEvent or MouseUpEvent:
@@ -86,7 +108,7 @@ public sealed partial class Window
             default:
                 break;
         }
-        return new DispatchEventResult(_propagateEvent, false);
+        return new DispatchEventResult(_propagateEvent, _defaultPrevented);
     }
 
     private readonly HitTest _previousHitTest = new();
@@ -163,7 +185,7 @@ public sealed partial class Window
             return;
         }
         _focusedId = handle.Id;
-        FocusedHandle = handle;
+        _focusedHandle = new WeakReference<FocusHandle>(handle);
         ResolveFocusPath(_renderedFrame);
         Refresh();
     }
@@ -171,9 +193,18 @@ public sealed partial class Window
     public void Blur()
     {
         _focusedId = null;
-        FocusedHandle = null;
+        _focusedHandle = null;
         _renderedFrame.FocusPath.Clear();
         Refresh();
+    }
+
+    /// <summary>Blurs the window if its focused handle was garbage collected (GPUI's <c>release_dropped_focus_handles</c>).</summary>
+    internal void BlurIfFocusReleased()
+    {
+        if (_focusedHandle is { } weak && !weak.TryGetTarget(out _))
+        {
+            Blur();
+        }
     }
 
     internal bool FocusPathContains(FocusId id) => CurrentFrameForQueries.FocusPath.Contains(id);

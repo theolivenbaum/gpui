@@ -17,18 +17,13 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     private readonly Dictionary<Font, FontId> _fontIds = [];
     private readonly Dictionary<FontId, FontMetrics> _metrics = [];
     private readonly Dictionary<RenderGlyphParams, Bounds<DevicePixels>> _rasterBounds = [];
-    private Dictionary<LineKey, LineLayout> _currentFrame = [];
-    private Dictionary<LineKey, LineLayout> _previousFrame = [];
-    private Dictionary<TextKey, (TextRun[] Runs, WrappedLine[] Lines)> _currentText = [];
-    private Dictionary<TextKey, (TextRun[] Runs, WrappedLine[] Lines)> _previousText = [];
+    // Line and paragraph layouts of this and the previous frame. Each window has its own (GPUI's
+    // per-window `WindowTextSystem`), active while it draws; text shaped outside a draw uses the app's.
+    private readonly LayoutCache _appCache = new();
+    private LayoutCache? _windowCache;
 
-    // The keys put into the current frame's caches, in order (GPUI's `LineLayoutIndex`), so a
-    // cached view that reuses last frame's output can carry its layouts into this frame.
-    private List<LineKey> _currentLineKeys = [];
-    private List<LineKey> _previousLineKeys = [];
-    private List<TextKey> _currentTextKeys = [];
-    private List<TextKey> _previousTextKeys = [];
-    private ulong _generation;
+    private LayoutCache Cache => _windowCache ?? _appCache;
+
 
     public IPlatformTextSystem Platform { get; } = platform;
 
@@ -100,70 +95,111 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     public LineLayout LayoutLine(string text, Pixels fontSize, ReadOnlySpan<FontRun> runs)
     {
         var key = new LineKey(text, fontSize, HashRuns(runs));
-        if (_currentFrame.TryGetValue(key, out LineLayout? layout))
+        LayoutCache cache = Cache;
+        if (cache.CurrentFrame.TryGetValue(key, out LineLayout? layout))
         {
             return layout;
         }
-        if (_previousFrame.Remove(key, out layout))
+        if (cache.PreviousFrame.Remove(key, out layout))
         {
-            _currentFrame.Add(key, layout);
-            _currentLineKeys.Add(key);
+            cache.CurrentFrame.Add(key, layout);
+            cache.CurrentLineKeys.Add(key);
             return layout;
         }
         layout = Platform.LayoutLine(text, fontSize, runs);
-        _currentFrame.Add(key, layout);
-        _currentLineKeys.Add(key);
+        cache.CurrentFrame.Add(key, layout);
+        cache.CurrentLineKeys.Add(key);
         return layout;
     }
 
     /// <summary>Called once per frame: layouts not used during the last frame are dropped.</summary>
     public void FinishFrame()
     {
-        (_previousFrame, _currentFrame) = (_currentFrame, _previousFrame);
-        _currentFrame.Clear();
-        (_previousText, _currentText) = (_currentText, _previousText);
-        _currentText.Clear();
-        (_previousLineKeys, _currentLineKeys) = (_currentLineKeys, _previousLineKeys);
-        _currentLineKeys.Clear();
-        (_previousTextKeys, _currentTextKeys) = (_currentTextKeys, _previousTextKeys);
-        _currentTextKeys.Clear();
-        _generation++;
+        Cache.FinishFrame();
+        if (_windowCache is not null)
+        {
+            // Text shaped outside draws ages with the frames of whichever windows draw.
+            _appCache.FinishFrame();
+        }
     }
 
     /// <summary>The position in this frame's layout caches (GPUI's <c>layout_index</c>).</summary>
-    public LineLayoutIndex LayoutIndex() => new(_generation, _currentLineKeys.Count, _currentTextKeys.Count);
+    public LineLayoutIndex LayoutIndex() => Cache.LayoutIndex();
 
     /// <summary>
     /// Keeps the layouts used between <paramref name="start"/> and <paramref name="end"/> of the
     /// previous frame cached for this one, because the output that used them was reused
     /// (GPUI's <c>reuse_layouts</c>). Ranges from older frames are ignored.
     /// </summary>
-    public void ReuseLayouts(LineLayoutIndex start, LineLayoutIndex end)
+    public void ReuseLayouts(LineLayoutIndex start, LineLayoutIndex end) => Cache.ReuseLayouts(start, end);
+
+    /// <summary>Makes <paramref name="cache"/> the layout cache until <see cref="ExitWindowCache"/> (while a window draws).</summary>
+    internal LayoutCache? EnterWindowCache(LayoutCache cache)
     {
-        if (start.Generation + 1 != _generation || end.Generation != start.Generation)
+        LayoutCache? previous = _windowCache;
+        _windowCache = cache;
+        return previous;
+    }
+
+    internal void ExitWindowCache(LayoutCache? previous) => _windowCache = previous;
+
+    /// <summary>One window's line and paragraph layouts for the current and previous frame.</summary>
+    internal sealed class LayoutCache
+    {
+        public Dictionary<LineKey, LineLayout> CurrentFrame = [];
+        public Dictionary<LineKey, LineLayout> PreviousFrame = [];
+        public Dictionary<TextKey, (TextRun[] Runs, WrappedLine[] Lines)> CurrentText = [];
+        public Dictionary<TextKey, (TextRun[] Runs, WrappedLine[] Lines)> PreviousText = [];
+
+        // The keys put into the current frame's caches, in order (GPUI's `LineLayoutIndex`), so a
+        // cached view that reuses last frame's output can carry its layouts into this frame.
+        public List<LineKey> CurrentLineKeys = [];
+        public List<LineKey> PreviousLineKeys = [];
+        public List<TextKey> CurrentTextKeys = [];
+        public List<TextKey> PreviousTextKeys = [];
+        public ulong Generation;
+
+        public void FinishFrame()
         {
-            return;
+            (PreviousFrame, CurrentFrame) = (CurrentFrame, PreviousFrame);
+            CurrentFrame.Clear();
+            (PreviousText, CurrentText) = (CurrentText, PreviousText);
+            CurrentText.Clear();
+            (PreviousLineKeys, CurrentLineKeys) = (CurrentLineKeys, PreviousLineKeys);
+            CurrentLineKeys.Clear();
+            (PreviousTextKeys, CurrentTextKeys) = (CurrentTextKeys, PreviousTextKeys);
+            CurrentTextKeys.Clear();
+            Generation++;
         }
-        // Every key is listed again (even one already carried over), so the positions of
-        // ranges nested in this one move by the same offset. Layouts only ever help: a range
-        // that doesn't line up (another window drew in between) just reuses less.
-        for (int i = Math.Max(start.Lines, 0); i < end.Lines && i < _previousLineKeys.Count; i++)
+
+        public LineLayoutIndex LayoutIndex() => new(Generation, CurrentLineKeys.Count, CurrentTextKeys.Count);
+
+        public void ReuseLayouts(LineLayoutIndex start, LineLayoutIndex end)
         {
-            LineKey key = _previousLineKeys[i];
-            if (_previousFrame.Remove(key, out LineLayout? layout))
+            if (start.Generation + 1 != Generation || end.Generation != start.Generation)
             {
-                _currentFrame.Add(key, layout);
+                return;
             }
-            _currentLineKeys.Add(key);
-        }
-        for (int i = Math.Max(start.Texts, 0); i < end.Texts && i < _previousTextKeys.Count; i++)
-        {
-            TextKey key = _previousTextKeys[i];
-            if (_previousText.Remove(key, out var text))
+            // Every key is listed again (even one already carried over), so the positions of
+            // ranges nested in this one move by the same offset.
+            for (int i = Math.Max(start.Lines, 0); i < end.Lines && i < PreviousLineKeys.Count; i++)
             {
-                _currentText[key] = text;
+                LineKey key = PreviousLineKeys[i];
+                if (PreviousFrame.Remove(key, out LineLayout? layout))
+                {
+                    CurrentFrame.Add(key, layout);
+                }
+                CurrentLineKeys.Add(key);
             }
-            _currentTextKeys.Add(key);
+            for (int i = Math.Max(start.Texts, 0); i < end.Texts && i < PreviousTextKeys.Count; i++)
+            {
+                TextKey key = PreviousTextKeys[i];
+                if (PreviousText.Remove(key, out var text))
+                {
+                    CurrentText[key] = text;
+                }
+                CurrentTextKeys.Add(key);
+            }
         }
     }
 
@@ -181,9 +217,9 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     /// <summary>A position in the text system's per-frame layout caches.</summary>
     public readonly record struct LineLayoutIndex(ulong Generation, int Lines, int Texts);
 
-    private readonly record struct LineKey(string Text, Pixels FontSize, ulong RunsHash);
+    internal readonly record struct LineKey(string Text, Pixels FontSize, ulong RunsHash);
 
-    private readonly record struct TextKey(string Text, Pixels FontSize, int RunsHash, Pixels? WrapWidth, int? LineClamp);
+    internal readonly record struct TextKey(string Text, Pixels FontSize, int RunsHash, Pixels? WrapWidth, int? LineClamp);
 
     private static int HashTextRuns(ReadOnlySpan<TextRun> runs)
     {
@@ -204,22 +240,23 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         // Layout measures text at several widths per frame and every frame rebuilds its elements,
         // so shaped paragraphs are cached for this and the previous frame.
         var key = new TextKey(text, fontSize, HashTextRuns(runs), wrapWidth, lineClamp);
-        if (_currentText.TryGetValue(key, out var hit) && runs.SequenceEqual(hit.Runs))
+        LayoutCache cache = Cache;
+        if (cache.CurrentText.TryGetValue(key, out var hit) && runs.SequenceEqual(hit.Runs))
         {
             return hit.Lines;
         }
-        if (_previousText.Remove(key, out hit) && runs.SequenceEqual(hit.Runs))
+        if (cache.PreviousText.Remove(key, out hit) && runs.SequenceEqual(hit.Runs))
         {
-            _currentText[key] = hit;
-            _currentTextKeys.Add(key);
+            cache.CurrentText[key] = hit;
+            cache.CurrentTextKeys.Add(key);
             return hit.Lines;
         }
         WrappedLine[] lines = ShapeTextUncached(text, fontSize, runs, wrapWidth, lineClamp);
-        if (!_currentText.ContainsKey(key))
+        if (!cache.CurrentText.ContainsKey(key))
         {
-            _currentTextKeys.Add(key);
+            cache.CurrentTextKeys.Add(key);
         }
-        _currentText[key] = (runs.ToArray(), lines);
+        cache.CurrentText[key] = (runs.ToArray(), lines);
         return lines;
     }
 

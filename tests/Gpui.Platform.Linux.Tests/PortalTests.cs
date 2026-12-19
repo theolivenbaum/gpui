@@ -294,13 +294,14 @@ public sealed class X11PortalTests(XvfbFixture xvfb, DBusDaemonFixture dbus) : I
         await using FakePortal fake = await FakePortal.StartAsync(bus);
         fake.Settings[(XdgDesktopPortal.GnomeWmPreferencesNamespace, "button-layout")] = DBusVariant.String("close,minimize:maximize");
         using X11TestApp app = X11TestApp.Start(xvfb.Server, new X11PlatformOptions { ScaleFactor = 1, SessionBusAddress = bus });
+        app.WaitUntil(a => a.ButtonLayout?.ToString() == "close,minimize:maximize", "the initial layout was read");
+        // Subscribed only after the initial read: it may land before the test could subscribe.
         var layouts = new List<string?>();
         app.Invoke(a => a.OnButtonLayoutChange(cx => layouts.Add(cx.ButtonLayout?.ToString())).Detach());
-        app.WaitUntil(a => a.ButtonLayout?.ToString() == "close,minimize:maximize", "the initial layout was read");
         // Unparseable layouts fall back to the Linux default, as in Rust.
         await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeWmPreferencesNamespace, "button-layout", DBusVariant.String("bogus"));
         app.WaitUntil(a => a.ButtonLayout == WindowButtonLayout.LinuxDefault, "the layout fell back to the default");
-        Assert.Equal(["close,minimize:maximize", ":minimize,maximize,close"], app.Invoke(_ => layouts.ToArray()));
+        Assert.Equal([":minimize,maximize,close"], app.Invoke(_ => layouts.ToArray()));
         // X11 leaves the text scale to Xft.dpi.
         await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeInterfaceNamespace, "text-scaling-factor", new DBusVariant("d", 2.0));
         Assert.Equal(1f, app.Invoke(a => a.TextScaleFactor));
