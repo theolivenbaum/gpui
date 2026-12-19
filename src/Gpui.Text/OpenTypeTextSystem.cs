@@ -2,6 +2,7 @@ using System.Numerics;
 using HarfBuzz;
 using HarfBuzz.Collection;
 using HarfBuzz.Raster;
+using HarfBuzz.Raster.Hinting;
 using HarfBuzz.Shaping;
 using HarfBuzz.Unicode;
 using OT = HarfBuzz;
@@ -312,6 +313,12 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         return glyph.IsNotDef ? null : new Gpui.GlyphId(glyph.Value);
     }
 
+    /// <summary>
+    /// GPUI's render_glyph_image builds its swash scaler with <c>.hint(true)</c> at font size × scale factor; the
+    /// hinting instance does not depend on the subpixel offset, which is applied to the hinted outline.
+    /// </summary>
+    private const GlyphHinting Hinting = GlyphHinting.Smooth;
+
     // As GPUI's render_glyph_image: the variant fraction is divided by the scale factor.
     private static Vector2 SubpixelOffset(in RenderGlyphParams glyph) =>
         new((float)glyph.SubpixelVariantX / TextSystem.SubpixelVariantsX / glyph.ScaleFactor,
@@ -326,7 +333,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 Vector2.Zero, face.Variations);
             return new Bounds<DevicePixels>(new Point<DevicePixels>(c.X, c.Y), new Size<DevicePixels>(c.Width, c.Height));
         }
-        RasterBounds b = GlyphRasterizer.Shared.GetRasterBounds(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, SubpixelOffset(glyph));
+        RasterBounds b = GlyphRasterizer.Shared.GetRasterBounds(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, SubpixelOffset(glyph), Hinting);
         return new Bounds<DevicePixels>(new Point<DevicePixels>(b.X, b.Y), new Size<DevicePixels>(b.Width, b.Height));
     }
 
@@ -355,7 +362,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             return RasterizeSubpixel(face, glyph, bounds, rasterBounds.Size);
         }
         byte[] bytes = new byte[width * height];
-        if (!GlyphRasterizer.Shared.Rasterize(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, SubpixelOffset(glyph), bounds, bytes, width))
+        if (!GlyphRasterizer.Shared.Rasterize(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, SubpixelOffset(glyph), Hinting, bounds, bytes, width))
         {
             return null;
         }
@@ -385,9 +392,9 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             Span<byte> red = channels.AsSpan(0, count), green = channels.AsSpan(count, count), blue = channels.AsSpan(count * 2, count);
             GlyphRasterizer rasterizer = GlyphRasterizer.Shared;
-            if (!rasterizer.Rasterize(face, id, pixelSize, offset + new Vector2(SubpixelChannelOffset, 0), bounds, red, width)
-                || !rasterizer.Rasterize(face, id, pixelSize, offset, bounds, green, width)
-                || !rasterizer.Rasterize(face, id, pixelSize, offset - new Vector2(SubpixelChannelOffset, 0), bounds, blue, width))
+            if (!rasterizer.Rasterize(face, id, pixelSize, offset + new Vector2(SubpixelChannelOffset, 0), Hinting, bounds, red, width)
+                || !rasterizer.Rasterize(face, id, pixelSize, offset, Hinting, bounds, green, width)
+                || !rasterizer.Rasterize(face, id, pixelSize, offset - new Vector2(SubpixelChannelOffset, 0), Hinting, bounds, blue, width))
             {
                 return null;
             }

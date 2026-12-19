@@ -3,7 +3,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="HarfBuzz.Net" Version="0.1.0-preview.5" />
+    <PackageVersion Include="HarfBuzz.Net" Version="0.1.0-preview.6-hinting" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>
 </Project>
