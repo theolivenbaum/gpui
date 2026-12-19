@@ -1078,8 +1078,8 @@ public sealed partial class LayoutTree
                 {
                     // For some reason this particular usage of max_width is an exception to the rule that
                     // max_width's transfer using the aspect_ratio (if set). Both Chrome and Firefox agree.
-                    var padding = childStyle.Padding.ResolveOrZero(constants.NodeInnerSize);
-                    var border = childStyle.Border.ResolveOrZero(constants.NodeInnerSize);
+                    var padding = childStyle.Padding.ResolveOrZero(constants.NodeInnerSize.Width);
+                    var border = childStyle.Border.ResolveOrZero(constants.NodeInnerSize.Width);
                     var pbSum = padding.Add(border).SumAxes();
                     var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? pbSum : default;
                     var maxSizeIgnoringAspectRatio = childStyle.MaxSize.MaybeResolve(constants.NodeInnerSize).MaybeAdd(boxSizingAdjustment);

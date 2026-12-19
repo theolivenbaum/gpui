@@ -1,0 +1,121 @@
+namespace Gpui.Tests;
+
+/// <summary>
+/// Regressions found by comparing the visual scene catalog with the original Rust renders
+/// (<c>tests/Gpui.VisualTests/Original</c>).
+/// </summary>
+public class OriginalParityTests
+{
+    private static readonly Hsla Marker = Rgb(0x123456);
+
+    private static Quad MarkerQuad(Scene scene) =>
+        scene.Quads.AsSpan().ToArray().Single(q => q.Background.SolidColor == Marker);
+
+    private static (float X, float Y, float W, float H) Box(in Quad quad) =>
+        (quad.Bounds.Origin.X.Value, quad.Bounds.Origin.Y.Value, quad.Bounds.Size.Width.Value, quad.Bounds.Size.Height.Value);
+
+    private static Div MarkerRow() => Div().H(Px(24)).WFull().Bg(Marker);
+
+    private sealed class PaddedView(Func<IIntoElement> padded) : IRender<PaddedView>
+    {
+        public IIntoElement Render(Window window, Context<PaddedView> cx) =>
+            Div().Size(Px(400)).Child(Div().Relative().W(Px(200)).Child(padded()));
+    }
+
+    // In Taffy every percentage padding resolves against the containing block's width:
+    // 10% of a 200 px wide parent is 20 px on all four sides.
+    [Fact]
+    public void PercentagePaddingOfADivResolvesAgainstTheParentWidth()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new PaddedView(() => Div().W(Px(160)).H(Px(64)).P(Relative(0.1f)).Child(MarkerRow()))));
+        Quad quad = MarkerQuad(window.Scene);
+        Assert.Equal((20f, 20f, 120f, 24f), Box(quad));
+    }
+
+    [Fact]
+    public void PercentagePaddingOfAListResolvesAgainstTheParentWidth()
+    {
+        var cx = new TestAppContext(0);
+        var state = new ListState(1, ListAlignment.Top, Px(0));
+        var window = cx.OpenWindow((_, app) => app.New(() => new PaddedView(() => List(state, (_, _, _) => MarkerRow()).W(Px(160)).H(Px(64)).P(Relative(0.1f)))));
+        Quad quad = MarkerQuad(window.Scene);
+        Assert.Equal((20f, 20f, 120f, 24f), Box(quad));
+    }
+
+    [Fact]
+    public void PercentagePaddingOfAUniformListResolvesAgainstTheParentWidth()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new PaddedView(() => UniformList("padded", 1, (range, _, _) => [MarkerRow()]).W(Px(160)).H(Px(64)).P(Relative(0.1f)))));
+        Quad quad = MarkerQuad(window.Scene);
+        Assert.Equal((20f, 20f, 120f, 24f), Box(quad));
+    }
+
+    private sealed class FnView(Func<IIntoElement> render) : IRender<FnView>
+    {
+        public IIntoElement Render(Window window, Context<FnView> cx) => render();
+    }
+
+    private static uint RowColor(int index) => 0x200000u + (uint)index;
+
+    // Rust keeps a list's scroll position as an item and an offset into it, so scrolling to row 50
+    // shows row 50 at the top even though rows are measured taller than the estimate. The port kept a
+    // pixel offset computed from estimated heights and showed row 47.
+    [Fact]
+    public void ListScrollToStaysOnTheItemWhenMeasuredHeightsReplaceEstimates()
+    {
+        var cx = new TestAppContext(0);
+        var state = new ListState(200, ListAlignment.Top, Px(200));
+        state.ScrollTo(new ListOffset(50, Px(10.5f)));
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() =>
+            Div().W(Px(200)).H(Px(300)).Child(List(state, (index, _, _) => Div().WFull().H(Px(24 + (index % 4 * 12))).Bg(Rgb(RowColor(index)))).SizeFull()))));
+
+        Quad top = window.Scene.Quads.AsSpan().ToArray().Where(q => q.Bounds.Origin.Y.Value <= 0).MaxBy(q => q.Bounds.Origin.Y.Value);
+        Assert.Equal(Rgb(RowColor(50)), top.Background.SolidColor);
+        // -10.5 snaps half toward zero, like Rust's `pixel_snap`.
+        Assert.Equal(-10f, top.Bounds.Origin.Y.Value);
+        Assert.Equal(new ListOffset(50, Px(10.5f)), state.LogicalScrollTop);
+    }
+
+    // Rust measures text without a wrap width for min-content, so a flex item holding text doesn't
+    // shrink below its unwrapped width (the port wrapped "border + shadow" to two lines).
+    [Fact]
+    public void TextMinContentWidthIsItsUnwrappedWidth()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() =>
+            Div().Flex().FlexCol().Child(Div().Flex().W(Px(20)).Child(Div().Bg(Marker).Child("border + shadow"))).Child(Div().Flex().Child(Div().Bg(Rgb(0x654321)).Child("border + shadow"))))));
+
+        Quad[] quads = window.Scene.Quads.AsSpan().ToArray();
+        Quad narrow = quads.Single(q => q.Background.SolidColor == Marker);
+        Quad wide = quads.Single(q => q.Background.SolidColor == Rgb(0x654321));
+        Assert.Equal(wide.Bounds.Size, narrow.Bounds.Size);
+        Assert.True(narrow.Bounds.Size.Width.Value > 20);
+    }
+
+    // Rust lays out in device pixels with every authored length rounded to a whole device pixel
+    // first: at 1.5x two 19 px rows take 28 + 28 device pixels, not round(57) = 57.
+    [Fact]
+    public void LayoutRoundsAuthoredLengthsToDevicePixelsBeforeLayout()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() =>
+            Div().Flex().FlexCol().Child(Div().H(Px(19))).Child(Div().H(Px(19))).Child(Div().H(Px(10)).W(Px(10)).Bg(Marker)))));
+        window.PlatformWindow.ScaleFactor = 1.5f;
+        window.Refresh();
+
+        Assert.Equal((0f, 56f, 15f, 15f), Box(MarkerQuad(window.Scene)));
+    }
+
+    // Rust snaps quad edges half toward zero (`round_to_device_pixel`), not half to even.
+    [Fact]
+    public void QuadEdgesSnapHalfTowardZero()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() =>
+            new Canvas((bounds, w, _) => w.PaintQuad(PaintQuad.Fill(new Bounds<Pixels>(new Point<Pixels>(Px(2.5f), Px(3.5f)), new Size<Pixels>(Px(4), Px(4))), Marker))).SizeFull())));
+
+        Assert.Equal((2f, 3f, 4f, 4f), Box(MarkerQuad(window.Scene)));
+    }
+}

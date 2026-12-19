@@ -130,8 +130,11 @@ public sealed partial class LayoutTree
             }
 
             // 3. Perform final item layout and return content height.
-            var resolvedPadding = rawPadding.ResolveOrZero((float?)containerOuterWidth);
-            var resolvedBorder = rawBorder.ResolveOrZero((float?)containerOuterWidth);
+            // Percentage padding and borders resolve against the containing block's width, not the
+            // box's own (Taffy 0.16's fix, which GPUI uses); the box's width is the fallback at the root.
+            var percentageResolutionWidth = parentSize.Width ?? containerOuterWidth;
+            var resolvedPadding = rawPadding.ResolveOrZero((float?)percentageResolutionWidth);
+            var resolvedBorder = rawBorder.ResolveOrZero((float?)percentageResolutionWidth);
             var resolvedContentBoxInset = resolvedPadding.Add(resolvedBorder).Add(scrollbarGutter);
             var (inflowContentSize, intrinsicOuterHeight, firstChildTopMarginSet, lastChildBottomMarginSet) =
                 PerformFinalLayoutOnInFlowChildren(items, containerOuterWidth, contentBoxInset, resolvedContentBoxInset, ownMarginsCollapseWithChildren);
@@ -224,8 +227,8 @@ public sealed partial class LayoutTree
             }
 
             var aspectRatio = childStyle.AspectRatio;
-            var padding = childStyle.Padding.ResolveOrZero(nodeInnerSize);
-            var border = childStyle.Border.ResolveOrZero(nodeInnerSize);
+            var padding = childStyle.Padding.ResolveOrZero(nodeInnerSize.Width);
+            var border = childStyle.Border.ResolveOrZero(nodeInnerSize.Width);
             var pbSum = padding.Add(border).SumAxes();
             var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? pbSum : default;
 

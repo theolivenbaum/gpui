@@ -252,13 +252,13 @@ public abstract class Element : IIntoElement
     {
         LayoutId layoutId = RequestLayoutInternal(window, cx);
         window.LayoutEngine.ComputeLayout(layoutId, availableSpace, window, cx);
-        return window.LayoutEngine.LayoutBounds(layoutId).Size;
+        return window.LayoutEngine.LayoutBounds(layoutId, window.ScaleFactor).Size;
     }
 
     /// <summary>Prepaints with this element's layout origin moved to <paramref name="origin"/>.</summary>
     public void PrepaintAt(Point<Pixels> origin, Window window, App cx)
     {
-        Bounds<Pixels> layoutBounds = window.LayoutEngine.LayoutBounds(_layoutId);
+        Bounds<Pixels> layoutBounds = window.LayoutEngine.LayoutBounds(_layoutId, window.ScaleFactor);
         window.WithElementOffset(origin - layoutBounds.Origin, () => PrepaintInternal(window, cx));
     }
 

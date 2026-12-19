@@ -60,6 +60,12 @@ public sealed class LayoutEngine
 
     public int NodeCount => _tree.Count;
 
+    /// <summary>
+    /// Whether the measure call in progress is the leaf's final layout (Rust's <c>final_layout</c>):
+    /// the size it is measured with is the size it gets, so its measurement is the one to paint.
+    /// </summary>
+    public bool IsFinalMeasure { get; private set; }
+
     public void Clear()
     {
         _tree.Clear();
@@ -70,9 +76,9 @@ public sealed class LayoutEngine
         _measureAdaptersUsed = 0;
     }
 
-    public LayoutId RequestLayout(in Style style, Pixels remSize, ReadOnlySpan<LayoutId> children)
+    public LayoutId RequestLayout(in Style style, Pixels remSize, float scaleFactor, ReadOnlySpan<LayoutId> children)
     {
-        L.LayoutStyle layoutStyle = ToLayoutStyle(style, remSize);
+        L.LayoutStyle layoutStyle = ToLayoutStyle(style, new Units(remSize, scaleFactor));
         if (children.IsEmpty)
         {
             return new LayoutId(_tree.NewLeaf(layoutStyle).Index);
@@ -85,7 +91,7 @@ public sealed class LayoutEngine
         return new LayoutId(_tree.NewWithChildren(layoutStyle, nodes).Index);
     }
 
-    public LayoutId RequestMeasuredLayout(in Style style, Pixels remSize, IMeasurable measurable)
+    public LayoutId RequestMeasuredLayout(in Style style, Pixels remSize, float scaleFactor, IMeasurable measurable)
     {
         MeasureAdapter adapter;
         if (_measureAdaptersUsed < _measureAdapters.Count)
@@ -99,7 +105,8 @@ public sealed class LayoutEngine
         }
         _measureAdaptersUsed++;
         adapter.Target = measurable;
-        return new LayoutId(_tree.NewLeafWithMeasure(ToLayoutStyle(style, remSize), adapter).Index);
+        adapter.ScaleFactor = scaleFactor;
+        return new LayoutId(_tree.NewLeafWithMeasure(ToLayoutStyle(style, new Units(remSize, scaleFactor)), adapter).Index);
     }
 
     public void ComputeLayout(LayoutId root, SizeOf<AvailableSpace> availableSpace, Window window, App app)
@@ -108,7 +115,9 @@ public sealed class LayoutEngine
         _app = app;
         try
         {
-            _tree.ComputeLayout(new L.NodeId(root.Value), new L.Size<L.AvailableSpace>(availableSpace.Width.ToLayout(), availableSpace.Height.ToLayout()));
+            // Like Rust's taffy integration, layout runs in device pixels.
+            float scale = window.ScaleFactor;
+            _tree.ComputeLayout(new L.NodeId(root.Value), new L.Size<L.AvailableSpace>(ToDevice(availableSpace.Width, scale), ToDevice(availableSpace.Height, scale)));
         }
         finally
         {
@@ -117,14 +126,48 @@ public sealed class LayoutEngine
         }
     }
 
-    /// <summary>Bounds relative to the layout root (the window, or the root passed to compute).</summary>
-    public Bounds<Pixels> LayoutBounds(LayoutId id)
+    private static L.AvailableSpace ToDevice(AvailableSpace space, float scale) => space.Kind switch
+    {
+        AvailableSpaceKind.Definite => L.AvailableSpace.Definite(space.Value.Value * scale),
+        AvailableSpaceKind.MinContent => L.AvailableSpace.MinContent,
+        AvailableSpaceKind.MaxContent => L.AvailableSpace.MaxContent,
+    };
+
+    /// <summary>
+    /// Bounds relative to the layout root (the window, or the root passed to compute), with their
+    /// corners snapped to device pixels like Rust's <c>LayoutEngine::layout_bounds</c>: the unsnapped
+    /// absolute origin and far corner are each rounded half toward zero.
+    /// </summary>
+    public Bounds<Pixels> LayoutBounds(LayoutId id, float scaleFactor)
+    {
+        (float x, float y, float width, float height) = OuterLayout(id);
+        float left = RoundHalfTowardZero(x), top = RoundHalfTowardZero(y);
+        float right = RoundHalfTowardZero(x + width), bottom = RoundHalfTowardZero(y + height);
+        return new Bounds<Pixels>(new Point<Pixels>(left / scaleFactor, top / scaleFactor), new Size<Pixels>((right - left) / scaleFactor, (bottom - top) / scaleFactor));
+    }
+
+    /// <summary>The node's padding, each edge snapped like its bounds (Rust's <c>LayoutEngine::snapped_padding</c>).</summary>
+    public Edges<Pixels> Padding(LayoutId id, float scaleFactor)
+    {
+        (float x, float y, float width, float height) = OuterLayout(id);
+        L.Rect<float> padding = _tree.GetLayout(new L.NodeId(id.Value)).Padding;
+        float farX = x + width, farY = y + height;
+        float Span(float start, float end) => (RoundHalfTowardZero(end) - RoundHalfTowardZero(start)) / scaleFactor;
+        return new Edges<Pixels>(Span(y, y + padding.Top), Span(farX - padding.Right, farX), Span(farY - padding.Bottom, farY), Span(x, x + padding.Left));
+    }
+
+    /// <summary>Rounds a logical coordinate to a device pixel, half toward zero (Rust's <c>round_to_device_pixel</c>), in logical pixels.</summary>
+    internal static float Snap(float value, float scaleFactor) => RoundHalfTowardZero(value * scaleFactor) / scaleFactor;
+
+    internal static float RoundHalfTowardZero(float value) => MathF.CopySign(MathF.Ceiling(MathF.Abs(value) - 0.5f), value);
+
+    /// <summary>The node's unsnapped border box in device pixels, relative to its layout root.</summary>
+    private (float X, float Y, float Width, float Height) OuterLayout(LayoutId id)
     {
         var node = new L.NodeId(id.Value);
         ref readonly L.NodeLayout layout = ref _tree.GetLayout(node);
         float x = layout.Location.X;
         float y = layout.Location.Y;
-        var size = new Size<Pixels>(layout.Size.Width, layout.Size.Height);
         L.NodeId? parent = _tree.GetParent(node);
         while (parent is { } p)
         {
@@ -133,19 +176,33 @@ public sealed class LayoutEngine
             y += parentLayout.Location.Y;
             parent = _tree.GetParent(p);
         }
-        return new Bounds<Pixels>(new Point<Pixels>(x, y), size);
+        return (x, y, layout.Size.Width, layout.Size.Height);
     }
 
     /// <summary>The size of the content laid out inside a node, used for scroll extents.</summary>
-    public Size<Pixels> ContentSize(LayoutId id)
+    public Size<Pixels> ContentSize(LayoutId id, float scaleFactor)
     {
         ref readonly L.NodeLayout layout = ref _tree.GetLayout(new L.NodeId(id.Value));
-        return new Size<Pixels>(layout.ContentSize.Width, layout.ContentSize.Height);
+        return new Size<Pixels>(layout.ContentSize.Width / scaleFactor, layout.ContentSize.Height / scaleFactor);
     }
 
     private sealed class MeasureAdapter(LayoutEngine engine) : L.ILayoutMeasure
     {
         public IMeasurable? Target;
+        public float ScaleFactor = 1;
+
+        public L.LeafMeasurement MeasureLeaf(L.Size<float?> knownDimensions, L.Size<L.AvailableSpace> availableSpace, L.LeafMeasureMode mode)
+        {
+            engine.IsFinalMeasure = mode == L.LeafMeasureMode.PerformLayout;
+            try
+            {
+                return new L.LeafMeasurement(Measure(knownDimensions, availableSpace));
+            }
+            finally
+            {
+                engine.IsFinalMeasure = false;
+            }
+        }
 
         public L.Size<float> Measure(L.Size<float?> knownDimensions, L.Size<L.AvailableSpace> availableSpace)
         {
@@ -153,16 +210,45 @@ public sealed class LayoutEngine
             {
                 return new L.Size<float>(knownDimensions.Width ?? 0, knownDimensions.Height ?? 0);
             }
+            // The tree is in device pixels and the element measures in logical pixels (Rust's
+            // `logical_measurement_limit` and `snap_measured_size_to_device_pixels`).
+            float scale = ScaleFactor;
             Size<Pixels> size = Target.Measure(
-                new SizeOf<Pixels?>(knownDimensions.Width is { } w ? new Pixels(w) : null, knownDimensions.Height is { } h ? new Pixels(h) : null),
-                new SizeOf<AvailableSpace>(AvailableSpace.FromLayout(availableSpace.Width), AvailableSpace.FromLayout(availableSpace.Height)),
+                new SizeOf<Pixels?>(knownDimensions.Width is { } w ? LogicalLimit(w, scale) : null, knownDimensions.Height is { } h ? LogicalLimit(h, scale) : null),
+                new SizeOf<AvailableSpace>(ToLogical(availableSpace.Width, scale), ToLogical(availableSpace.Height, scale)),
                 engine._window,
                 engine._app);
-            return new L.Size<float>(knownDimensions.Width ?? size.Width.Value, knownDimensions.Height ?? size.Height.Value);
+            return new L.Size<float>(knownDimensions.Width ?? SnapMeasured(size.Width.Value, scale), knownDimensions.Height ?? SnapMeasured(size.Height.Value, scale));
+        }
+
+        private static AvailableSpace ToLogical(L.AvailableSpace space, float scale) => space.Kind switch
+        {
+            L.AvailableSpaceKind.Definite => AvailableSpace.Definite(LogicalLimit(space.Value, scale)),
+            L.AvailableSpaceKind.MinContent => AvailableSpace.MinContent,
+            L.AvailableSpaceKind.MaxContent => AvailableSpace.MaxContent,
+        };
+
+        // A leaf given the device pixels it requested must still fit, although division can round
+        // down (36 / 1.2 = 29.999998) even though 30 * 1.2 rounds to 36.
+        private static Pixels LogicalLimit(float device, float scale)
+        {
+            float logical = device / scale;
+            float next = MathF.BitIncrement(logical);
+            return new Pixels(next * scale == device ? next : logical);
+        }
+
+        // A measured size takes whole device pixels, without requesting another one when the
+        // multiplication rounds up (27 / 1.2 * 1.2 = 27.000002).
+        private static float SnapMeasured(float logical, float scale)
+        {
+            logical = MathF.Max(logical, 0);
+            float device = logical * scale;
+            float floor = MathF.Floor(device);
+            return floor / scale == logical ? floor : MathF.Ceiling(device);
         }
     }
 
-    internal static L.LayoutStyle ToLayoutStyle(in Style style, Pixels remSize)
+    internal static L.LayoutStyle ToLayoutStyle(in Style style, Units units)
     {
         var s = L.LayoutStyle.Default;
         s.Display = style.Display switch
@@ -173,29 +259,29 @@ public sealed class LayoutEngine
             Display.None => L.Display.None,
         };
         s.Overflow = new L.Point<L.Overflow>(ToOverflow(style.Overflow.X), ToOverflow(style.Overflow.Y));
-        s.ScrollbarWidth = style.ScrollbarWidth.ToPixels(remSize).Value;
+        s.ScrollbarWidth = units.Device(style.ScrollbarWidth);
         s.Position = style.Position switch
         {
             Position.Relative => L.Position.Relative,
             Position.Absolute => L.Position.Absolute,
         };
-        s.Inset = new L.Rect<L.LengthPercentageAuto>(ToLpa(style.Inset.Left, remSize), ToLpa(style.Inset.Right, remSize), ToLpa(style.Inset.Top, remSize), ToLpa(style.Inset.Bottom, remSize));
-        s.Size = new L.Size<L.Dimension>(ToDimension(style.Size.Width, remSize), ToDimension(style.Size.Height, remSize));
-        s.MinSize = new L.Size<L.Dimension>(ToDimension(style.MinSize.Width, remSize), ToDimension(style.MinSize.Height, remSize));
-        s.MaxSize = new L.Size<L.Dimension>(ToDimension(style.MaxSize.Width, remSize), ToDimension(style.MaxSize.Height, remSize));
+        s.Inset = new L.Rect<L.LengthPercentageAuto>(ToLpa(style.Inset.Left, units), ToLpa(style.Inset.Right, units), ToLpa(style.Inset.Top, units), ToLpa(style.Inset.Bottom, units));
+        s.Size = new L.Size<L.Dimension>(ToDimension(style.Size.Width, units), ToDimension(style.Size.Height, units));
+        s.MinSize = new L.Size<L.Dimension>(ToDimension(style.MinSize.Width, units), ToDimension(style.MinSize.Height, units));
+        s.MaxSize = new L.Size<L.Dimension>(ToDimension(style.MaxSize.Width, units), ToDimension(style.MaxSize.Height, units));
         s.AspectRatio = style.AspectRatio;
-        s.Margin = new L.Rect<L.LengthPercentageAuto>(ToLpa(style.Margin.Left, remSize), ToLpa(style.Margin.Right, remSize), ToLpa(style.Margin.Top, remSize), ToLpa(style.Margin.Bottom, remSize));
-        s.Padding = new L.Rect<L.LengthPercentage>(ToLp(style.Padding.Left, remSize), ToLp(style.Padding.Right, remSize), ToLp(style.Padding.Top, remSize), ToLp(style.Padding.Bottom, remSize));
+        s.Margin = new L.Rect<L.LengthPercentageAuto>(ToLpa(style.Margin.Left, units), ToLpa(style.Margin.Right, units), ToLpa(style.Margin.Top, units), ToLpa(style.Margin.Bottom, units));
+        s.Padding = new L.Rect<L.LengthPercentage>(ToLp(style.Padding.Left, units), ToLp(style.Padding.Right, units), ToLp(style.Padding.Top, units), ToLp(style.Padding.Bottom, units));
         s.Border = new L.Rect<L.LengthPercentage>(
-            L.LengthPercentage.Length(style.BorderWidths.Left.ToPixels(remSize).Value),
-            L.LengthPercentage.Length(style.BorderWidths.Right.ToPixels(remSize).Value),
-            L.LengthPercentage.Length(style.BorderWidths.Top.ToPixels(remSize).Value),
-            L.LengthPercentage.Length(style.BorderWidths.Bottom.ToPixels(remSize).Value));
+            L.LengthPercentage.Length(units.DeviceStroke(style.BorderWidths.Left)),
+            L.LengthPercentage.Length(units.DeviceStroke(style.BorderWidths.Right)),
+            L.LengthPercentage.Length(units.DeviceStroke(style.BorderWidths.Top)),
+            L.LengthPercentage.Length(units.DeviceStroke(style.BorderWidths.Bottom)));
         s.AlignItems = style.AlignItems is { } ai ? ToAlignItems(ai) : null;
         s.AlignSelf = style.AlignSelf is { } aself ? (L.AlignSelf)(byte)ToAlignItems(aself) : null;
         s.AlignContent = style.AlignContent is { } ac ? ToAlignContent(ac) : null;
         s.JustifyContent = style.JustifyContent is { } jc ? (L.JustifyContent)(byte)ToAlignContent(jc) : null;
-        s.Gap = new L.Size<L.LengthPercentage>(ToLp(style.Gap.Width, remSize), ToLp(style.Gap.Height, remSize));
+        s.Gap = new L.Size<L.LengthPercentage>(ToLp(style.Gap.Width, units), ToLp(style.Gap.Height, units));
         s.FlexDirection = style.FlexDirection switch
         {
             FlexDirection.Row => L.FlexDirection.Row,
@@ -209,7 +295,7 @@ public sealed class LayoutEngine
             FlexWrap.Wrap => L.FlexWrap.Wrap,
             FlexWrap.WrapReverse => L.FlexWrap.WrapReverse,
         };
-        s.FlexBasis = ToDimension(style.FlexBasis, remSize);
+        s.FlexBasis = ToDimension(style.FlexBasis, units);
         s.FlexGrow = style.FlexGrow;
         s.FlexShrink = style.FlexShrink;
         s.GridTemplateRows = ToGridTemplate(style.GridRows);
@@ -282,29 +368,45 @@ public sealed class LayoutEngine
         AlignContent.SpaceAround => L.AlignContent.SpaceAround,
     };
 
-    private static L.Dimension ToDimension(Length length, Pixels remSize) => length.Kind switch
+    private static L.Dimension ToDimension(Length length, Units units) => length.Kind switch
     {
         LengthKind.Auto => L.Dimension.Auto,
         LengthKind.Definite => length.Definite.Kind switch
         {
-            DefiniteLengthKind.Absolute => L.Dimension.Length(length.Definite.Absolute.ToPixels(remSize).Value),
+            DefiniteLengthKind.Absolute => L.Dimension.Length(units.Device(length.Definite.Absolute)),
             DefiniteLengthKind.Fraction => L.Dimension.Percent(length.Definite.FractionValue),
         },
     };
 
-    private static L.LengthPercentageAuto ToLpa(Length length, Pixels remSize) => length.Kind switch
+    private static L.LengthPercentageAuto ToLpa(Length length, Units units) => length.Kind switch
     {
         LengthKind.Auto => L.LengthPercentageAuto.Auto,
         LengthKind.Definite => length.Definite.Kind switch
         {
-            DefiniteLengthKind.Absolute => L.LengthPercentageAuto.Length(length.Definite.Absolute.ToPixels(remSize).Value),
+            DefiniteLengthKind.Absolute => L.LengthPercentageAuto.Length(units.Device(length.Definite.Absolute)),
             DefiniteLengthKind.Fraction => L.LengthPercentageAuto.Percent(length.Definite.FractionValue),
         },
     };
 
-    private static L.LengthPercentage ToLp(DefiniteLength length, Pixels remSize) => length.Kind switch
+    private static L.LengthPercentage ToLp(DefiniteLength length, Units units) => length.Kind switch
     {
-        DefiniteLengthKind.Absolute => L.LengthPercentage.Length(length.Absolute.ToPixels(remSize).Value),
+        DefiniteLengthKind.Absolute => L.LengthPercentage.Length(units.Device(length.Absolute)),
         DefiniteLengthKind.Fraction => L.LengthPercentage.Percent(length.FractionValue),
     };
+
+    /// <summary>
+    /// Converts authored lengths to device pixels before layout, rounding each to a whole device
+    /// pixel (Rust's pre-layout metric snapping in <c>to_taffy</c>).
+    /// </summary>
+    internal readonly record struct Units(Pixels RemSize, float ScaleFactor)
+    {
+        public float Device(AbsoluteLength length) => RoundHalfTowardZero(length.ToPixels(RemSize).Value * ScaleFactor);
+
+        /// <summary>Like <see cref="Device"/>, but a non-zero width keeps at least one device pixel (<c>round_stroke_to_device_pixel</c>).</summary>
+        public float DeviceStroke(AbsoluteLength length)
+        {
+            float logical = length.ToPixels(RemSize).Value;
+            return logical == 0 ? 0 : MathF.Max(RoundHalfTowardZero(MathF.Max(logical, 0) * ScaleFactor), 1);
+        }
+    }
 }

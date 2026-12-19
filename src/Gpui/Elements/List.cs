@@ -97,8 +97,12 @@ public sealed class ListState
 {
     private readonly HeightIndex _heights = new();
     private bool[] _measured = [];
-    private float _scrollTop;
+    // The scroll position is logical, an item and an offset into it (Rust's `logical_scroll_top`),
+    // so it stays on the same item while estimated heights are replaced by measured ones.
+    // Null means the start (or the end for bottom alignment); an index past the last item, the end.
+    private ListOffset? _logicalScrollTop;
     private bool _followTail;
+    private float _paddingVertical;
     private float _estimate = 24;
 
     public ListState(int itemCount, ListAlignment alignment = ListAlignment.Top, Pixels? overdraw = null)
@@ -124,7 +128,7 @@ public sealed class ListState
     {
         _heights.Reset(itemCount, _estimate);
         _measured = new bool[itemCount];
-        _scrollTop = Alignment == ListAlignment.Bottom ? float.MaxValue : 0;
+        _logicalScrollTop = Alignment == ListAlignment.Bottom ? new ListOffset(itemCount, Pixels.Zero) : null;
     }
 
     /// <summary>Replaces items <paramref name="oldRange"/> with <paramref name="count"/> new (unmeasured) items.</summary>
@@ -154,6 +158,18 @@ public sealed class ListState
             _heights.Set(i, heights[i]);
         }
         _measured = measured;
+        // Keep the scroll position on the same item, like Rust's splice.
+        if (_logicalScrollTop is { } top)
+        {
+            if (top.ItemIndex >= start && top.ItemIndex < start + length)
+            {
+                _logicalScrollTop = new ListOffset(start, Pixels.Zero);
+            }
+            else if (top.ItemIndex >= start + length)
+            {
+                _logicalScrollTop = top with { ItemIndex = top.ItemIndex - length + count };
+            }
+        }
     }
 
     /// <summary>Forgets measured heights so items are re-measured (e.g. after a width change).</summary>
@@ -170,21 +186,34 @@ public sealed class ListState
 
     public void ScrollTo(ListOffset offset)
     {
-        _scrollTop = _heights.OffsetOf(Math.Clamp(offset.ItemIndex, 0, ItemCount)) + offset.OffsetInItem.Value;
+        _logicalScrollTop = offset.ItemIndex >= ItemCount ? new ListOffset(ItemCount, Pixels.Zero) : offset with { ItemIndex = Math.Max(0, offset.ItemIndex) };
         _followTail = false;
     }
 
     public void ScrollBy(Pixels distance)
     {
-        _scrollTop = ClampedScrollTop() + distance.Value;
+        SetPixelScrollTop(ClampedScrollTop() + distance.Value);
         _followTail = Alignment == ListAlignment.Bottom && ClampedScrollTop() >= MaxScroll() - 0.5f;
     }
 
     public void ScrollToEnd()
     {
-        _scrollTop = float.MaxValue;
+        _logicalScrollTop = new ListOffset(ItemCount, Pixels.Zero);
         _followTail = Alignment == ListAlignment.Bottom;
     }
+
+    private void SetPixelScrollTop(float pixels)
+    {
+        (int index, float within) = _heights.ItemAt(MathF.Max(0, pixels));
+        _logicalScrollTop = new ListOffset(index, new Pixels(within));
+    }
+
+    private float PixelScrollTop() => _logicalScrollTop switch
+    {
+        null => 0,
+        { } top when top.ItemIndex >= ItemCount => float.MaxValue,
+        { } top => _heights.OffsetOf(top.ItemIndex) + top.OffsetInItem.Value,
+    };
 
     public void ScrollToRevealItem(int index)
     {
@@ -193,11 +222,11 @@ public sealed class ListState
         float scroll = ClampedScrollTop();
         if (top < scroll)
         {
-            _scrollTop = top;
+            SetPixelScrollTop(top);
         }
-        else if (bottom > scroll + ViewportHeight.Value)
+        else if (bottom > scroll + ViewportHeight.Value - _paddingVertical)
         {
-            _scrollTop = bottom - ViewportHeight.Value;
+            SetPixelScrollTop(bottom - ViewportHeight.Value + _paddingVertical);
         }
     }
 
@@ -233,7 +262,10 @@ public sealed class ListState
         return new Bounds<Pixels>(new Point<Pixels>(LastBounds.Origin.X, top), new Size<Pixels>(LastBounds.Size.Width, _heights.Height(index)));
     }
 
-    private float MaxScroll() => MathF.Max(0, _heights.Total - ViewportHeight.Value);
+    private float MaxScroll() => MathF.Max(0, _heights.Total + _paddingVertical - ViewportHeight.Value);
+
+    /// <summary>Records the list's vertical padding, which adds to the scrollable height (Rust's <c>last_padding</c>).</summary>
+    internal void SetPadding(Edges<Pixels> padding) => _paddingVertical = (padding.Top + padding.Bottom).Value;
 
     internal float ClampedScrollTop()
     {
@@ -241,7 +273,7 @@ public sealed class ListState
         {
             return MaxScroll();
         }
-        return Math.Clamp(_scrollTop, 0, MaxScroll());
+        return Math.Clamp(PixelScrollTop(), 0, MaxScroll());
     }
 
     internal bool IsMeasured(int index) => _measured[index];
@@ -263,7 +295,13 @@ public sealed class ListState
 
     internal (int Index, float Within) ItemAt(float offset) => _heights.ItemAt(offset);
 
-    internal void CommitScrollTop() => _scrollTop = ClampedScrollTop();
+    internal void CommitScrollTop()
+    {
+        if (!_followTail)
+        {
+            SetPixelScrollTop(ClampedScrollTop());
+        }
+    }
 }
 
 /// <summary>
@@ -295,12 +333,24 @@ public sealed class List(ListState state, Func<int, Window, App, IIntoElement> r
         }
         state.LastBounds = bounds;
         state.ViewportHeight = bounds.Size.Height;
+        // Items are laid out inside the padding and border (Rust's `element_padding() + border_widths`).
+        Style style = Gpui.Style.Default;
+        style.Refine(Style);
+        Pixels rem = window.RemSize;
+        Edges<Pixels> layoutPadding = window.LayoutPadding(LayoutId);
+        var padding = new Edges<Pixels>(
+            layoutPadding.Top + style.BorderWidths.Top.ToPixels(rem),
+            layoutPadding.Right + style.BorderWidths.Right.ToPixels(rem),
+            layoutPadding.Bottom + style.BorderWidths.Bottom.ToPixels(rem),
+            layoutPadding.Left + style.BorderWidths.Left.ToPixels(rem));
+        state.SetPadding(padding);
         if (state.ItemCount == 0)
         {
             return;
         }
 
-        var available = new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.MinContent);
+        Pixels itemWidth = bounds.Size.Width - padding.Left - padding.Right;
+        var available = new SizeOf<AvailableSpace>(AvailableSpace.Definite(itemWidth), AvailableSpace.MinContent);
         if (state.MeasuresAll)
         {
             for (int i = 0; i < state.ItemCount; i++)
@@ -339,7 +389,7 @@ public sealed class List(ListState state, Func<int, Window, App, IIntoElement> r
         float scrollTop = state.ClampedScrollTop();
         float listHeight = state.OffsetOf(state.ItemCount);
         // Bottom alignment: when the content is shorter than the viewport, it sits at the bottom.
-        float bottomPad = state.Alignment == ListAlignment.Bottom ? MathF.Max(0, bounds.Size.Height.Value - listHeight) : 0;
+        float bottomPad = state.Alignment == ListAlignment.Bottom ? MathF.Max(0, (bounds.Size.Height - padding.Top - padding.Bottom).Value - listHeight) : 0;
         (int first, _) = state.ItemAt(MathF.Max(0, scrollTop - overdraw));
         float viewportEnd = scrollTop + bounds.Size.Height.Value + overdraw;
         bool pushed = window.PushContentMask(new ContentMask<Pixels>(bounds));
@@ -350,7 +400,7 @@ public sealed class List(ListState state, Func<int, Window, App, IIntoElement> r
                 Element element = renderItem(i, window, cx).IntoElement();
                 Size<Pixels> size = element.LayoutAsRoot(available, window, cx);
                 state.RecordHeight(i, size.Height.Value);
-                var origin = new Point<Pixels>(bounds.Origin.X, bounds.Origin.Y.Value + bottomPad + state.OffsetOf(i) - scrollTop);
+                var origin = new Point<Pixels>(bounds.Origin.X + padding.Left, bounds.Origin.Y.Value + padding.Top.Value + bottomPad + state.OffsetOf(i) - scrollTop);
                 element.PrepaintAt(origin, window, cx);
                 _items.Add(element);
             }

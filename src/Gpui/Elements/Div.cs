@@ -356,7 +356,7 @@ public partial class Div : Element, IStyled
         Point<Pixels> scroll = _state?.ScrollOffset ?? default;
         if (_state is not null && IsScrollable)
         {
-            _state.ContentSize = window.LayoutEngine.ContentSize(LayoutId);
+            _state.ContentSize = window.LayoutEngine.ContentSize(LayoutId, window.ScaleFactor);
             // Clamp in case content shrank.
             Point<Pixels> max = MaxScroll(bounds);
             scroll = scroll.Clamp(new Point<Pixels>(-max.X, -max.Y), default);

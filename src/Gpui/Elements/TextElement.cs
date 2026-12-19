@@ -46,6 +46,7 @@ public sealed class TextElement : Element, IMeasurable
         _lineHeight = default;
         _wrapWidth = null;
         _probe0 = _probe1 = _probe2 = default;
+        _final = default;
         _nextProbe = 0;
         _highlights = null;
         _singleRun[0] = default;
@@ -135,12 +136,16 @@ public sealed class TextElement : Element, IMeasurable
             WhiteSpace.Normal => knownDimensions.Width ?? (availableSpace.Width.Kind switch
             {
                 AvailableSpaceKind.Definite => availableSpace.Width.Value,
-                AvailableSpaceKind.MinContent => Pixels.Zero,
-                AvailableSpaceKind.MaxContent => null,
+                // Like Rust, intrinsic probes don't wrap: text's min-content width is its max-content width.
+                AvailableSpaceKind.MinContent or AvailableSpaceKind.MaxContent => null,
             }),
             WhiteSpace.Nowrap => null,
         };
         Shape(style, wrapWidth, window);
+        if (window.LayoutEngine.IsFinalMeasure)
+        {
+            _final = (_wrapWidth, _lines);
+        }
         Pixels width = Pixels.Zero;
         int lineCount = 0;
         foreach (WrappedLine line in _lines!)
@@ -157,6 +162,7 @@ public sealed class TextElement : Element, IMeasurable
 
     // Layout probes text at several widths (min-content, max-content, final); keep the last few.
     private (Pixels? Width, WrappedLine[] Lines) _probe0, _probe1, _probe2;
+    private (Pixels? Width, WrappedLine[]? Lines) _final;
     private int _nextProbe;
     private readonly TextRun[] _singleRun = new TextRun[1];
 
@@ -194,7 +200,14 @@ public sealed class TextElement : Element, IMeasurable
 
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
-        if (_lines is null || (_style!.WhiteSpace == WhiteSpace.Normal && _wrapWidth != bounds.Size.Width && bounds.Size.Width < (_wrapWidth ?? Pixels.MaxValue)))
+        // Paint the lines of the final layout measurement, as Rust does: the snapped bounds can be a
+        // fraction of a pixel narrower than the width they were wrapped at.
+        if (_final.Lines is { } finalLines)
+        {
+            _lines = finalLines;
+            _wrapWidth = _final.Width;
+        }
+        else if (_lines is null || (_style!.WhiteSpace == WhiteSpace.Normal && _wrapWidth != bounds.Size.Width && bounds.Size.Width < (_wrapWidth ?? Pixels.MaxValue)))
         {
             Shape(_style!, _style!.WhiteSpace == WhiteSpace.Normal ? bounds.Size.Width : null, window);
         }

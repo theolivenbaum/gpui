@@ -477,16 +477,25 @@ public sealed partial class Window : IDisposable
 
     // ---- Layout ----------------------------------------------------------------------------
 
-    public LayoutId RequestLayout(in Style style, ReadOnlySpan<LayoutId> children) => LayoutEngine.RequestLayout(style, RemSize, children);
+    public LayoutId RequestLayout(in Style style, ReadOnlySpan<LayoutId> children) => LayoutEngine.RequestLayout(style, RemSize, ScaleFactor, children);
 
-    public LayoutId RequestMeasuredLayout(in Style style, IMeasurable measurable) => LayoutEngine.RequestMeasuredLayout(style, RemSize, measurable);
+    public LayoutId RequestMeasuredLayout(in Style style, IMeasurable measurable) => LayoutEngine.RequestMeasuredLayout(style, RemSize, ScaleFactor, measurable);
 
     /// <summary>The element's bounds in window coordinates, including any element offset (e.g. scrolling).</summary>
     public Bounds<Pixels> LayoutBounds(LayoutId id)
     {
-        Bounds<Pixels> bounds = LayoutEngine.LayoutBounds(id);
-        return bounds with { Origin = bounds.Origin + ElementOffset };
+        Bounds<Pixels> bounds = LayoutEngine.LayoutBounds(id, ScaleFactor);
+        return bounds with { Origin = bounds.Origin + PixelSnapPoint(ElementOffset) };
     }
+
+    /// <summary>The resolved padding of a laid-out element (Rust's <c>Window::element_padding</c> for the element being prepainted).</summary>
+    public Edges<Pixels> LayoutPadding(LayoutId id) => LayoutEngine.Padding(id, ScaleFactor);
+
+    /// <summary>Rounds a logical length to the nearest device pixel, half toward zero (Rust's <c>pixel_snap</c>).</summary>
+    public Pixels PixelSnap(Pixels value) => LayoutEngine.Snap(value.Value, ScaleFactor);
+
+    /// <summary>Snaps both coordinates to device pixels (Rust's <c>pixel_snap_point</c>).</summary>
+    public Point<Pixels> PixelSnapPoint(Point<Pixels> point) => new(PixelSnap(point.X), PixelSnap(point.Y));
 
     public Point<Pixels> ElementOffset => _elementOffsetStack.Count > 0 ? _elementOffsetStack[^1] : default;
 
@@ -686,10 +695,11 @@ public sealed partial class Window : IDisposable
     private Bounds<ScaledPixels> SnapBounds(Bounds<Pixels> bounds)
     {
         float s = ScaleFactor;
-        float left = MathF.Round(bounds.Left.Value * s);
-        float top = MathF.Round(bounds.Top.Value * s);
-        float right = MathF.Round(bounds.Right.Value * s);
-        float bottom = MathF.Round(bounds.Bottom.Value * s);
+        // Rust's `snap_bounds`: each edge rounded half toward zero, never inverted.
+        float left = RoundHalfTowardZero(bounds.Left.Value * s);
+        float top = RoundHalfTowardZero(bounds.Top.Value * s);
+        float right = MathF.Max(RoundHalfTowardZero(bounds.Right.Value * s), left);
+        float bottom = MathF.Max(RoundHalfTowardZero(bounds.Bottom.Value * s), top);
         return new Bounds<ScaledPixels>(new(new(left), new(top)), new(new(right - left), new(bottom - top)));
     }
 
@@ -713,7 +723,7 @@ public sealed partial class Window : IDisposable
     private Edges<ScaledPixels> SnapBorderWidths(Edges<Pixels> widths)
     {
         float s = ScaleFactor;
-        static float Snap(float v) => v <= 0 ? 0 : MathF.Max(1, MathF.Round(v));
+        static float Snap(float v) => v <= 0 ? 0 : MathF.Max(1, RoundHalfTowardZero(v));
         return new(new(Snap(widths.Top.Value * s)), new(Snap(widths.Right.Value * s)), new(Snap(widths.Bottom.Value * s)), new(Snap(widths.Left.Value * s)));
     }
 

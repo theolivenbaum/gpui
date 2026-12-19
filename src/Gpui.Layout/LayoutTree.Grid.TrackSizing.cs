@@ -199,8 +199,8 @@ public sealed partial class LayoutTree
         var margins = ItemMarginsAxisSumsWithBaselineShims(item, innerNodeSize.Width);
 
         var aspectRatio = item.AspectRatio;
-        var padding = item.Padding.ResolveOrZero(gridAreaSize);
-        var border = item.Border.ResolveOrZero(gridAreaSize);
+        var padding = item.Padding.ResolveOrZero(gridAreaSize.Width);
+        var border = item.Border.ResolveOrZero(gridAreaSize.Width);
         var paddingBorderSize = padding.Add(border).SumAxes();
         var boxSizingAdjustment = item.BoxSizing == BoxSizing.ContentBox ? paddingBorderSize : default;
         var inherentSize = item.Size.MaybeResolve(gridAreaSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
@@ -303,8 +303,8 @@ public sealed partial class LayoutTree
     /// </summary>
     private float ItemMinimumContribution(ref GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> axisTracks, Size<float?> knownDimensions, Size<float?> innerNodeSize)
     {
-        var padding = item.Padding.ResolveOrZero(innerNodeSize);
-        var border = item.Border.ResolveOrZero(innerNodeSize);
+        var padding = item.Padding.ResolveOrZero(innerNodeSize.Width);
+        var border = item.Border.ResolveOrZero(innerNodeSize.Width);
         var paddingBorderSize = padding.Add(border).SumAxes();
         var boxSizingAdjustment = item.BoxSizing == BoxSizing.ContentBox ? paddingBorderSize : default;
 

@@ -116,6 +116,12 @@ Last updated: 2026-12-19 (Linux container session).
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
   flip), drag & drop (`OnDrag`/`OnDrop`/`DragOver`/`CanDrop`, 2 px threshold, preview overlay), `Group`/`GroupHover`/
   `GroupActive` (innermost-group stack, paint-time style like GPUI). Tests: `ListTests`, `InteractionTests`.
+  ✅ `List` keeps a logical scroll top (item + offset, Rust's `logical_scroll_top`, adjusted by `Splice`), so
+  `ScrollTo` stays on its item when measured heights replace estimates; `List`/`UniformList` lay items out inside
+  their padding and border (`Window.LayoutPadding`), and `UniformList` measures its item at max-content width like
+  Rust. `TextElement`: min-content probes don't wrap (Rust measures intrinsic sizes unwrapped), and prepaint keeps
+  the final layout's lines (Rust's `final_layout`) instead of re-wrapping at the snapped bounds. Tests:
+  `OriginalParityTests`.
 - ✅ Elements: `Img` (asset/file/`file://`/`RenderImage`/`Image`/custom sources, `ObjectFit`, rounded corners, grayscale,
   loading (200 ms delay)/fallback, animated GIFs via `RequestAnimationFrame`, `RetainAllImageCache` entities) and
   `SvgElement` (`Elements.Svg()`: asset path/file/bytes, text-color tint, `Transformation`), `Window.PaintImage`/`PaintSvg`/
@@ -250,6 +256,14 @@ Last updated: 2026-12-19 (Linux container session).
   `flex-wrap` + `space-between` trees differently (`benchmarks/`, `GPUI_BENCH_CHECK=1`). Chromium agrees with the port
   in the sized case. Decide whether to port 0.16.1 (match GPUI) or keep CSS-correct behavior, and report the 0.16.1
   difference to Taffy upstream if it's a regression.
+  ✅ Backported from 0.16.1 (found by comparing the visual scenes with the original's renders): percentage padding
+  and borders resolve against the containing block's width everywhere (block items no longer resolve top/bottom
+  against the parent's height, and a block box's own content inset uses its parent's width, not its own).
+- ✅ Device-pixel layout like GPUI's `taffy.rs`: authored lengths are rounded to whole device pixels before layout
+  (borders keep ≥ 1 dp), the tree is computed in device pixels, measured leaves get whole device pixels
+  (`logical_measurement_limit`/`snap_measured_size_to_device_pixels`), and element bounds are the absolute edges
+  rounded half toward zero (`Window.LayoutBounds`, `LayoutPadding` = `snapped_padding`, element offsets via
+  `PixelSnapPoint`). Quad/shadow/border snapping rounds half toward zero too (it rounded half to even).
 
 ## Text (`HarfBuzz.Net` package, `src/Gpui.Text`)
 - Shaping/parsing/rasterization moved to the HarfBuzz.Net repository (curiosity-ai/harfbuzz), a full C# port of
