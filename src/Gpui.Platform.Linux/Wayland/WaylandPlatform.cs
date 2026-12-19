@@ -1936,14 +1936,74 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     public ClipboardItem? ReadFromPrimary() => Clipboard.Read(WaylandSelection.Primary);
 
     /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
-    public void OpenUrl(string url) =>
-        _ = LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+    /// <summary>
+    /// The graphical session programs this platform launches run in (Rust's connection <c>graphical_environment</c>):
+    /// <see cref="LinuxPlatform"/> sets the one it connected with. Null leaves their environment as this process's.
+    /// </summary>
+    public GraphicalEnvironment? LaunchEnvironment { get; set; }
 
+    /// <summary>
+    /// Opens <paramref name="url"/> (Rust's <c>open_uri</c>): with xdg-activation and a recent press, an activation token
+    /// for that press is asked for first and handed to xdg-open (<c>XDG_ACTIVATION_TOKEN</c>) or the portal, so the
+    /// browser can take focus; otherwise it opens at once without one.
+    /// </summary>
+    public void OpenUrl(string url) =>
+        WithLaunchToken(token => LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal, OpenCommands, token, LaunchEnvironment));
+
+    /// <summary>Shows <paramref name="path"/> in the file manager, with an activation token as <see cref="OpenUrl"/> (Rust's <c>reveal_path</c>).</summary>
     public void RevealPath(string path) =>
-        _ = LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        WithLaunchToken(token => LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal, OpenCommands, token, LaunchEnvironment));
 
     public void OpenWithSystem(string path) =>
-        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal, environment: LaunchEnvironment).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+
+    /// <summary>The programs that open URLs and folders (tests replace xdg-open); null is xdg-open.</summary>
+    internal IReadOnlyList<string>? OpenCommands { get; set; }
+
+    /// <summary>Launches handed out (tests): how many asked for a token, and the tokens they got.</summary>
+    internal List<string?> LaunchTokens { get; } = [];
+
+    private void WithLaunchToken(Func<string?, Task<bool>> launch)
+    {
+        void Run(string? token)
+        {
+            LaunchTokens.Add(token);
+            _ = launch(token).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        }
+        if (Activation == 0 || ActivationContext is not { } press || Seat == 0)
+        {
+            Run(null);
+            return;
+        }
+        var pending = new PendingLaunch(Run);
+        nint token = Proxy.Create(Activation, Op.ActivationGetActivationToken, Protocol.ActivationToken, WlArgument.NewId);
+        Proxy.AddListener(token, Listeners.ActivationToken, pending.Handle);
+        Proxy.Send(token, Op.ActivationTokenSetSerial, WlArgument.UInt(press.Serial), WlArgument.Ptr(Seat));
+        Proxy.Send(token, Op.ActivationTokenSetSurface, WlArgument.Ptr(press.Surface));
+        Proxy.Send(token, Op.ActivationTokenCommit);
+        Flush();
+    }
+
+    /// <summary>A launch waiting for its activation token (Rust's <c>PendingActivation::Uri</c>/<c>Path</c>).</summary>
+    private sealed class PendingLaunch : IActivationTokenTarget
+    {
+        private readonly Action<string?> _run;
+
+        public PendingLaunch(Action<string?> run)
+        {
+            _run = run;
+            Handle = GCHandle.Alloc(this);
+        }
+
+        public GCHandle Handle { get; }
+
+        public void OnActivationTokenDone(nint token, string value)
+        {
+            Proxy.Destroy(token, Op.ActivationTokenDestroy);
+            Handle.Free();
+            _run(value);
+        }
+    }
 
     /// <summary>The portal's identifier for the focused window (its xdg-foreign handle), or "" (Rust passes none on Wayland).</summary>
     internal string PortalParentWindow => (_keyboardWindow ?? _windows.Values.FirstOrDefault())?.PortalParentWindow ?? "";

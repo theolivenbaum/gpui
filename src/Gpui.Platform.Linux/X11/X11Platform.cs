@@ -1451,19 +1451,25 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
     public void OpenUrl(string url)
     {
-        Task<bool> opened = LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal);
+        Task<bool> opened = LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal, environment: LaunchEnvironment);
         _ = opened.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
     }
+
+    /// <summary>
+    /// The graphical session programs this platform launches run in (Rust's connection <c>graphical_environment</c>):
+    /// <see cref="LinuxPlatform"/> sets the one it connected with. Null leaves their environment as this process's.
+    /// </summary>
+    public GraphicalEnvironment? LaunchEnvironment { get; set; }
 
     /// <summary>
     /// The portal's file chooser, else zenity's or kdialog's; null when the user cancels or nothing can
     /// show a dialog.
     /// </summary>
     public void RevealPath(string path) =>
-        _ = LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal, environment: LaunchEnvironment).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
     public void OpenWithSystem(string path) =>
-        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal, environment: LaunchEnvironment).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
     public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) =>
         LinuxFileDialogs.PromptForPaths(options, PortalParentWindow, LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());

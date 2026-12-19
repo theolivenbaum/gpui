@@ -604,7 +604,7 @@ internal static unsafe class Listeners
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void ActivationTokenDone(nint data, nint token, byte* value)
     {
-        try { Target<WaylandWindow>(data).OnActivationTokenDone(token, Proxy.String(value) ?? ""); }
+        try { Target<IActivationTokenTarget>(data).OnActivationTokenDone(token, Proxy.String(value) ?? ""); }
         catch (Exception e) { Capture(e); }
     }
 

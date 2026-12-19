@@ -241,11 +241,15 @@ public sealed partial class XdgDesktopPortal : IDisposable
     }
 
     /// <summary><c>OpenURI.OpenURI</c>: asks the desktop to open <paramref name="uri"/> with the default handler.</summary>
-    public async Task<PortalOutcome> OpenUriAsync(string parentWindow, string uri, CancellationToken cancellationToken = default)
+    public async Task<PortalOutcome> OpenUriAsync(string parentWindow, string uri, string? activationToken = null, CancellationToken cancellationToken = default)
     {
-        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, "OpenURI", "ssa{sv}", [parentWindow, uri], [], cancellationToken).ConfigureAwait(false);
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, "OpenURI", "ssa{sv}", [parentWindow, uri], ActivationOptions(activationToken), cancellationToken).ConfigureAwait(false);
         return reply.Outcome;
     }
+
+    /// <summary>The <c>activation_token</c> option (OpenURI version 4) when there is a token.</summary>
+    private static Dictionary<string, DBusVariant> ActivationOptions(string? activationToken) =>
+        activationToken is null ? [] : new() { ["activation_token"] = DBusVariant.String(activationToken) };
 
     private const int OPath = 0x200000, OCloexec = 0x80000;
 
@@ -265,24 +269,24 @@ public sealed partial class XdgDesktopPortal : IDisposable
     /// (unix fd passing), so sandboxed apps can open files the portal can't see by name. OpenDirectory
     /// shows the file in its folder (Rust's <c>reveal_path</c>).
     /// </summary>
-    private async Task<PortalOutcome> OpenPathAsync(string member, string parentWindow, string path, CancellationToken cancellationToken)
+    private async Task<PortalOutcome> OpenPathAsync(string member, string parentWindow, string path, string? activationToken, CancellationToken cancellationToken)
     {
         using Microsoft.Win32.SafeHandles.SafeFileHandle? handle = OpenPathHandle(path);
         if (handle is null)
         {
             return PortalOutcome.Failed;
         }
-        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, member, "sha{sv}", [parentWindow, new DBusUnixFd(0)], [], cancellationToken, [handle]).ConfigureAwait(false);
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, member, "sha{sv}", [parentWindow, new DBusUnixFd(0)], ActivationOptions(activationToken), cancellationToken, [handle]).ConfigureAwait(false);
         return reply.Outcome;
     }
 
     /// <summary><c>OpenURI.OpenFile</c> with a descriptor for <paramref name="path"/>: opens it with the default application.</summary>
     public Task<PortalOutcome> OpenFileAsync(string parentWindow, string path, CancellationToken cancellationToken = default) =>
-        OpenPathAsync("OpenFile", parentWindow, path, cancellationToken);
+        OpenPathAsync("OpenFile", parentWindow, path, null, cancellationToken);
 
     /// <summary><c>OpenURI.OpenDirectory</c> with a descriptor for <paramref name="path"/>: shows it in the file manager.</summary>
-    public Task<PortalOutcome> OpenDirectoryAsync(string parentWindow, string path, CancellationToken cancellationToken = default) =>
-        OpenPathAsync("OpenDirectory", parentWindow, path, cancellationToken);
+    public Task<PortalOutcome> OpenDirectoryAsync(string parentWindow, string path, string? activationToken = null, CancellationToken cancellationToken = default) =>
+        OpenPathAsync("OpenDirectory", parentWindow, path, activationToken, cancellationToken);
 
     /// <summary>Maps the portal's <c>color-scheme</c> (0 no preference, 1 prefer dark, 2 prefer light) to an appearance, as Rust does.</summary>
     public static WindowAppearance AppearanceFromColorScheme(uint scheme) => scheme == 1 ? WindowAppearance.Dark : WindowAppearance.Light;

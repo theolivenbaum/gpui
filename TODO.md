@@ -47,7 +47,7 @@ Last updated: 2026-12-19 (Linux container session).
 | `gpui` | `Gpui` | 🟡 see below |
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
-| `sum_tree` | — | ⬜ (needed for `List` element and text) |
+| `sum_tree` | — (`ListState` keeps its own item-height prefix structure, `List.cs`) | n/a: GPUI uses it only for `List`'s item summaries |
 | `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan` | 🟡 Vulkan ✅ on Linux/X11, D3D11/Metal ⬜ |
 | `gpui_platform_linux` | `Gpui.Platform.Linux` (X11, Wayland) | 🟡 |
 | `gpui_platform_windows` | `Gpui.Platform.Windows` | 🧪 |
@@ -228,9 +228,10 @@ Last updated: 2026-12-19 (Linux container session).
   Tests in `InteractionTests`. Not ported: GPUI's prepaint-time visibility check for tooltips whose owner stops
   being painted, and long-press tooltips (no touch input).
 - n/a `Surface`: GPUI's surface element only exists on macOS/iOS (`CVPixelBuffer`); revisit with the Metal renderer.
-- ⬜ Elements: external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
-- 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition on
-  every backend remains.
+- ✅ Elements: external (OS) drag payloads and drag cursor styles (see App/Window API gaps), `focus_visible`/`in_focus`
+  styles (`Div.FocusVisible/InFocus`).
+- 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition ✅ on
+  Linux (X11 XIM, Wayland text-input-v3, see Platforms); ⬜ Windows (TSF/IMM32) and macOS (NSTextInputClient).
 - ✅ Keymap: multi-keystroke sequences, context predicate grammar, NoAction, pending input timeout.
 - ✅ Tab stops: `FocusHandle.TabIndex/TabStop`, `Div.TabIndex/TabGroup`, `Window.FocusNext/FocusPrev` (port of `TabStopMap`).
   ✅ `FocusHandle` release tracking: the window holds its focused handle weakly and is blurred at the next effect
@@ -251,20 +252,30 @@ Last updated: 2026-12-19 (Linux container session).
   Seam: `IPlatformWindow.A11yInit(A11yCallbacks)/A11yTreeUpdate/A11yUpdateWindowBounds` (callbacks from any thread,
   queued on the foreground executor). Tests: `AccessibilityTests` (22, mutation-checked, incl. steady-state allocation),
   example `InteractionTests.AccessibilityExampleExposesItsTreeAndActions`.
-  ⬜ Not ported: transactional rollback of nodes on a failed prepaint (no `Window::transact` here yet), the debug JSON
-  dump with per-node provenance (`DebugA11yTree` is a text dump), `Application::new_inaccessible`, text selection/
-  caret ranges (AccessKit `TextPosition`/`text_runs`), scroll actions, hit-testing from the platform (`a11y` bounds only).
+  ✅ `Window.Transact` rolls back accessibility nodes too (see App/Window API gaps). ✅ `Application.CreateInaccessible`
+  / `App.AccessibilityForceDisabled` (Rust's `Application::new_inaccessible`: windows never call `A11yInit`, so no tree
+  is built; `AccessibilityTests.AnInaccessibleAppNeverOffersATree`, mutation-checked).
+  n/a (GPUI has none): text selection/caret ranges (GPUI never builds AccessKit `TextRun`s or a text selection, so
+  accesskit_unix exposes no AT-SPI `Text` for its nodes), scroll actions, platform hit-testing beyond node bounds
+  (AccessKit's is bounds-based too). ⬜ The debug JSON dump with per-node provenance (`window/a11y/debug.rs`;
+  `DebugA11yTree` is a text dump).
   Platforms: ✅ Linux AT-SPI2 (below); ⬜ Windows UI Automation and ⬜ macOS NSAccessibility (seam only, see Platforms).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
-  🟡 Native prompt dialogs: X11 uses zenity/kdialog when installed (`LinuxFileDialogs.Prompt`); ⬜ NSAlert, TaskDialog, XDG portal, Wayland.
+  🟡 Native prompt dialogs: ⬜ NSAlert (macOS), TaskDialog (Windows). Linux: n/a — Rust's X11 and Wayland windows
+  return no native prompt (GPUI draws its fallback prompt), and no XDG portal shows message dialogs; the port's X11
+  zenity/kdialog prompts (`LinuxFileDialogs.Prompt`) are an extension, Wayland draws the fallback as Rust.
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
-- ⬜ Context menus, system notifications. 🟡 File dialogs: Linux via the XDG portal (zenity/kdialog fallback); ⬜ Windows, macOS.
+- n/a Context menus: GPUI has no native context-menu API (apps draw them). 🟡 System notifications: ✅ Linux
+  (`org.freedesktop.Notifications`, see Platforms); ⬜ Windows, macOS. 🟡 File dialogs: Linux via the XDG portal
+  (zenity/kdialog fallback); ⬜ Windows, macOS.
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
   `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
   no-op platform methods). ✅ Wayland (`xdg_toplevel.move/resize/show_window_menu`, tiling states). ✅ X11 (see Platforms).
   ⬜ Backends: `WM_NCHITTEST` (Windows), traffic lights (macOS). ⬜ window positioning on displays, blurred background.
-  Also added: `Window.RequestAttention`/`IPlatformWindow.RequestAttention` (X11 urgency hint) and `WindowOptions.Icon`
-  (`RenderImage`, X11 `_NET_WM_ICON`); ⬜ both on Wayland/Windows/macOS.
+  Also added: `Window.RequestAttention`/`IPlatformWindow.RequestAttention` (X11 urgency hint; ✅ Wayland: an
+  xdg-activation token without a press's serial, Rust's `request_attention`, nothing while active; Sway E2E
+  `RequestAttentionAsksForATokenWithoutThePressesSerial`) and `WindowOptions.Icon` (`RenderImage`, X11 `_NET_WM_ICON`;
+  n/a on Wayland: Rust sets none there); ⬜ both on Windows/macOS.
 - ✅ Asset system: `IAssetSource` (filesystem, embedded resources, composite), `cx.SetAssetSource`, `AssetCache` global
   (`IAsset<TSource, TOutput>`, one shared load per source, waiting views notified on completion), `RetainAllImageCache`.
 - ✅ Added for the examples: `Div.OnMouseDownOut/OnMouseUpOut/WhenSome/Map/TabStop`, `App.ObserveKeystrokes`
@@ -694,7 +705,11 @@ Last updated: 2026-12-19 (Linux container session).
   libwayland-cursor fallback), CLIPBOARD via wl_data_device and PRIMARY via zwp_primary_selection (`WriteToPrimary`/
   `ReadFromPrimary`, both directions, text), incoming drag and drop of `text/uri-list` → `FileDropEvent`
   (Entered/Pending/Submit/Exited; list read off the main thread, superseded reads dropped), outgoing file drags
-  (`WaylandClipboard.StartDrag`, Rust's `start_external_drag`; ⬜ no GPUI API calls it yet), xdg-activation-v1
+  (`WaylandClipboard.StartDrag`, Rust's `start_external_drag`, reached through `IPlatformWindow.StartExternalDrag`),
+  activation tokens for launched programs (`OpenUrl`/`RevealPath` after a press ask for a token for it and hand it
+  to xdg-open as `XDG_ACTIVATION_TOKEN` or to the portal as `activation_token`, Rust's `PendingActivation::Uri/Path`;
+  Sway E2E; programs launched on X11 and Wayland run in the connection's `GraphicalEnvironment`, Rust's
+  `apply_to`), xdg-activation-v1
   (`Window.Activate` with a token naming the latest press; `XDG_ACTIVATION_TOKEN` goes to the first window and is
   removed from the environment), text-input-v3 IME (enable/disable with the input handler, pre-edit → marked text with
   UTF-8→UTF-16 cursor, commits, cursor rectangle from the caret after frames), blurred backgrounds via

@@ -110,16 +110,22 @@ internal static class LinuxFileDialogs
     /// Opens <paramref name="uri"/> like the Rust backend: the first of <paramref name="commands"/>
     /// (default <c>xdg-open</c>) that exits successfully, else the portal's <c>OpenURI</c>.
     /// </summary>
-    public static async Task<bool> OpenUri(string uri, string parentWindow, XdgDesktopPortal? portal, IReadOnlyList<string>? commands = null)
+    /// <remarks>
+    /// The commands run in <paramref name="environment"/>'s graphical session (Rust's <c>apply_to</c>) and get
+    /// <paramref name="activationToken"/> as <c>XDG_ACTIVATION_TOKEN</c>; the portal gets it as <c>activation_token</c>
+    /// (Rust's <c>run_open_commands</c>/<c>open_uri_internal</c>), so the opened program can take focus on Wayland.
+    /// </remarks>
+    public static async Task<bool> OpenUri(string uri, string parentWindow, XdgDesktopPortal? portal, IReadOnlyList<string>? commands = null,
+        string? activationToken = null, GraphicalEnvironment? environment = null)
     {
         foreach (string command in commands ?? ["xdg-open"])
         {
-            if (await ExitCodeAsync(command, uri).ConfigureAwait(false) == 0)
+            if (await ExitCodeAsync(command, uri, activationToken, environment).ConfigureAwait(false) == 0)
             {
                 return true;
             }
         }
-        return portal is not null && await portal.OpenUriAsync(parentWindow, uri).ConfigureAwait(false) == PortalOutcome.Success;
+        return portal is not null && await portal.OpenUriAsync(parentWindow, uri, activationToken: activationToken).ConfigureAwait(false) == PortalOutcome.Success;
     }
 
     /// <summary>
@@ -127,16 +133,17 @@ internal static class LinuxFileDialogs
     /// <c>OpenDirectory</c> with a descriptor for it, else the first of <paramref name="commands"/>
     /// (default <c>xdg-open</c>) on its folder.
     /// </summary>
-    public static async Task<bool> RevealPath(string path, string parentWindow, XdgDesktopPortal? portal, IReadOnlyList<string>? commands = null)
+    public static async Task<bool> RevealPath(string path, string parentWindow, XdgDesktopPortal? portal, IReadOnlyList<string>? commands = null,
+        string? activationToken = null, GraphicalEnvironment? environment = null)
     {
-        if (portal is not null && await portal.OpenDirectoryAsync(parentWindow, path).ConfigureAwait(false) == PortalOutcome.Success)
+        if (portal is not null && await portal.OpenDirectoryAsync(parentWindow, path, activationToken: activationToken).ConfigureAwait(false) == PortalOutcome.Success)
         {
             return true;
         }
         string directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path) ?? "";
         foreach (string command in commands ?? ["xdg-open"])
         {
-            if (await ExitCodeAsync(command, directory).ConfigureAwait(false) == 0)
+            if (await ExitCodeAsync(command, directory, activationToken, environment).ConfigureAwait(false) == 0)
             {
                 return true;
             }
@@ -149,11 +156,12 @@ internal static class LinuxFileDialogs
     /// runs xdg-open): the first of <paramref name="commands"/> that succeeds, else the portal's
     /// <c>OpenFile</c> with a descriptor for it.
     /// </summary>
-    public static async Task<bool> OpenWithSystem(string path, string parentWindow, XdgDesktopPortal? portal, IReadOnlyList<string>? commands = null)
+    public static async Task<bool> OpenWithSystem(string path, string parentWindow, XdgDesktopPortal? portal, IReadOnlyList<string>? commands = null,
+        GraphicalEnvironment? environment = null)
     {
         foreach (string command in commands ?? ["xdg-open"])
         {
-            if (await ExitCodeAsync(command, path).ConfigureAwait(false) == 0)
+            if (await ExitCodeAsync(command, path, null, environment).ConfigureAwait(false) == 0)
             {
                 return true;
             }
@@ -319,10 +327,15 @@ internal static class LinuxFileDialogs
     /// Runs <paramref name="path"/> without redirecting its output (a browser it starts may keep the
     /// pipes open long after it exits) and returns its exit code, or -1 if it can't start.
     /// </summary>
-    private static async Task<int> ExitCodeAsync(string path, string argument)
+    private static async Task<int> ExitCodeAsync(string path, string argument, string? activationToken = null, GraphicalEnvironment? environment = null)
     {
         var info = new ProcessStartInfo(path) { UseShellExecute = false };
         info.ArgumentList.Add(argument);
+        environment?.ApplyTo(info);
+        if (activationToken is not null)
+        {
+            info.Environment["XDG_ACTIVATION_TOKEN"] = activationToken;
+        }
         try
         {
             using Process? process = Process.Start(info);

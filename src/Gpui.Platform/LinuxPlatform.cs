@@ -134,6 +134,18 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
     private void Install(IPlatform connection, GraphicalEnvironment? environment)
     {
         _connection = connection;
+        // Programs the connection launches (xdg-open) run in its session, as Rust's `apply_to`.
+        switch (connection)
+        {
+            case X11Platform x11:
+                x11.LaunchEnvironment = environment;
+                break;
+            case WaylandPlatform wayland:
+                wayland.LaunchEnvironment = environment;
+                break;
+            default:
+                break;
+        }
         // Its activation token is spent by the connection.
         _environment = environment is null ? null : environment with { ActivationToken = null };
         if (_keyboardLayoutChanged is { } keyboard)

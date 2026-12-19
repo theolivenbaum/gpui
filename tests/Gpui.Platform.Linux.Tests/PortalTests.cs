@@ -127,6 +127,26 @@ public sealed class PortalTests(DBusDaemonFixture fixture) : IClassFixture<DBusD
         Assert.False(await LinuxFileDialogs.OpenUri("https://example.com/3", "", portal, ["false"]));
     }
 
+    // Rust's run_open_commands/open_uri_internal: the opener runs in the connection's session with the activation
+    // token in XDG_ACTIVATION_TOKEN, and the portal gets the token as `activation_token`.
+    [Fact]
+    public async Task OpenUriHandsTheActivationTokenAndSessionToTheOpener()
+    {
+        await using FakePortal fake = await FakePortal.StartAsync(Bus);
+        using var portal = new XdgDesktopPortal(Bus);
+        string opener = Path.Combine(_dir, "env-opener"), log = Path.Combine(_dir, "env.log");
+        File.WriteAllText(opener, $"#!/bin/sh\nprintf '%s|%s|%s|%s' \"$1\" \"$XDG_ACTIVATION_TOKEN\" \"$WAYLAND_DISPLAY\" \"${{DISPLAY-unset}}\" > \"{log}\"\n");
+        File.SetUnixFileMode(opener, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var session = new GraphicalEnvironment { WaylandDisplay = "wayland-7", XdgRuntimeDir = _dir };
+        Assert.True(await LinuxFileDialogs.OpenUri("https://example.com/t", "", portal, [opener], activationToken: "token-1", environment: session));
+        Assert.Equal("https://example.com/t|token-1|wayland-7|unset", File.ReadAllText(log));
+
+        Assert.True(await LinuxFileDialogs.OpenUri("https://example.com/p", "", portal, ["false"], activationToken: "token-2"));
+        DBusMessage call = fake.WaitForCall("OpenURI");
+        var options = (Dictionary<object, object>)call.Body[2];
+        Assert.Equal("token-2", ((DBusVariant)options["activation_token"]).Value);
+    }
+
     [Fact]
     public async Task RevealPathPassesADescriptorToOpenDirectory()
     {

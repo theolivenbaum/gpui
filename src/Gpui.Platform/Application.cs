@@ -35,6 +35,17 @@ public sealed class Application
     public static Application Create(IPlatform platform) => new(platform);
 
     /// <summary>
+    /// An app with accessibility forcibly disabled (Rust's <c>Application::new_inaccessible</c>): no window offers the
+    /// platform an accessibility tree, and the accessibility APIs (<c>Div.Role</c>, …) do nothing.
+    /// </summary>
+    public static Application CreateInaccessible(IPlatform platform) => new(platform) { _inaccessible = true };
+
+    /// <inheritdoc cref="CreateInaccessible(IPlatform)"/>
+    public static Application CreateInaccessible(PlatformKind kind = PlatformKind.Native) => CreateInaccessible(CreatePlatform(kind));
+
+    private bool _inaccessible;
+
+    /// <summary>
     /// The Linux platform that can switch between <paramref name="allowedModes"/> at run time (Rust's
     /// <c>gpui_platform::linux</c>): see <see cref="App.RequestWindowing"/> and <see cref="WithWindowing"/>.
     /// </summary>
@@ -131,7 +142,7 @@ public sealed class Application
     /// <summary>Creates the app, calls <paramref name="onLaunch"/>, and runs the event loop until quit.</summary>
     public void Run(Action<App> onLaunch)
     {
-        var app = new App(Platform);
+        var app = new App(Platform) { AccessibilityForceDisabled = _inaccessible };
         if (_quitMode is { } quitMode)
         {
             app.QuitMode = quitMode;

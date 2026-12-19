@@ -17,7 +17,7 @@ namespace Gpui.Platform.Linux.Wayland;
 /// appearance after creation (GPUI has no API for it yet).
 /// </remarks>
 [SupportedOSPlatform("linux")]
-internal sealed unsafe class WaylandWindow : IPlatformWindow
+internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTarget
 {
     /// <summary>The GPUI window this native window belongs to.</summary>
     internal WindowId Id { get; init; }
@@ -584,7 +584,25 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     /// and the surface it went to, then <c>activate</c> with it once the compositor hands it out.
     /// Without a recent press the compositor may only mark the window as wanting attention.
     /// </summary>
-    public void Activate()
+    public void Activate() => RequestActivationToken(withLatestPress: true);
+
+    /// <summary>
+    /// Asks the compositor to mark an inactive window as wanting attention (Rust's <c>request_attention</c>): an
+    /// activation token with no press's serial, which KWin and Mutter (and Sway) treat as a request for attention rather
+    /// than focus, so the window doesn't take focus from where the user is typing. Does nothing while active.
+    /// </summary>
+    public void RequestAttention()
+    {
+        if (!IsActive)
+        {
+            RequestActivationToken(withLatestPress: false);
+        }
+    }
+
+    /// <summary>Whether the last activation token requested named a press's serial (tests).</summary>
+    internal bool LastActivationTokenHadSerial { get; private set; }
+
+    private void RequestActivationToken(bool withLatestPress)
     {
         nint activation = _platform.Activation;
         if (activation == 0 || _disposed)
@@ -598,10 +616,12 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         {
             Proxy.SendString(token, Op.ActivationTokenSetAppId, _appId);
         }
-        if (_platform.ActivationContext is { } press && _platform.Seat != 0)
+        LastActivationTokenHadSerial = false;
+        if (withLatestPress && _platform.ActivationContext is { } press && _platform.Seat != 0)
         {
             Proxy.Send(token, Op.ActivationTokenSetSerial, WlArgument.UInt(press.Serial), WlArgument.Ptr(_platform.Seat));
             Proxy.Send(token, Op.ActivationTokenSetSurface, WlArgument.Ptr(press.Surface));
+            LastActivationTokenHadSerial = true;
         }
         else
         {
@@ -627,7 +647,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
     }
 
-    internal void OnActivationTokenDone(nint token, string value)
+    public void OnActivationTokenDone(nint token, string value)
     {
         _activationTokens.Remove(token);
         Proxy.Destroy(token, Op.ActivationTokenDestroy);
