@@ -24,7 +24,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     // The font's fallback families, tried in order before the collection-wide fallback (Rust's
     // `user_fallback_chain`). Keyed by the primary face, so the last chain requested for it wins.
     private readonly Dictionary<FontId, string[]> _fallbackChains = [];
-    private readonly Dictionary<(FontFace, float, Gpui.FontStyle), FontFace> _instances = [];
+    private readonly Dictionary<(FontFace, float), FontFace> _instances = [];
     private readonly Dictionary<(FontId, uint), bool> _colorGlyphs = [];
 
     public OpenTypeTextSystem(FontCollection? collection = null)
@@ -110,7 +110,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             {
                 throw new InvalidOperationException("No fonts are available. Install fonts or call TextSystem.AddFonts.");
             }
-            FontId id = IdFor(Instance(face, font.Weight.Value, font.Style));
+            FontId id = IdFor(Instance(face, font.Weight.Value));
             RecordFallbackChain(id, font.Fallbacks);
             return id;
         }
@@ -132,7 +132,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             {
                 return null;
             }
-            FontId id = IdFor(Instance(face, font.Weight.Value, font.Style));
+            FontId id = IdFor(Instance(face, font.Weight.Value));
             if (font.Fallbacks is not null)
             {
                 RecordFallbackChain(id, font.Fallbacks);
@@ -204,47 +204,34 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     }
 
     /// <summary>
-    /// The instance of a variable face for the requested weight (wght axis) and style (ital, or
-    /// slnt for oblique-only families, as CSS's font-style does); the face itself when it is not
-    /// variable or has none of those axes. Instances are cached, so equal requests share a FontId.
+    /// The instance of a variable face for the requested weight; the face itself when it is not variable or has
+    /// no wght axis. Only wght is set, as GPUI's cosmic-text system does (<c>coords_of</c>): an italic request
+    /// does not move ital or slnt. Instances are cached, so equal requests share a FontId.
     /// </summary>
-    private FontFace Instance(FontFace face, float weight, Gpui.FontStyle style)
+    private FontFace Instance(FontFace face, float weight)
     {
         if (!face.IsVariable)
         {
             return face;
         }
-        if (_instances.TryGetValue((face, weight, style), out FontFace? cached))
+        if (_instances.TryGetValue((face, weight), out FontFace? cached))
         {
             return cached;
         }
-        IReadOnlyList<VariationAxis> axes = face.VariationAxes;
-        var variations = new List<Variation>(3);
-        bool hasItal = axes.Any(a => a.Tag == ItalTag);
-        foreach (VariationAxis axis in axes)
+        var variations = new List<Variation>(1);
+        foreach (VariationAxis axis in face.VariationAxes)
         {
             if (axis.Tag == WghtTag)
             {
                 variations.Add(new Variation(axis.Tag, Math.Clamp(weight, axis.Min, axis.Max)));
             }
-            else if (axis.Tag == ItalTag && style != Gpui.FontStyle.Normal)
-            {
-                variations.Add(new Variation(axis.Tag, Math.Clamp(1f, axis.Min, axis.Max)));
-            }
-            else if (axis.Tag == SlntTag && style != Gpui.FontStyle.Normal && !hasItal)
-            {
-                // CSS: oblique without an angle is 14 degrees; slnt is counter-clockwise.
-                variations.Add(new Variation(axis.Tag, Math.Clamp(-14f, axis.Min, axis.Max)));
-            }
         }
         FontFace instance = face.WithVariations(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(variations));
-        _instances[(face, weight, style)] = instance;
+        _instances[(face, weight)] = instance;
         return instance;
     }
 
     private static readonly Tag WghtTag = Tag.Create('w', 'g', 'h', 't');
-    private static readonly Tag ItalTag = Tag.Create('i', 't', 'a', 'l');
-    private static readonly Tag SlntTag = Tag.Create('s', 'l', 'n', 't');
 
     /// <summary>True when the glyph paints in color (COLR, sbix or CBDT); cached per font and glyph.</summary>
     private bool IsColorGlyph(FontId font, Gpui.GlyphId glyph)

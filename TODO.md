@@ -542,11 +542,11 @@ Last updated: 2026-12-19 (Linux container session).
   runs stop where the fallback face stops covering, and grapheme clusters (ZWJ sequences, flags) are
   reshaped whole. Noto Color Emoji renders in color. Layers in the text color use black (atlas tiles
   are shared by every color).
-- ✅ Variable font instances: `FontId(Font)` maps weight to the wght axis and italic/oblique to ital
-  (or slnt) of a matched variable face (`FontFace.WithVariations`, cached per weight and style):
-  shaping, advances, glyf outlines (gvar, ported in HarfBuzz.Net) and raster bounds follow the instance.
-  GPUI's `Font` has no width, so wdth is not set. Hinted CFF2 instances are varied (blend) like swash's. Unlike Rust, which gives swash wght coordinates only, italic/oblique also set
-  ital/slnt; the hinter uses the instance's own coordinates, so outlines and hinting agree.
+- ✅ Variable font instances: `FontId(Font)` maps weight to the wght axis of a matched variable face
+  (`FontFace.WithVariations`, cached per weight): shaping, advances, glyf outlines (gvar, ported in HarfBuzz.Net),
+  raster bounds and hinting follow the instance. As in Rust (`coords_of` passes wght only), italic/oblique requests
+  set neither ital nor slnt (`ItalicRequestsDoNotSetTheSlantAxisLikeGpui`), and wdth is not set. Hinted CFF2
+  instances are varied (blend) like swash's.
 - ✅ Text: a glyph the font has in a cluster with a missing one (a base before its missing mark) goes to the
   fallback with it, as cosmic-text replaces whole clusters, and the fallback is looked up for the first character
   the font lacks (the mark), not the base (`AMissingMarkTakesItsCoveredBaseToTheFallbackFace`; before, the base
@@ -588,7 +588,7 @@ Last updated: 2026-12-19 (Linux container session).
   tofu boxes now match); text_shaping stays at 0.72%: its differences are not hinting (the ligatures-off row, color
   glyph placement, and the port draws a real "x" where the original shows GpuiTestFallback-Bold's bar glyph); the
   CJK rows of text_scripts sit a pixel lower than the original's.
-- ✅ Hinting leftovers (HarfBuzz.Net 0.1.0-preview.9-hintrest): CFF implied `seac`, CFF2 (blend/vsindex), and
+- ✅ Hinting leftovers (HarfBuzz.Net 0.1.0-preview.9): CFF implied `seac`, CFF2 (blend/vsindex), and
   variation instances (gvar/cvar deltas, HVAR phantom rounding, autohinted instances too) at the coordinates swash
   computes from the instance's design values, all point-for-point equal to swash's. Emoji (COLRv0) go through
   `ColorGlyphRasterizer`'s hinted overloads, drawn as swash's `Source::ColorOutline` with `hint(true)`: hinted layers,

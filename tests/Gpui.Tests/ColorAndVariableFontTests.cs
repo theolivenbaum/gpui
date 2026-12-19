@@ -196,4 +196,20 @@ public class ColorAndVariableFontTests
         var regularRaster = text.GlyphRasterBounds(parameters with { FontId = regular });
         Assert.True(raster.Size.Width.Value > regularRaster.Size.Width.Value);
     }
+
+    [Fact]
+    public void ItalicRequestsDoNotSetTheSlantAxisLikeGpui()
+    {
+        // GPUI's cosmic-text system draws a variable face at its weight only (coords_of passes wght
+        // alone): asking an upright family with a slnt axis for italic gives the upright instance.
+        var fonts = new FontCollection();
+        fonts.AddFile(TestFont("RobotoFlex-VF.ABC.ttf"));
+        var text = new OpenTypeTextSystem(fonts);
+        FontId upright = text.FontId(Font.Create("Roboto Flex"));
+        FontId italic = text.FontId(Font.Create("Roboto Flex") with { Style = FontStyle.Italic });
+        FontId oblique = text.FontId(Font.Create("Roboto Flex") with { Style = FontStyle.Oblique });
+        GlyphId a = text.GlyphForChar(upright, 'A')!.Value;
+        Assert.Equal(text.TypographicBounds(upright, a), text.TypographicBounds(italic, a));
+        Assert.Equal(text.TypographicBounds(upright, a), text.TypographicBounds(oblique, a));
+    }
 }
