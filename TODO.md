@@ -423,10 +423,16 @@ Last updated: 2026-12-19 (Linux container session).
   `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
   changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
   implemented by `TextElement` yet); Text's emoji/CJK fall back to tofu without system fonts.
-  ⬜ Skipped: image_gallery/image_loading (HTTP image loading; could use `file://`), a11y, native_view,
-  native_view_appkit_field, set_menus (native menus), system_notifications, layer_shell, mouse_pressure (pressure
-  events), window_positioning, window_movable, move_entity_between_windows, toggle_headless, on_window_close_quit
-  (needs `App.OnWindowClosed`), ownership_post, paths_bench, testing, view_example.
+  ✅ Also ported (tests in `WindowingExampleTests`): OnWindowCloseQuit (`App.OnWindowClosed`), OwnershipPost (also
+  opens a window showing the counts, so the screenshot harness has a frame; the check runs after the launch update
+  because the port's launch callback is itself an update), MoveEntityBetweenWindows (`SpawnIn`/`SubscribeIn`/
+  `UpdateIn` follow the entity to its new window), WindowPositioning (nine pop-ups per display; X11/Wayland
+  placement of pop-ups is up to the backends), SetMenus (menus are stored and re-installed on toggle; no visible
+  menu bar on Linux).
+  ⬜ Skipped: image_gallery/image_loading (HTTP image loading), a11y, native_view, native_view_appkit_field,
+  system_notifications, layer_shell, mouse_pressure (pressure events), window_movable (`is_movable` and window
+  dragging are backend work), toggle_headless (switching platforms at runtime), paths_bench, testing,
+  view_example (an editor/text-area demo; candidates for a later pass).
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all
   intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),

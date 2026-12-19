@@ -60,5 +60,10 @@
     <Project Path="examples/SvgAnimation/SvgAnimation.csproj" />
     <Project Path="examples/GifViewer/GifViewer.csproj" />
     <Project Path="examples/ActiveStateBug/ActiveStateBug.csproj" />
+    <Project Path="examples/SetMenus/SetMenus.csproj" />
+    <Project Path="examples/WindowPositioning/WindowPositioning.csproj" />
+    <Project Path="examples/MoveEntityBetweenWindows/MoveEntityBetweenWindows.csproj" />
+    <Project Path="examples/OwnershipPost/OwnershipPost.csproj" />
+    <Project Path="examples/OnWindowCloseQuit/OnWindowCloseQuit.csproj" />
   </Folder>
 </Solution>
