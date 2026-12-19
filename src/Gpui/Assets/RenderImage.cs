@@ -106,14 +106,29 @@ public enum ImageCacheErrorKind : byte
     /// <summary>The bytes aren't a supported image.</summary>
     Decode,
 
-    /// <summary>Loading this kind of resource isn't supported (e.g. HTTP without a client).</summary>
+    /// <summary>Loading this kind of resource isn't supported (an unknown URI scheme).</summary>
     Unsupported,
+
+    /// <summary>The server answered a remote image request with a non-success status (Rust's <c>BadStatus</c>).</summary>
+    BadStatus,
+
+    /// <summary>The request failed (network error, timeout), or the image is larger than the limit.</summary>
+    Network,
+
+    /// <summary>The load was cancelled because its cache entry was dropped.</summary>
+    Cancelled,
 }
 
 /// <summary>Why an image failed to load (Rust's <c>ImageCacheError</c>).</summary>
 public sealed class ImageCacheException(ImageCacheErrorKind kind, string message, Exception? inner = null) : Exception(message, inner)
 {
     public ImageCacheErrorKind Kind { get; } = kind;
+
+    /// <summary>For <see cref="ImageCacheErrorKind.BadStatus"/>: the HTTP status.</summary>
+    public System.Net.HttpStatusCode? StatusCode { get; init; }
+
+    /// <summary>For <see cref="ImageCacheErrorKind.BadStatus"/>: the first line of the response body (at most 1 KiB read).</summary>
+    public string? Body { get; init; }
 }
 
 /// <summary>The outcome of a finished image load: an image or an error.</summary>
@@ -133,7 +148,7 @@ public abstract record Resource
     {
     }
 
-    /// <summary>A URI. <c>file://</c> URIs load from disk; other schemes need an HTTP client.</summary>
+    /// <summary>A URI: <c>http(s)://</c> loads through <see cref="App.HttpClient"/>, <c>file://</c> from disk.</summary>
     public sealed record Uri(string Value) : Resource;
 
     /// <summary>A file system path.</summary>

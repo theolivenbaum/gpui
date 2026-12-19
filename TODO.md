@@ -103,8 +103,12 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Elements: `Img` (asset/file/`file://`/`RenderImage`/`Image`/custom sources, `ObjectFit`, rounded corners, grayscale,
   loading (200 ms delay)/fallback, animated GIFs via `RequestAnimationFrame`, `RetainAllImageCache` entities) and
   `SvgElement` (`Elements.Svg()`: asset path/file/bytes, text-color tint, `Transformation`), `Window.PaintImage`/`PaintSvg`/
-  `UseAsset`/`GetAsset` (`Window.Images.cs`). Tests: `ImageTests`. ⬜ `ImageCacheElement` (cache for a subtree),
-  HTTP image loading (no HTTP client), re-rasterizing SVG images at paint size.
+  `UseAsset`/`GetAsset` (`Window.Images.cs`). Tests: `ImageTests`. ✅ HTTP(S) images: `App.HttpClient` (Rust's
+  `http_client`; a shared redirect-following client by default), `ImageResourceLoader.FetchAsync` (Rust's
+  `fetch_remote_image`: `BadStatus` with the body's first line, 32 MiB cap from Content-Length or the body, network
+  errors/timeouts), cached per URI like every resource, and cancelled when the cache entry goes (`AssetLoad.CancellationToken`,
+  `AssetCache.Remove`, `RetainAllImageCache.Remove/Clear`). Tests: `HttpImageTests` (fake handler, deterministic).
+  ⬜ `ImageCacheElement` (cache for a subtree), re-rasterizing SVG images at paint size.
 - ✅ Animations (`Elements/Animation.cs`, `Elements/Spring.cs`): `WithSpring` (`SpringAnimation.New(config).To(...)`,
   analytic `SpringConfig.Step/StepRamp/SettleTime/SampledEasing`, `SpringPlayback` running/paused/stopped/completed/
   cancelled, `AnimationPhase` interpolation incl. shortest-hue `Hsla`), `Animation.RepeatSynced()` (phase from
