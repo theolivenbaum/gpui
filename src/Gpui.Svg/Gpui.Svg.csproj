@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Gpui.Svg</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Svg.Tests" />
+    <InternalsVisibleTo Include="Gpui" />
+  </ItemGroup>
+</Project>

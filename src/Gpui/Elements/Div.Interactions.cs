@@ -19,6 +19,7 @@ public partial class Div
     private Func<object, Window, App, bool>? _canDrop;
     private int? _tabIndex;
     private bool _tabGroup;
+    private WindowControlArea? _windowControlArea;
 
     private sealed record DragListener(object Value, Func<Point<Pixels>, Window, App, IIntoElement> Render);
 
@@ -34,11 +35,12 @@ public partial class Div
         _canDrop = null;
         _tabIndex = null;
         _tabGroup = false;
+        _windowControlArea = null;
     }
 
     private bool HasExtendedInteractivity =>
         _group is not null || _tooltip is not null || _dragListener is not null || _dropListeners is not null
-        || _dragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null;
+        || _dragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null || _windowControlArea is not null;
 
     /// <summary>Whether this div's paint-time style depends on hit testing (and must be recomputed in paint).</summary>
     private bool HasPaintTimeStyles => _groupHoverStyle is not null || _groupActiveStyle is not null || _dragOverStyles is not null;
@@ -121,6 +123,13 @@ public partial class Div
         return this;
     }
 
+    /// <summary>Makes this div act as a native window control (titlebar drag area, close/maximize/minimize button).</summary>
+    public Div WindowControlArea(WindowControlArea area)
+    {
+        _windowControlArea = area;
+        return this;
+    }
+
     /// <summary>
     /// Makes this div a tab group: it takes one position (its tab index) in the parent's order, and its
     /// descendants are ordered among themselves.
@@ -141,7 +150,7 @@ public partial class Div
         }
         _focusHandle = window.ElementState<TabFocusState>(gid).Handle;
         _focusHandle.TabIndex = index;
-        _focusHandle.TabStop = true;
+        _focusHandle.TabStop = _tabStop ?? true;
     }
 
     private sealed class TabFocusState
@@ -182,6 +191,10 @@ public partial class Div
 
     private void RegisterExtendedMouseListeners(Hitbox hitbox, Window window)
     {
+        if (_windowControlArea is { } controlArea)
+        {
+            window.InsertWindowControlHitbox(controlArea, hitbox);
+        }
         InteractiveState? state = _state;
 
         if (_groupActiveStyle is not null)

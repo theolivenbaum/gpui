@@ -104,6 +104,34 @@ public class WindowTests
         Assert.All(quads, q => Assert.Equal(40f, q.Bounds.Origin.Y.Value));
     }
 
+    [Fact]
+    public void LayoutPlacesGridChildren()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new GridView()));
+        Quad[] quads = window.Scene.Quads.AsSpan().ToArray();
+        Assert.Equal(6, quads.Length);
+        // Three 100px columns with 10px gaps; rows are 20px tall with 10px gaps.
+        Assert.Equal(
+            [(0f, 0f, 210f), (220f, 0f, 100f), (0f, 30f, 100f), (110f, 30f, 100f), (0f, 60f, 320f), (0f, 90f, 100f)],
+            quads.Select(q => (q.Bounds.Origin.X.Value, q.Bounds.Origin.Y.Value, q.Bounds.Size.Width.Value)));
+        Assert.All(quads, q => Assert.Equal(20f, q.Bounds.Size.Height.Value));
+    }
+
+    private sealed class GridView : IRender<GridView>
+    {
+        public IIntoElement Render(Window window, Context<GridView> cx) =>
+            Div().Grid().GridCols(3).Gap(Px(10)).W(Px(320))
+                .Children(
+                    Div().H(Px(20)).ColSpan(2).Bg(Red()),
+                    Div().H(Px(20)).Bg(Green()),
+                    Div().H(Px(20)).Bg(Blue()),
+                    Div().H(Px(20)).Bg(Red()),
+                    // Spans the whole row, so it moves past the free cell left in the second row.
+                    Div().H(Px(20)).ColSpanFull().Bg(Green()),
+                    Div().H(Px(20)).Bg(Blue()));
+    }
+
     private sealed class FlexView : IRender<FlexView>
     {
         public IIntoElement Render(Window window, Context<FlexView> cx) =>
@@ -179,5 +207,46 @@ public class WindowTests
         int frames = window.Window.FrameCount;
         cx.Update(app => window.RootView.Update(app, (_, vcx) => vcx.Notify()));
         Assert.True(window.Window.FrameCount > frames); // Test apps redraw synchronously.
+    }
+}
+
+public class ClickAcrossFramesTests
+{
+    private sealed class ButtonView : IRender<ButtonView>
+    {
+        public int Clicks;
+
+        public IIntoElement Render(Window window, Context<ButtonView> cx) =>
+            Div().Size(Px(200)).Child(Div().WithId("button").Size(Px(50)).OnClick((_, _, _) => Clicks++));
+    }
+
+    [Fact]
+    public void AClickSurvivesAFrameDrawnBetweenMouseDownAndUp()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new ButtonView()));
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        window.SimulateInput(new MouseDownEvent(MouseButton.Left, new Point<Pixels>(10, 10), Modifiers.None));
+        window.Refresh(); // e.g. an animation frame or a notify between press and release
+        window.SimulateInput(new MouseUpEvent(MouseButton.Left, new Point<Pixels>(10, 10), Modifiers.None));
+        Assert.Equal(1, cx.Update(app => window.RootView.Read(app).Clicks));
+    }
+}
+
+public class FirstHoverTests
+{
+    private sealed class HoverView : IRender<HoverView>
+    {
+        public IIntoElement Render(Window window, Context<HoverView> cx) =>
+            Div().Size(Px(300)).Child(Div().WithId("target").Size(Px(50)).Mt(Px(100)).Bg(Rgb(0x0000ff)).Hover(s => s.Background = Rgb(0xff0000)));
+    }
+
+    [Fact]
+    public void TheFirstMouseMoveAppliesHoverStyles()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new HoverView()));
+        window.SimulateMouseMove(new Point<Pixels>(10, 110));
+        Assert.Contains(window.Scene.Quads.AsSpan().ToArray(), q => q.Background.SolidColor == (Hsla)Rgb(0xff0000));
     }
 }

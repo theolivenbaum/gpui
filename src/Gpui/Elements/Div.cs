@@ -8,6 +8,8 @@ internal sealed class InteractiveState
     public Point<Pixels> ScrollOffset;
     public Size<Pixels> ContentSize;
     public Point<Pixels>? DragStart;
+    // The press a click is waiting to complete; kept across frames (GPUI's pending_mouse_down).
+    public MouseDownEvent? PendingClick;
     public bool TooltipPending;
     public int TooltipGeneration;
 }
@@ -24,6 +26,8 @@ public partial class Div : Element, IStyled
     private StyleRefinement? _hoverStyle;
     private StyleRefinement? _activeStyle;
     private StyleRefinement? _focusStyle;
+    private StyleRefinement? _inFocusStyle;
+    private StyleRefinement? _focusVisibleStyle;
     private List<Action<ClickEvent, Window, App>>? _clickListeners;
     private List<(MouseButton Button, Action<MouseDownEvent, Window, App> Handler)>? _mouseDownListeners;
     private List<(MouseButton Button, Action<MouseUpEvent, Window, App> Handler)>? _mouseUpListeners;
@@ -54,6 +58,8 @@ public partial class Div : Element, IStyled
         _hoverStyle = null;
         _activeStyle = null;
         _focusStyle = null;
+        _inFocusStyle = null;
+        _focusVisibleStyle = null;
         _clickListeners = null;
         _mouseDownListeners = null;
         _mouseUpListeners = null;
@@ -70,6 +76,7 @@ public partial class Div : Element, IStyled
         _hitbox = null;
         _state = null;
         ResetInteractions();
+        ResetOutsideListeners();
         Style.Reset();
     }
 
@@ -138,6 +145,20 @@ public partial class Div : Element, IStyled
     public Div Focus(Action<StyleRefinement> refine)
     {
         refine(_focusStyle ??= new StyleRefinement());
+        return this;
+    }
+
+    /// <summary>Style while this element or a descendant is focused. Requires <see cref="TrackFocus"/>.</summary>
+    public Div InFocus(Action<StyleRefinement> refine)
+    {
+        refine(_inFocusStyle ??= new StyleRefinement());
+        return this;
+    }
+
+    /// <summary>Style while focused through the keyboard (like CSS <c>:focus-visible</c>). Requires <see cref="TrackFocus"/>.</summary>
+    public Div FocusVisible(Action<StyleRefinement> refine)
+    {
+        refine(_focusVisibleStyle ??= new StyleRefinement());
         return this;
     }
 
@@ -217,7 +238,21 @@ public partial class Div : Element, IStyled
     private bool IsInteractive =>
         _clickListeners is not null || _mouseDownListeners is not null || _mouseUpListeners is not null || _mouseMoveListeners is not null
         || _scrollListeners is not null || _hoverStyle is not null || _activeStyle is not null || _hoverListener is not null
-        || _focusHandle is not null || _occlude || Style.MouseCursor is not null || HasExtendedInteractivity;
+        || _focusHandle is not null || _occlude || Style.MouseCursor is not null || HasExtendedInteractivity
+        || HasOutsideListeners;
+
+    /// <summary>
+    /// Lets subclasses (<see cref="Img"/>, <see cref="Svg"/>) adjust the computed style before layout,
+    /// e.g. to size to intrinsic content, and add replacement children.
+    /// </summary>
+    protected virtual void RefineLayoutStyle(GlobalElementId? id, ref Style style, Window window, App cx)
+    {
+    }
+
+    /// <summary>Lets subclasses paint content between the background and the children.</summary>
+    protected virtual void PaintContent(Bounds<Pixels> bounds, in Style style, Window window, App cx)
+    {
+    }
 
     private bool IsScrollable => Style.OverflowX == Overflow.Scroll || Style.OverflowY == Overflow.Scroll;
 
@@ -226,6 +261,7 @@ public partial class Div : Element, IStyled
         EnsureTabIndexFocusHandle(id, window);
         _state = id is { } gid && (IsInteractive || IsScrollable) ? window.ElementState<InteractiveState>(gid) : null;
         _style = ComputeStyle(window);
+        RefineLayoutStyle(id, ref _style, window, cx);
 
         _childLayouts.Clear();
         bool pushedText = window.PushTextStyle(_style.Text);
@@ -250,9 +286,20 @@ public partial class Div : Element, IStyled
     {
         Style style = Gpui.Style.Default;
         style.Refine(Style);
-        if (_focusStyle is not null && _focusHandle is not null && _focusHandle.IsFocused(window))
+        if (_focusHandle is not null)
         {
-            style.Refine(_focusStyle);
+            if (_inFocusStyle is not null && _focusHandle.ContainsFocused(window))
+            {
+                style.Refine(_inFocusStyle);
+            }
+            if (_focusStyle is not null && _focusHandle.IsFocused(window))
+            {
+                style.Refine(_focusStyle);
+            }
+            if (_focusVisibleStyle is not null && _focusHandle.IsFocused(window) && window.LastInputWasKeyboard)
+            {
+                style.Refine(_focusVisibleStyle);
+            }
         }
         if (_hoverStyle is not null && _state is { Hovered: true })
         {
@@ -283,6 +330,8 @@ public partial class Div : Element, IStyled
         }
         bool pushedMask = window.PushContentMask(mask);
         bool pushedOffset = window.PushElementOffset(scroll);
+        // Children see this div's text style during prepaint too (custom elements shape text there).
+        bool pushedText = window.PushTextStyle(_style.Text);
         try
         {
             foreach (Element child in _children)
@@ -292,6 +341,10 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            if (pushedText)
+            {
+                window.PopTextStyle();
+            }
             if (pushedOffset)
             {
                 window.PopElementOffset();
@@ -349,6 +402,7 @@ public partial class Div : Element, IStyled
             {
                 RegisterMouseListeners(hitbox, bounds, window);
                 RegisterExtendedMouseListeners(hitbox, window);
+                RegisterOutsideListeners(hitbox, window);
                 if (_style.MouseCursor is { } cursor)
                 {
                     window.SetCursorStyle(cursor, hitbox);
@@ -360,6 +414,7 @@ public partial class Div : Element, IStyled
             bool pushedText = window.PushTextStyle(_style.Text);
             try
             {
+                PaintContent(bounds, _style, window, cx);
                 foreach (Element child in _children)
                 {
                     child.PaintInternal(window, cx);
@@ -527,14 +582,22 @@ public partial class Div : Element, IStyled
         bool hasActiveStyle = _activeStyle is not null;
         if (clicks is not null || focus is not null || hasActiveStyle)
         {
-            MouseDownEvent? pendingDown = null;
+            // Without an id there's no cross-frame state, so a frame drawn mid-press loses the click (as in GPUI).
+            MouseDownEvent? localPending = null;
             window.OnMouseEvent<MouseDownEvent>((e, phase, w, cx) =>
             {
                 if (phase != DispatchPhase.Bubble || e.Button != MouseButton.Left || !hitbox.IsHovered(w))
                 {
                     return;
                 }
-                pendingDown = e;
+                if (state is not null)
+                {
+                    state.PendingClick = e;
+                }
+                else
+                {
+                    localPending = e;
+                }
                 if (focus is not null)
                 {
                     w.Focus(focus);
@@ -560,16 +623,20 @@ public partial class Div : Element, IStyled
                     state.Pressed = false;
                     w.Refresh();
                 }
+                MouseDownEvent? pendingDown = state is not null ? state.PendingClick : localPending;
+                if (state is not null)
+                {
+                    state.PendingClick = null;
+                }
+                localPending = null;
                 if (pendingDown is { } down && e.Button == MouseButton.Left && hitbox.IsHovered(w) && clicks is not null && !cx.HasActiveDrag)
                 {
-                    pendingDown = null;
                     var click = new ClickEvent(down, e);
                     foreach (var handler in clicks)
                     {
                         handler(click, w, cx);
                     }
                 }
-                pendingDown = null;
             });
         }
 

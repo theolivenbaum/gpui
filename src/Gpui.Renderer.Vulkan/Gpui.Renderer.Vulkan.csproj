@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Gpui.Renderer.Vulkan</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Shader sources; the compiled SPIR-V is committed in Shaders/Spirv.g.cs (see Shaders/compile.sh). -->
+    <None Include="Shaders/*.glsl;Shaders/*.vert;Shaders/*.frag;Shaders/compile.sh" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Renderer.Vulkan.Tests" />
+  </ItemGroup>
+</Project>

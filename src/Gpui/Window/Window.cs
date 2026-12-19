@@ -80,6 +80,9 @@ public sealed partial class Window : IDisposable
 
     public bool IsActive { get; private set; }
 
+    /// <summary>Whether the window is light or dark, as the platform reports it.</summary>
+    public WindowAppearance Appearance => PlatformWindow.Appearance;
+
     public bool IsDirty => _dirty;
 
     public AnyView RootView => _rootView ?? throw new InvalidOperationException("The window has no root view.");
@@ -193,6 +196,8 @@ public sealed partial class Window : IDisposable
         }
         FrameCount++;
         PlatformWindow.Draw(_renderedFrame.Scene);
+
+        _app.Updating(DispatchFocusEvents);
 
         if (_nextFrameCallbacks.Count > 0)
         {
@@ -801,6 +806,14 @@ public sealed partial class Window : IDisposable
     /// <summary>Fills a path built with <see cref="PathBuilder"/>.</summary>
     public void PaintPath(PathBuilder path, Background color)
     {
+        if (path.IsStroke)
+        {
+            using PathBuilder outline = path.StrokeOutline();
+            PaintPath(outline, color);
+            return;
+        }
+        // Fills close their last contour implicitly, as Rust's PathBuilder::build does.
+        path.Close();
         float s = ScaleFactor;
         using var vertices = new SpanOwner<System.Numerics.Vector2>(path.Vertices.Count);
         Span<System.Numerics.Vector2> scaled = vertices.Span;

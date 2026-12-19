@@ -7,4 +7,13 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'HelloWorld'">
+    <Compile Include="$(MSBuildThisFileDirectory)Shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Gpui.Platform/Gpui.Platform.csproj" />
+    <Using Include="Gpui" />
+    <Using Include="Gpui.Examples" />
+    <Using Include="Gpui.ColorFunctions" Static="true" />
+    <Using Include="Gpui.Elements" Static="true" />
+    <Using Include="Gpui.Units" Static="true" />
+  </ItemGroup>
 </Project>

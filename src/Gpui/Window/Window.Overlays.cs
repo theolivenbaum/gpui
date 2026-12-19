@@ -98,6 +98,11 @@ public sealed partial class Window
     private void PrepaintOverlay()
     {
         _overlayElement = null;
+        // A prompt takes the place of the drag preview and tooltip, as in GPUI.
+        if (PrepaintPrompt())
+        {
+            return;
+        }
         if (_app.ActiveDrag is { } drag)
         {
             Element element = drag.Render(this, _app).IntoElement();
@@ -130,6 +135,7 @@ public sealed partial class Window
 
     private void PaintOverlay()
     {
+        PaintPrompt();
         if (_overlayElement is { } overlay)
         {
             Scene.PushLayer();

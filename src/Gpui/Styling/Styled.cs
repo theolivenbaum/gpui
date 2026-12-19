@@ -85,8 +85,50 @@ public static partial class StyledExtensions
     public static T AspectRatio<T>(this T s, float ratio) where T : IStyled { s.Style.AspectRatio = ratio; return s; }
     public static T AspectSquare<T>(this T s) where T : IStyled { s.Style.AspectRatio = 1; return s; }
 
-    public static T GridCols<T>(this T s, int columns) where T : IStyled { s.Style.GridCols = columns; return s; }
-    public static T GridRows<T>(this T s, int rows) where T : IStyled { s.Style.GridRows = rows; return s; }
+    // Grid
+    /// <summary>Sets <paramref name="columns"/> equal columns that may shrink to 0 (<c>repeat(n, minmax(0, 1fr))</c>).</summary>
+    public static T GridCols<T>(this T s, ushort columns) where T : IStyled { s.Style.GridCols = new GridTemplate(columns, GridTemplateMinSize.Zero); return s; }
+    /// <summary>Sets columns that won't shrink below their min-content width under a min-content constraint.</summary>
+    public static T GridColsMinContent<T>(this T s, ushort columns) where T : IStyled { s.Style.GridCols = new GridTemplate(columns, GridTemplateMinSize.MinContent); return s; }
+    /// <summary>Sets columns sized to their content (<c>repeat(n, minmax(0, max-content))</c>).</summary>
+    public static T GridColsMaxContent<T>(this T s, ushort columns) where T : IStyled { s.Style.GridCols = new GridTemplate(columns, GridTemplateMinSize.MaxContent); return s; }
+    /// <summary>Sets <paramref name="rows"/> equal rows that may shrink to 0.</summary>
+    public static T GridRows<T>(this T s, ushort rows) where T : IStyled { s.Style.GridRows = new GridTemplate(rows, GridTemplateMinSize.Zero); return s; }
+    /// <summary>Sets rows that won't shrink below their min-content height under a min-content constraint.</summary>
+    public static T GridRowsMinContent<T>(this T s, ushort rows) where T : IStyled { s.Style.GridRows = new GridTemplate(rows, GridTemplateMinSize.MinContent); return s; }
+    /// <summary>Sets rows sized to their content.</summary>
+    public static T GridRowsMaxContent<T>(this T s, ushort rows) where T : IStyled { s.Style.GridRows = new GridTemplate(rows, GridTemplateMinSize.MaxContent); return s; }
+
+    public static T ColStart<T>(this T s, short start) where T : IStyled => s.WithColumn(s.GridColumn() with { Start = GridPlacement.Line(start) });
+    public static T ColStartAuto<T>(this T s) where T : IStyled => s.WithColumn(s.GridColumn() with { Start = GridPlacement.Auto });
+    public static T ColEnd<T>(this T s, short end) where T : IStyled => s.WithColumn(s.GridColumn() with { End = GridPlacement.Line(end) });
+    public static T ColEndAuto<T>(this T s) where T : IStyled => s.WithColumn(s.GridColumn() with { End = GridPlacement.Auto });
+    public static T ColSpan<T>(this T s, ushort span) where T : IStyled => s.WithColumn(new GridRange(GridPlacement.Span(span), GridPlacement.Span(span)));
+    /// <summary>Spans every explicit column (lines 1 to -1).</summary>
+    public static T ColSpanFull<T>(this T s) where T : IStyled => s.WithColumn(new GridRange(GridPlacement.Line(1), GridPlacement.Line(-1)));
+    public static T RowStart<T>(this T s, short start) where T : IStyled => s.WithRow(s.GridRow() with { Start = GridPlacement.Line(start) });
+    public static T RowStartAuto<T>(this T s) where T : IStyled => s.WithRow(s.GridRow() with { Start = GridPlacement.Auto });
+    public static T RowEnd<T>(this T s, short end) where T : IStyled => s.WithRow(s.GridRow() with { End = GridPlacement.Line(end) });
+    public static T RowEndAuto<T>(this T s) where T : IStyled => s.WithRow(s.GridRow() with { End = GridPlacement.Auto });
+    public static T RowSpan<T>(this T s, ushort span) where T : IStyled => s.WithRow(new GridRange(GridPlacement.Span(span), GridPlacement.Span(span)));
+    /// <summary>Spans every explicit row (lines 1 to -1).</summary>
+    public static T RowSpanFull<T>(this T s) where T : IStyled => s.WithRow(new GridRange(GridPlacement.Line(1), GridPlacement.Line(-1)));
+
+    private static GridRange GridColumn<T>(this T s) where T : IStyled => (s.Style.GridLocation ?? default).Column;
+
+    private static GridRange GridRow<T>(this T s) where T : IStyled => (s.Style.GridLocation ?? default).Row;
+
+    private static T WithColumn<T>(this T s, GridRange column) where T : IStyled
+    {
+        s.Style.GridLocation = (s.Style.GridLocation ?? default) with { Column = column };
+        return s;
+    }
+
+    private static T WithRow<T>(this T s, GridRange row) where T : IStyled
+    {
+        s.Style.GridLocation = (s.Style.GridLocation ?? default) with { Row = row };
+        return s;
+    }
 
     // Paint
     public static T Bg<T>(this T s, Background background) where T : IStyled { s.Style.Background = background; return s; }
@@ -138,8 +180,8 @@ public static partial class StyledExtensions
     public static T LineThrough<T>(this T s) where T : IStyled { s.Style.TextMut.Strikethrough = new StrikethroughStyle(Units.Px(1), null); return s; }
     public static T WhitespaceNormal<T>(this T s) where T : IStyled { s.Style.TextMut.WhiteSpace = WhiteSpace.Normal; return s; }
     public static T WhitespaceNowrap<T>(this T s) where T : IStyled { s.Style.TextMut.WhiteSpace = WhiteSpace.Nowrap; return s; }
-    public static T TextEllipsis<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = TextOverflow.Truncate(); return s; }
-    public static T TextEllipsisStart<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = TextOverflow.TruncateStart(); return s; }
+    public static T TextEllipsis<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = Gpui.TextOverflow.Truncate(); return s; }
+    public static T TextEllipsisStart<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = Gpui.TextOverflow.TruncateStart(); return s; }
     public static T Truncate<T>(this T s) where T : IStyled => s.OverflowHidden().WhitespaceNowrap().TextEllipsis();
     public static T TextLeft<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = TextAlign.Left; return s; }
     public static T TextCenter<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = TextAlign.Center; return s; }

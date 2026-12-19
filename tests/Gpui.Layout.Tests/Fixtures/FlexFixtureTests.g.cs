@@ -5196,6 +5196,26 @@ public sealed class FlexFixtureTests
     }
 
     [Fact]
+    public void aspect_ratio_flex_column_fill_width_flex()
+    {
+        var tree = new LayoutTree();
+        NodeLayout layout;
+        var node0 = tree.NewLeaf(new LayoutStyle { Size = new Size<Dimension>(Dimension.Auto, Dimension.Length(50f)), AspectRatio = 2f });
+        var node = tree.NewWithChildren(new LayoutStyle { Display = Display.Grid, FlexDirection = FlexDirection.Column, Size = new Size<Dimension>(Dimension.Length(100f), Dimension.Length(100f)) }, [node0]);
+        tree.ComputeLayout(node, LayoutSize.MaxContent);
+        layout = tree.GetLayout(node);
+        Fixture.Check(100f, layout.Size.Width, "node.Size.Width");
+        Fixture.Check(100f, layout.Size.Height, "node.Size.Height");
+        Fixture.Check(0f, layout.Location.X, "node.Location.X");
+        Fixture.Check(0f, layout.Location.Y, "node.Location.Y");
+        layout = tree.GetLayout(node0);
+        Fixture.Check(100f, layout.Size.Width, "node0.Size.Width");
+        Fixture.Check(50f, layout.Size.Height, "node0.Size.Height");
+        Fixture.Check(0f, layout.Location.X, "node0.Location.X");
+        Fixture.Check(0f, layout.Location.Y, "node0.Location.Y");
+    }
+
+    [Fact]
     public void aspect_ratio_flex_column_stretch_fill_height()
     {
         var tree = new LayoutTree();
@@ -5396,6 +5416,26 @@ public sealed class FlexFixtureTests
     }
 
     [Fact]
+    public void aspect_ratio_flex_row_fill_width_flex()
+    {
+        var tree = new LayoutTree();
+        NodeLayout layout;
+        var node0 = tree.NewLeaf(new LayoutStyle { Size = new Size<Dimension>(Dimension.Auto, Dimension.Length(50f)), AspectRatio = 2f });
+        var node = tree.NewWithChildren(new LayoutStyle { Display = Display.Grid, AlignItems = AlignItems.Start, Size = new Size<Dimension>(Dimension.Length(100f), Dimension.Length(100f)) }, [node0]);
+        tree.ComputeLayout(node, LayoutSize.MaxContent);
+        layout = tree.GetLayout(node);
+        Fixture.Check(100f, layout.Size.Width, "node.Size.Width");
+        Fixture.Check(100f, layout.Size.Height, "node.Size.Height");
+        Fixture.Check(0f, layout.Location.X, "node.Location.X");
+        Fixture.Check(0f, layout.Location.Y, "node.Location.Y");
+        layout = tree.GetLayout(node0);
+        Fixture.Check(100f, layout.Size.Width, "node0.Size.Width");
+        Fixture.Check(50f, layout.Size.Height, "node0.Size.Height");
+        Fixture.Check(0f, layout.Location.X, "node0.Location.X");
+        Fixture.Check(0f, layout.Location.Y, "node0.Location.Y");
+    }
+
+    [Fact]
     public void aspect_ratio_flex_row_stretch_fill_height()
     {
         var tree = new LayoutTree();
@@ -5540,6 +5580,38 @@ public sealed class FlexFixtureTests
     }
 
     [Fact]
+    public void bevy_issue_10343_grid()
+    {
+        var tree = new LayoutTree();
+        NodeLayout layout;
+        var node000 = tree.NewLeaf(new LayoutStyle());
+        var node00 = tree.NewWithChildren(new LayoutStyle { Display = Display.Grid, Size = new Size<Dimension>(Dimension.Length(200f), Dimension.Length(200f)), Margin = new Rect<LengthPercentageAuto>(LengthPercentageAuto.Length(5f), LengthPercentageAuto.Length(5f), LengthPercentageAuto.Length(5f), LengthPercentageAuto.Length(5f)) }, [node000]);
+        var node0 = tree.NewWithChildren(new LayoutStyle { Display = Display.Flex }, [node00]);
+        var node = tree.NewWithChildren(new LayoutStyle { Display = Display.Flex, FlexDirection = FlexDirection.Column, JustifyContent = JustifyContent.SpaceAround, Size = new Size<Dimension>(Dimension.Length(100f), Dimension.Length(100f)) }, [node0]);
+        tree.ComputeLayout(node, LayoutSize.MaxContent);
+        layout = tree.GetLayout(node);
+        Fixture.Check(100f, layout.Size.Width, "node.Size.Width");
+        Fixture.Check(100f, layout.Size.Height, "node.Size.Height");
+        Fixture.Check(0f, layout.Location.X, "node.Location.X");
+        Fixture.Check(0f, layout.Location.Y, "node.Location.Y");
+        layout = tree.GetLayout(node0);
+        Fixture.Check(100f, layout.Size.Width, "node0.Size.Width");
+        Fixture.Check(210f, layout.Size.Height, "node0.Size.Height");
+        Fixture.Check(0f, layout.Location.X, "node0.Location.X");
+        Fixture.Check(0f, layout.Location.Y, "node0.Location.Y");
+        layout = tree.GetLayout(node00);
+        Fixture.Check(90f, layout.Size.Width, "node00.Size.Width");
+        Fixture.Check(200f, layout.Size.Height, "node00.Size.Height");
+        Fixture.Check(5f, layout.Location.X, "node00.Location.X");
+        Fixture.Check(5f, layout.Location.Y, "node00.Location.Y");
+        layout = tree.GetLayout(node000);
+        Fixture.Check(90f, layout.Size.Width, "node000.Size.Width");
+        Fixture.Check(200f, layout.Size.Height, "node000.Size.Height");
+        Fixture.Check(0f, layout.Location.X, "node000.Location.X");
+        Fixture.Check(0f, layout.Location.Y, "node000.Location.Y");
+    }
+
+    [Fact]
     public void bevy_issue_16304()
     {
         var tree = new LayoutTree();
@@ -5575,6 +5647,56 @@ public sealed class FlexFixtureTests
         Fixture.Check(40f, layout.Size.Height, "node001.Size.Height");
         Fixture.Check(30f, layout.Location.X, "node001.Location.X");
         Fixture.Check(0f, layout.Location.Y, "node001.Location.Y");
+    }
+
+    [Fact]
+    public void bevy_issue_21240()
+    {
+        var tree = new LayoutTree();
+        NodeLayout layout;
+        var node0 = tree.NewLeaf(new LayoutStyle());
+        var node1 = tree.NewLeaf(new LayoutStyle());
+        var node2 = tree.NewLeaf(new LayoutStyle());
+        var node3 = tree.NewLeaf(new LayoutStyle());
+        var node4 = tree.NewLeaf(new LayoutStyle { GridColumn = new Line<GridPlacement>(GridPlacement.Line(1), GridPlacement.Line(-1)) });
+        var node5 = tree.NewLeaf(new LayoutStyle { GridColumn = new Line<GridPlacement>(GridPlacement.Line(1), GridPlacement.Span(4)) });
+        var node = tree.NewWithChildren(new LayoutStyle { Display = Display.Grid, Gap = new Size<LengthPercentage>(LengthPercentage.Length(8f), LengthPercentage.Length(8f)), GridTemplateRows = [GridTemplateComponent.Track(TrackSizingFunction.Length(40f)), GridTemplateComponent.Track(TrackSizingFunction.Length(40f)), GridTemplateComponent.Track(TrackSizingFunction.Length(40f))], GridTemplateColumns = [GridTemplateComponent.Track(TrackSizingFunction.Length(40f)), GridTemplateComponent.Track(TrackSizingFunction.Length(40f)), GridTemplateComponent.Track(TrackSizingFunction.Length(40f)), GridTemplateComponent.Track(TrackSizingFunction.Length(40f))], Padding = new Rect<LengthPercentage>(LengthPercentage.Length(8f), LengthPercentage.Length(8f), LengthPercentage.Length(8f), LengthPercentage.Length(8f)) }, [node0, node1, node2, node3, node4, node5]);
+        tree.ComputeLayout(node, LayoutSize.MaxContent);
+        layout = tree.GetLayout(node);
+        Fixture.Check(200f, layout.Size.Width, "node.Size.Width");
+        Fixture.Check(152f, layout.Size.Height, "node.Size.Height");
+        Fixture.Check(0f, layout.Location.X, "node.Location.X");
+        Fixture.Check(0f, layout.Location.Y, "node.Location.Y");
+        layout = tree.GetLayout(node0);
+        Fixture.Check(40f, layout.Size.Width, "node0.Size.Width");
+        Fixture.Check(40f, layout.Size.Height, "node0.Size.Height");
+        Fixture.Check(8f, layout.Location.X, "node0.Location.X");
+        Fixture.Check(8f, layout.Location.Y, "node0.Location.Y");
+        layout = tree.GetLayout(node1);
+        Fixture.Check(40f, layout.Size.Width, "node1.Size.Width");
+        Fixture.Check(40f, layout.Size.Height, "node1.Size.Height");
+        Fixture.Check(56f, layout.Location.X, "node1.Location.X");
+        Fixture.Check(8f, layout.Location.Y, "node1.Location.Y");
+        layout = tree.GetLayout(node2);
+        Fixture.Check(40f, layout.Size.Width, "node2.Size.Width");
+        Fixture.Check(40f, layout.Size.Height, "node2.Size.Height");
+        Fixture.Check(104f, layout.Location.X, "node2.Location.X");
+        Fixture.Check(8f, layout.Location.Y, "node2.Location.Y");
+        layout = tree.GetLayout(node3);
+        Fixture.Check(40f, layout.Size.Width, "node3.Size.Width");
+        Fixture.Check(40f, layout.Size.Height, "node3.Size.Height");
+        Fixture.Check(152f, layout.Location.X, "node3.Location.X");
+        Fixture.Check(8f, layout.Location.Y, "node3.Location.Y");
+        layout = tree.GetLayout(node4);
+        Fixture.Check(184f, layout.Size.Width, "node4.Size.Width");
+        Fixture.Check(40f, layout.Size.Height, "node4.Size.Height");
+        Fixture.Check(8f, layout.Location.X, "node4.Location.X");
+        Fixture.Check(56f, layout.Location.Y, "node4.Location.Y");
+        layout = tree.GetLayout(node5);
+        Fixture.Check(184f, layout.Size.Width, "node5.Size.Width");
+        Fixture.Check(40f, layout.Size.Height, "node5.Size.Height");
+        Fixture.Check(8f, layout.Location.X, "node5.Location.X");
+        Fixture.Check(104f, layout.Location.Y, "node5.Location.Y");
     }
 
     [Fact]

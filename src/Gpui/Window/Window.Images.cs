@@ -1,0 +1,138 @@
+using Gpui.Svg;
+
+namespace Gpui;
+
+// Images, SVGs and asynchronously loaded assets (Rust: window.rs paint_image/paint_svg/use_asset).
+public sealed partial class Window
+{
+    /// <summary>The view being rendered (or the root view), which redraws when an asset it used finishes loading.</summary>
+    public EntityId? CurrentView => _renderingViews.Count > 0 ? _renderingViews.Peek() : _rootView?.Entity.Id;
+
+    /// <summary>
+    /// Returns the asset if it has loaded, or default and starts loading it. The current view is
+    /// notified, and so redrawn, when the load finishes. Concurrent uses share one load.
+    /// </summary>
+    public TOutput? UseAsset<TAsset, TSource, TOutput>(TSource source)
+        where TAsset : IAsset<TSource, TOutput>
+        where TSource : notnull =>
+        _app.AssetCache().Entry<TAsset, TSource, TOutput>(source, _app).TryUse(CurrentView, out TOutput? result) ? result : default;
+
+    /// <summary>Like <see cref="UseAsset{TAsset, TSource, TOutput}"/>, without redrawing when the load finishes.</summary>
+    public TOutput? GetAsset<TAsset, TSource, TOutput>(TSource source)
+        where TAsset : IAsset<TSource, TOutput>
+        where TSource : notnull =>
+        _app.AssetCache().Fetch<TAsset, TSource, TOutput>(source, _app);
+
+    /// <summary>
+    /// Paints <paramref name="data"/>'s frame into <paramref name="imageBounds"/>, showing only the
+    /// part inside <paramref name="bounds"/>, with <paramref name="cornerRadii"/> applied to
+    /// <paramref name="bounds"/>. Paint phase only.
+    /// </summary>
+    public void PaintImage(Bounds<Pixels> bounds, Bounds<Pixels> imageBounds, Corners<Pixels> cornerRadii, RenderImage data, int frameIndex, bool grayscale)
+    {
+        AssertPhase(DrawPhase.Paint, nameof(PaintImage));
+        Bounds<Pixels> visible = bounds.Intersect(imageBounds);
+        if (visible.Size.Width.Value <= 0 || visible.Size.Height.Value <= 0
+            || imageBounds.Size.Width.Value <= 0 || imageBounds.Size.Height.Value <= 0
+            || (uint)frameIndex >= (uint)data.FrameCount)
+        {
+            return;
+        }
+        Bounds<ScaledPixels> visibleSnapped = SnapBounds(visible);
+        ContentMask<ScaledPixels> mask = ScaledContentMask();
+        if (visibleSnapped.Intersect(mask.Bounds).IsEmpty)
+        {
+            return;
+        }
+        if (ImageTile(data, frameIndex) is not { } tile)
+        {
+            return;
+        }
+        AtlasTile subTile = tile;
+        if (visible != imageBounds)
+        {
+            // Show the part of the tile that corresponds to the visible region.
+            float xRatio = (visible.Origin.X.Value - imageBounds.Origin.X.Value) / imageBounds.Size.Width.Value;
+            float yRatio = (visible.Origin.Y.Value - imageBounds.Origin.Y.Value) / imageBounds.Size.Height.Value;
+            float wRatio = visible.Size.Width.Value / imageBounds.Size.Width.Value;
+            float hRatio = visible.Size.Height.Value / imageBounds.Size.Height.Value;
+            int tx = tile.Bounds.Origin.X.Value, ty = tile.Bounds.Origin.Y.Value;
+            int tw = tile.Bounds.Size.Width.Value, th = tile.Bounds.Size.Height.Value;
+            int maxX = tx + tw, maxY = ty + th;
+            int x = Math.Clamp(tx + (int)MathF.Round(xRatio * tw), tx, maxX - 1);
+            int y = Math.Clamp(ty + (int)MathF.Round(yRatio * th), ty, maxY - 1);
+            int w = Math.Clamp((int)MathF.Round(wRatio * tw), 1, maxX - x);
+            int h = Math.Clamp((int)MathF.Round(hRatio * th), 1, maxY - y);
+            subTile = tile with { Bounds = new Bounds<DevicePixels>(new Point<DevicePixels>(x, y), new Size<DevicePixels>(w, h)) };
+        }
+        Scene.Insert(new PolychromeSprite
+        {
+            Tile = subTile,
+            Grayscale = grayscale,
+            Opacity = ElementOpacity,
+            Bounds = visibleSnapped,
+            ContentMask = mask,
+            CornerRadii = cornerRadii.Scale(ScaleFactor).ClampRadiiForQuadSize(visibleSnapped.Size),
+        });
+    }
+
+    /// <summary>The atlas tile holding an image frame, uploading it on first use.</summary>
+    private AtlasTile? ImageTile(RenderImage data, int frameIndex) =>
+        PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForImage(data.Id.Value, frameIndex), _ =>
+            data.Bytes(frameIndex) is { } bytes ? new RasterizedTile(data.Size(frameIndex), bytes) : null);
+
+    /// <summary>Removes an image's frames from the atlas, e.g. when the image is dropped.</summary>
+    public void DropImage(RenderImage data)
+    {
+        for (int i = 0; i < data.FrameCount; i++)
+        {
+            PlatformWindow.SpriteAtlas.Remove(AtlasKey.ForImage(data.Id.Value, i));
+        }
+    }
+
+    /// <summary>
+    /// Paints a monochrome SVG tinted with <paramref name="color"/>. <paramref name="path"/> names
+    /// an asset in the app's <see cref="IAssetSource"/>, or caches <paramref name="data"/> when
+    /// given. The SVG keeps its aspect ratio: it fills the width of <paramref name="bounds"/> and
+    /// is centered vertically. Paint phase only.
+    /// </summary>
+    public void PaintSvg(Bounds<Pixels> bounds, string path, byte[]? data, TransformationMatrix transformation, Hsla color)
+    {
+        AssertPhase(DrawPhase.Paint, nameof(PaintSvg));
+        Bounds<ScaledPixels> snapped = SnapBounds(bounds);
+        if (snapped.IsEmpty)
+        {
+            return;
+        }
+        SvgRenderer renderer = _app.SvgRenderer();
+        SvgDocument? document = renderer.Document(path, data, _app);
+        if (document is null)
+        {
+            return;
+        }
+        var maskSize = new Size<DevicePixels>(
+            (int)MathF.Ceiling(snapped.Size.Width.Value * SvgRenderer.SmoothScaleFactor),
+            (int)MathF.Ceiling(snapped.Size.Height.Value * SvgRenderer.SmoothScaleFactor));
+        AtlasTile? tile = PlatformWindow.SpriteAtlas.GetOrInsertWith(
+            AtlasKey.ForSvg(SvgRenderer.PathHash(path), maskSize),
+            _ => SvgRenderer.RenderAlphaMask(document, maskSize));
+        if (tile is not { } t)
+        {
+            return;
+        }
+        float width = snapped.Size.Width.Value;
+        float height = (float)((double)width * document.Height / document.Width);
+        var centered = Bounds<ScaledPixels>.CenteredAt(snapped.Center, new Size<ScaledPixels>(new(width), new(height)));
+        var final = new Bounds<ScaledPixels>(
+            new(new(RoundHalfTowardZero(centered.Origin.X.Value)), new(RoundHalfTowardZero(centered.Origin.Y.Value))),
+            new(new(MathF.Ceiling(centered.Size.Width.Value)), new(MathF.Ceiling(centered.Size.Height.Value))));
+        Scene.Insert(new MonochromeSprite
+        {
+            Tile = t,
+            Bounds = final,
+            ContentMask = ScaledContentMask(),
+            Color = color.Opacity(ElementOpacity),
+            Transformation = transformation,
+        });
+    }
+}

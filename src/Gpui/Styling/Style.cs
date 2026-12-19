@@ -39,8 +39,12 @@ public struct Style
     public TextStyleRefinement? Text;
     public CursorStyle? MouseCursor;
     public float? Opacity;
-    public int? GridCols;
-    public int? GridRows;
+    /// <summary>The grid columns of this element, roughly Tailwind's <c>grid-cols-&lt;n&gt;</c>.</summary>
+    public GridTemplate? GridCols;
+    /// <summary>The grid rows of this element, roughly Tailwind's <c>grid-rows-&lt;n&gt;</c>.</summary>
+    public GridTemplate? GridRows;
+    /// <summary>Where this element sits in its parent grid.</summary>
+    public GridLocation? GridLocation;
     public bool Debug;
 
     public static Style Default => new()
@@ -120,6 +124,7 @@ public struct Style
         Opacity = refinement.Opacity ?? Opacity;
         GridCols = refinement.GridCols ?? GridCols;
         GridRows = refinement.GridRows ?? GridRows;
+        GridLocation = refinement.GridLocation ?? GridLocation;
         Debug = refinement.Debug ?? Debug;
     }
 }
@@ -148,8 +153,11 @@ public readonly record struct SizeOf<T>(T Width, T Height)
 /// Optional overrides of every <see cref="Style"/> field. Elements accumulate these through
 /// the fluent <see cref="IStyled"/> API and apply them on top of <see cref="Style.Default"/>.
 /// </summary>
-public sealed class StyleRefinement
+public sealed class StyleRefinement : IStyled
 {
+    /// <summary>Refinements are styled with the same fluent API as elements: <c>.Hover(s =&gt; s.Bg(...))</c>.</summary>
+    StyleRefinement IStyled.Style => this;
+
     public Display? Display;
     public Visibility? Visibility;
     public Overflow? OverflowX;
@@ -183,8 +191,9 @@ public sealed class StyleRefinement
     public BoxShadow[]? BoxShadow;
     public CursorStyle? MouseCursor;
     public float? Opacity;
-    public int? GridCols;
-    public int? GridRows;
+    public GridTemplate? GridCols;
+    public GridTemplate? GridRows;
+    public GridLocation? GridLocation;
     public bool? Debug;
 
     private TextStyleRefinement? _text;
@@ -251,6 +260,7 @@ public sealed class StyleRefinement
         Opacity = null;
         GridCols = null;
         GridRows = null;
+        GridLocation = null;
         Debug = null;
         _text = null;
     }
@@ -312,6 +322,7 @@ public sealed class StyleRefinement
         Opacity = other.Opacity ?? Opacity;
         GridCols = other.GridCols ?? GridCols;
         GridRows = other.GridRows ?? GridRows;
+        GridLocation = other.GridLocation ?? GridLocation;
         Debug = other.Debug ?? Debug;
         if (other._text is { } text)
         {

@@ -118,6 +118,9 @@ public sealed class PlatformWindowCallbacks
     public Func<bool>? ShouldClose;
     public Action? Close;
     public Action? AppearanceChanged;
+
+    /// <summary>Which window control (drag area, close, maximize, minimize) the app drew under the mouse, for native hit testing.</summary>
+    public Func<WindowControlArea?>? HitTestWindowControl;
 }
 
 /// <summary>A native window, as GPUI sees it.</summary>
@@ -161,6 +164,49 @@ public interface IPlatformWindow : IDisposable
 
     /// <summary>Asks for <see cref="PlatformWindowCallbacks.RequestFrame"/> at the next vsync.</summary>
     void RequestFrame();
+
+    /// <summary>Hands the current pointer press to the window system to move the window.</summary>
+    void StartWindowMove()
+    {
+    }
+
+    /// <summary>Hands the current pointer press to the window system to resize from <paramref name="edge"/>.</summary>
+    void StartWindowResize(ResizeEdge edge)
+    {
+    }
+
+    /// <summary>Opens the native window menu (Windows, Wayland, X11).</summary>
+    void ShowWindowMenu(Point<Pixels> position)
+    {
+    }
+
+    /// <summary>The width of the invisible client-side border used for resizing and shadows.</summary>
+    void SetClientInset(Pixels inset)
+    {
+    }
+
+    /// <summary>Asks for server- or client-side decorations (X11, Wayland).</summary>
+    void RequestDecorations(WindowDecorations decorations)
+    {
+    }
+
+    /// <summary>Who draws the decorations now, and which edges are tiled.</summary>
+    Decorations Decorations => Decorations.Server;
+
+    WindowControls WindowControls => WindowControls.All;
+
+    bool IsMaximized => false;
+
+    /// <summary>Performs the platform's titlebar double-click action (zoom or minimize on macOS, maximize elsewhere).</summary>
+    void TitlebarDoubleClick()
+    {
+    }
+
+    /// <summary>
+    /// Shows a native message dialog and completes with the index of the chosen answer, or returns null
+    /// if the platform has none (GPUI then renders a prompt in the window).
+    /// </summary>
+    Task<int>? Prompt(PromptLevel level, string message, string? detail, IReadOnlyList<PromptButton> answers) => null;
 
     /// <summary>Presents a finished scene.</summary>
     void Draw(Scene scene);
@@ -221,6 +267,29 @@ public interface IPlatform
     Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options);
 
     Task<string?> PromptForNewPath(string directory, string? suggestedName);
+
+    /// <summary>Installs the application's menu bar on platforms with native menus.</summary>
+    void InstallMenus(IReadOnlyList<Menu> menus, Keymap keymap)
+    {
+    }
+
+    void SetDockMenu(IReadOnlyList<MenuItem> items, Keymap keymap)
+    {
+    }
+
+    /// <summary>Called once at startup with the callbacks native menus use.</summary>
+    void SetAppMenuCallbacks(AppMenuCallbacks callbacks)
+    {
+    }
+
+    /// <summary>The active keyboard layout. Backends that can't query it report <see cref="KeyboardLayout.Unknown"/>.</summary>
+    KeyboardLayout KeyboardLayout => KeyboardLayout.Unknown;
+}
+
+/// <summary>A keyboard layout (Rust's <c>PlatformKeyboardLayout</c>): a unique id and a display name.</summary>
+public sealed record KeyboardLayout(string Id, string Name)
+{
+    public static KeyboardLayout Unknown { get; } = new("unknown", "unknown");
 }
 
 public sealed record PathPromptOptions(bool Files = true, bool Directories = false, bool Multiple = false, string? Prompt = null);

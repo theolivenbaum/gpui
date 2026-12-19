@@ -6,5 +6,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Fonts/**" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Assets/**" />
   </ItemGroup>
 </Project>

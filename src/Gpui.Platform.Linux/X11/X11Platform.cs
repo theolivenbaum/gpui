@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
@@ -5,59 +6,216 @@ using Gpui.Scheduler;
 
 namespace Gpui.Platform.Linux.X11;
 
+/// <summary>Options for <see cref="X11Platform"/>. Everything defaults to the environment.</summary>
+public sealed record X11PlatformOptions
+{
+    /// <summary>The X display to connect to, e.g. <c>":1"</c>. Defaults to <c>$DISPLAY</c>.</summary>
+    public string? DisplayName { get; init; }
+
+    /// <summary>Forces a scale factor, overriding <c>GPUI_X11_SCALE_FACTOR</c>, <c>Xft.dpi</c> and RandR.</summary>
+    public float? ScaleFactor { get; init; }
+
+    /// <summary>Present with plain XPutImage even when MIT-SHM is available.</summary>
+    public bool DisableShm { get; init; }
+
+    /// <summary>Don't use XInput 2 for pointer events; use core events instead.</summary>
+    public bool DisableXInput2 { get; init; }
+
+    /// <summary>Tests: keep the server's release/press auto-repeat pairs to exercise their detection.</summary>
+    internal bool DisableDetectableAutoRepeat { get; init; }
+}
+
+/// <summary>How a window's frames reach the X server.</summary>
+public enum X11PresentMode : byte
+{
+    /// <summary>XPutImage: the frame is copied through the X connection.</summary>
+    PutImage,
+    /// <summary>XShmPutImage: the server reads the frame from a shared-memory segment.</summary>
+    SharedMemory,
+    /// <summary>A Vulkan swapchain (<c>GPUI_RENDERER=vulkan</c>).</summary>
+    Vulkan,
+}
+
+/// <summary>A predicate over X events, for <see cref="X11Platform.WaitForEvent"/>.</summary>
+internal delegate bool XEventPredicate(in XEvent evt);
+
 /// <summary>
 /// The X11 platform: one Xlib connection serviced by an event loop on the main thread that also
 /// drains GPUI's main-thread queue. Other threads wake the loop through an eventfd.
 /// </summary>
+/// <remarks>
+/// Create it on the thread that will call <see cref="Run"/>: that thread becomes GPUI's main thread.
+/// Several platforms (on different displays and threads) can coexist in one process.
+/// </remarks>
 [SupportedOSPlatform("linux")]
 public sealed unsafe class X11Platform : IPlatform, IDisposable
 {
+    private static readonly object InitLock = new();
+    private static bool s_initialized;
+    [ThreadStatic] private static int t_errorCount;
+    [ThreadStatic] private static byte t_lastErrorCode;
+
     private readonly MainThreadDispatcher _dispatcher = new();
     private readonly Dictionary<nuint, X11Window> _windows = [];
+    private readonly List<X11Window> _windowSnapshot = [];
+    private readonly List<XEvent> _deferred = [];
+    private readonly List<X11Window> _pendingImeWindows = [];
+    private XEvent _pendingRelease;
+    private bool _hasPendingRelease;
+    private long _pendingReleaseDeadline;
     private readonly int _wakeFd;
     private readonly Dictionary<CursorStyle, nuint> _cursors = [];
-    private ClipboardItem? _clipboard;
+    private readonly X11Options _options;
+    private nuint _invisibleCursor;
+    private nuint _cursorHiddenWindow;
     private bool _quit;
+    private bool _disposed;
 
     public X11Platform(IPlatformTextSystem textSystem)
+        : this(textSystem, new X11PlatformOptions())
     {
+    }
+
+    public X11Platform(IPlatformTextSystem textSystem, X11PlatformOptions options)
+    {
+        EnsureXlibInitialized();
         TextSystem = textSystem;
-        // SAFETY: a null name opens $DISPLAY; the result is checked before use.
-        Display = Xlib.XOpenDisplay(null);
+        _options = new X11Options(options.DisableShm || Environment.GetEnvironmentVariable("GPUI_X11_NO_SHM") is "1",
+            options.DisableXInput2 || Environment.GetEnvironmentVariable("GPUI_X11_NO_XINPUT2") is "1");
+        if (options.DisplayName is { } name)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(name + "\0");
+            fixed (byte* p = bytes)
+            {
+                // SAFETY: p is a NUL-terminated buffer that lives for the call; the result is checked.
+                Display = Xlib.XOpenDisplay(p);
+            }
+        }
+        else
+        {
+            // SAFETY: a null name opens $DISPLAY; the result is checked before use.
+            Display = Xlib.XOpenDisplay(null);
+        }
         if (Display == 0)
         {
-            throw new InvalidOperationException("Could not open the X display. Is DISPLAY set?");
+            throw new InvalidOperationException($"Could not open the X display '{options.DisplayName ?? Environment.GetEnvironmentVariable("DISPLAY")}'. Is DISPLAY set?");
         }
         Screen = Xlib.XDefaultScreen(Display);
         Root = Xlib.XRootWindow(Display, Screen);
-        WmProtocols = Atom("WM_PROTOCOLS");
-        WmDeleteWindow = Atom("WM_DELETE_WINDOW");
-        NetWmName = Atom("_NET_WM_NAME");
-        Utf8String = Atom("UTF8_STRING");
-        ScaleFactor = ReadScaleFactor();
+        Atoms = new X11Atoms(Display);
+        int supported;
+        // SAFETY: supported is a stack int the call writes.
+        DetectableAutoRepeat = !options.DisableDetectableAutoRepeat
+            && Xlib.XkbSetDetectableAutoRepeat(Display, 1, &supported) != 0 && supported != 0;
+        InitRandR();
+        ScaleFactor = ReadScaleFactor(options.ScaleFactor);
+        Shm = _options.DisableShm ? null : X11ShmSupport.TryCreate(Display);
+        XInput2 = _options.DisableXInput2 ? null : X11XInput2.TryCreate(this);
+        InputMethod = X11InputMethod.TryOpen(Display);
+        Clipboard = new X11Clipboard(this);
         _wakeFd = LibC.eventfd(0, LibC.EFD_NONBLOCK | LibC.EFD_CLOEXEC);
         _dispatcher.Wake += WakeLoop;
-        Displays = [new X11Display(this)];
     }
+
+    private readonly record struct X11Options(bool DisableShm, bool DisableXInput2);
 
     internal nint Display { get; }
     internal int Screen { get; }
     internal nuint Root { get; }
-    internal nuint WmProtocols { get; }
-    internal nuint WmDeleteWindow { get; }
-    internal nuint NetWmName { get; }
-    internal nuint Utf8String { get; }
+    internal X11Atoms Atoms { get; }
     internal float ScaleFactor { get; }
+    internal bool DetectableAutoRepeat { get; }
+    internal X11ShmSupport? Shm { get; }
+    internal X11XInput2? XInput2 { get; }
+    internal X11InputMethod? InputMethod { get; }
+    internal X11Clipboard Clipboard { get; }
+    internal int RandREventBase { get; private set; } = -1;
+    internal bool HasRandRMonitors { get; private set; }
+
+    /// <summary>The window that has keyboard focus, if it's one of ours.</summary>
+    internal X11Window? FocusedWindow { get; set; }
+
+    /// <summary>The window under the pointer, if it's one of ours.</summary>
+    internal X11Window? HoveredWindow { get; set; }
 
     public IDispatcher Dispatcher => _dispatcher;
 
     public IPlatformTextSystem TextSystem { get; }
 
-    public IReadOnlyList<IPlatformDisplay> Displays { get; }
+    /// <summary>Whether the X server suppresses synthetic key releases during auto-repeat.</summary>
+    public bool SupportsDetectableAutoRepeat => DetectableAutoRepeat;
 
-    public IPlatformDisplay? PrimaryDisplay => Displays[0];
+    /// <summary>True when an input method (an IM server such as IBus, or Xlib's built-in compose) is open.</summary>
+    public bool HasInputMethod => InputMethod is not null;
+
+    /// <summary>True when pointer events come from XInput 2.</summary>
+    public bool UsesXInput2 => XInput2 is not null;
+
+    /// <summary>
+    /// The monitors, from RandR 1.5 when available and otherwise the whole X screen. Queried on
+    /// each access, so it reflects monitor changes immediately.
+    /// </summary>
+    public IReadOnlyList<IPlatformDisplay> Displays => QueryDisplays();
+
+    public IPlatformDisplay? PrimaryDisplay
+    {
+        get
+        {
+            IReadOnlyList<IPlatformDisplay> displays = QueryDisplays();
+            foreach (IPlatformDisplay display in displays)
+            {
+                if (display is X11Display { IsPrimary: true })
+                {
+                    return display;
+                }
+            }
+            return displays.Count > 0 ? displays[0] : null;
+        }
+    }
 
     public WindowAppearance WindowAppearance => WindowAppearance.Light;
+
+    internal static void EnsureXlibInitialized()
+    {
+        lock (InitLock)
+        {
+            if (s_initialized)
+            {
+                return;
+            }
+            // Several platforms may live on different threads, and Xlib's IM and error state is
+            // process-global, so Xlib must be thread-safe before the first connection opens.
+            Xlib.XInitThreads();
+            // SAFETY: OnXError is an unmanaged-callable static method that lives for the process.
+            Xlib.XSetErrorHandler(&OnXError);
+            s_initialized = true;
+        }
+    }
+
+    /// <summary>
+    /// Records X errors instead of exiting the process (Xlib's default). Errors are expected for
+    /// requests that race with other clients, such as writing a selection to a window that was just
+    /// destroyed. Xlib calls this on the thread that made the failing request.
+    /// </summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int OnXError(nint display, XErrorEvent* error)
+    {
+        t_errorCount++;
+        t_lastErrorCode = error->ErrorCode;
+        return 0;
+    }
+
+    /// <summary>Runs <paramref name="request"/> and reports whether it caused an X error (synchronous: one round trip).</summary>
+    internal bool CausesXError(Action request)
+    {
+        Xlib.XSync(Display, 0);
+        int before = t_errorCount;
+        request();
+        Xlib.XSync(Display, 0);
+        return t_errorCount != before;
+    }
+
+    internal static byte LastXErrorCode => t_lastErrorCode;
 
     internal nuint Atom(string name)
     {
@@ -69,29 +227,254 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
     }
 
-    private float ReadScaleFactor()
+    internal string? AtomName(nuint atom)
     {
-        if (float.TryParse(Environment.GetEnvironmentVariable("GPUI_SCALE_FACTOR"), System.Globalization.CultureInfo.InvariantCulture, out float forced) && forced > 0)
+        if (atom == 0)
         {
-            return forced;
+            return null;
         }
+        // SAFETY: Xlib returns a NUL-terminated string we own and free with XFree, or null.
+        nint name = Xlib.XGetAtomName(Display, atom);
+        if (name == 0)
+        {
+            return null;
+        }
+        string? result = Marshal.PtrToStringUTF8(name);
+        Xlib.XFree(name);
+        return result;
+    }
+
+    // ---- Window properties ---------------------------------------------------------------------
+
+    /// <summary>Reads a whole window property. For format 32, items are C longs (8 bytes each on LP64).</summary>
+    internal byte[]? GetProperty(nuint window, nuint property, nuint requestedType, bool delete, out nuint actualType, out int actualFormat)
+    {
+        nuint type;
+        int format;
+        nuint count;
+        nuint after;
+        byte* data;
+        // SAFETY: out pointers are stack locals; data is freed with XFree below. A length of
+        // 0x1FFFFFFF 32-bit units asks for the whole property in one reply.
+        int status = Xlib.XGetWindowProperty(Display, window, property, 0, 0x1FFFFFFF, delete ? 1 : 0, requestedType,
+            &type, &format, &count, &after, &data);
+        actualType = type;
+        actualFormat = format;
+        if (status != 0 || type == 0)
+        {
+            if (data != null)
+            {
+                Xlib.XFree((nint)data);
+            }
+            return null;
+        }
+        int itemSize = format switch
+        {
+            8 => 1,
+            16 => sizeof(short),
+            32 => sizeof(nint),
+            _ => 1,
+        };
+        byte[] result = new ReadOnlySpan<byte>(data, checked((int)count * itemSize)).ToArray();
+        if (data != null)
+        {
+            Xlib.XFree((nint)data);
+        }
+        return result;
+    }
+
+    /// <summary>Reads a format-32 property as a list of values (atoms, windows, cardinals).</summary>
+    internal nuint[] GetProperty32(nuint window, nuint property, nuint requestedType)
+    {
+        byte[]? bytes = GetProperty(window, property, requestedType, false, out _, out int format);
+        if (bytes is null || format != 32)
+        {
+            return [];
+        }
+        return MemoryMarshal.Cast<byte, nuint>(bytes).ToArray();
+    }
+
+    internal void SetProperty32(nuint window, nuint property, nuint type, ReadOnlySpan<nuint> values)
+    {
+        fixed (nuint* p = values)
+        {
+            // SAFETY: format-32 data is an array of C longs (nuint on LP64), pinned for the call, which copies it.
+            Xlib.XChangeProperty(Display, window, property, type, 32, Xlib.PropModeReplace, (byte*)p, values.Length);
+        }
+    }
+
+    internal void SetProperty8(nuint window, nuint property, nuint type, ReadOnlySpan<byte> bytes)
+    {
+        fixed (byte* p = bytes)
+        {
+            // SAFETY: bytes are pinned for the call, which copies them.
+            Xlib.XChangeProperty(Display, window, property, type, 8, Xlib.PropModeReplace, p, bytes.Length);
+        }
+    }
+
+    internal void SendClientMessage(nuint destination, nuint window, nuint type, nint mask, nint d0, nint d1 = 0, nint d2 = 0, nint d3 = 0, nint d4 = 0)
+    {
+        XEvent evt = default;
+        evt.Type = Xlib.ClientMessage;
+        evt.Window = window;
+        evt.MessageType = type;
+        evt.Format = 32;
+        evt.Data0 = d0;
+        evt.Data1 = d1;
+        evt.Data2 = d2;
+        evt.Data3 = d3;
+        evt.Data4 = d4;
+        // SAFETY: evt is a fully initialized stack XEvent; XSendEvent copies it.
+        Xlib.XSendEvent(Display, destination, 0, mask, &evt);
+        Xlib.XFlush(Display);
+    }
+
+    /// <summary>True when an EWMH window manager is running (it sets _NET_SUPPORTING_WM_CHECK on the root).</summary>
+    internal bool HasWindowManager()
+    {
+        nuint[] check = GetProperty32(Root, Atoms.NetSupportingWmCheck, Xlib.XA_WINDOW);
+        return check.Length > 0 && check[0] != 0;
+    }
+
+    // ---- Scale and displays --------------------------------------------------------------------
+
+    private void InitRandR()
+    {
+        int eventBase, errorBase, major = 0, minor = 0;
+        try
+        {
+            // SAFETY: stack out-parameters.
+            if (XRandR.XRRQueryExtension(Display, &eventBase, &errorBase) != 0 && XRandR.XRRQueryVersion(Display, &major, &minor) != 0)
+            {
+                RandREventBase = eventBase;
+                HasRandRMonitors = major > 1 || (major == 1 && minor >= 5);
+                XRandR.XRRSelectInput(Display, Root, XRandR.RRScreenChangeNotifyMask | XRandR.RRCrtcChangeNotifyMask | XRandR.RROutputChangeNotifyMask);
+            }
+        }
+        catch (DllNotFoundException)
+        {
+            // libXrandr isn't installed: the whole X screen is the only display.
+        }
+    }
+
+    private float ReadScaleFactor(float? forced)
+    {
+        if (forced is > 0)
+        {
+            return forced.Value;
+        }
+        string? env = Environment.GetEnvironmentVariable("GPUI_X11_SCALE_FACTOR") ?? Environment.GetEnvironmentVariable("GPUI_SCALE_FACTOR");
+        if (env is { Length: > 0 })
+        {
+            if (string.Equals(env, "randr", StringComparison.OrdinalIgnoreCase))
+            {
+                return RandRScaleFactor() ?? 1f;
+            }
+            if (float.TryParse(env, System.Globalization.CultureInfo.InvariantCulture, out float value) && value > 0 && float.IsNormal(value))
+            {
+                return value;
+            }
+        }
+        if (XftDpi() is { } dpi)
+        {
+            return dpi / 96f;
+        }
+        return RandRScaleFactor() ?? 1f;
+    }
+
+    private float? XftDpi()
+    {
         // SAFETY: Xlib owns the returned string; it may be null when no resources are set.
         nint resources = Xlib.XResourceManagerString(Display);
         string? text = resources == 0 ? null : Marshal.PtrToStringUTF8(resources);
         if (text is null)
         {
-            return 1f;
+            return null;
         }
         foreach (string line in text.Split('\n'))
         {
             if (line.StartsWith("Xft.dpi:", StringComparison.Ordinal) &&
                 float.TryParse(line["Xft.dpi:".Length..].Trim(), System.Globalization.CultureInfo.InvariantCulture, out float dpi) && dpi > 0)
             {
-                return dpi / 96f;
+                return dpi;
             }
         }
-        return 1f;
+        return null;
     }
+
+    /// <summary>The primary monitor's DPI factor, quantized to twelfths like GTK and the Rust backend.</summary>
+    private float? RandRScaleFactor()
+    {
+        float? fallback = null;
+        foreach (MonitorInfo monitor in QueryMonitors())
+        {
+            if (monitor.WidthMM <= 0 || monitor.HeightMM <= 0)
+            {
+                continue;
+            }
+            float scale = DpiFactor(monitor.Width, monitor.Height, monitor.WidthMM, monitor.HeightMM);
+            if (monitor.Primary)
+            {
+                return scale;
+            }
+            fallback ??= scale;
+        }
+        return fallback;
+    }
+
+    internal static float DpiFactor(int widthPx, int heightPx, int widthMm, int heightMm)
+    {
+        double ppmm = Math.Sqrt((double)widthPx * heightPx / ((double)widthMm * heightMm));
+        const double MmPerInch = 25.4, BaseDpi = 96.0, Step = 12.0;
+        double factor = Math.Max(Math.Round(ppmm * (Step * MmPerInch / BaseDpi)) / Step, 1.0);
+        return factor <= 20.0 ? (float)factor : 1f;
+    }
+
+    private readonly record struct MonitorInfo(nuint Name, bool Primary, int X, int Y, int Width, int Height, int WidthMM, int HeightMM);
+
+    private List<MonitorInfo> QueryMonitors()
+    {
+        var monitors = new List<MonitorInfo>();
+        if (HasRandRMonitors)
+        {
+            int count;
+            // SAFETY: XRRGetMonitors returns count entries (or null), freed with XRRFreeMonitors.
+            XRRMonitorInfo* info = XRandR.XRRGetMonitors(Display, Root, 1, &count);
+            if (info != null)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    XRRMonitorInfo m = info[i];
+                    if (m.Width > 0 && m.Height > 0)
+                    {
+                        monitors.Add(new MonitorInfo(m.Name, m.Primary != 0, m.X, m.Y, m.Width, m.Height, m.WidthMM, m.HeightMM));
+                    }
+                }
+                XRandR.XRRFreeMonitors(info);
+            }
+        }
+        if (monitors.Count == 0)
+        {
+            monitors.Add(new MonitorInfo(0, true, 0, 0, Xlib.XDisplayWidth(Display, Screen), Xlib.XDisplayHeight(Display, Screen),
+                Xlib.XDisplayWidthMM(Display, Screen), Xlib.XDisplayHeightMM(Display, Screen)));
+        }
+        return monitors;
+    }
+
+    private List<IPlatformDisplay> QueryDisplays()
+    {
+        float s = ScaleFactor;
+        var displays = new List<IPlatformDisplay>();
+        foreach (MonitorInfo m in QueryMonitors())
+        {
+            var bounds = new Bounds<Pixels>(new Point<Pixels>(m.X / s, m.Y / s), new Size<Pixels>(m.Width / s, m.Height / s));
+            // RandR monitor names are atoms, which are stable for the server's lifetime.
+            displays.Add(new X11Display(new DisplayId((uint)m.Name), bounds, s, m.Primary, AtomName(m.Name)));
+        }
+        return displays;
+    }
+
+    // ---- Event loop ----------------------------------------------------------------------------
 
     private void WakeLoop()
     {
@@ -106,19 +489,20 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         var fds = stackalloc LibC.PollFd[2];
         fds[0] = new LibC.PollFd { Fd = Xlib.XConnectionNumber(Display), Events = LibC.POLLIN };
         fds[1] = new LibC.PollFd { Fd = _wakeFd, Events = LibC.POLLIN };
-        XEvent evt;
         while (!_quit)
         {
-            while (Xlib.XPending(Display) > 0)
-            {
-                // SAFETY: evt is a 192-byte stack buffer matching XEvent.
-                Xlib.XNextEvent(Display, &evt);
-                HandleEvent(evt);
-            }
+            PumpEvents();
             _dispatcher.DrainMainThreadQueue(TimeSpan.FromMilliseconds(10));
+            if (_quit)
+            {
+                break;
+            }
+            PumpEvents();
 
             bool framePending = false;
-            foreach (X11Window window in _windows.Values.ToArray())
+            _windowSnapshot.Clear();
+            _windowSnapshot.AddRange(_windows.Values);
+            foreach (X11Window window in _windowSnapshot)
             {
                 framePending |= window.PresentIfRequested();
             }
@@ -127,26 +511,276 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
             {
                 break;
             }
-            if (Xlib.XPending(Display) > 0 || _dispatcher.HasMainThreadWork)
+            if (_deferred.Count > 0 || Xlib.XPending(Display) > 0 || _dispatcher.HasMainThreadWork)
             {
                 continue;
             }
             // Frames are paced at roughly 60 Hz; otherwise sleep until X or GPUI has work.
-            LibC.poll(fds, 2, framePending ? 16 : -1);
+            fds[0].Revents = 0;
+            fds[1].Revents = 0;
+            int timeout = framePending ? 16 : -1;
+            if (_hasPendingRelease)
+            {
+                int remaining = (int)Math.Max(0, _pendingReleaseDeadline - Environment.TickCount64);
+                timeout = timeout < 0 ? remaining : Math.Min(timeout, remaining);
+            }
+            LibC.poll(fds, 2, timeout);
             if ((fds[1].Revents & LibC.POLLIN) != 0)
             {
                 ulong value;
                 LibC.read(_wakeFd, &value, sizeof(ulong));
             }
+            if ((fds[0].Revents & LibC.POLLIN) == 0)
+            {
+                FlushPendingRelease(force: false);
+            }
         }
     }
 
-    private void HandleEvent(in XEvent evt)
+    /// <summary>Handles deferred events, then everything the X connection has queued.</summary>
+    private void PumpEvents()
     {
-        nuint id = evt.Type == Xlib.ConfigureNotify ? evt.ConfigureWindow : evt.Window;
-        if (_windows.TryGetValue(id, out X11Window? window))
+        XEvent evt;
+        while (_deferred.Count > 0 && !_quit)
         {
-            window.HandleEvent(evt);
+            evt = _deferred[0];
+            _deferred.RemoveAt(0);
+            RouteEvent(ref evt);
+        }
+        while (!_quit && Xlib.XPending(Display) > 0)
+        {
+            // SAFETY: evt is a 192-byte stack buffer matching XEvent.
+            Xlib.XNextEvent(Display, &evt);
+            if (evt.Type == Xlib.GenericEvent)
+            {
+                // Claim the cookie's data so it stays valid until ProcessEvent frees it.
+                Xlib.XGetEventData(Display, &evt);
+            }
+            RouteEvent(ref evt);
+        }
+    }
+
+    /// <summary>
+    /// Without detectable auto-repeat the server reports a held key as release+press pairs with the
+    /// same timestamp. Drop such releases so the press is seen as held. When a release is the last
+    /// event read, its press may not have arrived yet: hold the release back briefly.
+    /// </summary>
+    private void RouteEvent(ref XEvent evt)
+    {
+        if (_hasPendingRelease)
+        {
+            _hasPendingRelease = false;
+            if (evt.Type == Xlib.KeyPress && IsRepeatOf(_pendingRelease, evt))
+            {
+                ProcessEvent(ref evt);
+                return;
+            }
+            XEvent release = _pendingRelease;
+            ProcessEvent(ref release);
+        }
+        if (evt.Type == Xlib.KeyRelease && !DetectableAutoRepeat)
+        {
+            if (_deferred.Count == 0 && Xlib.XEventsQueued(Display, Xlib.QueuedAfterReading) == 0)
+            {
+                _pendingRelease = evt;
+                _hasPendingRelease = true;
+                _pendingReleaseDeadline = Environment.TickCount64 + AutoRepeatPairingMilliseconds;
+                return;
+            }
+            if (IsAutoRepeatRelease(evt))
+            {
+                return;
+            }
+        }
+        ProcessEvent(ref evt);
+    }
+
+    /// <summary>How long a key release waits for an auto-repeat press before it's delivered.</summary>
+    private const int AutoRepeatPairingMilliseconds = 15;
+
+    private static bool IsRepeatOf(in XEvent release, in XEvent press) =>
+        press.Detail == release.Detail && press.Window == release.Window && press.Time - release.Time <= 20;
+
+    private void FlushPendingRelease(bool force)
+    {
+        if (_hasPendingRelease && (force || Environment.TickCount64 >= _pendingReleaseDeadline))
+        {
+            _hasPendingRelease = false;
+            XEvent release = _pendingRelease;
+            ProcessEvent(ref release);
+        }
+    }
+
+    private void ProcessEvent(ref XEvent evt)
+    {
+        try
+        {
+            fixed (XEvent* p = &evt)
+            {
+                // SAFETY: p points at a live XEvent. XFilterEvent hands events to the input method;
+                // a filtered event must not be processed further.
+                if (Xlib.XFilterEvent(p, 0) != 0)
+                {
+                    return;
+                }
+            }
+            HandleEvent(ref evt);
+        }
+        finally
+        {
+            if (evt.Type == Xlib.GenericEvent && evt.CookieData != 0)
+            {
+                fixed (XEvent* p = &evt)
+                {
+                    // SAFETY: the cookie was claimed with XGetEventData when it was read.
+                    Xlib.XFreeEventData(Display, p);
+                }
+                evt.CookieData = 0;
+            }
+        }
+        // Preedit callbacks only record what the input method did; apply it now, outside Xlib.
+        while (_pendingImeWindows.Count > 0)
+        {
+            X11Window pending = _pendingImeWindows[^1];
+            _pendingImeWindows.RemoveAt(_pendingImeWindows.Count - 1);
+            pending.FlushPendingIme();
+        }
+    }
+
+    /// <summary>Called from input-method callbacks: <paramref name="window"/> has preedit changes to apply.</summary>
+    internal void QueueImeFlush(X11Window window)
+    {
+        if (!_pendingImeWindows.Contains(window))
+        {
+            _pendingImeWindows.Add(window);
+        }
+    }
+
+    private void HandleEvent(ref XEvent evt)
+    {
+        if (Clipboard.HandleServiceEvent(evt))
+        {
+            return;
+        }
+        switch (evt.Type)
+        {
+            case Xlib.GenericEvent:
+                if (XInput2 is { } xi && evt.CookieExtension == xi.Opcode && evt.CookieData != 0)
+                {
+                    xi.HandleEvent(evt.CookieEvType, evt.CookieData);
+                }
+                return;
+            case Xlib.MappingNotify:
+                fixed (XEvent* p = &evt)
+                {
+                    // SAFETY: p points at a live MappingNotify event.
+                    Xlib.XRefreshKeyboardMapping(p);
+                }
+                return;
+            default:
+                break;
+        }
+        if (RandREventBase >= 0 && (evt.Type == RandREventBase + XRandR.RRScreenChangeNotify || evt.Type == RandREventBase + XRandR.RRNotify))
+        {
+            fixed (XEvent* p = &evt)
+            {
+                // SAFETY: p points at a live RandR event.
+                XRandR.XRRUpdateConfiguration(p);
+            }
+            return;
+        }
+        if (Shm is { } shm && evt.Type == shm.CompletionEventType)
+        {
+            if (_windows.TryGetValue(evt.Window, out X11Window? drawn))
+            {
+                drawn.OnShmCompletion();
+            }
+            return;
+        }
+        if (_windows.TryGetValue(evt.Window, out X11Window? window))
+        {
+            window.HandleEvent(ref evt);
+        }
+    }
+
+    private bool IsAutoRepeatRelease(in XEvent release)
+    {
+        // SAFETY: peeking copies the next queued event into a stack buffer.
+        if (Xlib.XEventsQueued(Display, Xlib.QueuedAfterReading) == 0)
+        {
+            return false;
+        }
+        XEvent next;
+        Xlib.XPeekEvent(Display, &next);
+        return next.Type == Xlib.KeyPress && IsRepeatOf(release, next);
+    }
+
+    /// <summary>
+    /// Waits up to <paramref name="timeout"/> for an event matching <paramref name="match"/>, without
+    /// dispatching anything to GPUI: other events are queued for the event loop, except selection
+    /// requests, which are answered immediately so two clients waiting on each other can't deadlock.
+    /// Safe to call while the app is updating (it never re-enters <see cref="App"/>).
+    /// </summary>
+    internal bool WaitForEvent(XEventPredicate match, TimeSpan timeout, out XEvent result)
+    {
+        for (int i = 0; i < _deferred.Count; i++)
+        {
+            if (match(_deferred[i]))
+            {
+                result = _deferred[i];
+                _deferred.RemoveAt(i);
+                return true;
+            }
+        }
+        long deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+        int fd = Xlib.XConnectionNumber(Display);
+        XEvent evt;
+        while (true)
+        {
+            Xlib.XFlush(Display);
+            while (Xlib.XPending(Display) > 0)
+            {
+                // SAFETY: evt is a stack XEvent; generic cookies are claimed so their data
+                // survives until the event loop processes (and frees) them.
+                Xlib.XNextEvent(Display, &evt);
+                if (evt.Type == Xlib.GenericEvent)
+                {
+                    Xlib.XGetEventData(Display, &evt);
+                }
+                if (match(evt))
+                {
+                    result = evt;
+                    return true;
+                }
+                if (evt.Type is Xlib.SelectionRequest or Xlib.SelectionClear || (evt.Type == Xlib.PropertyNotify && !_windows.ContainsKey(evt.Window)))
+                {
+                    if (Clipboard.HandleServiceEvent(evt))
+                    {
+                        continue;
+                    }
+                }
+                _deferred.Add(evt);
+            }
+            long remaining = deadline - Environment.TickCount64;
+            if (remaining <= 0)
+            {
+                result = default;
+                return false;
+            }
+            var pollFd = new LibC.PollFd { Fd = fd, Events = LibC.POLLIN };
+            LibC.poll(&pollFd, 1, (int)Math.Min(remaining, int.MaxValue));
+        }
+    }
+
+    /// <summary>Drops queued events matching <paramref name="match"/>.</summary>
+    internal void DiscardDeferred(XEventPredicate match)
+    {
+        for (int i = _deferred.Count - 1; i >= 0; i--)
+        {
+            if (match(_deferred[i]))
+            {
+                _deferred.RemoveAt(i);
+            }
         }
     }
 
@@ -167,38 +801,169 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         return window;
     }
 
-    internal void ForgetWindow(X11Window window) => _windows.Remove(window.XWindow);
+    internal void ForgetWindow(X11Window window)
+    {
+        _windows.Remove(window.XWindow);
+        if (FocusedWindow == window)
+        {
+            FocusedWindow = null;
+        }
+        if (HoveredWindow == window)
+        {
+            HoveredWindow = null;
+        }
+        if (_cursorHiddenWindow == window.XWindow)
+        {
+            _cursorHiddenWindow = 0;
+        }
+    }
+
+    internal X11Window? FindWindow(nuint xWindow) => _windows.GetValueOrDefault(xWindow);
+
+    // ---- Cursors -------------------------------------------------------------------------------
 
     internal nuint Cursor(CursorStyle style)
     {
+        if (style == CursorStyle.None)
+        {
+            return InvisibleCursor();
+        }
         if (!_cursors.TryGetValue(style, out nuint cursor))
         {
-            uint shape = style switch
+            foreach (string name in CursorNames(style))
             {
-                CursorStyle.Arrow => 68,
-                CursorStyle.IBeam or CursorStyle.IBeamCursorForVerticalLayout => 152,
-                CursorStyle.PointingHand or CursorStyle.DragLink => 60,
-                CursorStyle.Crosshair => 34,
-                CursorStyle.ClosedHand or CursorStyle.OpenHand => 52,
-                CursorStyle.ResizeLeft or CursorStyle.ResizeRight or CursorStyle.ResizeLeftRight or CursorStyle.ResizeColumn => 108,
-                CursorStyle.ResizeUp or CursorStyle.ResizeDown or CursorStyle.ResizeUpDown or CursorStyle.ResizeRow => 116,
-                CursorStyle.ResizeUpLeftDownRight => 14,
-                CursorStyle.ResizeUpRightDownLeft => 12,
-                CursorStyle.OperationNotAllowed => 88,
-                CursorStyle.DragCopy => 90,
-                CursorStyle.ContextualMenu => 68,
-                CursorStyle.None => 68,
-            };
-            cursor = Xlib.XCreateFontCursor(Display, shape);
+                cursor = LoadThemedCursor(name);
+                if (cursor != 0)
+                {
+                    break;
+                }
+            }
+            if (cursor == 0)
+            {
+                cursor = Xlib.XCreateFontCursor(Display, FontCursorShape(style));
+            }
             _cursors.Add(style, cursor);
         }
         return cursor;
     }
 
-    // TODO(port): X11 selections (CLIPBOARD/PRIMARY) via the selection protocol; in-process for now.
-    public void WriteToClipboard(ClipboardItem item) => _clipboard = item;
+    private nuint LoadThemedCursor(string name)
+    {
+        byte[] bytes = Encoding.ASCII.GetBytes(name + "\0");
+        try
+        {
+            fixed (byte* p = bytes)
+            {
+                // SAFETY: p is NUL-terminated and outlives the call; 0 means not found.
+                return XCursor.XcursorLibraryLoadCursor(Display, p);
+            }
+        }
+        catch (DllNotFoundException)
+        {
+            return 0;
+        }
+    }
 
-    public ClipboardItem? ReadFromClipboard() => _clipboard;
+    /// <summary>Cursor names, like Chromium's and the Rust backend's, ending in core cursor-font names.</summary>
+    private static string[] CursorNames(CursorStyle style) => style switch
+    {
+        CursorStyle.Arrow => ["left_ptr"],
+        CursorStyle.IBeam => ["text", "xterm"],
+        CursorStyle.Crosshair => ["crosshair", "cross"],
+        CursorStyle.ClosedHand => ["closedhand", "grabbing", "hand2"],
+        CursorStyle.OpenHand => ["openhand", "grab", "hand1"],
+        CursorStyle.PointingHand => ["pointer", "hand", "hand2"],
+        CursorStyle.ResizeLeft => ["w-resize", "left_side"],
+        CursorStyle.ResizeRight => ["e-resize", "right_side"],
+        CursorStyle.ResizeLeftRight => ["ew-resize", "sb_h_double_arrow"],
+        CursorStyle.ResizeUp => ["n-resize", "top_side"],
+        CursorStyle.ResizeDown => ["s-resize", "bottom_side"],
+        CursorStyle.ResizeUpDown => ["sb_v_double_arrow", "ns-resize"],
+        CursorStyle.ResizeUpLeftDownRight => ["size_fdiag", "bd_double_arrow", "nwse-resize"],
+        CursorStyle.ResizeUpRightDownLeft => ["size_bdiag", "nesw-resize", "fd_double_arrow"],
+        CursorStyle.ResizeColumn => ["col-resize", "sb_h_double_arrow"],
+        CursorStyle.ResizeRow => ["row-resize", "sb_v_double_arrow"],
+        CursorStyle.IBeamCursorForVerticalLayout => ["vertical-text", "xterm"],
+        CursorStyle.OperationNotAllowed => ["not-allowed", "crossed_circle"],
+        CursorStyle.DragLink => ["alias", "hand2"],
+        CursorStyle.DragCopy => ["copy", "plus"],
+        CursorStyle.ContextualMenu => ["context-menu", "left_ptr"],
+        CursorStyle.None => [],
+    };
+
+    private static uint FontCursorShape(CursorStyle style) => style switch
+    {
+        CursorStyle.Arrow => 68,
+        CursorStyle.IBeam or CursorStyle.IBeamCursorForVerticalLayout => 152,
+        CursorStyle.PointingHand or CursorStyle.DragLink => 60,
+        CursorStyle.Crosshair => 34,
+        CursorStyle.ClosedHand or CursorStyle.OpenHand => 52,
+        CursorStyle.ResizeLeft or CursorStyle.ResizeRight or CursorStyle.ResizeLeftRight or CursorStyle.ResizeColumn => 108,
+        CursorStyle.ResizeUp or CursorStyle.ResizeDown or CursorStyle.ResizeUpDown or CursorStyle.ResizeRow => 116,
+        CursorStyle.ResizeUpLeftDownRight => 14,
+        CursorStyle.ResizeUpRightDownLeft => 12,
+        CursorStyle.OperationNotAllowed => 88,
+        CursorStyle.DragCopy => 90,
+        CursorStyle.ContextualMenu => 68,
+        CursorStyle.None => 68,
+    };
+
+    private nuint InvisibleCursor()
+    {
+        if (_invisibleCursor == 0)
+        {
+            nuint pixmap = Xlib.XCreatePixmap(Display, Root, 1, 1, 1);
+            XColor black = default;
+            // SAFETY: an all-zero 1x1 bitmap is both source and mask, so every pixel is transparent.
+            _invisibleCursor = Xlib.XCreatePixmapCursor(Display, pixmap, pixmap, &black, &black, 0, 0);
+            Xlib.XFreePixmap(Display, pixmap);
+        }
+        return _invisibleCursor;
+    }
+
+    /// <summary>Hides the pointer over the hovered window until the mouse next moves (e.g. while typing).</summary>
+    public void HideCursorUntilMouseMoves()
+    {
+        if (_cursorHiddenWindow != 0 || HoveredWindow is not { } window)
+        {
+            return;
+        }
+        Xlib.XDefineCursor(Display, window.XWindow, InvisibleCursor());
+        Xlib.XFlush(Display);
+        _cursorHiddenWindow = window.XWindow;
+    }
+
+    /// <summary>False while <see cref="HideCursorUntilMouseMoves"/> is in effect.</summary>
+    public bool IsCursorVisible => _cursorHiddenWindow == 0;
+
+    internal void RestoreCursorAfterHide()
+    {
+        if (_cursorHiddenWindow == 0)
+        {
+            return;
+        }
+        nuint hidden = _cursorHiddenWindow;
+        _cursorHiddenWindow = 0;
+        if (_windows.TryGetValue(hidden, out X11Window? window))
+        {
+            Xlib.XDefineCursor(Display, hidden, Cursor(window.CursorStyle));
+            Xlib.XFlush(Display);
+        }
+    }
+
+    // ---- Clipboard, URLs, dialogs --------------------------------------------------------------
+
+    /// <summary>Owns the CLIPBOARD selection with <paramref name="item"/>.</summary>
+    public void WriteToClipboard(ClipboardItem item) => Clipboard.Write(X11Selection.Clipboard, item);
+
+    /// <summary>Reads CLIPBOARD, pumping only selection traffic while it waits (at most a few seconds).</summary>
+    public ClipboardItem? ReadFromClipboard() => Clipboard.Read(X11Selection.Clipboard);
+
+    /// <summary>Owns the PRIMARY selection (middle-click paste) with <paramref name="item"/>.</summary>
+    public void WriteToPrimary(ClipboardItem item) => Clipboard.Write(X11Selection.Primary, item);
+
+    /// <summary>Reads the PRIMARY selection.</summary>
+    public ClipboardItem? ReadFromPrimary() => Clipboard.Read(X11Selection.Primary);
 
     public void OpenUrl(string url)
     {
@@ -212,31 +977,51 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
     }
 
-    // TODO(port): XDG desktop portal file dialogs.
-    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Task.FromResult<IReadOnlyList<string>?>(null);
+    /// <summary>Shows zenity's or kdialog's file chooser; returns null when neither is installed or the user cancels.</summary>
+    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => LinuxFileDialogs.PromptForPaths(options, LinuxFileDialogs.FindTool());
 
-    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Task.FromResult<string?>(null);
+    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => LinuxFileDialogs.PromptForNewPath(directory, suggestedName, LinuxFileDialogs.FindTool());
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
         foreach (X11Window window in _windows.Values.ToArray())
         {
             window.Dispose();
         }
+        Clipboard.Dispose();
+        InputMethod?.Dispose();
+        foreach (nuint cursor in _cursors.Values)
+        {
+            Xlib.XFreeCursor(Display, cursor);
+        }
+        if (_invisibleCursor != 0)
+        {
+            Xlib.XFreeCursor(Display, _invisibleCursor);
+        }
+        foreach (XEvent evt in _deferred)
+        {
+            if (evt.Type == Xlib.GenericEvent && evt.CookieData != 0)
+            {
+                XEvent copy = evt;
+                // SAFETY: deferred cookies were claimed when read.
+                Xlib.XFreeEventData(Display, &copy);
+            }
+        }
+        _deferred.Clear();
+        _dispatcher.Wake -= WakeLoop;
         LibC.close(_wakeFd);
         Xlib.XCloseDisplay(Display);
     }
+}
 
-    private sealed class X11Display(X11Platform platform) : IPlatformDisplay
-    {
-        public DisplayId Id => new((uint)platform.Screen);
-
-        public Bounds<Pixels> Bounds => new(default, new Size<Pixels>(
-            Xlib.XDisplayWidth(platform.Display, platform.Screen) / platform.ScaleFactor,
-            Xlib.XDisplayHeight(platform.Display, platform.Screen) / platform.ScaleFactor));
-
-        public Bounds<Pixels> VisibleBounds => Bounds;
-
-        public float ScaleFactor => platform.ScaleFactor;
-    }
+/// <summary>One RandR monitor (or the whole X screen), in logical pixels.</summary>
+[SupportedOSPlatform("linux")]
+internal sealed record X11Display(DisplayId Id, Bounds<Pixels> Bounds, float ScaleFactor, bool IsPrimary, string? Name) : IPlatformDisplay
+{
+    public Bounds<Pixels> VisibleBounds => Bounds;
 }

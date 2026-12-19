@@ -9,6 +9,16 @@ public sealed class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem?
 
     public TestDispatcher TestDispatcher { get; } = dispatcher;
 
+    /// <summary>The menu callbacks the app installed, as a native platform would keep them.</summary>
+    public AppMenuCallbacks? AppMenuCallbacks { get; private set; }
+
+    /// <summary>The menus last installed.</summary>
+    public IReadOnlyList<Menu>? InstalledMenus { get; private set; }
+
+    public void SetAppMenuCallbacks(AppMenuCallbacks callbacks) => AppMenuCallbacks = callbacks;
+
+    public void InstallMenus(IReadOnlyList<Menu> menus, Keymap keymap) => InstalledMenus = menus;
+
     public IDispatcher Dispatcher => TestDispatcher;
 
     public IPlatformTextSystem TextSystem { get; } = textSystem ?? new TestTextSystem();
@@ -49,6 +59,8 @@ public sealed class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem?
     public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Task.FromResult<IReadOnlyList<string>?>(null);
 
     public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Task.FromResult<string?>(null);
+
+    public KeyboardLayout KeyboardLayout => new("gpui.keyboard.example", "gpui.keyboard.example");
 }
 
 public sealed class TestDisplay : IPlatformDisplay
@@ -128,6 +140,14 @@ public sealed class TestWindow(WindowParams options) : IPlatformWindow
     public void SetCursorStyle(CursorStyle style) => CursorStyle = style;
 
     public void RequestFrame() => FrameRequests++;
+
+    public int WindowMoves { get; private set; }
+
+    public ResizeEdge? LastResizeEdge { get; private set; }
+
+    public void StartWindowMove() => WindowMoves++;
+
+    public void StartWindowResize(ResizeEdge edge) => LastResizeEdge = edge;
 
     public void Draw(Scene scene)
     {

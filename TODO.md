@@ -8,7 +8,8 @@ Last updated: 2026-12-18 (Linux container session).
 
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
-| Linux (X11) | ✅ | ✅ 996 passing | ✅ HelloWorld under Xvfb | Software renderer + XPutImage |
+| Linux (X11) | ✅ | ✅ all passing, incl. 59 Xvfb end-to-end (`Gpui.Platform.Linux.Tests`) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
+| Linux (Wayland) | ✅ | ✅ 36 passing (`Gpui.Platform.Wayland.Tests`, private Weston) | ✅ HelloWorld on Weston | Software renderer + wl_shm, xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
 | macOS | ✅ (cross-compiled) | ⬜ run them | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
@@ -32,18 +33,20 @@ Last updated: 2026-12-18 (Linux container session).
 |---|---|---|
 | `gpui_util`, `gpui_shared_string` | `Gpui.Util` (pooled collections, FxHash); strings are `string` | 🟡 |
 | `gpui_scheduler` | `Gpui.Scheduler` (executors, `TestDispatcher`, `MainThreadDispatcher`, pooled timers) | 🟡 |
-| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/leaf; 742 fixture tests) | 🟡 grid missing |
+| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/grid/leaf; 1022 fixture tests) | 🟡 named grid lines/areas missing |
 | `gpui` | `Gpui` | 🟡 see below |
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
 | `sum_tree` | — | ⬜ (needed for `List` element and text) |
-| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD) | 🟡 GPU renderers ⬜ |
-| `gpui_platform_linux` | `Gpui.Platform.Linux` (X11) | 🟡 Wayland ⬜ |
+| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan` | 🟡 Vulkan ✅ on Linux/X11, D3D11/Metal ⬜ |
+| `gpui_platform_linux` | `Gpui.Platform.Linux` (X11, Wayland) | 🟡 |
 | `gpui_platform_windows` | `Gpui.Platform.Windows` | 🧪 |
 | `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` | 🧪 |
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
+| `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP → premultiplied BGRA, SIMD conversions) | 🟡 WebP ⬜ |
+| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA) | 🟡 text/filters/patterns ⬜ |
 | `gpui_visual_tests` | — | ⬜ |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
@@ -80,7 +83,12 @@ Last updated: 2026-12-18 (Linux container session).
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
   flip), drag & drop (`OnDrag`/`OnDrop`/`DragOver`/`CanDrop`, 2 px threshold, preview overlay), `Group`/`GroupHover`/
   `GroupActive` (innermost-group stack, paint-time style like GPUI). Tests: `ListTests`, `InteractionTests`.
-- ⬜ Elements: `Img`/`Svg` (in progress), `Surface`, spring animations, `repeat_synced`, hoverable tooltips,
+- ✅ Elements: `Img` (asset/file/`file://`/`RenderImage`/`Image`/custom sources, `ObjectFit`, rounded corners, grayscale,
+  loading (200 ms delay)/fallback, animated GIFs via `RequestAnimationFrame`, `RetainAllImageCache` entities) and
+  `SvgElement` (`Elements.Svg()`: asset path/file/bytes, text-color tint, `Transformation`), `Window.PaintImage`/`PaintSvg`/
+  `UseAsset`/`GetAsset` (`Window.Images.cs`). Tests: `ImageTests`. ⬜ `ImageCacheElement` (cache for a subtree),
+  HTTP image loading (no HTTP client), timed (animated) SVG transformations, re-rasterizing SVG images at paint size.
+- ⬜ Elements: `Surface`, spring animations, `repeat_synced`, hoverable tooltips,
   external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
 - 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition on
   every backend remains.
@@ -88,17 +96,42 @@ Last updated: 2026-12-18 (Linux container session).
 - ✅ Tab stops: `FocusHandle.TabIndex/TabStop`, `Div.TabIndex/TabGroup`, `Window.FocusNext/FocusPrev` (port of `TabStopMap`).
   ⬜ `FocusHandle` release tracking, focus-in/out listeners.
 - ⬜ Accessibility (AccessKit equivalent: UIA on Windows, NSAccessibility, AT-SPI).
-- ⬜ Menus (app menu on macOS, context menus), system notifications, file dialogs, prompts.
-- ⬜ Window: decorations (client-side), resize edges, window positioning on displays, appearance (dark mode), blurred background.
-- ⬜ Asset system (`AssetSource`), `ImageCache`, hot reload, inspector, profiler/frame records, debug overlay.
+- ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
+  🟡 Native prompt dialogs: X11 uses zenity/kdialog when installed (`LinuxFileDialogs.Prompt`); ⬜ NSAlert, TaskDialog, XDG portal, Wayland.
+- 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
+- ⬜ Context menus, system notifications, file dialogs.
+- 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
+  `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
+  no-op platform methods). ✅ Wayland (`xdg_toplevel.move/resize/show_window_menu`, tiling states). ⬜ Backends: `_NET_WM_MOVERESIZE` (X11),
+  `WM_NCHITTEST` (Windows), traffic lights (macOS). ⬜ window positioning on displays, blurred background.
+- ✅ Asset system: `IAssetSource` (filesystem, embedded resources, composite), `cx.SetAssetSource`, `AssetCache` global
+  (`IAsset<TSource, TOutput>`, one shared load per source, waiting views notified on completion), `RetainAllImageCache`.
+- ✅ Added for the examples: `Div.OnMouseDownOut/OnMouseUpOut/WhenSome/Map/TabStop`, `App.ObserveKeystrokes`
+  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ⬜ query it on X11/Wayland/Windows/macOS),
+  `Window.LineHeight()`, `StyleRefinement : IStyled` (fluent `.Hover(s => s.Bg(...))`), `TextOverflow`/`TextDecoration*`
+  helpers, `StyledText(...).WithHighlights(...)`, `ContainerQuery`, `Canvas<TState>(prepaint, paint)`,
+  `ListState.MeasureAll/MaxOffsetForScrollbar/ScrollPxOffsetForScrollbar/ViewportBounds`,
+  `UniformListScrollHandle.Bounds/Offset/SetOffset/ContentHeight`, `PathBuilder.Stroke/Fill/WithStyle/DashArray/ArcTo/AddPolygon`
+  (strokes via `Gpui.Svg`'s stroker), `TestWindowHandle.SimulateInput(string)`. Fixes: `Div` pushes its text style during
+  prepaint too (custom elements shaping text there saw the parent's size); fill paths close their last contour implicitly; element pools are per thread (parallel test apps raced on the shared stacks); a key the window typed as text is reported as handled, so X11 (which types unhandled keys itself, as in Rust) no longer inserts it twice.
+- ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Spring/easing animations, gestures (pinch, touch, long press).
-- ⬜ `Hsla` named palette (`colors.rs`), `ColorSpace` everywhere.
+- ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.
 - ⬜ `SharedString`/`SharedUri` decision: currently plain `string`.
 - 🟡 `AppContext` name collides with `System.AppContext` (use `System.AppContext` explicitly in apps); consider renaming.
 
 ## Layout (`src/Gpui.Layout`)
 - ✅ Flexbox, block (with margin collapsing), leaf/measure, absolute positioning, caching, rounding (disabled by GPUI).
-- ⬜ **CSS Grid** (`grid_cols`/`grid_rows`/`grid_location` → `repeat(N, minmax(...))`). Currently laid out as flex.
+- ✅ **CSS Grid** (port of Taffy 0.9.2 `compute/grid`): explicit/implicit tracks, auto-placement (row/column, sparse/dense),
+  track sizing (fixed, %, fr, `minmax`, `fit-content`, auto/min-/max-content), `repeat()` with counts and auto-fill/auto-fit,
+  gaps, track alignment (justify/align-content) and item alignment (justify-items/-self, align-items/-self, auto margins),
+  absolutely positioned children with grid-line insets, first-baseline. 280 Taffy grid fixtures (grid, blockgrid, gridflex,
+  border-box variants) pass; zero steady-state allocations. GPUI's `GridCols`/`GridRows`(`MinContent`/`MaxContent`) map to
+  `repeat(N, minmax(...))` (track lists cached per template), `ColSpan`/`ColStart`/`RowSpan`/... to `grid-row`/`grid-column`.
+- ⬜ Grid: named lines and `grid-template-areas` (Taffy's `NamedLineResolver`), `item_is_replaced`, calc(). GPUI doesn't
+  expose them, so the port stops at line numbers and spans. GPUI also doesn't map justify-items/justify-self (the layout
+  engine supports them).
+- ⬜ Content-box fixture variants: the generator translates only Taffy's `__border_box` tests (GPUI is border-box only).
 - ⬜ Cross-frame layout reuse (GPUI's `LayoutCache`).
 - ⚠️ **Behavior divergence from GPUI:** the port is Taffy 0.9.2, GPUI ships Taffy 0.16.1, and they lay out nested
   `flex-wrap` + `space-between` trees differently (`benchmarks/`, `GPUI_BENCH_CHECK=1`). Chromium agrees with the port
@@ -118,14 +151,85 @@ Last updated: 2026-12-18 (Linux container session).
 ## Renderers
 - ✅ Software: quads (SDF corners, solid/dashed borders, gradients, patterns), blurred shadows (Levien's approximation),
   underlines (straight/wavy), monochrome/polychrome sprites, paths (signed-area accumulation), SIMD row blending, PNG output.
+- ✅ Software: monochrome sprites scale (box filter) when the tile size differs from the bounds (2× SVG masks).
 - ⬜ Software: sprite transformations, subpixel (LCD) sprites, multi-threaded tile rendering on the background executor.
-- ⬜ GPU: Vulkan (Linux/Windows) via hand-written P/Invoke, D3D11 (Windows) via COM, Metal (macOS) via objc;
-  port the WGSL/HLSL/MSL shaders from `.references`. Atlas eviction and device-loss handling (`None` on miss).
+- 🟡 **Vulkan** (`src/Gpui.Renderer.Vulkan`): hand-written P/Invoke over libvulkan (function pointers via
+  `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`), device selection (discrete > integrated > virtual > CPU;
+  `GPUI_VULKAN_DEVICE` picks by name), `GPUI_VULKAN_VALIDATION=1` turns on the Khronos layer + debug messenger.
+  - ✅ All primitive kinds, one pipeline each, premultiplied-alpha blending, content masks as pixel-rect geometry +
+    fractional mask coverage in the shader. Shaders (`Shaders/*.vert|frag`, GLSL) port the software renderer's math
+    (itself a port of the WGSL); SPIR-V is committed in `Shaders/Spirv.g.cs`, regenerate with `Shaders/compile.sh`
+    (needs `glslang-tools`).
+  - ✅ Paths: exact area coverage per pixel in the fragment shader (loops the path's edges, same result as the software
+    accumulation), nonzero + even-odd, solid and gradient fills. No intermediate texture.
+  - ✅ GPU atlas (`VulkanAtlas`: R8 mono/subpixel, BGRA8 poly, staged uploads flushed at frame start, new textures
+    cleared). Texture ids are never reused, so sprites referring to evicted textures (`Clear`, device loss) are
+    skipped instead of sampling the wrong pixels.
+  - ✅ Per-frame persistently mapped, growable instance buffers (2 frames in flight); zero managed allocations per
+    frame in steady state (tested).
+  - ✅ Headless offscreen target with readback into a `Framebuffer` (`VulkanRenderer`). Pixel parity with the software
+    renderer is tested on lavapipe: every scene in `tests/Gpui.Renderer.Vulkan.Tests` currently matches **exactly**
+    (max channel delta 0–1, tolerance ±3).
+  - ✅ Presentation: `VulkanSurfacePresenter` (VK_KHR_xlib_surface, VK_KHR_wayland_surface; FIFO; swapchain
+    recreation on resize / out-of-date). X11 windows use it with `GPUI_RENDERER=vulkan`
+    (`X11/X11VulkanPresenter.cs`), falling back to software if init fails or the device is lost. Smoke-tested under
+    Xvfb + lavapipe (pixels read back with XGetImage, resize recreates the swapchain).
+  - ⬜ Paths loop over all of a path's edges per pixel: fine for UI icons/charts, slow for huge paths. Bin edges into
+    tiles/rows (compute pass) like the WGSL path tiles.
+  - ⬜ Device-loss recovery that recreates the device in place (today: the X11 window falls back to software).
+  - ⬜ Wayland surface creation is written but untested (no Wayland backend yet); Win32/Metal surfaces not written.
+  - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer; surfaces (video) primitive.
+  - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer). sRGB swapchain formats are not handled
+    specially (UNORM preferred; blending happens in sRGB-encoded space like GPUI).
+  - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
+- ⬜ GPU: D3D11 (Windows) via COM, Metal (macOS) via objc; port the HLSL/MSL shaders from `.references`.
 
 ## Platforms
-- Linux X11: ✅ windows, input (mouse, wheel, keys via XLookupString), cursors, Xft.dpi scale, eventfd wakeups.
-  ⬜ selections/clipboard (in-process only), XIM, XShm present, _NET_WM_STATE (maximize/fullscreen), multiple monitors (XRandR), drag & drop.
-- Linux Wayland: ⬜ (libwayland-client P/Invoke, xdg-shell, wl_shm buffers, xkbcommon).
+- Linux X11 (`src/Gpui.Platform.Linux/X11`, E2E suite `tests/Gpui.Platform.Linux.Tests` runs its own Xvfb per class, injects
+  input with XTest, reads pixels back with XGetImage, round-trips selections with xclip, and uses a tiny in-test EWMH WM
+  and XDND source; it skips when Xvfb is missing):
+  - ✅ CLIPBOARD + PRIMARY (`X11Platform.WriteToPrimary/ReadFromPrimary`): owner side answers TARGETS/UTF8_STRING/STRING/TEXT/
+    text/plain(;charset=utf-8)/TIMESTAMP, INCR above 256 KiB; reader waits for SelectionNotify/INCR chunks with a 4 s
+    timeout, queuing all other events (no re-entrancy) and answering selection requests meanwhile. E2E: both directions,
+    INCR both directions (1 MB / 6 MB), SelectionClear, unresponsive owner, events during a read.
+    ⬜ clipboard-manager handover (SAVE_TARGETS) on exit, MULTIPLE, images.
+  - ✅ EWMH: Zoom/ToggleFullscreen via _NET_WM_STATE (property edit before mapping), WindowBounds with restore bounds,
+    Minimize (WM_CHANGE_STATE), Activate (_NET_ACTIVE_WINDOW, XSetInputFocus without a WM), _NET_WM_NAME/WM_NAME, WM_CLASS
+    from AppId, _NET_WM_PID, WM_NORMAL_HINTS (min size in device px, fixed size when not resizable), window types
+    (PopUp = override-redirect notification, Dialog = modal transient that blocks its parent), ARGB visual for
+    transparent backgrounds. E2E for all. ⬜ _NET_WM_SYNC_REQUEST, client-side decorations/move-resize, icons, urgency.
+  - ✅ Text input: XIM (IM server from XMODIFIERS, else Xlib's local compose method; LC_CTYPE switched to UTF-8 if needed),
+    Xutf8LookupString, on-the-spot preedit callbacks → marked text (recorded in the callback, applied by the loop), spot
+    location from SelectedTextRange/BoundsForRange, commit via input handler, unhandled KeyDown text → ReplaceTextInRange,
+    keys named like Rust's keystroke_from_xkb, ModifiersChanged, IsHeld via detectable auto-repeat or release/press
+    pairing (15 ms hold-back). E2E: typing, ctrl/named keys, Compose sequence, auto-repeat in both modes, preedit
+    application. 🧪 preedit callbacks against a real IM server (IBus/Fcitx) — none under Xvfb. ⬜ XIM instantiate/destroy
+    callbacks (IM server restarts), keyboard layout change notifications.
+  - ✅ XInput 2.2 pointer events (core fallback; both E2E-tested), smooth-scroll valuators (🧪: Xvfb's XTest pointer has
+    no scroll valuators, so only the wheel-button path is exercised), themed cursors via libXcursor, CursorStyle.None,
+    `HideCursorUntilMouseMoves`. ⬜ pinch gestures.
+  - ✅ Displays from RandR 1.5 monitors (E2E with `xrandr --setmonitor`), scale from options → `GPUI_X11_SCALE_FACTOR`
+    (number or `randr`) → Xft.dpi → RandR DPI. ⬜ per-monitor refresh rate, DisplayId placement of new windows.
+  - ✅ XDND v5 drops → FileDropEvent (Entered/Pending/Submit/Exited), E2E with a protocol-level drag source.
+  - ✅ MIT-SHM presents (XPutImage fallback, `GPUI_X11_NO_SHM=1`), Expose repaints the last frame without a new one.
+  - ✅ File dialogs and prompts via zenity/kdialog child processes (`GPUI_FILE_DIALOG=zenity|kdialog|none`); null when
+    neither exists. ⬜ XDG desktop portal over D-Bus (what Rust uses).
+  - ✅ Fixed: `Div` kept the pending mouse-down in a per-frame closure, so a frame drawn between mouse down and up lost
+    the click. It now lives in element state (`ClickAcrossFramesTests`).
+- Linux Wayland: 🟡 `src/Gpui.Platform.Linux/Wayland/`, pure P/Invoke to libwayland-client (protocol tables built in
+  native memory, `wl_proxy_marshal_array_flags`, `[UnmanagedCallersOnly]` listener tables), libwayland-cursor, libxkbcommon.
+  ✅ xdg-shell toplevels (configure/ack, close, maximize/fullscreen/minimize requests, min/max size, title/app id),
+  wl_shm double buffering from memfd, wl_surface.frame pacing, integer scale (wl_output scale / preferred_buffer_scale) and
+  fractional-scale-v1 + viewporter (🧪 Weston 13 lacks fractional scale), xdg-decoration (server-side requested; 🧪 Weston
+  has none), pointer (enter/leave/motion/buttons/click counts, wheel lines/continuous pixels), xkb keyboard (keymap fd,
+  modifiers, keystroke translation ported from `keystroke_from_xkb`, key repeat from repeat_info), cursor themes,
+  CLIPBOARD via wl_data_device (both directions, text), outputs as displays, eventfd wakeups, protocol errors surface as
+  exceptions after dispatch. Verified against Weston 13 (headless + X11 backend in Xvfb): pixels via shm buffer and
+  `weston-screenshooter`, wl-copy/wl-paste round-trip, xdotool-injected clicks/keys/wheel.
+  ⬜ primary selection, drag and drop (FileDropEvent), xdg-activation (`Activate`), text-input-v3 IME, dead keys/compose,
+  client-side decorations and resize edges when the compositor has no xdg-decoration, popups/layer-shell, touch, pointer
+  gestures, cursor animation, appearance/file dialogs via xdg-desktop-portal, damage tracking, Vulkan renderer.
+  Integer HiDPI verified on a Weston scale-2 output. Untested here: KDE/GNOME/wlroots compositors, fractional scaling.
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
 
@@ -138,4 +242,23 @@ Last updated: 2026-12-18 (Linux container session).
   glyph rasterization 1.4×.
 - ⬜ Add the benchmarks to CI and track regressions; add scroll/hover/input-latency scenarios.
 - ⬜ NuGet packaging.
-- ⬜ More examples ported from `crates/gpui/examples` (input, scrollable, uniform_list, animation, painting...).
+- ✅ `examples/Image`, `examples/Svg` (headless `--screenshot`). The image example uses a `file://` URI instead of HTTP.
+- 🟡 Examples ported from `crates/gpui/examples` (one console project each under `examples/`, all with headless
+  `--screenshot path.png` via `examples/Shared/ExampleApp.cs`; tests in `tests/Gpui.Examples.Tests` render every example
+  and drive Input, TabStop, FocusVisible, DragDrop, Popover and Painting through simulated input):
+  ✅ Input (TextInput editor: actions + keymap in context `TextInput`, grapheme-aware cursor movement, selection, mouse
+  drag/shift-click selection, platform clipboard, IME marked text, keystroke log; typing verified on X11 under Xvfb),
+  UniformList, ListExample, Scrollable, DragDrop, TabStop (verified on X11), Anchor, Popover, Shadow, Gradient, Opacity,
+  Pattern, Painting, Text, TextWrapper, TextLayout, Tree, DataTable, FocusVisible, WindowDemo (window.rs), WindowShadow,
+  GridLayout. Known differences: Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
+  `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
+  changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
+  implemented by `TextElement` yet); Text's emoji/CJK fall back to tofu without system fonts.
+  ⬜ Skipped (missing features): animation (spring animations), svg_animation (`TimedTransformation`, `repeat_synced`),
+  image_gallery/image_loading (HTTP image loading; could use `file://`), gif_viewer, a11y, native_view,
+  native_view_appkit_field, set_menus (native menus), system_notifications, layer_shell, mouse_pressure (pressure
+  events), window_positioning, window_movable, move_entity_between_windows, toggle_headless, on_window_close_quit,
+  active_state_bug, ownership_post, paths_bench, testing, view_example.
+- ⬜ Imaging: WebP (lossless VP8L, then lossy VP8 + alpha + animation), APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
+  CMYK JPEG ICC handling. SVG: `<text>` (via HarfBuzz.Net outlines), `<image>`, filters, patterns, markers,
+  `@media`/attribute/pseudo-class selectors.

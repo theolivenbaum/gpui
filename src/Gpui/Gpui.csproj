@@ -9,5 +9,7 @@
     <ProjectReference Include="../Gpui.Util/Gpui.Util.csproj" />
     <ProjectReference Include="../Gpui.Scheduler/Gpui.Scheduler.csproj" />
     <ProjectReference Include="../Gpui.Layout/Gpui.Layout.csproj" />
+    <ProjectReference Include="../Gpui.Imaging/Gpui.Imaging.csproj" />
+    <ProjectReference Include="../Gpui.Svg/Gpui.Svg.csproj" />
   </ItemGroup>
 </Project>
