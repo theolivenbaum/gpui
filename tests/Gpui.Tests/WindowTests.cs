@@ -209,3 +209,26 @@ public class WindowTests
         Assert.True(window.Window.FrameCount > frames); // Test apps redraw synchronously.
     }
 }
+
+public class ClickAcrossFramesTests
+{
+    private sealed class ButtonView : IRender<ButtonView>
+    {
+        public int Clicks;
+
+        public IIntoElement Render(Window window, Context<ButtonView> cx) =>
+            Div().Size(Px(200)).Child(Div().WithId("button").Size(Px(50)).OnClick((_, _, _) => Clicks++));
+    }
+
+    [Fact]
+    public void AClickSurvivesAFrameDrawnBetweenMouseDownAndUp()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new ButtonView()));
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        window.SimulateInput(new MouseDownEvent(MouseButton.Left, new Point<Pixels>(10, 10), Modifiers.None));
+        window.Refresh(); // e.g. an animation frame or a notify between press and release
+        window.SimulateInput(new MouseUpEvent(MouseButton.Left, new Point<Pixels>(10, 10), Modifiers.None));
+        Assert.Equal(1, cx.Update(app => window.RootView.Read(app).Clicks));
+    }
+}

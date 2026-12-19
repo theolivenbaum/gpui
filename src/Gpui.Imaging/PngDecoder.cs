@@ -224,14 +224,22 @@ public static class PngDecoder
             ? segment.Array! : compressed.ToArray(), segment.Offset, compressed.Length, writable: false);
         using var zlib = new ZLibStream(input, CompressionMode.Decompress);
         int total = 0;
-        while (total < destination.Length)
+        try
         {
-            int read = zlib.Read(destination[total..]);
-            if (read == 0)
+            while (total < destination.Length)
             {
-                throw new ImageFormatException("PNG image data is truncated.");
+                int read = zlib.Read(destination[total..]);
+                if (read == 0)
+                {
+                    throw new ImageFormatException("PNG image data is truncated.");
+                }
+                total += read;
             }
-            total += read;
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException)
+        {
+            // Corrupt deflate data (ZLibException derives from IOException).
+            throw new ImageFormatException($"PNG image data is corrupt: {e.Message}");
         }
     }
 

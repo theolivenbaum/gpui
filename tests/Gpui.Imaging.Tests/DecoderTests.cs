@@ -156,8 +156,14 @@ public class RobustnessTests
     public void MutatedInputThrowsFormatExceptionOrDecodes(string name)
     {
         byte[] original = Fixtures.Bytes(name);
-        var random = new Random(name.GetHashCode(StringComparison.Ordinal) ^ 0x5eed);
-        for (int iteration = 0; iteration < 200; iteration++)
+        // A stable seed: string.GetHashCode differs between processes.
+        int seed = 0x5eed;
+        foreach (char c in name)
+        {
+            seed = (seed * 31) + c;
+        }
+        var random = new Random(seed);
+        for (int iteration = 0; iteration < 2000; iteration++)
         {
             byte[] data = (byte[])original.Clone();
             int flips = 1 + random.Next(8);
@@ -174,6 +180,11 @@ public class RobustnessTests
             TryDecode(data);
         }
     }
+
+    [Fact]
+    public void CorruptDeflateStreamThrowsFormatException() =>
+        // Found by fuzzing: a mutated IDAT made zlib fail with ZLibException instead of a format error.
+        Assert.Throws<ImageFormatException>(() => ImageDecoder.TryDecode(Fixtures.Bytes("corrupt/deflate.png"), new ImageDecodeLimits(32 << 20, 64 << 20)));
 
     [Fact]
     public void RandomBytesWithValidMagicThrowFormatException()

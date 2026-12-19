@@ -8,6 +8,8 @@ internal sealed class InteractiveState
     public Point<Pixels> ScrollOffset;
     public Size<Pixels> ContentSize;
     public Point<Pixels>? DragStart;
+    // The press a click is waiting to complete; kept across frames (GPUI's pending_mouse_down).
+    public MouseDownEvent? PendingClick;
     public bool TooltipPending;
     public int TooltipGeneration;
 }
@@ -571,14 +573,22 @@ public partial class Div : Element, IStyled
         bool hasActiveStyle = _activeStyle is not null;
         if (clicks is not null || focus is not null || hasActiveStyle)
         {
-            MouseDownEvent? pendingDown = null;
+            // Without an id there's no cross-frame state, so a frame drawn mid-press loses the click (as in GPUI).
+            MouseDownEvent? localPending = null;
             window.OnMouseEvent<MouseDownEvent>((e, phase, w, cx) =>
             {
                 if (phase != DispatchPhase.Bubble || e.Button != MouseButton.Left || !hitbox.IsHovered(w))
                 {
                     return;
                 }
-                pendingDown = e;
+                if (state is not null)
+                {
+                    state.PendingClick = e;
+                }
+                else
+                {
+                    localPending = e;
+                }
                 if (focus is not null)
                 {
                     w.Focus(focus);
@@ -604,16 +614,20 @@ public partial class Div : Element, IStyled
                     state.Pressed = false;
                     w.Refresh();
                 }
+                MouseDownEvent? pendingDown = state is not null ? state.PendingClick : localPending;
+                if (state is not null)
+                {
+                    state.PendingClick = null;
+                }
+                localPending = null;
                 if (pendingDown is { } down && e.Button == MouseButton.Left && hitbox.IsHovered(w) && clicks is not null && !cx.HasActiveDrag)
                 {
-                    pendingDown = null;
                     var click = new ClickEvent(down, e);
                     foreach (var handler in clicks)
                     {
                         handler(click, w, cx);
                     }
                 }
-                pendingDown = null;
             });
         }
 

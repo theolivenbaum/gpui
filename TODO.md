@@ -201,9 +201,8 @@ Last updated: 2026-12-18 (Linux container session).
   - ✅ MIT-SHM presents (XPutImage fallback, `GPUI_X11_NO_SHM=1`), Expose repaints the last frame without a new one.
   - ✅ File dialogs and prompts via zenity/kdialog child processes (`GPUI_FILE_DIALOG=zenity|kdialog|none`); null when
     neither exists. ⬜ XDG desktop portal over D-Bus (what Rust uses).
-  - ⚠️ Core issue found by the E2E tests: `Div`'s click tracking keeps the pending mouse-down in a per-frame closure, so a
-    frame drawn between mouse down and up loses the click (Rust keeps it in element state). Tests wait for the hover frame
-    before clicking (`TestWindow.HoverButton`).
+  - ✅ Fixed: `Div` kept the pending mouse-down in a per-frame closure, so a frame drawn between mouse down and up lost
+    the click. It now lives in element state (`ClickAcrossFramesTests`).
 - Linux Wayland: 🟡 `src/Gpui.Platform.Linux/Wayland/`, pure P/Invoke to libwayland-client (protocol tables built in
   native memory, `wl_proxy_marshal_array_flags`, `[UnmanagedCallersOnly]` listener tables), libwayland-cursor, libxkbcommon.
   ✅ xdg-shell toplevels (configure/ack, close, maximize/fullscreen/minimize requests, min/max size, title/app id),
