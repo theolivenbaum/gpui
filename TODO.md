@@ -580,9 +580,15 @@ Last updated: 2026-12-19 (Linux container session).
   30 scenes now differ from the original in under 0.01% of pixels (sum of shares 13.2% → 2.6%); what remains is layout
   and shaping (RTL wrap positions, baseline alignment, no feature toggling, color-glyph placement), state styling,
   and the unhinted test/tofu fonts.
-- ⬜ Hinting leftovers (in HarfBuzz.Net): skrifa's autohinter for glyf fonts without instructions (GPUI's test and
-  tofu fonts; Rust autohints them), CFF `seac`, CFF2, hinting of variation instances (they are drawn unhinted) and
-  of COLR layers (`ColorGlyphRasterizer` is unhinted; swash hints color outlines too).
+- ✅ Autohinting (HarfBuzz.Net 0.1.0-preview.8-autohint): TrueType fonts without instructions (the tofu font, the
+  test fonts, many Noto fonts) are hinted by a port of skrifa's automatic hinter, as swash's `Engine::AutoFallback`
+  does; `OpenTypeTextSystem` needs no change (`GlyphHinting.Smooth` picks the engine). Outlines are point-for-point
+  equal to swash's (HarfBuzz.Net's oracle tests and sweeps). `OriginalParityTests`: text_scripts 0.64% → 0.57% (the
+  tofu boxes now match); text_shaping stays at 0.72%: its differences are not hinting (the ligatures-off row, color
+  glyph placement, and the port draws a real "x" where the original shows GpuiTestFallback-Bold's bar glyph); the
+  CJK rows of text_scripts sit a pixel lower than the original's.
+- ⬜ Hinting leftovers (in HarfBuzz.Net): CFF `seac`, CFF2, hinting of variation instances (they are drawn unhinted)
+  and of COLR layers (`ColorGlyphRasterizer` is unhinted; swash hints color outlines too).
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 
 ## Renderers
