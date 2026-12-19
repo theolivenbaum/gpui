@@ -13,7 +13,9 @@ namespace Gpui.Platform.Linux.Tests.Infrastructure;
 [SupportedOSPlatform("linux")]
 public sealed class X11TestApp : IDisposable
 {
-    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
+    // Bounds a hung test only: waits end as soon as their condition holds. Full-suite runs load the
+    // machine enough that Openbox and the AT-SPI daemons sometimes needed more than 10 s.
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
 
     private readonly Thread _thread;
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
