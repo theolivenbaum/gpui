@@ -211,8 +211,15 @@ internal sealed class A11yFrameTree
     /// The node to report as focused: the one tracking <paramref name="focused"/>, or a node inside it
     /// that claims to be the active descendant; the root when neither is in the tree.
     /// </summary>
-    public A11yNodeId ResolveFocus(FocusId? focused)
+    public A11yNodeId ResolveFocus(FocusId? focused) => ResolveFocus(focused, out _, out _);
+
+    /// <summary>
+    /// The node reported as focused, plus GPUI's own focus (the focused element's node) and the active descendant that
+    /// overrides it, each null when there is none (Rust's <c>focus</c>/<c>active_descendant</c>, for the debug dump).
+    /// </summary>
+    public A11yNodeId ResolveFocus(FocusId? focused, out A11yNodeId? gpuiFocus, out A11yNodeId? activeDescendant)
     {
+        gpuiFocus = activeDescendant = null;
         if (focused is not { } focusId)
         {
             return A11yNodeId.Root;
@@ -230,10 +237,12 @@ internal sealed class A11yFrameTree
         {
             return A11yNodeId.Root;
         }
+        gpuiFocus = _nodes[focusIndex].Id;
         for (int i = focusIndex + 1; i < _nodes.Count; i++)
         {
             if (_nodes[i].ActiveDescendant && IsAncestor(focusIndex, i))
             {
+                activeDescendant = _nodes[i].Id;
                 return _nodes[i].Id;
             }
         }

@@ -104,6 +104,21 @@ public sealed class A11yNode
 
     internal List<A11yNodeId> ChildList => _children;
 
+    // Provenance for the debug dump (Rust's `NodeDebugInfo`): the view rendering when the node was made, the leaf id
+    // and source location of the element that made it, and whether it is a synthetic child of that element.
+    internal EntityId? CreatorView;
+    internal ElementId? CreatorElementId;
+    internal SourceLocation? CreatorSourceLocation;
+    internal bool Synthetic;
+
+    internal void CopyProvenanceFrom(A11yNode other)
+    {
+        CreatorView = other.CreatorView;
+        CreatorElementId = other.CreatorElementId;
+        CreatorSourceLocation = other.CreatorSourceLocation;
+        Synthetic = other.Synthetic;
+    }
+
     internal void Reset()
     {
         Id = default;
@@ -124,6 +139,10 @@ public sealed class A11yNode
         ActiveDescendant = false;
         LogicalBounds = default;
         Listeners?.Clear();
+        CreatorView = null;
+        CreatorElementId = null;
+        CreatorSourceLocation = null;
+        Synthetic = false;
     }
 
     /// <summary>Copies what platforms see: properties, actions and children.</summary>
@@ -163,6 +182,7 @@ public sealed class A11yNode
     internal void CopyFrameStateFrom(A11yNode other)
     {
         CopyContentFrom(other);
+        CopyProvenanceFrom(other);
         FocusHandle = other.FocusHandle;
         ActiveDescendant = other.ActiveDescendant;
         LogicalBounds = other.LogicalBounds;

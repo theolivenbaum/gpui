@@ -268,8 +268,13 @@ Last updated: 2026-12-19 (Linux container session).
   is built; `AccessibilityTests.AnInaccessibleAppNeverOffersATree`, mutation-checked).
   n/a (GPUI has none): text selection/caret ranges (GPUI never builds AccessKit `TextRun`s or a text selection, so
   accesskit_unix exposes no AT-SPI `Text` for its nodes), scroll actions, platform hit-testing beyond node bounds
-  (AccessKit's is bounds-based too). ⬜ The debug JSON dump with per-node provenance (`window/a11y/debug.rs`;
-  `DebugA11yTree` is a text dump).
+  (AccessKit's is bounds-based too). ✅ The debug JSON dump with per-node provenance (`window/a11y/debug.rs`):
+  `Window.DebugA11yTreeJson()` (root, GPUI focus and active descendant, frame time/number/title/node and tab-stop
+  counts/viewport/scale, nodes under bijective base-26 ephemeral ids in tree order with `accesskit_id`, children,
+  `element_id`/`view`/`source_location`/`synthetic` and the `aria` section in Rust's key order). Provenance is kept
+  on every node (Rust: debug builds only; here three references per node), copied through cached-view reuse
+  (`TheDebugJsonDumpNamesNodesShortlyAndRecordsWhereEachCameFrom`, mutation-checked). `DebugA11yTree` stays as a
+  text dump. Differences: AccessKit's `access_key`/`tooltip`/`role_description` don't exist in the port's node.
   Platforms: ✅ Linux AT-SPI2 (below); ⬜ Windows UI Automation and ⬜ macOS NSAccessibility (seam only, see Platforms).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
   🟡 Native prompt dialogs: ⬜ NSAlert (macOS), TaskDialog (Windows). Linux: n/a — Rust's X11 and Wayland windows

@@ -193,6 +193,9 @@ public abstract class Element : IIntoElement
                 && window.A11yPushNode(globalId, role, bounds) is { } node)
             {
                 pushedA11y = true;
+                node.CreatorView = window.CurrentView;
+                node.CreatorElementId = id;
+                node.CreatorSourceLocation = SourceLocation;
                 WriteA11yInfo(node, window);
             }
             Prepaint(_globalId, bounds, window, cx);

@@ -57,6 +57,20 @@ internal sealed class TabStopMap
 
     public int Count => _nodes.Count;
 
+    /// <summary>Focus handles that are tab stops (Rust's <c>tab_stop_count</c>).</summary>
+    public int TabStopCount
+    {
+        get
+        {
+            int count = 0;
+            foreach (int index in _byId.Values)
+            {
+                count += _nodes[index].TabStop ? 1 : 0;
+            }
+            return count;
+        }
+    }
+
     public void Insert(FocusHandle handle)
     {
         _operations.Add((handle, 0));

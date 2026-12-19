@@ -34,6 +34,11 @@ public sealed partial class Window
     private A11yNodeId _a11yPublishedFocus;
     private ulong _a11yStamp;
     private volatile string? _a11yTitle;
+    private A11yDebugFrame _a11yDebugFrame;
+
+    // What the debug dump reports about the last frame that built a tree (Rust's `CapturedFrame` and focus).
+    private readonly record struct A11yDebugFrame(DateTimeOffset RenderedAt, long Number, string? Title, A11yNodeId? GpuiFocus,
+        A11yNodeId? ActiveDescendant, int TabStopCount, Size<Pixels> ViewportSize, float ScaleFactor);
 
     /// <summary>
     /// Whether this window offers an accessibility tree at all (false with <c>GPUI_A11Y=0</c> or in an app made with
@@ -102,6 +107,219 @@ public sealed partial class Window
                 Append(child, depth + 1);
             }
         }
+    }
+
+    /// <summary>
+    /// The tree the adapter has as indented JSON, or null before a tree was built (Rust's <c>debug_a11y_tree_json</c>):
+    /// <c>root</c>, <c>gpui_focus</c>, <c>active_descendant_focus</c>, <c>frame</c> (time, number, title, node and tab-stop
+    /// counts, viewport, scale) and <c>nodes</c> keyed by short ephemeral ids (<c>a</c>, <c>b</c>, …, <c>aa</c>, in tree
+    /// order). Each node has its <c>accesskit_id</c>, <c>children</c>, its provenance (<c>element_id</c>, the leaf id of the
+    /// element that made it; <c>view</c>, the type of the view rendering it; <c>source_location</c>; <c>synthetic</c> for
+    /// synthetic children) and its semantics under <c>aria</c>.
+    /// </summary>
+    public string? DebugA11yTreeJson()
+    {
+        if (!_a11yPublished || !_a11yPublishedNodes.ContainsKey(A11yNodeId.Root))
+        {
+            return null;
+        }
+        var order = new List<A11yNode>(_a11yPublishedNodes.Count);
+        var ephemeral = new Dictionary<A11yNodeId, string>(_a11yPublishedNodes.Count);
+        Collect(A11yNodeId.Root);
+
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var json = new System.Text.Json.Utf8JsonWriter(buffer, new System.Text.Json.JsonWriterOptions { Indented = true }))
+        {
+            A11yDebugFrame frame = _a11yDebugFrame;
+            json.WriteStartObject();
+            json.WriteString("root", ephemeral[A11yNodeId.Root]);
+            WriteId("gpui_focus", frame.GpuiFocus);
+            WriteId("active_descendant_focus", frame.ActiveDescendant);
+            json.WriteStartObject("frame");
+            json.WriteString("rendered_at", frame.RenderedAt.ToString("yyyy-MM-dd'T'HH:mm:ss.fffzzz", System.Globalization.CultureInfo.InvariantCulture));
+            json.WriteNumber("frame_number", frame.Number);
+            if (frame.Title is { } title)
+            {
+                json.WriteString("window_title", title);
+            }
+            else
+            {
+                json.WriteNull("window_title");
+            }
+            json.WriteNumber("node_count", order.Count);
+            json.WriteNumber("tab_stop_count", frame.TabStopCount);
+            json.WriteStartObject("viewport_size");
+            json.WriteNumber("width", frame.ViewportSize.Width.Value);
+            json.WriteNumber("height", frame.ViewportSize.Height.Value);
+            json.WriteEndObject();
+            json.WriteNumber("scale_factor", frame.ScaleFactor);
+            json.WriteEndObject();
+            json.WriteStartObject("nodes");
+            foreach (A11yNode node in order)
+            {
+                json.WritePropertyName(ephemeral[node.Id]);
+                WriteNode(json, node);
+            }
+            json.WriteEndObject();
+            json.WriteEndObject();
+
+            void WriteId(string name, A11yNodeId? id)
+            {
+                if (id is { } value && ephemeral.TryGetValue(value, out string? key))
+                {
+                    json.WriteString(name, key);
+                }
+                else
+                {
+                    json.WriteNull(name);
+                }
+            }
+        }
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+
+        void Collect(A11yNodeId id)
+        {
+            if (!_a11yPublishedNodes.TryGetValue(id, out A11yNode? node) || ephemeral.ContainsKey(id))
+            {
+                return;
+            }
+            ephemeral[id] = EphemeralId(order.Count);
+            order.Add(node);
+            foreach (A11yNodeId child in node.Children)
+            {
+                Collect(child);
+            }
+        }
+
+        void WriteNode(System.Text.Json.Utf8JsonWriter json, A11yNode node)
+        {
+            System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
+            json.WriteStartObject();
+            json.WriteString("accesskit_id", node.Id.Value.ToString(invariant));
+            if (node.Children.Count > 0)
+            {
+                json.WriteStartArray("children");
+                foreach (A11yNodeId child in node.Children)
+                {
+                    json.WriteStringValue(ephemeral.TryGetValue(child, out string? key) ? key : child.Value.ToString(invariant));
+                }
+                json.WriteEndArray();
+            }
+            // Provenance, before the accessibility section.
+            if (node.CreatorElementId is { } elementId)
+            {
+                json.WriteString("element_id", elementId.ToString());
+            }
+            if (node.CreatorView is { } view && _app.Entities.TryGet(view, out EntitySlot? slot) && slot.State is { } state)
+            {
+                json.WriteString("view", state.GetType().FullName);
+            }
+            if (node.CreatorSourceLocation is { } location)
+            {
+                json.WriteString("source_location", location.ToString());
+            }
+            if (node.Synthetic)
+            {
+                json.WriteBoolean("synthetic", true);
+            }
+            json.WriteStartObject("aria");
+            json.WriteString("role", node.Role.ToString());
+            bool anyAction = false;
+            foreach (AccessibleAction action in Enum.GetValues<AccessibleAction>())
+            {
+                if (node.SupportsAction(action))
+                {
+                    if (!anyAction)
+                    {
+                        json.WriteStartArray("on_action");
+                        anyAction = true;
+                    }
+                    json.WriteStringValue(action.ToString());
+                }
+            }
+            if (anyAction)
+            {
+                json.WriteEndArray();
+            }
+            WriteString("label", node.Label);
+            WriteString("description", node.Description);
+            WriteString("value", node.Value);
+            WriteString("keyboard_shortcut", node.KeyboardShortcut);
+            WriteString("placeholder", node.Placeholder);
+            WriteBool("selected", node.Selected);
+            WriteBool("expanded", node.Expanded);
+            if (node.Toggled is { } toggled)
+            {
+                json.WriteString("toggled", toggled.ToString());
+            }
+            if (node.Orientation is { } orientation)
+            {
+                json.WriteString("orientation", orientation.ToString());
+            }
+            WriteDouble("numeric_value", node.NumericValue);
+            WriteDouble("min_numeric_value", node.MinNumericValue);
+            WriteDouble("max_numeric_value", node.MaxNumericValue);
+            WriteDouble("numeric_value_step", node.NumericValueStep);
+            WriteInt("level", node.Level);
+            WriteInt("position_in_set", node.PositionInSet);
+            WriteInt("size_of_set", node.SizeOfSet);
+            WriteInt("row_index", node.RowIndex);
+            WriteInt("column_index", node.ColumnIndex);
+            WriteInt("row_count", node.RowCount);
+            WriteInt("column_count", node.ColumnCount);
+            json.WriteEndObject();
+            json.WriteEndObject();
+
+            void WriteString(string name, string? value)
+            {
+                if (value is not null)
+                {
+                    json.WriteString(name, value);
+                }
+            }
+
+            void WriteBool(string name, bool? value)
+            {
+                if (value is { } v)
+                {
+                    json.WriteBoolean(name, v);
+                }
+            }
+
+            void WriteDouble(string name, double? value)
+            {
+                if (value is { } v)
+                {
+                    json.WriteNumber(name, v);
+                }
+            }
+
+            void WriteInt(string name, int? value)
+            {
+                if (value is { } v)
+                {
+                    json.WriteNumber(name, v);
+                }
+            }
+        }
+    }
+
+    /// <summary>A 0-based index as <c>a</c>, <c>b</c>, …, <c>z</c>, <c>aa</c>, <c>ab</c>, … (bijective base 26).</summary>
+    internal static string EphemeralId(int index)
+    {
+        Span<char> chars = stackalloc char[8];
+        int length = 0;
+        while (true)
+        {
+            chars[length++] = (char)('a' + (index % 26));
+            if (index < 26)
+            {
+                break;
+            }
+            index = (index / 26) - 1;
+        }
+        chars[..length].Reverse();
+        return new string(chars[..length]);
     }
 
     private void InitA11y()
@@ -240,6 +458,7 @@ public sealed partial class Window
                 update.NodesList.Add(published);
             }
             published.Stamp = stamp;
+            published.CopyProvenanceFrom(node);
         }
         _a11yScratch.Clear();
         foreach (KeyValuePair<A11yNodeId, A11yNode> entry in _a11yPublishedNodes)
@@ -258,7 +477,9 @@ public sealed partial class Window
         }
         _a11yScratch.Clear();
 
-        A11yNodeId focus = tree.ResolveFocus(_focusedId);
+        A11yNodeId focus = tree.ResolveFocus(_focusedId, out A11yNodeId? gpuiFocus, out A11yNodeId? activeDescendant);
+        _a11yDebugFrame = new A11yDebugFrame(DateTimeOffset.Now, _a11yDebugFrame.Number + 1, _a11yTitle, gpuiFocus, activeDescendant,
+            _nextFrame.TabStops.TabStopCount, ViewportSize, ScaleFactor);
         update.Focus = focus;
         update.FocusChanged = focus != _a11yPublishedFocus || update.IsFullTree;
         _a11yPublishedFocus = focus;

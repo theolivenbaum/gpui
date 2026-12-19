@@ -347,6 +347,13 @@ public class AccessibilityTests
         Assert.Equal(["hello", "world"], ChildLabels(window, field));
     }
 
+    [Fact]
+    public void EphemeralIdsCountInBijectiveBase26()
+    {
+        Assert.Equal(["a", "b", "z", "aa", "ab", "az", "ba", "zz", "aaa"],
+            new[] { 0, 1, 25, 26, 27, 51, 52, 701, 702 }.Select(Window.EphemeralId));
+    }
+
     private sealed class LeafView(string label) : IRender<LeafView>
     {
         public int Renders;
@@ -482,5 +489,81 @@ public class AccessibilityTests
         long inactive = Measure(active: false);
         long active = Measure(active: true);
         Assert.True(active <= inactive, $"A frame allocates {active} bytes with the tree and {inactive} without.");
+    }
+
+    // Port of window/a11y/debug.rs: `Window::debug_a11y_tree_json`, with per-node provenance.
+    [Fact]
+    public void TheDebugJsonDumpNamesNodesShortlyAndRecordsWhereEachCameFrom()
+    {
+        Entity<LeafView>? leaf = null;
+        (TestAppContext cx, TestWindowHandle<FnView> window) = Open((_, vcx) =>
+        {
+            leaf ??= vcx.App.New(() => new LeafView("cached"));
+            return Div().WithId("field").Role(Role.TextInput).AriaLabel("field").Size(Px(100))
+                .A11ySyntheticChildren(builder => builder.PushChild(builder.SyntheticNodeId(0), Role.Label)!.Value = "run")
+                .Child(Div().WithId("slider").Role(Role.Slider).AriaLabel("volume").AriaNumericValue(0.5).AriaMinNumericValue(0)
+                    .AriaMaxNumericValue(1).AriaExpanded(false).OnA11yAction(AccessibleAction.Increment, (_, _, _) => { }))
+                .Child(leaf.Value.Cached(new StyleRefinement().Size(Px(50))));
+        }, activate: false);
+        Assert.Null(window.Window.DebugA11yTreeJson());
+        window.Window.SetTitle("Demo");
+        window.SimulateA11yActivation();
+
+        System.Text.Json.Nodes.JsonNode dump = System.Text.Json.Nodes.JsonNode.Parse(window.Window.DebugA11yTreeJson()!)!;
+        System.Text.Json.Nodes.JsonObject nodes = dump["nodes"]!.AsObject();
+        // Ephemeral ids in tree order (pre-order from the root): a, b, c, ...
+        Assert.Equal(["a", "b", "c", "d", "e", "f"], nodes.Select(n => n.Key));
+        Assert.Equal("a", dump["root"]!.GetValue<string>());
+        // Nothing is focused: GPUI's focus and the active descendant are both absent.
+        Assert.Null(dump["gpui_focus"]);
+        Assert.Null(dump["active_descendant_focus"]);
+        Assert.Equal(["b"], nodes["a"]!["children"]!.AsArray().Select(c => c!.GetValue<string>()));
+        Assert.Equal("Window", nodes["a"]!["aria"]!["role"]!.GetValue<string>());
+        Assert.Equal("Demo", nodes["a"]!["aria"]!["label"]!.GetValue<string>());
+        Assert.Null(nodes["a"]!["element_id"]);
+
+        System.Text.Json.Nodes.JsonNode field = nodes["b"]!;
+        A11yNode fieldNode = window.Window.A11yNodes.Values.Single(n => n.Label == "field");
+        Assert.Equal(fieldNode.Id.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), field["accesskit_id"]!.GetValue<string>());
+        Assert.Equal(["c", "d", "f"], field["children"]!.AsArray().Select(c => c!.GetValue<string>()));
+        Assert.Equal("field", field["element_id"]!.GetValue<string>());
+        Assert.Equal(typeof(FnView).FullName, field["view"]!.GetValue<string>());
+        Assert.Contains("AccessibilityTests.cs:", field["source_location"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Null(field["synthetic"]);
+        Assert.Equal("TextInput", field["aria"]!["role"]!.GetValue<string>());
+
+        // The synthetic child (added after the element's own children, as in Rust) names the element that made it.
+        System.Text.Json.Nodes.JsonNode run = nodes["f"]!;
+        Assert.True(run["synthetic"]!.GetValue<bool>());
+        Assert.Equal("field", run["element_id"]!.GetValue<string>());
+        Assert.Equal("run", run["aria"]!["value"]!.GetValue<string>());
+
+        System.Text.Json.Nodes.JsonNode slider = nodes["c"]!["aria"]!;
+        Assert.Contains("Increment", slider["on_action"]!.AsArray().Select(a => a!.GetValue<string>()));
+        Assert.Equal(0.5, slider["numeric_value"]!.GetValue<double>());
+        Assert.Equal(1, slider["max_numeric_value"]!.GetValue<double>());
+        Assert.False(slider["expanded"]!.GetValue<bool>());
+
+        // Nodes of a cached view name it, also when the view is reused without rendering.
+        Assert.Equal(typeof(LeafView).FullName, nodes["d"]!["view"]!.GetValue<string>());
+        Assert.Equal("leaf-root", nodes["d"]!["element_id"]!.GetValue<string>());
+        Assert.Equal("btn", nodes["e"]!["element_id"]!.GetValue<string>());
+
+        System.Text.Json.Nodes.JsonNode frame = dump["frame"]!;
+        Assert.Equal(6, frame["node_count"]!.GetValue<int>());
+        Assert.Equal("Demo", frame["window_title"]!.GetValue<string>());
+        Assert.Equal(400, frame["viewport_size"]!["width"]!.GetValue<float>());
+        Assert.Equal(300, frame["viewport_size"]!["height"]!.GetValue<float>());
+        Assert.Equal(1, frame["scale_factor"]!.GetValue<float>());
+        Assert.True(DateTimeOffset.TryParse(frame["rendered_at"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture, out _));
+        long frameNumber = frame["frame_number"]!.GetValue<long>();
+
+        int renders = cx.Update(app => leaf!.Value.Read(app).Renders);
+        Notify(cx, window);
+        Assert.Equal(renders, cx.Update(app => leaf!.Value.Read(app).Renders));
+        dump = System.Text.Json.Nodes.JsonNode.Parse(window.Window.DebugA11yTreeJson()!)!;
+        Assert.Equal(frameNumber + 1, dump["frame"]!["frame_number"]!.GetValue<long>());
+        Assert.Equal(typeof(LeafView).FullName, dump["nodes"]!["e"]!["view"]!.GetValue<string>());
+        Assert.Equal("btn", dump["nodes"]!["e"]!["element_id"]!.GetValue<string>());
     }
 }

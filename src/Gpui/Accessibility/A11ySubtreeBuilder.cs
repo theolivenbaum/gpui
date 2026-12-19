@@ -47,5 +47,15 @@ public readonly struct A11ySubtreeBuilder
     /// Appends a leaf node with <paramref name="role"/> to the element's node and returns it to fill
     /// in, or null if a node with <paramref name="id"/> is already in the tree.
     /// </summary>
-    public A11yNode? PushChild(A11yNodeId id, Role role) => _tree.PushLeaf(id, role);
+    public A11yNode? PushChild(A11yNodeId id, Role role)
+    {
+        A11yNode? child = _tree.PushLeaf(id, role);
+        if (child is not null && _tree.Current is { } parent)
+        {
+            // Debug provenance: the element whose synthetic children these are.
+            child.CopyProvenanceFrom(parent);
+            child.Synthetic = true;
+        }
+        return child;
+    }
 }
