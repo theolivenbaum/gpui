@@ -15,6 +15,12 @@ internal static unsafe partial class XRandR
     [LibraryImport(Lib)] public static partial void XRRFreeMonitors(XRRMonitorInfo* monitors);
     [LibraryImport(Lib)] public static partial void XRRSelectInput(nint display, nuint window, int mask);
     [LibraryImport(Lib)] public static partial int XRRUpdateConfiguration(XEvent* evt);
+    [LibraryImport(Lib)] public static partial XRRScreenResources* XRRGetScreenResourcesCurrent(nint display, nuint window);
+    [LibraryImport(Lib)] public static partial void XRRFreeScreenResources(XRRScreenResources* resources);
+    [LibraryImport(Lib)] public static partial XRROutputInfo* XRRGetOutputInfo(nint display, XRRScreenResources* resources, nuint output);
+    [LibraryImport(Lib)] public static partial void XRRFreeOutputInfo(XRROutputInfo* info);
+    [LibraryImport(Lib)] public static partial XRRCrtcInfo* XRRGetCrtcInfo(nint display, XRRScreenResources* resources, nuint crtc);
+    [LibraryImport(Lib)] public static partial void XRRFreeCrtcInfo(XRRCrtcInfo* info);
 
     public const int RRScreenChangeNotifyMask = 1 << 0;
     public const int RRCrtcChangeNotifyMask = 1 << 1;
@@ -39,6 +45,79 @@ internal unsafe struct XRRMonitorInfo
     public nuint* Outputs;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct XRRScreenResources
+{
+    public nuint Timestamp;
+    public nuint ConfigTimestamp;
+    public int CrtcCount;
+    public nuint* Crtcs;
+    public int OutputCount;
+    public nuint* Outputs;
+    public int ModeCount;
+    public XRRModeInfo* Modes;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct XRRModeInfo
+{
+    public nuint Id;
+    public uint Width;
+    public uint Height;
+    public nuint DotClock;
+    public uint HSyncStart;
+    public uint HSyncEnd;
+    public uint HTotal;
+    public uint HSkew;
+    public uint VSyncStart;
+    public uint VSyncEnd;
+    public uint VTotal;
+    public byte* Name;
+    public uint NameLength;
+    public nuint ModeFlags;
+}
+
+/// <summary>XRROutputInfo: only the leading fields are read.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct XRROutputInfo
+{
+    public nuint Timestamp;
+    public nuint Crtc;
+}
+
+/// <summary>XRRCrtcInfo: only the leading fields are read.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct XRRCrtcInfo
+{
+    public nuint Timestamp;
+    public int X;
+    public int Y;
+    public uint Width;
+    public uint Height;
+    public nuint Mode;
+}
+
+/// <summary>X Synchronization (libXext.so.6): counters for _NET_WM_SYNC_REQUEST.</summary>
+[SupportedOSPlatform("linux")]
+internal static unsafe partial class XSync
+{
+    private const string Lib = "libXext.so.6";
+
+    [LibraryImport(Lib)] public static partial int XSyncQueryExtension(nint display, int* eventBase, int* errorBase);
+    [LibraryImport(Lib)] public static partial int XSyncInitialize(nint display, int* major, int* minor);
+    [LibraryImport(Lib)] public static partial nuint XSyncCreateCounter(nint display, XSyncValue initial);
+    [LibraryImport(Lib)] public static partial int XSyncSetCounter(nint display, nuint counter, XSyncValue value);
+    [LibraryImport(Lib)] public static partial int XSyncQueryCounter(nint display, nuint counter, XSyncValue* value);
+    [LibraryImport(Lib)] public static partial int XSyncDestroyCounter(nint display, nuint counter);
+}
+
+/// <summary>A 64-bit sync counter value, high word first (XSyncValue).</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct XSyncValue(int Hi, uint Lo)
+{
+    public long Value => ((long)Hi << 32) | Lo;
+}
+
 /// <summary>XInput 2 (libXi.so.6): pointer events with smooth scrolling valuators.</summary>
 [SupportedOSPlatform("linux")]
 internal static unsafe partial class XInput2
@@ -49,6 +128,7 @@ internal static unsafe partial class XInput2
     [LibraryImport(Lib)] public static partial int XISelectEvents(nint display, nuint window, XIEventMask* masks, int count);
     [LibraryImport(Lib)] public static partial XIDeviceInfo* XIQueryDevice(nint display, int deviceId, int* count);
     [LibraryImport(Lib)] public static partial void XIFreeDeviceInfo(XIDeviceInfo* info);
+    [LibraryImport(Lib)] public static partial int XIUngrabDevice(nint display, int deviceId, nuint time);
 
     public const int XIAllDevices = 0, XIAllMasterDevices = 1;
     public const int XI_DeviceChanged = 1, XI_ButtonPress = 4, XI_ButtonRelease = 5, XI_Motion = 6, XI_Enter = 7, XI_Leave = 8,

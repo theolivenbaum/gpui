@@ -83,6 +83,9 @@ public sealed partial class Window
 
     public void TitlebarDoubleClick() => PlatformWindow.TitlebarDoubleClick();
 
+    /// <summary>Asks the window system to draw the user's attention to this window if it isn't active.</summary>
+    public void RequestAttention() => PlatformWindow.RequestAttention();
+
     /// <summary>Marks <paramref name="hitbox"/> as a window control. Called during paint.</summary>
     public void InsertWindowControlHitbox(WindowControlArea area, Hitbox hitbox) => _nextFrame.WindowControlHitboxes.Add((area, hitbox.Id));
 

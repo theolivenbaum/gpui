@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
+using Gpui.Platform.Linux.DBus;
 using Gpui.Scheduler;
 
 namespace Gpui.Platform.Linux.X11;
@@ -20,6 +21,12 @@ public sealed record X11PlatformOptions
 
     /// <summary>Don't use XInput 2 for pointer events; use core events instead.</summary>
     public bool DisableXInput2 { get; init; }
+
+    /// <summary>
+    /// The D-Bus bus for XDG desktop portals (file dialogs, open URI, color scheme), e.g.
+    /// <c>unix:path=/run/user/1000/bus</c>. Defaults to the session bus.
+    /// </summary>
+    public string? SessionBusAddress { get; init; }
 
     /// <summary>Tests: keep the server's release/press auto-repeat pairs to exercise their detection.</summary>
     internal bool DisableDetectableAutoRepeat { get; init; }
@@ -70,6 +77,8 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     private nuint _cursorHiddenWindow;
     private bool _quit;
     private bool _disposed;
+    private WindowAppearance _appearance = WindowAppearance.Light;
+    private IDisposable? _appearanceWatch;
 
     public X11Platform(IPlatformTextSystem textSystem)
         : this(textSystem, new X11PlatformOptions())
@@ -112,7 +121,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         Shm = _options.DisableShm ? null : X11ShmSupport.TryCreate(Display);
         XInput2 = _options.DisableXInput2 ? null : X11XInput2.TryCreate(this);
         InputMethod = X11InputMethod.TryOpen(Display);
+        HasSync = InitSync();
         Clipboard = new X11Clipboard(this);
+        Portal = new XdgDesktopPortal(options.SessionBusAddress);
         _wakeFd = LibC.eventfd(0, LibC.EFD_NONBLOCK | LibC.EFD_CLOEXEC);
         _dispatcher.Wake += WakeLoop;
     }
@@ -128,7 +139,13 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     internal X11ShmSupport? Shm { get; }
     internal X11XInput2? XInput2 { get; }
     internal X11InputMethod? InputMethod { get; }
+
+    /// <summary>Whether the X Synchronization extension is available (for <c>_NET_WM_SYNC_REQUEST</c>).</summary>
+    internal bool HasSync { get; }
     internal X11Clipboard Clipboard { get; }
+
+    /// <summary>The XDG desktop portal (connected on first use).</summary>
+    internal XdgDesktopPortal Portal { get; }
     internal int RandREventBase { get; private set; } = -1;
     internal bool HasRandRMonitors { get; private set; }
 
@@ -173,7 +190,40 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
     }
 
-    public WindowAppearance WindowAppearance => WindowAppearance.Light;
+    /// <summary>The desktop's appearance from the portal's <c>color-scheme</c> (light until it answers, or without a portal).</summary>
+    public WindowAppearance WindowAppearance => _appearance;
+
+    private async Task WatchAppearanceAsync()
+    {
+        IDisposable? watch = await Portal.FollowAppearanceAsync(_dispatcher, SetAppearance).ConfigureAwait(false);
+        _dispatcher.DispatchOnMainThread(new Runnable(_ =>
+        {
+            if (_disposed)
+            {
+                watch?.Dispose();
+            }
+            else
+            {
+                _appearanceWatch = watch;
+            }
+        }, null), Priority.High);
+    }
+
+    private void SetAppearance(WindowAppearance appearance)
+    {
+        if (_disposed || appearance == _appearance)
+        {
+            return;
+        }
+        _appearance = appearance;
+        foreach (X11Window window in _windows.Values.ToArray())
+        {
+            window.Callbacks.AppearanceChanged?.Invoke();
+        }
+    }
+
+    /// <summary>The portal's identifier for the focused window (<c>x11:&lt;hex xid&gt;</c>), or "" for none.</summary>
+    internal string PortalParentWindow => FocusedWindow is { } window ? "x11:" + window.XWindow.ToString("x", System.Globalization.CultureInfo.InvariantCulture) : "";
 
     internal static void EnsureXlibInitialized()
     {
@@ -336,6 +386,81 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         return check.Length > 0 && check[0] != 0;
     }
 
+    private bool InitSync()
+    {
+        try
+        {
+            int eventBase, errorBase, major = 3, minor = 1;
+            // SAFETY: stack out-parameters.
+            return XSync.XSyncQueryExtension(Display, &eventBase, &errorBase) != 0 && XSync.XSyncInitialize(Display, &major, &minor) != 0;
+        }
+        catch (DllNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Whether windows can draw their own decorations, as in Rust: a compositing or EWMH window
+    /// manager that supports <c>_GTK_FRAME_EXTENTS</c> (so the invisible resize border and
+    /// shadow are outside the window's frame).
+    /// </summary>
+    internal bool SupportsClientDecorations()
+    {
+        bool compositor = Xlib.XGetSelectionOwner(Display, Atom("_NET_WM_CM_S" + Screen.ToString(System.Globalization.CultureInfo.InvariantCulture))) != 0
+            || HasWindowManager();
+        return compositor && GetProperty32(Root, Atoms.NetSupported, Xlib.XA_ATOM).Contains(Atoms.GtkFrameExtents);
+    }
+
+    // ---- Keyboard layout -----------------------------------------------------------------------
+
+    private const uint XkbUseCoreKbd = 0x100;
+    private const uint XkbGroupNamesMask = 1 << 12;
+
+    /// <summary>
+    /// The active XKB group's name (e.g. "English (US)"), what Rust reads from xkbcommon's
+    /// <c>layout_get_name</c>; id and name are both the name, as in Rust. Queried on each access.
+    /// </summary>
+    public KeyboardLayout KeyboardLayout
+    {
+        get
+        {
+            XkbStateRec state;
+            // SAFETY: state is a stack struct the call fills; Status 0 is Success.
+            if (Xlib.XkbGetState(Display, XkbUseCoreKbd, &state) != 0)
+            {
+                return KeyboardLayout.Unknown;
+            }
+            nint xkb = Xlib.XkbAllocKeyboard();
+            if (xkb == 0)
+            {
+                return KeyboardLayout.Unknown;
+            }
+            try
+            {
+                // SAFETY: xkb is an XkbDescRec we own; XkbGetNames fills its names, whose groups[4]
+                // atoms follow keycodes, geometry, symbols, types, compat, vmods[16] and indicators[32].
+                // XkbDescRec.names is at offset 48 on LP64.
+                if (Xlib.XkbGetNames(Display, XkbGroupNamesMask, xkb) != 0)
+                {
+                    return KeyboardLayout.Unknown;
+                }
+                nint names = *(nint*)(xkb + 48);
+                if (names == 0)
+                {
+                    return KeyboardLayout.Unknown;
+                }
+                nuint group = ((nuint*)(names + ((5 + 16 + 32) * sizeof(nuint))))[state.Group & 3];
+                return AtomName(group) is { Length: > 0 } name ? new KeyboardLayout(name, name) : KeyboardLayout.Unknown;
+            }
+            finally
+            {
+                // SAFETY: frees the descriptor and everything XkbGetNames allocated in it.
+                Xlib.XkbFreeKeyboard(xkb, 0, 1);
+            }
+        }
+    }
+
     // ---- Scale and displays --------------------------------------------------------------------
 
     private void InitRandR()
@@ -430,35 +555,146 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         return factor <= 20.0 ? (float)factor : 1f;
     }
 
-    private readonly record struct MonitorInfo(nuint Name, bool Primary, int X, int Y, int Width, int Height, int WidthMM, int HeightMM);
+    private readonly record struct MonitorInfo(nuint Name, bool Primary, int X, int Y, int Width, int Height, int WidthMM, int HeightMM, TimeSpan RefreshInterval);
+
+    /// <summary>A frame interval when RandR reports no usable mode (Rust uses 16 ms too).</summary>
+    internal static readonly TimeSpan DefaultRefreshInterval = TimeSpan.FromMilliseconds(16);
+
+    /// <summary>A mode's frame interval from its pixel clock (Hz) and total size, as Rust's <c>mode_refresh_rate</c>.</summary>
+    internal static TimeSpan ModeRefreshInterval(ulong dotClock, uint hTotal, uint vTotal)
+    {
+        if (dotClock == 0 || hTotal == 0 || vTotal == 0)
+        {
+            return DefaultRefreshInterval;
+        }
+        ulong millihertz = dotClock * 1000 / ((ulong)hTotal * vTotal);
+        return millihertz == 0 ? DefaultRefreshInterval : TimeSpan.FromMicroseconds((long)(1_000_000_000UL / millihertz));
+    }
+
+    /// <summary>The frame interval of the CRTC driving <paramref name="output"/> (or the first active CRTC for output 0).</summary>
+    private TimeSpan RefreshInterval(XRRScreenResources* resources, nuint output)
+    {
+        if (resources == null)
+        {
+            return DefaultRefreshInterval;
+        }
+        var crtcs = new List<nuint>();
+        if (output != 0)
+        {
+            // SAFETY: resources is live; the output info is freed below.
+            XRROutputInfo* info = XRandR.XRRGetOutputInfo(Display, resources, output);
+            if (info != null)
+            {
+                crtcs.Add(info->Crtc);
+                XRandR.XRRFreeOutputInfo(info);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < resources->CrtcCount; i++)
+            {
+                crtcs.Add(resources->Crtcs[i]);
+            }
+        }
+        foreach (nuint crtc in crtcs)
+        {
+            if (crtc == 0)
+            {
+                continue;
+            }
+            // SAFETY: as above; the CRTC info is freed before returning.
+            XRRCrtcInfo* crtcInfo = XRandR.XRRGetCrtcInfo(Display, resources, crtc);
+            if (crtcInfo == null)
+            {
+                continue;
+            }
+            nuint mode = crtcInfo->Mode;
+            XRandR.XRRFreeCrtcInfo(crtcInfo);
+            for (int m = 0; m < resources->ModeCount; m++)
+            {
+                if (resources->Modes[m].Id == mode && mode != 0)
+                {
+                    XRRModeInfo info = resources->Modes[m];
+                    return ModeRefreshInterval(info.DotClock, info.HTotal, info.VTotal);
+                }
+            }
+        }
+        return DefaultRefreshInterval;
+    }
 
     private List<MonitorInfo> QueryMonitors()
     {
         var monitors = new List<MonitorInfo>();
-        if (HasRandRMonitors)
+        XRRScreenResources* resources = null;
+        try
         {
-            int count;
-            // SAFETY: XRRGetMonitors returns count entries (or null), freed with XRRFreeMonitors.
-            XRRMonitorInfo* info = XRandR.XRRGetMonitors(Display, Root, 1, &count);
-            if (info != null)
+            if (RandREventBase >= 0)
             {
-                for (int i = 0; i < count; i++)
+                // SAFETY: freed in the finally block.
+                resources = XRandR.XRRGetScreenResourcesCurrent(Display, Root);
+            }
+            if (HasRandRMonitors)
+            {
+                int count;
+                // SAFETY: XRRGetMonitors returns count entries (or null), freed with XRRFreeMonitors.
+                XRRMonitorInfo* info = XRandR.XRRGetMonitors(Display, Root, 1, &count);
+                if (info != null)
                 {
-                    XRRMonitorInfo m = info[i];
-                    if (m.Width > 0 && m.Height > 0)
+                    for (int i = 0; i < count; i++)
                     {
-                        monitors.Add(new MonitorInfo(m.Name, m.Primary != 0, m.X, m.Y, m.Width, m.Height, m.WidthMM, m.HeightMM));
+                        XRRMonitorInfo m = info[i];
+                        if (m.Width > 0 && m.Height > 0)
+                        {
+                            nuint output = m.OutputCount > 0 && m.Outputs != null ? m.Outputs[0] : 0;
+                            monitors.Add(new MonitorInfo(m.Name, m.Primary != 0, m.X, m.Y, m.Width, m.Height, m.WidthMM, m.HeightMM,
+                                RefreshInterval(resources, output)));
+                        }
                     }
+                    XRandR.XRRFreeMonitors(info);
                 }
-                XRandR.XRRFreeMonitors(info);
+            }
+            if (monitors.Count == 0)
+            {
+                monitors.Add(new MonitorInfo(0, true, 0, 0, Xlib.XDisplayWidth(Display, Screen), Xlib.XDisplayHeight(Display, Screen),
+                    Xlib.XDisplayWidthMM(Display, Screen), Xlib.XDisplayHeightMM(Display, Screen), RefreshInterval(resources, 0)));
             }
         }
-        if (monitors.Count == 0)
+        finally
         {
-            monitors.Add(new MonitorInfo(0, true, 0, 0, Xlib.XDisplayWidth(Display, Screen), Xlib.XDisplayHeight(Display, Screen),
-                Xlib.XDisplayWidthMM(Display, Screen), Xlib.XDisplayHeightMM(Display, Screen)));
+            if (resources != null)
+            {
+                XRandR.XRRFreeScreenResources(resources);
+            }
         }
+        _monitorCache = monitors;
         return monitors;
+    }
+
+    private List<MonitorInfo>? _monitorCache;
+
+    /// <summary>
+    /// The frame interval of the monitor containing <paramref name="deviceBounds"/>' center (device
+    /// pixels), from the monitor list cached until RandR reports a change.
+    /// </summary>
+    internal TimeSpan RefreshIntervalAt(int x, int y, int width, int height)
+    {
+        List<MonitorInfo> monitors = _monitorCache ?? QueryMonitors();
+        int cx = x + (width / 2), cy = y + (height / 2);
+        foreach (MonitorInfo m in monitors)
+        {
+            if (cx >= m.X && cy >= m.Y && cx < m.X + m.Width && cy < m.Y + m.Height)
+            {
+                return m.RefreshInterval;
+            }
+        }
+        foreach (MonitorInfo m in monitors)
+        {
+            if (m.Primary)
+            {
+                return m.RefreshInterval;
+            }
+        }
+        return monitors.Count > 0 ? monitors[0].RefreshInterval : DefaultRefreshInterval;
     }
 
     private List<IPlatformDisplay> QueryDisplays()
@@ -469,7 +705,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         {
             var bounds = new Bounds<Pixels>(new Point<Pixels>(m.X / s, m.Y / s), new Size<Pixels>(m.Width / s, m.Height / s));
             // RandR monitor names are atoms, which are stable for the server's lifetime.
-            displays.Add(new X11Display(new DisplayId((uint)m.Name), bounds, s, m.Primary, AtomName(m.Name)));
+            displays.Add(new X11Display(new DisplayId((uint)m.Name), bounds, s, m.Primary, AtomName(m.Name), m.RefreshInterval));
         }
         return displays;
     }
@@ -485,6 +721,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     public void Run(Action onFinishLaunching)
     {
+        _ = WatchAppearanceAsync();
         onFinishLaunching();
         var fds = stackalloc LibC.PollFd[2];
         fds[0] = new LibC.PollFd { Fd = Xlib.XConnectionNumber(Display), Events = LibC.POLLIN };
@@ -500,11 +737,18 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
             PumpEvents();
 
             bool framePending = false;
+            TimeSpan frameInterval = TimeSpan.MaxValue;
             _windowSnapshot.Clear();
             _windowSnapshot.AddRange(_windows.Values);
             foreach (X11Window window in _windowSnapshot)
             {
-                framePending |= window.PresentIfRequested();
+                if (window.PresentIfRequested())
+                {
+                    framePending = true;
+                    // Pace at the fastest monitor a window with pending frames is on.
+                    TimeSpan interval = window.RefreshInterval;
+                    frameInterval = interval < frameInterval ? interval : frameInterval;
+                }
             }
             Xlib.XFlush(Display);
             if (_quit)
@@ -515,10 +759,10 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
             {
                 continue;
             }
-            // Frames are paced at roughly 60 Hz; otherwise sleep until X or GPUI has work.
+            // Frames are paced at the monitor's refresh rate; otherwise sleep until X or GPUI has work.
             fds[0].Revents = 0;
             fds[1].Revents = 0;
-            int timeout = framePending ? 16 : -1;
+            int timeout = framePending ? Math.Max(1, (int)frameInterval.TotalMilliseconds) : -1;
             if (_hasPendingRelease)
             {
                 int remaining = (int)Math.Max(0, _pendingReleaseDeadline - Environment.TickCount64);
@@ -686,6 +930,11 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
             {
                 // SAFETY: p points at a live RandR event.
                 XRandR.XRRUpdateConfiguration(p);
+            }
+            _monitorCache = null;
+            foreach (X11Window each in _windows.Values)
+            {
+                each.InvalidateRefreshInterval();
             }
             return;
         }
@@ -965,22 +1214,22 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     /// <summary>Reads the PRIMARY selection.</summary>
     public ClipboardItem? ReadFromPrimary() => Clipboard.Read(X11Selection.Primary);
 
+    /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
     public void OpenUrl(string url)
     {
-        try
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("xdg-open", url) { UseShellExecute = false })?.Dispose();
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            // xdg-open isn't installed.
-        }
+        Task<bool> opened = LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal);
+        _ = opened.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
     }
 
-    /// <summary>Shows zenity's or kdialog's file chooser; returns null when neither is installed or the user cancels.</summary>
-    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => LinuxFileDialogs.PromptForPaths(options, LinuxFileDialogs.FindTool());
+    /// <summary>
+    /// The portal's file chooser, else zenity's or kdialog's; null when the user cancels or nothing can
+    /// show a dialog.
+    /// </summary>
+    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) =>
+        LinuxFileDialogs.PromptForPaths(options, PortalParentWindow, LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
 
-    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => LinuxFileDialogs.PromptForNewPath(directory, suggestedName, LinuxFileDialogs.FindTool());
+    public Task<string?> PromptForNewPath(string directory, string? suggestedName) =>
+        LinuxFileDialogs.PromptForNewPath(directory, suggestedName, PortalParentWindow, LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
 
     public void Dispose()
     {
@@ -989,11 +1238,15 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
             return;
         }
         _disposed = true;
+        // Let a clipboard manager keep what we copied once we're gone.
+        Clipboard.HandOverToClipboardManager();
         foreach (X11Window window in _windows.Values.ToArray())
         {
             window.Dispose();
         }
         Clipboard.Dispose();
+        _appearanceWatch?.Dispose();
+        Portal.Dispose();
         InputMethod?.Dispose();
         foreach (nuint cursor in _cursors.Values)
         {
@@ -1021,7 +1274,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
 /// <summary>One RandR monitor (or the whole X screen), in logical pixels.</summary>
 [SupportedOSPlatform("linux")]
-internal sealed record X11Display(DisplayId Id, Bounds<Pixels> Bounds, float ScaleFactor, bool IsPrimary, string? Name) : IPlatformDisplay
+internal sealed record X11Display(DisplayId Id, Bounds<Pixels> Bounds, float ScaleFactor, bool IsPrimary, string? Name, TimeSpan RefreshInterval) : IPlatformDisplay
 {
     public Bounds<Pixels> VisibleBounds => Bounds;
 }

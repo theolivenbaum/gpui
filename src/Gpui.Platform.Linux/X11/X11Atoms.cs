@@ -16,6 +16,7 @@ internal sealed unsafe class X11Atoms
         "_NET_SUPPORTING_WM_CHECK", "CLIPBOARD", "PRIMARY", "TARGETS", "TIMESTAMP", "INCR", "TEXT", "text/plain;charset=utf-8",
         "text/plain", "GPUI_SELECTION", "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave", "XdndDrop",
         "XdndFinished", "XdndSelection", "XdndTypeList", "XdndActionCopy", "text/uri-list", "XDND_DATA", "MULTIPLE",
+        "_NET_WM_MOVERESIZE", "_GTK_SHOW_WINDOW_MENU", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_GTK_EDGE_CONSTRAINTS", "_NET_WM_SYNC_REQUEST", "_NET_WM_SYNC_REQUEST_COUNTER", "_NET_WM_ICON", "_NET_SUPPORTED", "CLIPBOARD_MANAGER", "SAVE_TARGETS", "ATOM_PAIR",
     ];
 
     public X11Atoms(nint display)
@@ -88,6 +89,18 @@ internal sealed unsafe class X11Atoms
         TextUriList = atoms[n++];
         XdndData = atoms[n++];
         Multiple = atoms[n++];
+        NetWmMoveResize = atoms[n++];
+        GtkShowWindowMenu = atoms[n++];
+        MotifWmHints = atoms[n++];
+        GtkFrameExtents = atoms[n++];
+        GtkEdgeConstraints = atoms[n++];
+        NetWmSyncRequest = atoms[n++];
+        NetWmSyncRequestCounter = atoms[n++];
+        NetWmIcon = atoms[n++];
+        NetSupported = atoms[n++];
+        ClipboardManager = atoms[n++];
+        SaveTargets = atoms[n++];
+        AtomPair = atoms[n++];
     }
 
     public nuint WmProtocols { get; }
@@ -131,4 +144,16 @@ internal sealed unsafe class X11Atoms
     public nuint TextUriList { get; }
     public nuint XdndData { get; }
     public nuint Multiple { get; }
+    public nuint NetWmMoveResize { get; }
+    public nuint GtkShowWindowMenu { get; }
+    public nuint MotifWmHints { get; }
+    public nuint GtkFrameExtents { get; }
+    public nuint GtkEdgeConstraints { get; }
+    public nuint NetWmSyncRequest { get; }
+    public nuint NetWmSyncRequestCounter { get; }
+    public nuint NetWmIcon { get; }
+    public nuint NetSupported { get; }
+    public nuint ClipboardManager { get; }
+    public nuint SaveTargets { get; }
+    public nuint AtomPair { get; }
 }

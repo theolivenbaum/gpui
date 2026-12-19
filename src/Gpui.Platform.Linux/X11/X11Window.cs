@@ -41,6 +41,15 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private string _preedit = "";
     private bool _composing;
     private Xdnd _xdnd;
+    private readonly nuint _syncCounter;
+    private XSyncValue? _pendingSync;
+    private WindowDecorations _decorations = WindowDecorations.Server;
+    private bool _clientDecorationsSupported;
+    private uint? _edgeConstraints;
+    private (uint Left, uint Right, uint Top, uint Bottom) _frameExtents;
+    private bool _hasFrameExtents;
+    private bool _urgent;
+    private TimeSpan? _refreshInterval;
 
     public X11Window(X11Platform platform, WindowParams parameters)
     {
@@ -97,10 +106,19 @@ internal sealed unsafe class X11Window : IPlatformWindow
         _restoreBounds = _bounds;
         Kind = options.Kind;
 
-        nuint* protocols = stackalloc nuint[1];
+        nuint* protocols = stackalloc nuint[2];
         protocols[0] = atoms.WmDeleteWindow;
-        // SAFETY: one atom on the stack for the duration of the call.
-        Xlib.XSetWMProtocols(display, XWindow, protocols, 1);
+        int protocolCount = 1;
+        if (platform.HasSync)
+        {
+            // _NET_WM_SYNC_REQUEST: the WM waits for us to update this counter after each resize it
+            // asks for, so it doesn't outpace our redraws.
+            _syncCounter = XSync.XSyncCreateCounter(display, new XSyncValue(0, 0));
+            platform.SetProperty32(XWindow, atoms.NetWmSyncRequestCounter, Xlib.XA_CARDINAL, [_syncCounter]);
+            protocols[protocolCount++] = atoms.NetWmSyncRequest;
+        }
+        // SAFETY: protocolCount atoms on the stack for the duration of the call.
+        Xlib.XSetWMProtocols(display, XWindow, protocols, protocolCount);
         platform.SetProperty32(XWindow, atoms.NetWmPid, Xlib.XA_CARDINAL, [(nuint)Environment.ProcessId]);
         // XDND version 5.
         platform.SetProperty32(XWindow, atoms.XdndAware, Xlib.XA_ATOM, [5]);
@@ -114,6 +132,13 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
         SetWindowType(options.Kind);
         SetSizeHints(options);
+        if (options.Icon is { } icon)
+        {
+            SetIcon(icon);
+        }
+        // Rust's core requests the decorations of every new Linux window; doing it before mapping
+        // lets the WM see _MOTIF_WM_HINTS when it first manages the window.
+        RequestDecorations(options.WindowDecorations ?? WindowDecorations.Server);
 
         // Dialogs and floating windows belong to the focused window; dialogs block it (like Rust).
         if (options.Kind is WindowKind.Dialog or WindowKind.Floating && platform.FocusedWindow is { } owner)
@@ -189,7 +214,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     /// <summary>True while a dialog owned by this window is open: input is ignored, as in the Rust backend.</summary>
     internal bool IsBlocked => _children.Count > 0;
 
-    internal bool IsMaximized => _wmState.MaximizedHorizontal && _wmState.MaximizedVertical;
+    public bool IsMaximized => _wmState.MaximizedHorizontal && _wmState.MaximizedVertical;
 
     internal bool IsFullscreen => _wmState.Fullscreen;
 
@@ -208,7 +233,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     public float ScaleFactor => _platform.ScaleFactor;
 
-    public WindowAppearance Appearance => WindowAppearance.Light;
+    public WindowAppearance Appearance => _platform.WindowAppearance;
 
     public Point<Pixels> MousePosition { get; private set; }
 
@@ -364,6 +389,229 @@ internal sealed unsafe class X11Window : IPlatformWindow
             }
         }
     }
+
+    // ---- Window-manager interaction: move/resize, menu, decorations, icon, urgency -------------
+
+    /// <summary>_NET_WM_MOVERESIZE directions (EWMH).</summary>
+    internal static nint MoveResizeDirection(ResizeEdge edge) => edge switch
+    {
+        ResizeEdge.TopLeft => 0,
+        ResizeEdge.Top => 1,
+        ResizeEdge.TopRight => 2,
+        ResizeEdge.Right => 3,
+        ResizeEdge.BottomRight => 4,
+        ResizeEdge.Bottom => 5,
+        ResizeEdge.BottomLeft => 6,
+        ResizeEdge.Left => 7,
+    };
+
+    private const nint MoveResizeMove = 8;
+
+    /// <summary>Hands the pointer press to the WM to move the window (_NET_WM_MOVERESIZE).</summary>
+    public void StartWindowMove() => SendMoveResize(MoveResizeMove);
+
+    public void StartWindowResize(ResizeEdge edge) => SendMoveResize(MoveResizeDirection(edge));
+
+    private void SendMoveResize(nint direction)
+    {
+        nint display = _platform.Display;
+        // Our implicit grab from the button press would keep the WM from grabbing the pointer.
+        Xlib.XUngrabPointer(display, Xlib.CurrentTime);
+        _platform.XInput2?.UngrabPointer();
+        nuint root, child;
+        int rootX, rootY, winX, winY;
+        uint mask;
+        // SAFETY: stack out-parameters.
+        if (Xlib.XQueryPointer(display, XWindow, &root, &child, &rootX, &rootY, &winX, &winY, &mask) == 0)
+        {
+            return;
+        }
+        _pressedButton = null;
+        // Button 1 (Rust's comment says the left button; it sends 0, "any"), source 1: a normal application.
+        _platform.SendClientMessage(_platform.Root, XWindow, _platform.Atoms.NetWmMoveResize,
+            Xlib.SubstructureRedirectMask | Xlib.SubstructureNotifyMask, rootX, rootY, direction, 1, 1);
+    }
+
+    /// <summary>Asks the WM for its window menu at <paramref name="position"/> (GTK's _GTK_SHOW_WINDOW_MENU).</summary>
+    public void ShowWindowMenu(Point<Pixels> position)
+    {
+        nint display = _platform.Display;
+        Xlib.XUngrabPointer(display, Xlib.CurrentTime);
+        _platform.XInput2?.UngrabPointer();
+        float s = ScaleFactor;
+        int rootX, rootY;
+        nuint child;
+        // SAFETY: stack out-parameters.
+        if (Xlib.XTranslateCoordinates(display, XWindow, _platform.Root, (int)(position.X.Value * s), (int)(position.Y.Value * s), &rootX, &rootY, &child) == 0)
+        {
+            return;
+        }
+        // Device 1: all master devices (XIAllMasterDevices), as Rust sends.
+        _platform.SendClientMessage(_platform.Root, XWindow, _platform.Atoms.GtkShowWindowMenu,
+            Xlib.SubstructureRedirectMask | Xlib.SubstructureNotifyMask, 1, rootX, rootY);
+    }
+
+    /// <summary>
+    /// Client-side decorations need a WM that supports _GTK_FRAME_EXTENTS; elsewhere the request
+    /// falls back to server-side ones, as in Rust. Writes _MOTIF_WM_HINTS (decorations flag only).
+    /// </summary>
+    public void RequestDecorations(WindowDecorations decorations)
+    {
+        _clientDecorationsSupported = _platform.SupportsClientDecorations();
+        if (decorations == WindowDecorations.Client && !_clientDecorationsSupported)
+        {
+            decorations = WindowDecorations.Server;
+        }
+        // flags = MWM_HINTS_DECORATIONS; decorations = 1 (all) or 0 (none).
+        nuint[] hints = decorations switch
+        {
+            WindowDecorations.Server => [1 << 1, 0, 1, 0, 0],
+            WindowDecorations.Client => [1 << 1, 0, 0, 0, 0],
+        };
+        X11Atoms atoms = _platform.Atoms;
+        _platform.SetProperty32(XWindow, atoms.MotifWmHints, atoms.MotifWmHints, hints);
+        Xlib.XFlush(_platform.Display);
+        bool changed = decorations != _decorations;
+        _decorations = decorations;
+        if (changed)
+        {
+            Callbacks.AppearanceChanged?.Invoke();
+        }
+    }
+
+    public Decorations Decorations => _decorations switch
+    {
+        WindowDecorations.Server => Decorations.Server,
+        WindowDecorations.Client when !_clientDecorationsSupported => Decorations.Server,
+        WindowDecorations.Client => Decorations.Client(CurrentTiling),
+    };
+
+    /// <summary>
+    /// Tiled edges: all when fullscreen, else GTK's _GTK_EDGE_CONSTRAINTS when the WM sets it, else
+    /// the maximized axes (as Chromium and Rust do).
+    /// </summary>
+    internal Tiling CurrentTiling
+    {
+        get
+        {
+            if (_wmState.Fullscreen)
+            {
+                return Tiling.Tiled;
+            }
+            if (_edgeConstraints is { } e)
+            {
+                return new Tiling(Top: (e & (1 << 0)) != 0, Left: (e & (1 << 6)) != 0, Right: (e & (1 << 2)) != 0, Bottom: (e & (1 << 4)) != 0);
+            }
+            bool vertical = _wmState.MaximizedVertical, horizontal = _wmState.MaximizedHorizontal;
+            return new Tiling(Top: vertical, Left: horizontal, Right: horizontal, Bottom: vertical);
+        }
+    }
+
+    /// <summary>
+    /// The invisible border the app draws around its decorations (shadow, resize handles), as
+    /// _GTK_FRAME_EXTENTS so the WM places and snaps the visible part. Tiled edges get none.
+    /// </summary>
+    public void SetClientInset(Pixels inset)
+    {
+        uint dp = (uint)Math.Max(0f, inset.Value * ScaleFactor);
+        Tiling tiling = CurrentTiling;
+        (uint Left, uint Right, uint Top, uint Bottom) extents = (tiling.Left ? 0 : dp, tiling.Right ? 0 : dp, tiling.Top ? 0 : dp, tiling.Bottom ? 0 : dp);
+        if (_hasFrameExtents && extents == _frameExtents)
+        {
+            return;
+        }
+        _frameExtents = extents;
+        _hasFrameExtents = true;
+        _platform.SetProperty32(XWindow, _platform.Atoms.GtkFrameExtents, Xlib.XA_CARDINAL, [extents.Left, extents.Right, extents.Top, extents.Bottom]);
+        Xlib.XFlush(_platform.Display);
+    }
+
+    private void ReadEdgeConstraints()
+    {
+        nuint[] values = _platform.GetProperty32(XWindow, _platform.Atoms.GtkEdgeConstraints, Xlib.XA_CARDINAL);
+        if (values.Length > 0)
+        {
+            _edgeConstraints = (uint)values[0];
+            Callbacks.Moved?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// _NET_WM_ICON: width, height, then non-premultiplied ARGB pixels, each in a C long. Uses the
+    /// image's first frame.
+    /// </summary>
+    internal void SetIcon(RenderImage icon)
+    {
+        if (icon.FrameCount == 0 || icon.Bytes(0) is not { } bgra)
+        {
+            return;
+        }
+        Size<DevicePixels> size = icon.Size(0);
+        _platform.SetProperty32(XWindow, _platform.Atoms.NetWmIcon, Xlib.XA_CARDINAL, IconProperty(size.Width.Value, size.Height.Value, bgra));
+    }
+
+    internal static nuint[] IconProperty(int width, int height, ReadOnlySpan<byte> premultipliedBgra)
+    {
+        var data = new nuint[2 + (width * height)];
+        data[0] = (nuint)width;
+        data[1] = (nuint)height;
+        for (int i = 0; i < width * height; i++)
+        {
+            uint b = premultipliedBgra[(i * 4) + 0], g = premultipliedBgra[(i * 4) + 1], r = premultipliedBgra[(i * 4) + 2], a = premultipliedBgra[(i * 4) + 3];
+            if (a is not 0 and not 255)
+            {
+                b = Math.Min(255u, ((b * 255) + (a / 2)) / a);
+                g = Math.Min(255u, ((g * 255) + (a / 2)) / a);
+                r = Math.Min(255u, ((r * 255) + (a / 2)) / a);
+            }
+            data[2 + i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        return data;
+    }
+
+    /// <summary>Sets the ICCCM urgency hint unless the window is active; focusing the window clears it (as in Rust).</summary>
+    public void RequestAttention()
+    {
+        if (!IsActive)
+        {
+            SetUrgency(true);
+        }
+    }
+
+    internal bool IsUrgent => _urgent;
+
+    /// <summary>The button held since a press this window received (tests wait for the press before starting a move).</summary>
+    internal MouseButton? PressedButton => _pressedButton;
+
+    private void SetUrgency(bool urgent)
+    {
+        nint display = _platform.Display;
+        // SAFETY: XGetWMHints returns a copy we free with XFree, or null when the window has none.
+        XWMHints* existing = Xlib.XGetWMHints(display, XWindow);
+        XWMHints hints = existing != null ? *existing : default;
+        if (existing != null)
+        {
+            Xlib.XFree((nint)existing);
+        }
+        bool isSet = (hints.Flags & XWMHints.XUrgencyHint) != 0;
+        // Clearing an unset flag would create WM_HINTS on windows that never asked for attention.
+        if (urgent == isSet)
+        {
+            _urgent = urgent;
+            return;
+        }
+        hints.Flags = urgent ? hints.Flags | XWMHints.XUrgencyHint : hints.Flags & ~XWMHints.XUrgencyHint;
+        // SAFETY: hints is a stack struct Xlib copies into WM_HINTS.
+        Xlib.XSetWMHints(display, XWindow, &hints);
+        Xlib.XFlush(display);
+        _urgent = urgent;
+    }
+
+    /// <summary>The frame interval of the monitor this window is on.</summary>
+    internal TimeSpan RefreshInterval => _refreshInterval ??= _platform.RefreshIntervalAt(
+        (int)MathF.Round(_bounds.Origin.X.Value * ScaleFactor), (int)MathF.Round(_bounds.Origin.Y.Value * ScaleFactor), _deviceWidth, _deviceHeight);
+
+    internal void InvalidateRefreshInterval() => _refreshInterval = null;
 
     // ---- Frames --------------------------------------------------------------------------------
 
@@ -556,12 +804,21 @@ internal sealed unsafe class X11Window : IPlatformWindow
                 {
                     ReadWmState();
                 }
+                else if (evt.PropertyAtom == _platform.Atoms.GtkEdgeConstraints)
+                {
+                    ReadEdgeConstraints();
+                }
                 break;
             case Xlib.FocusIn:
                 if (evt.FocusDetail != Xlib.NotifyPointer)
                 {
                     IsActive = true;
                     _platform.FocusedWindow = this;
+                    // The urgency hint has no withdrawal signal of its own: focus is the conventional one.
+                    if (_urgent)
+                    {
+                        SetUrgency(false);
+                    }
                     _ic?.Focus();
                     Callbacks.ActiveStatusChange?.Invoke(true);
                 }
@@ -681,6 +938,17 @@ internal sealed unsafe class X11Window : IPlatformWindow
         {
             _restoreBounds = _bounds;
         }
+        if (moved || resized)
+        {
+            _refreshInterval = null;
+        }
+        if (_pendingSync is { } sync && _syncCounter != 0)
+        {
+            // Tell the WM we've handled the configure it asked for (Rust does it here too).
+            _pendingSync = null;
+            XSync.XSyncSetCounter(_platform.Display, _syncCounter, sync);
+            Xlib.XFlush(_platform.Display);
+        }
         if (resized)
         {
             Callbacks.Resize?.Invoke(_bounds.Size, s);
@@ -733,6 +1001,12 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private void HandleClientMessage(in XEvent evt)
     {
         X11Atoms atoms = _platform.Atoms;
+        if (evt.MessageType == atoms.WmProtocols && (nuint)evt.Data0 == atoms.NetWmSyncRequest)
+        {
+            // data.l[2] is the low word, data.l[3] the high word of the value to set after the resize.
+            _pendingSync = new XSyncValue((int)evt.Data3, (uint)evt.Data2);
+            return;
+        }
         if (evt.MessageType == atoms.WmProtocols && (nuint)evt.Data0 == atoms.WmDeleteWindow)
         {
             if (Callbacks.ShouldClose?.Invoke() ?? true)
@@ -1128,6 +1402,10 @@ internal sealed unsafe class X11Window : IPlatformWindow
         _ic?.Dispose();
         _vulkan?.Dispose();
         _surface.Dispose();
+        if (_syncCounter != 0)
+        {
+            XSync.XSyncDestroyCounter(_platform.Display, _syncCounter);
+        }
         Xlib.XDestroyWindow(_platform.Display, XWindow);
         if (_colormap != 0)
         {

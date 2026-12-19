@@ -88,6 +88,14 @@ internal static unsafe partial class Xlib
     [LibraryImport(Lib)] public static partial int XFree(nint data);
     [LibraryImport(Lib)] public static partial nint XSetErrorHandler(delegate* unmanaged[Cdecl]<nint, XErrorEvent*, int> handler);
     [LibraryImport(Lib)] public static partial int XkbSetDetectableAutoRepeat(nint display, int detectable, int* supported);
+    [LibraryImport(Lib)] public static partial int XUngrabPointer(nint display, nuint time);
+    [LibraryImport(Lib)] public static partial XWMHints* XGetWMHints(nint display, nuint window);
+    [LibraryImport(Lib)] public static partial int XSetWMHints(nint display, nuint window, XWMHints* hints);
+    [LibraryImport(Lib)] public static partial int XBell(nint display, int percent);
+    [LibraryImport(Lib)] public static partial int XkbGetState(nint display, uint deviceSpec, XkbStateRec* state);
+    [LibraryImport(Lib)] public static partial nint XkbAllocKeyboard();
+    [LibraryImport(Lib)] public static partial int XkbGetNames(nint display, uint which, nint xkb);
+    [LibraryImport(Lib)] public static partial void XkbFreeKeyboard(nint xkb, uint which, int freeAll);
     [LibraryImport(Lib)] public static partial int XRefreshKeyboardMapping(XEvent* evt);
 
     // ---- Input methods (XIM). Several of these are variadic in C; on the SysV x86-64 and
@@ -378,4 +386,43 @@ internal static unsafe partial class LibC
         public short Events;
         public short Revents;
     }
+}
+
+/// <summary>XWMHints (ICCCM WM_HINTS), LP64 layout.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct XWMHints
+{
+    public nint Flags;
+    public int Input;
+    public int InitialState;
+    public nuint IconPixmap;
+    public nuint IconWindow;
+    public int IconX;
+    public int IconY;
+    public nuint IconMask;
+    public nuint WindowGroup;
+
+    public const nint InputHint = 1 << 0;
+    public const nint XUrgencyHint = 1 << 8;
+}
+
+/// <summary>XkbStateRec: the first byte is the effective group (layout index).</summary>
+[StructLayout(LayoutKind.Sequential, Size = 18)]
+internal struct XkbStateRec
+{
+    public byte Group;
+    public byte LockedGroup;
+    public ushort BaseGroup;
+    public ushort LatchedGroup;
+    public byte Mods;
+    public byte BaseMods;
+    public byte LatchedMods;
+    public byte LockedMods;
+    public byte CompatState;
+    public byte GrabMods;
+    public byte CompatGrabMods;
+    public byte LookupMods;
+    public byte CompatLookupMods;
+    private readonly byte _pad;
+    public ushort PtrButtons;
 }
