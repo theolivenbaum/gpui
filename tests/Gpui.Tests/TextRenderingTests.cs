@@ -54,6 +54,39 @@ public class TextRenderingTests
         Assert.Equal(covered.Descent, fallback.Descent);
     }
 
+    // cosmic-text replaces every glyph of a cluster with a missing glyph by the fallback's glyphs for that cluster: a
+    // mark the primary font lacks takes its base (one cluster with it) to the fallback face, so they stay together.
+    [Fact]
+    public void AMissingMarkTakesItsCoveredBaseToTheFallbackFace()
+    {
+        const string dejavu = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+        Assert.SkipUnless(File.Exists(dejavu), "DejaVu Sans is not installed");
+        var fonts = new FontCollection();
+        fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", "IBMPlexSans-Regular.ttf"));
+        fonts.AddFile(dejavu);
+        var system = new OpenTypeTextSystem(fonts);
+        FontId plex = system.FontId(FontWithFallbacks("IBM Plex Sans", "DejaVu Sans"));
+        FontId dejavuId = system.FontId(FontWithFallbacks("DejaVu Sans"));
+        // "x", then "a" + U+0305 COMBINING OVERLINE (Plex has "a" but not the overline), then "y".
+        LineLayout layout = system.LayoutLine("xa\u0305y", Px(16), [new FontRun(4, plex)]);
+        Assert.Equal([plex, dejavuId, plex], layout.Runs.Select(r => r.FontId));
+        ShapedGlyph[] middle = layout.Runs[1].Glyphs;
+        Assert.Equal([1, 1], middle.Select(g => g.Index));
+        Assert.Equal(system.GlyphForChar(dejavuId, 'a'), middle[0].Id);
+        Assert.All(layout.Runs.SelectMany(r => r.Glyphs), g => Assert.NotEqual(0u, g.Id.Value));
+        Assert.Equal(4, layout.Runs.Sum(r => r.Glyphs.Length));
+
+        // The fallback is looked up for the missing mark, not the base: a first fallback family with "a" but without the
+        // overline (the a/b/c subset of Noto Sans) is passed over.
+        fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", "NotoSans-VF.abc.ttf"));
+        system = new OpenTypeTextSystem(fonts);
+        plex = system.FontId(FontWithFallbacks("IBM Plex Sans", "Noto Sans", "DejaVu Sans"));
+        dejavuId = system.FontId(FontWithFallbacks("DejaVu Sans"));
+        layout = system.LayoutLine("xa\u0305y", Px(16), [new FontRun(4, plex)]);
+        Assert.Equal([plex, dejavuId, plex], layout.Runs.Select(r => r.FontId));
+        Assert.All(layout.Runs.SelectMany(r => r.Glyphs), g => Assert.NotEqual(0u, g.Id.Value));
+    }
+
     private sealed class Label : IRender<Label>
     {
         public IIntoElement Render(Window window, Context<Label> cx) =>

@@ -561,12 +561,24 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             primary[i] = primary[i] with { Cluster = primary[i].Cluster - segment.Start };
         }
+        // cosmic-text replaces whole clusters: a glyph the font has (a base) in a cluster with a missing one (its mark)
+        // goes to the fallback with it, so the base isn't drawn twice or from another face than its mark.
+        int segmentLength = segment.End - segment.Start;
+        bool[]? missingClusters = null;
+        foreach (OT.Shaping.ShapedGlyph g in primary)
+        {
+            if (g.IsMissing && (uint)g.Cluster < (uint)segmentLength)
+            {
+                (missingClusters ??= new bool[segmentLength])[g.Cluster] = true;
+            }
+        }
         int pieceStart = glyphs.Count;
         FontId pieceFont = segment.Font;
         for (int i = 0; i < primary.Length; i++)
         {
             OT.Shaping.ShapedGlyph g = primary[i];
-            if (g.IsMissing && TryFallback(text, segment, primary, i, direction, fontSize, glyphs, pieces, index, ref pieceStart, ref pieceFont,
+            bool inMissingCluster = g.IsMissing || (missingClusters is not null && (uint)g.Cluster < (uint)segmentLength && missingClusters[g.Cluster]);
+            if (inMissingCluster && TryFallback(text, segment, primary, i, direction, fontSize, glyphs, pieces, index, ref pieceStart, ref pieceFont,
                 ref ascent, ref descent, out int consumed))
             {
                 i += consumed - 1;
@@ -609,7 +621,8 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     {
         consumed = 0;
         int last = index;
-        while (last + 1 < primary.Length && primary[last + 1].IsMissing)
+        // The run may start at a glyph the font has, sharing its cluster with the missing glyphs after it.
+        while (last + 1 < primary.Length && (primary[last + 1].IsMissing || primary[last + 1].Cluster == primary[index].Cluster))
         {
             last++;
         }
@@ -649,8 +662,12 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             return false;
         }
-        int codepoint = char.IsHighSurrogate(run[0]) && run.Length > 1 ? char.ConvertToUtf32(run[0], run[1]) : run[0];
         bool emoji = IsEmojiPresentation(run, 0);
+        // Look the fallback up for the first character the font lacks (a base it has may precede its missing mark);
+        // emoji sequences go by their first code point.
+        int codepoint = emoji
+            ? char.IsHighSurrogate(run[0]) && run.Length > 1 ? char.ConvertToUtf32(run[0], run[1]) : run[0]
+            : FirstUncovered(run, Face(segment.Font));
         FontId? fallback = Fallback(segment.Font, codepoint, emoji);
         if (fallback is not { } fallbackId)
         {
@@ -690,6 +707,22 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             glyphs.Add(new PendingGlyph(new Gpui.GlyphId(g.Glyph.Value), g.XOffset, g.YOffset, g.XAdvance, g.Cluster));
         }
         return true;
+    }
+
+    /// <summary>The first code point of <paramref name="run"/> that <paramref name="face"/> doesn't map, else the first one.</summary>
+    private static int FirstUncovered(ReadOnlySpan<char> run, FontFace face)
+    {
+        int first = char.IsHighSurrogate(run[0]) && run.Length > 1 ? char.ConvertToUtf32(run[0], run[1]) : run[0];
+        for (int i = 0; i < run.Length;)
+        {
+            int cp = char.IsHighSurrogate(run[i]) && i + 1 < run.Length ? char.ConvertToUtf32(run[i], run[i + 1]) : run[i];
+            if (face.GetGlyphIndex(cp).IsNotDef)
+            {
+                return cp;
+            }
+            i += cp > 0xFFFF ? 2 : 1;
+        }
+        return first;
     }
 
     /// <summary>The length of the prefix of <paramref name="run"/> whose base characters <paramref name="face"/> maps (and, for emoji, presents in color).</summary>

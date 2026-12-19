@@ -501,9 +501,13 @@ Last updated: 2026-12-19 (Linux container session).
   (or slnt) of a matched variable face (`FontFace.WithVariations`, cached per weight and style):
   shaping, advances, glyf outlines (gvar, ported in HarfBuzz.Net) and raster bounds follow the instance.
   GPUI's `Font` has no width, so wdth is not set. CFF2 outlines are not varied (no CFF2 in HarfBuzz.Net).
-- ⬜ Text: a missing mark after a covered base reshapes only the mark's glyphs (the base stays from the
-  primary font); fallback-run splitting is left-to-right only; color glyph extents (COLR) are not
-  used for line metrics; SVG color glyphs.
+- ✅ Text: a glyph the font has in a cluster with a missing one (a base before its missing mark) goes to the
+  fallback with it, as cosmic-text replaces whole clusters, and the fallback is looked up for the first character
+  the font lacks (the mark), not the base (`AMissingMarkTakesItsCoveredBaseToTheFallbackFace`; before, the base
+  was drawn twice, from both faces).
+- ⬜ Text: fallback-run splitting at the first character the fallback doesn't cover is left-to-right only (cosmic
+  splits per cluster in both directions); color glyph extents (COLR) are not used for line metrics.
+  n/a: SVG color glyphs (swash, GPUI's Linux rasterizer, draws none either).
 - ✅ Subpixel (LCD) text, as GPUI's Linux path: `IPlatformWindow.IsSubpixelRenderingSupported` (+ an opaque background,
   read once per frame: Rust's `can_use_subpixel_rendering`), `App.TextRenderingMode` / the text system's
   `RecommendedRenderingMode` per font and size (`prepare_glyph_run`), `SubpixelSprite`s in `AtlasTextureKind.Subpixel`
