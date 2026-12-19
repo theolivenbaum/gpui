@@ -125,6 +125,8 @@ Last updated: 2026-12-19 (Linux container session).
   underlines at baseline + 0.618 × descent, origin/width/stroke snapped, the current wave shader (`fs_underline`:
   amplitude 0.8 × wave thickness); strikethroughs are snapped underline primitives (`paint_strikethrough`).
   Tests: `OriginalParityTests`, `RendererTests.WavyUnderlinesFollowTheOriginalsWave`.
+  ✅ `PaintQuad` snaps corner radii like Rust's `snap_corner_radii`: radii larger than half the quad are kept
+  (a diamond or lens), the rest clamped to the snapped size.
   ✅ Text overflow like Rust: `TextOverflow` truncation at the end, start and middle (`TextEllipsisMiddle`) with
   `truncate_line`'s per-character widths, `line_clamp` + ellipsis (`truncate_wrapped_line`, end truncation cuts the
   last row from the unclamped wrapping), `line_clamp` alone keeps the rest of the text on the last row; tabs advance

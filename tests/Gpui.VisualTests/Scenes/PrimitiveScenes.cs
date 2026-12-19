@@ -14,7 +14,7 @@ public static class PrimitiveScenes
 
     public static SceneSpec QuadCorners() => SceneSpec.Elements(
         "quad_corners",
-        "Filled quads in the accent color. Columns set the corner radius: 0, 0.5, 1 and 4 px; half the shorter side, which makes a circle or a pill; the whole side; and mixed radii of 0, a quarter, a half and an eighth of the side, clockwise from the top left. Rows set the quad's size. Radii are clamped to half the shorter side, as divs do. The last column paints the whole-side radius unclamped; this port's paint_quad clamps it too, so it matches the half column (Rust draws a diamond). Corners must be smooth and symmetric, and no quad may extend past its size.",
+        "Filled quads in the accent color. Columns set the corner radius: 0, 0.5, 1 and 4 px; half the shorter side, which makes a circle or a pill; the whole side; and mixed radii of 0, a quarter, a half and an eighth of the side, clockwise from the top left. Rows set the quad's size. Radii are clamped to half the shorter side, as divs do. The last column paints the whole-side radius unclamped, which draws a diamond. Corners must be smooth and symmetric, and no quad may extend past its size.",
         760, 400,
         (palette, _) => (_, _) =>
         {

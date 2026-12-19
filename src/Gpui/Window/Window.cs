@@ -727,6 +727,19 @@ public sealed partial class Window : IDisposable
         return new(new(Snap(widths.Top.Value * s)), new(Snap(widths.Right.Value * s)), new(Snap(widths.Bottom.Value * s)), new(Snap(widths.Left.Value * s)));
     }
 
+    /// <summary>
+    /// Rust's <c>snap_corner_radii</c>: radii that fit the logical size are clamped to the snapped
+    /// size; larger radii are kept, since <c>paint_quad</c> allows radii past the bounds.
+    /// </summary>
+    private Corners<ScaledPixels> SnapCornerRadii(Corners<Pixels> radii, Size<Pixels> size, Size<ScaledPixels> snapped)
+    {
+        float s = ScaleFactor;
+        float max = MathF.Min(size.Width.Value, size.Height.Value) / 2f;
+        float snappedMax = MathF.Min(snapped.Width.Value, snapped.Height.Value) / 2f;
+        ScaledPixels Snap(Pixels radius) => new(radius.Value <= max ? MathF.Min(radius.Value * s, snappedMax) : radius.Value * s);
+        return new(Snap(radii.TopLeft), Snap(radii.TopRight), Snap(radii.BottomRight), Snap(radii.BottomLeft));
+    }
+
     public void PaintQuad(PaintQuad quad)
     {
         float opacity = ElementOpacity;
@@ -738,7 +751,7 @@ public sealed partial class Window : IDisposable
             ContentMask = ScaledContentMask(),
             Background = quad.Background.Opacity(opacity),
             BorderColor = quad.BorderColor.Opacity(opacity),
-            CornerRadii = quad.CornerRadii.Scale(ScaleFactor).ClampRadiiForQuadSize(bounds.Size),
+            CornerRadii = SnapCornerRadii(quad.CornerRadii, quad.Bounds.Size, bounds.Size),
             BorderWidths = SnapBorderWidths(quad.BorderWidths),
         };
         bool hasBackground = !scaled.Background.IsTransparent;

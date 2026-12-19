@@ -24,7 +24,7 @@ public static class OriginalBudgets
         ["paths@1x-light"] = 0.54, // path antialiasing (wgpu MSAA vs coverage accumulation)
         ["patterns@1x-light"] = 0.14,
         ["quad_borders@1x-light"] = 0.14,
-        ["quad_corners@1x-light"] = 0.64, // MiterClip joins and radius clamping
+        ["quad_corners@1x-light"] = 0.08,
         ["shadows@1x-light"] = 0.09,
         ["sprites@1x-light"] = 1.11, // SVG <text> isn't rendered; icon rasterization
         ["states.active@1x-light"] = 0.58,

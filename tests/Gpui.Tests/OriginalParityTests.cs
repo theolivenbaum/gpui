@@ -211,4 +211,18 @@ public class OriginalParityTests
         // 6 px per character: stops every 24 px.
         Assert.Equal([0f, 6f, 24f, 30f, 36f, 48f], xs);
     }
+
+    // Rust's `paint_quad` keeps radii larger than half the quad (`snap_corner_radii`), which draws a
+    // diamond or lens; radii that fit are clamped to the snapped size.
+    [Fact]
+    public void PaintQuadKeepsRadiiLargerThanHalfTheQuad()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() =>
+            new Canvas((bounds, w, _) =>
+            {
+                w.PaintQuad(new PaintQuad(new Bounds<Pixels>(new Point<Pixels>(0, 0), new Size<Pixels>(Px(20), Px(10))), new Corners<Pixels>(Px(20), Px(5), Px(3), Px(0)), Marker, default, default, BorderStyle.Solid));
+            }).SizeFull())));
+        Assert.Equal(new Corners<ScaledPixels>(new(20), new(5), new(3), new(0)), MarkerQuad(window.Scene).CornerRadii);
+    }
 }
