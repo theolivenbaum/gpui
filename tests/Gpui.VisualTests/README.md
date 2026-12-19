@@ -30,4 +30,4 @@ Fonts are Rust's: the bundled IBM Plex Sans, Lilex, Noto Arabic/Hebrew/Devanagar
 (`bash .references/gpui/crates/gpui_visual_tests/fonts/fetch-cjk-font.sh`, which CI runs). Without it,
 scenes with CJK text (`text_scripts`) are skipped.
 
-Differences from Rust: no font-feature toggling. Glyphs are rasterized by HarfBuzz.Net instead of swash; HarfBuzz.Net hints them like swash (TrueType instructions and CFF hints give the same outlines), but fonts without hinting instructions (the test and tofu fonts) are not autohinted as in Rust.
+Differences from Rust: no font-feature toggling. Glyphs are rasterized by HarfBuzz.Net instead of swash; HarfBuzz.Net hints them like swash (TrueType instructions, CFF/CFF2 hints, the autohinter and variation instances give the same outlines; color glyphs are placed and blended like swash's, with antialiasing within a few levels).

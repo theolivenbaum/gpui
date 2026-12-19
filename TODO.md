@@ -545,7 +545,9 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Variable font instances: `FontId(Font)` maps weight to the wght axis and italic/oblique to ital
   (or slnt) of a matched variable face (`FontFace.WithVariations`, cached per weight and style):
   shaping, advances, glyf outlines (gvar, ported in HarfBuzz.Net) and raster bounds follow the instance.
-  GPUI's `Font` has no width, so wdth is not set. CFF2 outlines are not varied (no CFF2 in HarfBuzz.Net).
+  GPUI's `Font` has no width, so wdth is not set. CFF2 outlines are drawn at their default location (HarfBuzz.Net
+  varies them only when hinting). Unlike Rust, which gives swash wght coordinates only, italic/oblique also set
+  ital/slnt; the hinter uses the instance's own coordinates, so outlines and hinting agree.
 - ✅ Text: a glyph the font has in a cluster with a missing one (a base before its missing mark) goes to the
   fallback with it, as cosmic-text replaces whole clusters, and the fallback is looked up for the first character
   the font lacks (the mark), not the base (`AMissingMarkTakesItsCoveredBaseToTheFallbackFace`; before, the base
@@ -587,8 +589,14 @@ Last updated: 2026-12-19 (Linux container session).
   tofu boxes now match); text_shaping stays at 0.72%: its differences are not hinting (the ligatures-off row, color
   glyph placement, and the port draws a real "x" where the original shows GpuiTestFallback-Bold's bar glyph); the
   CJK rows of text_scripts sit a pixel lower than the original's.
-- ⬜ Hinting leftovers (in HarfBuzz.Net): CFF `seac`, CFF2, hinting of variation instances (they are drawn unhinted)
-  and of COLR layers (`ColorGlyphRasterizer` is unhinted; swash hints color outlines too).
+- ✅ Hinting leftovers (HarfBuzz.Net 0.1.0-preview.9-hintrest): CFF implied `seac`, CFF2 (blend/vsindex), and
+  variation instances (gvar/cvar deltas, HVAR phantom rounding, autohinted instances too) at the coordinates swash
+  computes from the instance's design values, all point-for-point equal to swash's. Emoji (COLRv0) go through
+  `ColorGlyphRasterizer`'s hinted overloads, drawn as swash's `Source::ColorOutline` with `hint(true)`: hinted layers,
+  swash's image placement and 8-bit blit, and text-color layers in swash's default foreground (gray 128, which GPUI
+  never overrides). `OriginalParityTests` unchanged (no scene's count of pixels differing by > 32 moved; the
+  bundled fonts are static, and GpuiTestColor's red square was already placed alike); text_shaping references
+  move by ≤ 4 levels. Left: COLRv1-only glyphs are painted in color here, while swash falls back to a black mask.
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 
 ## Renderers

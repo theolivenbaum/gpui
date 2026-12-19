@@ -319,6 +319,9 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     /// </summary>
     private const GlyphHinting Hinting = GlyphHinting.Smooth;
 
+    /// <summary>swash's <c>Render</c> foreground (<c>[128, 128, 128, 255]</c>), which color-glyph layers in the text color get.</summary>
+    private static readonly OT.Color EmojiForeground = OT.Color.FromRgba(128, 128, 128, 255);
+
     // As GPUI's render_glyph_image: the variant fraction is divided by the scale factor.
     private static Vector2 SubpixelOffset(in RenderGlyphParams glyph) =>
         new((float)glyph.SubpixelVariantX / TextSystem.SubpixelVariantsX / glyph.ScaleFactor,
@@ -329,8 +332,9 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         FontFace face = Face(glyph.FontId);
         if (glyph.IsEmoji)
         {
+            // Emoji go through swash's Source::ColorOutline with hint(true): COLRv0 layers are hinted and placed as swash does.
             RasterBounds c = ColorGlyphRasterizer.Shared.GetRasterBounds(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor,
-                Vector2.Zero, face.Variations);
+                Vector2.Zero, Hinting, face.Variations);
             return new Bounds<DevicePixels>(new Point<DevicePixels>(c.X, c.Y), new Size<DevicePixels>(c.Width, c.Height));
         }
         RasterBounds b = GlyphRasterizer.Shared.GetRasterBounds(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, SubpixelOffset(glyph), Hinting);
@@ -349,11 +353,12 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         var bounds = new RasterBounds(rasterBounds.Origin.X.Value, rasterBounds.Origin.Y.Value, width, height);
         if (glyph.IsEmoji)
         {
-            // Premultiplied BGRA for the polychrome atlas. Layers in the text color use black:
-            // atlas tiles are shared by every color the glyph is painted in.
+            // Premultiplied BGRA for the polychrome atlas. Layers in the text color use swash's Render default
+            // foreground, opaque gray 128 (GPUI never sets one): atlas tiles are shared by every color the glyph is
+            // painted in.
             byte[] bgra = new byte[width * height * 4];
             return ColorGlyphRasterizer.Shared.Rasterize(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, Vector2.Zero,
-                bounds, bgra, width * 4, 0, OT.Color.Black, face.Variations)
+                Hinting, bounds, bgra, width * 4, 0, EmojiForeground, face.Variations)
                 ? new RasterizedTile(rasterBounds.Size, bgra)
                 : null;
         }
