@@ -35,7 +35,7 @@ public static class OriginalBudgets
         ["text_baselines@1x-light"] = 0.00,
         ["text_contrast@1x-light"] = 0.00,
         ["text_decorations@1x-light"] = 0.00,
-        ["text_scripts@1x-light"] = 0.57, // 0.52: Rust wraps right-to-left paragraphs at visual positions (rows read last to first, a UAX #9 bug kept deliberately unported); 0.04: Devanagari stems hinted differently
+        ["text_scripts@1x-light"] = 0.57, // 0.52: Rust wraps right-to-left paragraphs at visual positions (rows read last to first, a UAX #9 bug kept deliberately unported); 0.04: the Rust originals used the system's older Noto Sans Devanagari, not the bundled font
         ["text_shaping@1x-light"] = 0.07, // Rust multiplies swash's premultiplied color glyphs by alpha again (fs_poly_sprite), darkening their edges
         ["text_sizes@1x-light"] = 0.00,
         ["text_subpixel@1x-light"] = 0.00,

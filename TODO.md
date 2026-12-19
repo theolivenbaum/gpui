@@ -664,8 +664,13 @@ Last updated: 2026-12-19 (Linux container session).
     Rust drawing swash's premultiplied color glyphs through `fs_poly_sprite`, which multiplies by alpha again: edge
     pixels come out darker than both the glyph and the backdrop (212,54,54 between 253,2,2 and white); simulating
     that on the port's render leaves 0 differing pixels.
-  - Left: Devanagari stems in text_scripts (0.04%) rasterize differently with identical shaping (glyph ids and
-    advances equal real HarfBuzz's): a HarfBuzz.Net hinting difference for Noto Sans Devanagari, to fix there.
+  - Left: Devanagari stems in text_scripts (0.04%) differ because the Rust originals were rendered with a different
+    font, not because of hinting. Rust's `CosmicTextSystem::new` loads system fonts, and its fallback picked Debian's
+    `/usr/share/fonts/truetype/noto` copies of Noto Sans Devanagari/Arabic/Hebrew (older versions, other outlines and
+    advances) over the bundled ones. With those files swapped into the port's run, the scene drops to the 0.52% of the
+    deliberate right-to-left wrapping difference. HarfBuzz.Net's hinting of the bundled font matches swash on all 845
+    glyphs (its `tt-devanagari` fixture). ⬜ Optionally regenerate the originals with
+    `CosmicTextSystem::new_without_system_fonts` (needs a scratch copy of the Rust renderer, not an edit to `.references`).
     paths (0.03%): single edge pixels ≤ 60 levels apart, wgpu's ray-weighted coverage vs exact area coverage.
     gradients (0.001%): pixel centers exactly on a diagonal hard stop.
   - ✅ Group-hover divs get a hitbox, as Rust's `should_insert_hitbox` does. The earlier attempt rendered the cached
