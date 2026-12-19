@@ -891,6 +891,11 @@ Last updated: 2026-12-19 (Linux container session).
   `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
 
 ## Infrastructure
+
+- ⬜ One unreproduced crash: in one full-suite run (machine heavily loaded by parallel agents) the
+  `Gpui.Platform.Linux.Tests` process exited with SIGSEGV (139) after 177 of its tests passed. 12 further runs of
+  the project and every later full run passed. If it recurs, capture a dump with `DOTNET_DbgEnableMiniDump=1
+  DOTNET_DbgMiniDumpType=2 DOTNET_DbgMiniDumpName=<dir>/core.%p` and open it with `dotnet-dump analyze`.
 - ⏸ CI for the .NET port: disabled (`.github/workflows/dotnet.yml.disabled`); CI will move to Azure DevOps, not set up yet. The
   disabled workflow documents what CI needs (ubuntu-24.04/windows/macos matrix; .NET from `global.json`
   via `actions/setup-dotnet`; Linux installs Xvfb/X11 tools, Weston, sway, wtype + wl-clipboard, lavapipe and Noto fonts and runs the
