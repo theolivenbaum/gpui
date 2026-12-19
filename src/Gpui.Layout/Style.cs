@@ -47,6 +47,7 @@ public enum BoxSizing : byte
 }
 
 /// <summary>The main axis of a flex container. Port of <c>taffy::style::FlexDirection</c>.</summary>
+// AxisHelpers reads bit 0 as the axis (column) and bit 1 as the direction (reverse): keep the values.
 public enum FlexDirection : byte
 {
     /// <summary>Left to right.</summary>

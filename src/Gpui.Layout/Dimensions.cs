@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Gpui.Layout;
 
 /// <summary>Which variant a <see cref="Dimension"/>-like value holds.</summary>
@@ -36,6 +38,7 @@ public readonly record struct LengthPercentage
     public static LengthPercentage Percent(float fraction) => new(DimensionKind.Percent, fraction);
 
     /// <summary>Resolves against <paramref name="basis"/>, or returns null for a percentage of an indefinite basis.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float? MaybeResolve(float? basis) => Kind switch
     {
         DimensionKind.Length => Value,
@@ -45,6 +48,7 @@ public readonly record struct LengthPercentage
     };
 
     /// <summary>Resolves against <paramref name="basis"/>, treating an unresolvable value as zero.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float ResolveOrZero(float? basis) => MaybeResolve(basis) ?? 0f;
 
     public static implicit operator LengthPercentageAuto(LengthPercentage value) => value.Kind switch
@@ -97,6 +101,7 @@ public readonly record struct LengthPercentageAuto
     public bool IsAuto => Kind == DimensionKind.Auto;
 
     /// <summary>Resolves against <paramref name="basis"/>; null for auto or a percentage of an indefinite basis.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float? MaybeResolve(float? basis) => Kind switch
     {
         DimensionKind.Length => Value,
@@ -106,12 +111,14 @@ public readonly record struct LengthPercentageAuto
     };
 
     /// <summary>Resolves against <paramref name="basis"/>, treating an unresolvable value as zero.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float ResolveOrZero(float? basis) => MaybeResolve(basis) ?? 0f;
 
     /// <summary>
     /// Like <see cref="MaybeResolve"/>, but a percentage of an indefinite basis resolves to zero, and only
     /// auto is null. Port of Taffy's <c>resolve_to_option</c>.
     /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float? ResolveToOption(float basis) => Kind switch
     {
         DimensionKind.Length => Value,
@@ -168,6 +175,7 @@ public readonly record struct Dimension
     public bool IsAuto => Kind == DimensionKind.Auto;
 
     /// <summary>Resolves against <paramref name="basis"/>; null for auto or a percentage of an indefinite basis.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float? MaybeResolve(float? basis) => Kind switch
     {
         DimensionKind.Length => Value,
@@ -227,9 +235,11 @@ public readonly record struct AvailableSpace
     public bool IsDefinite => Kind == AvailableSpaceKind.Definite;
 
     /// <summary>The definite amount, or null.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float? AsOption() => Kind == AvailableSpaceKind.Definite ? Value : null;
 
     /// <summary>Converts <paramref name="value"/> to definite space, or returns this when it is null.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public AvailableSpace MaybeSet(float? value) => value is { } v ? Definite(v) : this;
 
     /// <summary>Whether two available spaces are equal, comparing definite values with a tolerance.</summary>

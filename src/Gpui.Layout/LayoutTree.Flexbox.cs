@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 
 namespace Gpui.Layout;
 
@@ -51,6 +52,9 @@ public sealed partial class LayoutTree
         public readonly bool ParticipatesInBaselineAlignment(FlexDirection dir) =>
             AlignSelf == AlignItemsKeyword.Baseline && !MarginIsAuto.CrossStart(dir) && !MarginIsAuto.CrossEnd(dir);
     }
+
+    private readonly ScratchStack<FlexItem> _flexItemScratch = new(64);
+    private readonly ScratchStack<FlexLine> _flexLineScratch = new(64);
 
     private struct FlexLine
     {
@@ -143,8 +147,10 @@ public sealed partial class LayoutTree
         var constants = ComputeFlexConstants(StyleOf(node), knownDimensions, inputs.KnownDimensionsAreDefinite, inputs.ParentSize);
 
         var childCount = ChildCountOf(node);
-        var itemArray = ArrayPool<FlexItem>.Shared.Rent(Math.Max(childCount, 1));
-        var lineArray = ArrayPool<FlexLine>.Shared.Rent(Math.Max(childCount, 1));
+        var itemMark = _flexItemScratch.Mark;
+        var lineMark = _flexLineScratch.Mark;
+        var itemArray = _flexItemScratch.Rent(Math.Max(childCount, 1));
+        var lineArray = _flexLineScratch.Rent(Math.Max(childCount, 1));
         try
         {
             // 9. Flex Layout Algorithm
@@ -152,7 +158,7 @@ public sealed partial class LayoutTree
             // 9.1. Initial Setup
             // 1. Generate anonymous flex items as described in §4 Flex Items.
             var itemCount = GenerateAnonymousFlexItems(node, constants, itemArray);
-            var items = itemArray.AsSpan(0, itemCount);
+            var items = itemArray[..itemCount];
 
             // 9.2. Line Length Determination
             // 2. Determine the available main and cross space for the flex items.
@@ -164,7 +170,7 @@ public sealed partial class LayoutTree
             // 9.3. Main Size Determination
             // 5. Collect flex items into flex lines.
             var lineCount = CollectFlexLines(constants, availableSpace, items, lineArray);
-            var lines = lineArray.AsSpan(0, lineCount);
+            var lines = lineArray[..lineCount];
 
             // If container size is undefined, determine the container's main size and then re-resolve gaps based on
             // the newly determined size.
@@ -299,8 +305,8 @@ public sealed partial class LayoutTree
         }
         finally
         {
-            ArrayPool<FlexItem>.Shared.Return(itemArray);
-            ArrayPool<FlexLine>.Shared.Return(lineArray);
+            _flexItemScratch.Release(itemMark);
+            _flexLineScratch.Release(lineMark);
         }
     }
 
@@ -378,15 +384,22 @@ public sealed partial class LayoutTree
         };
     }
 
-    private static Size<float> ResolveRelativeInset(Rect<float?> inset, in AlgoConstants constants)
+    // Resolves the insets against the container's inner size (MaybeResolve) and picks start over end per axis. Reads
+    // the style in place: a resolved Rect<float?> passed by value is built piecewise and reloaded whole, which stalls.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Size<float> ResolveRelativeInset(in Rect<LengthPercentageAuto> inset, in AlgoConstants constants)
     {
-        var dir = constants.Dir;
-        var main = inset.MainStart(dir) ?? -inset.MainEnd(dir) ?? 0f;
-        var cross = inset.CrossStart(dir) ?? -inset.CrossEnd(dir) ?? 0f;
-        return default(Size<float>).WithMain(dir, main).WithCross(dir, cross);
+        var basis = constants.NodeInnerSize;
+        var left = inset.Left.MaybeResolve(basis.Width);
+        var right = inset.Right.MaybeResolve(basis.Width);
+        var top = inset.Top.MaybeResolve(basis.Height);
+        var bottom = inset.Bottom.MaybeResolve(basis.Height);
+        var horizontal = left ?? -right ?? 0f;
+        var vertical = top ?? -bottom ?? 0f;
+        return new Size<float>(horizontal, vertical);
     }
 
-    private int GenerateAnonymousFlexItems(NodeId node, in AlgoConstants constants, FlexItem[] items)
+    private int GenerateAnonymousFlexItems(NodeId node, in AlgoConstants constants, Span<FlexItem> items)
     {
         // Percentage sizes of items resolve against the container's inner size, but only if that size is definite.
         // A known size which is derived from the container's own content is treated as indefinite here.
@@ -417,28 +430,31 @@ public sealed partial class LayoutTree
             var border = childStyle.Border.ResolveOrZero(constants.NodeInnerSize.Width);
             var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? padding.Add(border).SumAxes() : default;
             var margin = childStyle.Margin;
-            items[count++] = new FlexItem
+            // Written in place: an object initializer builds the ~230-byte item on the stack and copies it, and the
+            // copy stalls on the piecewise stores of its nullable fields.
+            ref var item = ref items[count++];
+            item = default;
+            item.Node = child;
+            item.Order = index;
+            item.Size = childStyle.Size.MaybeResolve(percentResolutionSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
+            item.SizeStyle = childStyle.Size;
+            item.MinSize = childStyle.MinSize.MaybeResolve(percentResolutionSize).MaybeAdd(boxSizingAdjustment);
+            item.MaxSize = childStyle.MaxSize.MaybeResolve(percentResolutionSize).MaybeAdd(boxSizingAdjustment);
+            item.AspectRatio = aspectRatio;
+            if (childStyle.Position == Position.Relative)
             {
-                Node = child,
-                Order = index,
-                Size = childStyle.Size.MaybeResolve(percentResolutionSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
-                SizeStyle = childStyle.Size,
-                MinSize = childStyle.MinSize.MaybeResolve(percentResolutionSize).MaybeAdd(boxSizingAdjustment),
-                MaxSize = childStyle.MaxSize.MaybeResolve(percentResolutionSize).MaybeAdd(boxSizingAdjustment),
-                AspectRatio = aspectRatio,
-                RelativeInset = childStyle.Position == Position.Relative
-                    ? ResolveRelativeInset(childStyle.Inset.MaybeResolve(constants.NodeInnerSize), constants)
-                    : default,
-                Margin = margin.ResolveOrZero(constants.NodeInnerSize.Width),
-                MarginIsAuto = new Rect<bool>(margin.Left.IsAuto, margin.Right.IsAuto, margin.Top.IsAuto, margin.Bottom.IsAuto),
-                Padding = padding,
-                Border = border,
-                AlignSelf = ResolveNormalAlignment(childStyle.AlignSelf.Keyword() ?? constants.AlignItems),
-                Overflow = childStyle.Overflow,
-                ScrollbarWidth = childStyle.ScrollbarWidth,
-                FlexGrow = childStyle.FlexGrow,
-                FlexShrink = childStyle.FlexShrink,
-            };
+                item.RelativeInset = ResolveRelativeInset(childStyle.Inset, constants);
+            }
+
+            item.Margin = margin.ResolveOrZero(constants.NodeInnerSize.Width);
+            item.MarginIsAuto = new Rect<bool>(margin.Left.IsAuto, margin.Right.IsAuto, margin.Top.IsAuto, margin.Bottom.IsAuto);
+            item.Padding = padding;
+            item.Border = border;
+            item.AlignSelf = ResolveNormalAlignment(childStyle.AlignSelf.Keyword() ?? constants.AlignItems);
+            item.Overflow = childStyle.Overflow;
+            item.ScrollbarWidth = childStyle.ScrollbarWidth;
+            item.FlexGrow = childStyle.FlexGrow;
+            item.FlexShrink = childStyle.FlexShrink;
         }
 
         return count;
@@ -613,7 +629,7 @@ public sealed partial class LayoutTree
             default);
     }
 
-    private static int CollectFlexLines(in AlgoConstants constants, Size<AvailableSpace> availableSpace, Span<FlexItem> items, FlexLine[] lines)
+    private static int CollectFlexLines(in AlgoConstants constants, Size<AvailableSpace> availableSpace, Span<FlexItem> items, Span<FlexLine> lines)
     {
         // Wrapping into multiple lines requires a definite main size. If the container's known main size is derived
         // from its own content (and is thus indefinite) then all items are collected into a single flex line, matching

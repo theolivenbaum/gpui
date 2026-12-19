@@ -10,6 +10,8 @@ namespace Gpui.Layout;
 // sizing keywords or safe alignment, so the code paths for those are left out.
 public sealed partial class LayoutTree
 {
+    private readonly ScratchStack<BlockItem> _blockItemScratch = new(32);
+
     private struct BlockItem
     {
         public NodeId NodeId;
@@ -143,12 +145,13 @@ public sealed partial class LayoutTree
         var sizingMode = inputs.SizingMode;
 
         var childCount = ChildCountOf(node);
-        var itemArray = ArrayPool<BlockItem>.Shared.Rent(Math.Max(childCount, 1));
+        var itemMark = _blockItemScratch.Mark;
+        var itemArray = _blockItemScratch.Rent(Math.Max(childCount, 1));
         try
         {
             // 1. Generate items
             var itemCount = GenerateBlockItemList(node, containerContentBoxSize, itemArray);
-            var items = itemArray.AsSpan(0, itemCount);
+            var items = itemArray[..itemCount];
 
             // 2. Compute container width
             float containerOuterWidth;
@@ -329,7 +332,7 @@ public sealed partial class LayoutTree
         }
         finally
         {
-            ArrayPool<BlockItem>.Shared.Return(itemArray);
+            _blockItemScratch.Release(itemMark);
         }
     }
 
@@ -343,7 +346,7 @@ public sealed partial class LayoutTree
         _ => throw new ArgumentOutOfRangeException(nameof(keyword)),
     };
 
-    private int GenerateBlockItemList(NodeId node, Size<float?> nodeInnerSize, BlockItem[] items)
+    private int GenerateBlockItemList(NodeId node, Size<float?> nodeInnerSize, Span<BlockItem> items)
     {
         var count = 0;
         var childCount = ChildCountOf(node);

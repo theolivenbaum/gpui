@@ -123,6 +123,7 @@ internal readonly record struct LayoutCacheKey(ulong KnownOrAvailable, ulong Par
     private const ulong BothSignBits = SignBit1 | SignBit2;
     private const ulong NonSignBits = ~BothSignBits;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static LayoutCacheKey From(in LayoutInput input)
     {
         var axisBits = input.Axis switch
@@ -154,8 +155,10 @@ internal readonly record struct LayoutCacheKey(ulong KnownOrAvailable, ulong Par
         return axis == BothSignBits || axis == (other.ParentSize & BothSignBits);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint OptionBits(float? value) => value is { } v ? BitConverter.SingleToUInt32Bits(v) : InfinityBits;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static uint Mixed(float? known, AvailableSpace available) => known is { } k
         ? BitConverter.SingleToUInt32Bits(k)
         : available.Kind switch
