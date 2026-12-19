@@ -589,15 +589,19 @@ public sealed class SoftwareRenderer
                 float alpha;
                 if (underline.Wavy)
                 {
-                    // Distance to a sine wave centered in the bounds, as the shader does.
-                    float half = underline.Bounds.Size.Height.Value / 2f;
-                    float px = x + 0.5f - underline.Bounds.Origin.X.Value;
-                    float py = y + 0.5f - underline.Bounds.Origin.Y.Value - half;
-                    float frequency = MathF.PI * 3f * thickness / 8f;
-                    float amplitude = 1f / (2f * thickness);
-                    float sine = MathF.Sin(px * frequency * (1f / thickness)) * amplitude * thickness;
-                    float distance = MathF.Abs(py - sine) - (thickness / 2f);
-                    alpha = Shaders.Saturate(0.5f - distance);
+                    // The original's `fs_underline`: distance to a sine wave across the bounds' middle.
+                    const float WaveFrequency = 2f, WaveHeightRatio = 0.8f;
+                    float waveThickness = underline.WaveThickness.Value;
+                    float height = underline.Bounds.Size.Height.Value;
+                    float stx = (x + 0.5f - underline.Bounds.Origin.X.Value) / height;
+                    float sty = ((y + 0.5f - underline.Bounds.Origin.Y.Value) / height) - 0.5f;
+                    float frequency = MathF.PI * WaveFrequency * waveThickness / height;
+                    float amplitude = waveThickness * WaveHeightRatio / height;
+                    float sine = MathF.Sin(stx * frequency) * amplitude;
+                    float dSine = MathF.Cos(stx * frequency) * amplitude * frequency;
+                    float distance = (sty - sine) / MathF.Sqrt(1f + (dSine * dSine)) * height;
+                    float half = thickness * 0.5f;
+                    alpha = Shaders.Saturate(0.5f - MathF.Max(-(distance + half), distance - half));
                 }
                 else
                 {

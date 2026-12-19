@@ -118,4 +118,29 @@ public class OriginalParityTests
 
         Assert.Equal((2f, 3f, 4f, 4f), Box(MarkerQuad(window.Scene)));
     }
+
+    // Rust paints a strikethrough as a snapped underline primitive (`paint_strikethrough`) halfway
+    // between the baseline and half the ascent, not as a quad 0.35 ascent above the baseline.
+    [Fact]
+    public void StrikethroughIsAnUnderlinePrimitive()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() => Div().LineThrough().Child("Hi"))));
+        Underline strike = Assert.Single(window.Scene.Underlines.AsSpan().ToArray());
+        Assert.False((bool)strike.Wavy);
+        Assert.Empty(window.Scene.Quads.AsSpan().ToArray());
+        Assert.Equal(strike.Bounds.Origin.Y.Value, MathF.Round(strike.Bounds.Origin.Y.Value));
+    }
+
+    // Rust's text measure snaps the line height to device pixels: 20 px × φ = 32.36 px is 48.54 dp at
+    // 1.5x, so a line is 49 dp tall, not 1.5 × round(32.36) = 48 dp.
+    [Fact]
+    public void TextLineHeightSnapsToDevicePixels()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() => Div().Flex().Child(Div().TextSize(Px(20)).Bg(Marker).Child("Hi")))));
+        window.PlatformWindow.ScaleFactor = 1.5f;
+        window.Refresh();
+        Assert.Equal(49f, MarkerQuad(window.Scene).Bounds.Size.Height.Value);
+    }
 }

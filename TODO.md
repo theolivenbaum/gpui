@@ -120,8 +120,11 @@ Last updated: 2026-12-19 (Linux container session).
   `ScrollTo` stays on its item when measured heights replace estimates; `List`/`UniformList` lay items out inside
   their padding and border (`Window.LayoutPadding`), and `UniformList` measures its item at max-content width like
   Rust. `TextElement`: min-content probes don't wrap (Rust measures intrinsic sizes unwrapped), and prepaint keeps
-  the final layout's lines (Rust's `final_layout`) instead of re-wrapping at the snapped bounds. Tests:
-  `OriginalParityTests`.
+  the final layout's lines (Rust's `final_layout`) instead of re-wrapping at the snapped bounds, and its line
+  height is snapped to device pixels (`pixel_snap`, not `line_height_in_pixels`). Decorations as in Rust:
+  underlines at baseline + 0.618 × descent, origin/width/stroke snapped, the current wave shader (`fs_underline`:
+  amplitude 0.8 × wave thickness); strikethroughs are snapped underline primitives (`paint_strikethrough`).
+  Tests: `OriginalParityTests`, `RendererTests.WavyUnderlinesFollowTheOriginalsWave`.
 - ✅ Elements: `Img` (asset/file/`file://`/`RenderImage`/`Image`/custom sources, `ObjectFit`, rounded corners, grayscale,
   loading (200 ms delay)/fallback, animated GIFs via `RequestAnimationFrame`, `RetainAllImageCache` entities) and
   `SvgElement` (`Elements.Svg()`: asset path/file/bytes, text-color tint, `Transformation`), `Window.PaintImage`/`PaintSvg`/

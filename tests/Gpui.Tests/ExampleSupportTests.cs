@@ -185,9 +185,10 @@ public class ExampleSupportTests
             (new Range(1, 3), new HighlightStyle(Underline: new UnderlineStyle(Px(1), Hsla.Blue, false))),
         ])));
         Underline underline = Assert.Single(window.Scene.Underlines.AsSpan().ToArray());
-        // The test text system advances 0.6em = 9.6px per glyph at 16px: the highlight covers glyphs 1..3.
-        Assert.Equal(9.6f, underline.Bounds.Origin.X.Value, 2);
-        Assert.Equal(19.2f, underline.Bounds.Size.Width.Value, 2);
+        // The test text system advances 0.6em = 9.6px per glyph at 16px: the highlight covers glyphs 1..3,
+        // 9.6..28.8, its origin and width snapped to device pixels as in Rust.
+        Assert.Equal(10f, underline.Bounds.Origin.X.Value);
+        Assert.Equal(19f, underline.Bounds.Size.Width.Value);
         Assert.Equal(4, window.Scene.MonochromeSprites.Count);
     }
 

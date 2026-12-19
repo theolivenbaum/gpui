@@ -177,7 +177,9 @@ public sealed class TextElement : Element, IMeasurable
         if (_probe1.Lines is not null && _probe1.Width == wrapWidth) { _lines = _probe1.Lines; return; }
         if (_probe2.Lines is not null && _probe2.Width == wrapWidth) { _lines = _probe2.Lines; return; }
         Pixels fontSize = style.FontSize.ToPixels(window.RemSize);
-        _lineHeight = style.LineHeightInPixels(window.RemSize);
+        // Rust's text measure snaps the line height to device pixels (`pixel_snap`), unlike
+        // `line_height_in_pixels`, which rounds it to logical pixels.
+        _lineHeight = window.PixelSnap(style.LineHeight.ToPixels(style.FontSize, window.RemSize));
         ReadOnlySpan<TextRun> runs;
         if (_highlights is null)
         {

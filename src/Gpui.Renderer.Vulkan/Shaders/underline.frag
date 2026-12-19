@@ -11,15 +11,19 @@ void main() {
     float thickness = underline.params.x;
     float alpha = 1.0;
     if (underline.params.y != 0.0) {
-        // Distance to a sine wave centered in the bounds.
-        float half_height = underline.bounds.w / 2.0;
-        float px = p.x - underline.bounds.x;
-        float py = p.y - underline.bounds.y - half_height;
-        float frequency = PI * 3.0 * thickness / 8.0;
-        float amplitude = 1.0 / (2.0 * thickness);
-        float sine = sin(px * frequency * (1.0 / thickness)) * amplitude * thickness;
-        float distance = abs(py - sine) - thickness / 2.0;
-        alpha = saturate(0.5 - distance);
+        // The original's `fs_underline`: distance to a sine wave across the bounds' middle.
+        const float WAVE_FREQUENCY = 2.0;
+        const float WAVE_HEIGHT_RATIO = 0.8;
+        float wave_thickness = underline.params.z;
+        float height = underline.bounds.w;
+        vec2 st = (p - underline.bounds.xy) / height - vec2(0.0, 0.5);
+        float frequency = PI * WAVE_FREQUENCY * wave_thickness / height;
+        float amplitude = wave_thickness * WAVE_HEIGHT_RATIO / height;
+        float sine = sin(st.x * frequency) * amplitude;
+        float d_sine = cos(st.x * frequency) * amplitude * frequency;
+        float distance = (st.y - sine) / sqrt(1.0 + d_sine * d_sine) * height;
+        float half_thickness = thickness * 0.5;
+        alpha = saturate(0.5 - max(-(distance + half_thickness), distance - half_thickness));
     }
     alpha *= mask_coverage(underline.clip, floor(p));
     out_color = premultiplied(underline.color, alpha);

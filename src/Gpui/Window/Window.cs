@@ -812,19 +812,46 @@ public sealed partial class Window : IDisposable
 
     public void PaintUnderline(Point<Pixels> origin, Pixels width, UnderlineStyle style)
     {
+        // Rust's `underline`/`underline_bounds`: the origin and width snap to device pixels and a
+        // straight underline's thickness to whole device pixels (at least one); a wavy one is three
+        // times its unrounded thickness tall, so its wave scales with the requested thickness.
         float s = ScaleFactor;
-        float height = style.Wavy ? style.Thickness.Value * 3f : style.Thickness.Value;
-        var bounds = new Bounds<Pixels>(origin, new Size<Pixels>(width, height));
+        float waveThickness = MathF.Max(style.Thickness.Value, 0) * s;
+        float stroke = SnapStroke(style.Thickness.Value * s);
+        float height = style.Wavy ? waveThickness * 3f : stroke;
         Scene.Insert(new Underline
         {
-            Bounds = bounds.Scale(s),
+            Bounds = new Bounds<ScaledPixels>(
+                new Point<ScaledPixels>(new(RoundHalfTowardZero(origin.X.Value * s)), new(RoundHalfTowardZero(origin.Y.Value * s))),
+                new Size<ScaledPixels>(new(SnapStroke(width.Value * s)), new(height))),
             ContentMask = ScaledContentMask(),
-            Color = (style.Color ?? Hsla.Black).Opacity(ElementOpacity),
-            Thickness = style.Thickness.Scale(s),
-            WaveThickness = style.Thickness.Scale(s),
+            Color = (style.Color ?? default).Opacity(ElementOpacity),
+            Thickness = new(stroke),
+            WaveThickness = new(waveThickness),
             Wavy = style.Wavy,
         });
     }
+
+    /// <summary>Paints a strikethrough as Rust does: an underline primitive snapped to device pixels.</summary>
+    public void PaintStrikethrough(Point<Pixels> origin, Pixels width, StrikethroughStyle style)
+    {
+        float s = ScaleFactor;
+        float stroke = SnapStroke(style.Thickness.Value * s);
+        Scene.Insert(new Underline
+        {
+            Bounds = new Bounds<ScaledPixels>(
+                new Point<ScaledPixels>(new(RoundHalfTowardZero(origin.X.Value * s)), new(RoundHalfTowardZero(origin.Y.Value * s))),
+                new Size<ScaledPixels>(new(SnapStroke(width.Value * s)), new(stroke))),
+            ContentMask = ScaledContentMask(),
+            Color = (style.Color ?? default).Opacity(ElementOpacity),
+            Thickness = new(stroke),
+            WaveThickness = new(MathF.Max(style.Thickness.Value, 0) * s),
+            Wavy = false,
+        });
+    }
+
+    /// <summary>Rust's <c>round_stroke_to_device_pixel</c> on a device length: zero stays zero, anything else is at least 1.</summary>
+    private static float SnapStroke(float device) => device == 0 ? 0 : MathF.Max(RoundHalfTowardZero(MathF.Max(device, 0)), 1);
 
     /// <summary>Paints a glyph whose baseline origin is <paramref name="origin"/>.</summary>
     public void PaintGlyph(Point<Pixels> origin, FontId fontId, GlyphId glyphId, Pixels fontSize, Hsla color)

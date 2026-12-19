@@ -69,6 +69,25 @@ public class RendererTests
         Assert.Equal(0xFFFFFFFFu, fb.GetPixel(7, 0)); // clamped to the last texel center
     }
 
+    // The original's wave: amplitude 0.8 × the wave thickness, two half-periods per wave thickness
+    // of height. A 2 px wave in a 6 px box crests 1.6 px below the middle at x = 4.5.
+    [Fact]
+    public void WavyUnderlinesFollowTheOriginalsWave()
+    {
+        Framebuffer fb = Render(s => s.Insert(new Underline
+        {
+            Bounds = Rect(0, 0, 40, 6),
+            ContentMask = Mask(),
+            Color = Rgb(0x000000),
+            Thickness = new(2),
+            WaveThickness = new(2),
+            Wavy = true,
+        }), 40, 6);
+        Assert.Equal(0xFF000000u, fb.GetPixel(4, 4)); // on the crest
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(4, 1)); // above it
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(13, 4)); // the trough is above the middle there
+    }
+
     [Fact]
     public void SolidQuadFillsExactPixels()
     {
