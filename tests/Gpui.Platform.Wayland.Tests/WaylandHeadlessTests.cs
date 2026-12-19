@@ -196,7 +196,7 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
         int requests = 0;
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () =>
+        window.Callbacks.RequestFrame = _ =>
         {
             requests++;
             window.Draw(scene);
@@ -233,7 +233,7 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
         // Attaching before the first configure is a protocol error; Draw must ignore it.
         window.Draw(scene);
         Assert.Equal(0, window.CommittedFrames);
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0);
         Assert.True(window.Configured);
@@ -246,7 +246,7 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
         WaylandWindow window = OpenRawWindow(platform, options: new WindowOptions { WindowBackground = WindowBackgroundAppearance.Transparent });
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0);
         ShmBuffer buffer = window.LastCommittedBuffer!;
@@ -263,7 +263,7 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
         scene.Finish();
         var resizes = new List<Size<Pixels>>();
         window.Callbacks.Resize = (size, _) => resizes.Add(size);
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0);
         // Kiosk shell: the first configure is the output size.
@@ -296,7 +296,7 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
         WaylandWindow window = OpenRawWindow(platform);
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0);
         window.Dispose();
@@ -304,7 +304,7 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
         // The connection stays healthy: a roundtrip after the destroys raises no protocol error.
         platform.PumpOnce(0);
         WaylandWindow second = OpenRawWindow(platform);
-        second.Callbacks.RequestFrame = () => second.Draw(scene);
+        second.Callbacks.RequestFrame = _ => second.Draw(scene);
         second.RequestFrame();
         RunUntil(platform, () => second.CommittedFrames > 0);
     }

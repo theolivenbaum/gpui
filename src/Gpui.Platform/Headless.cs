@@ -164,7 +164,7 @@ public sealed class HeadlessWindow(WindowParams options) : IPlatformWindow
             return false;
         }
         _frameRequested = false;
-        Callbacks.RequestFrame?.Invoke();
+        Callbacks.RequestFrame?.Invoke(default);
         return _frameRequested;
     }
 

@@ -44,7 +44,7 @@ public sealed class WaylandVulkanTests(HeadlessWeston weston) : IClassFixture<He
         // the commit Mesa makes, so the compositor answers it and the next frame can be drawn.
         int frames = window.CommittedFrames;
         RunUntil(platform, () => !window.FrameCallbackPending);
-        window.Callbacks.RequestFrame = () => window.Draw(EmptyScene());
+        window.Callbacks.RequestFrame = _ => window.Draw(EmptyScene());
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > frames && !window.FrameCallbackPending);
 

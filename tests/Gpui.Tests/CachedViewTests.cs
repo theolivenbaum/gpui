@@ -109,6 +109,20 @@ public class CachedViewTests
     private static Quad[] QuadsOfColor(TestWindowHandle<RootView> window, uint rgb) =>
         [.. window.Scene.Quads.AsSpan().ToArray().Where(q => q.Background.SolidColor == (Hsla)Rgb(rgb))];
 
+    // Rust's request_frame with `force_render` (a GPU device was recovered with a new, empty atlas) refreshes the window
+    // so cached views render again instead of replaying sprites that point at the old atlas.
+    [Fact]
+    public void AForcedFrameRendersCachedViewsAgain()
+    {
+        (TestAppContext cx, TestWindowHandle<RootView> window) = Open();
+        Assert.Equal(1, First(cx, window).Renders);
+        window.PlatformWindow.Callbacks.RequestFrame!(new RequestFrameOptions());
+        Assert.Equal(1, First(cx, window).Renders);
+        window.PlatformWindow.Callbacks.RequestFrame!(new RequestFrameOptions { ForceRender = true });
+        Assert.Equal(2, First(cx, window).Renders);
+        Assert.Equal(2, Second(cx, window).Renders);
+    }
+
     [Fact]
     public void CachedViewIsNotRenderedAgainWhenAnUnrelatedViewNotifies()
     {

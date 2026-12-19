@@ -154,10 +154,23 @@ public sealed record ClipboardItem(string Text)
     public static ClipboardItem FromImage(Image image) => new("") { Image = image };
 }
 
+/// <summary>
+/// What a platform asks of a frame (Rust's <c>RequestFrameOptions</c>). Not ported: <c>require_presentation</c> (the
+/// port presents whenever it draws) and the profiler's request timestamps.
+/// </summary>
+public readonly record struct RequestFrameOptions
+{
+    /// <summary>
+    /// Render everything again, cached views included, even when nothing changed: the renderer lost its GPU device and
+    /// recreated it with an empty atlas, so reused output would point at sprites that no longer exist.
+    /// </summary>
+    public bool ForceRender { get; init; }
+}
+
 /// <summary>Callbacks a platform window invokes. All are called on the main thread.</summary>
 public sealed class PlatformWindowCallbacks
 {
-    public Action? RequestFrame;
+    public Action<RequestFrameOptions>? RequestFrame;
     public Func<PlatformInput, DispatchEventResult>? Input;
     public Action<bool>? ActiveStatusChange;
     public Action<bool>? HoverStatusChange;

@@ -26,7 +26,7 @@ public sealed class WaylandLayerShellTests(SwayFixture sway) : IClassFixture<Swa
         WaylandWindow window = OpenRawWindow(platform, width, height, options);
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.Callbacks.Input = _ => new DispatchEventResult(true, false);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0, describe: sway.ReadLog);

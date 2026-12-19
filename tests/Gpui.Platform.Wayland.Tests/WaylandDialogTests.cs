@@ -17,7 +17,7 @@ public sealed class WaylandDialogTests(SeatWeston weston) : IClassFixture<SeatWe
             new Bounds<Pixels>(default, new Size<Pixels>(200, 100)), new WindowOptions { Kind = kind }));
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.RequestFrame();
         return window;
     }

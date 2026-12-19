@@ -14,7 +14,7 @@ public sealed class WaylandPopupTests(SwayFixture sway) : IClassFixture<SwayFixt
         var window = (WaylandWindow)platform.OpenWindow(id, new WindowParams(new Bounds<Pixels>(default, new Size<Pixels>(width, height)), options ?? new WindowOptions()));
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.Callbacks.Input = _ => new DispatchEventResult(true, false);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0, describe: sway.ReadLog);
@@ -121,7 +121,7 @@ public sealed class WestonPopupTests(DesktopWeston weston) : IClassFixture<Deskt
         var window = (WaylandWindow)platform.OpenWindow(id, new WindowParams(new Bounds<Pixels>(default, new Size<Pixels>(width, height)), options ?? new WindowOptions()));
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.Callbacks.Input = _ => new DispatchEventResult(true, false);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0, describe: weston.ReadLog);

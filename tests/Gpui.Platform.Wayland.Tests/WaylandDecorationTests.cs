@@ -12,7 +12,7 @@ public sealed class WaylandDecorationTests(DesktopWeston weston) : IClassFixture
         WaylandWindow window = OpenRawWindow(platform, width, height, options);
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0, describe: weston.ReadLog);
         return window;
@@ -88,7 +88,7 @@ public sealed class WaylandInteractiveResizeTests(DesktopSeatWeston weston) : IC
         WaylandWindow window = OpenRawWindow(platform, 300, 200);
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         var downs = new List<MouseDownEvent>();
         window.Callbacks.Input = input =>
         {

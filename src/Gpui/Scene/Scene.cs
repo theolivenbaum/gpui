@@ -471,12 +471,36 @@ public sealed class Scene
     }
 
     /// <summary>Sorts primitives into paint order. Call once after painting.</summary>
+    /// <summary>
+    /// Drops every paint of a native view but its first (Rust's <c>keep_first_painted_native_views</c>): a reused cached
+    /// view replays its record even when the view was painted earlier in the frame.
+    /// </summary>
+    private void KeepFirstPaintedNativeViews()
+    {
+        List<PaintNativeView> views = NativeViews;
+        int kept = 0;
+        for (int i = 0; i < views.Count; i++)
+        {
+            bool seen = false;
+            for (int j = 0; j < kept && !seen; j++)
+            {
+                seen = views[j].Id == views[i].Id;
+            }
+            if (!seen)
+            {
+                views[kept++] = views[i];
+            }
+        }
+        views.RemoveRange(kept, views.Count - kept);
+    }
+
     public void Finish()
     {
         if (_layerStack.Count != 0)
         {
             throw new InvalidOperationException("Unbalanced scene layers.");
         }
+        KeepFirstPaintedNativeViews();
         Sort(Shadows, static (in Shadow s) => (ulong)s.Order.Value << 32);
         Sort(Quads, static (in Quad q) => (ulong)q.Order.Value << 32);
         Sort(Paths, static (in PaintedPath p) => (ulong)p.Order.Value << 32);

@@ -149,7 +149,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
             return false;
         }
         _frameRequested = false;
-        Callbacks.RequestFrame?.Invoke();
+        Callbacks.RequestFrame?.Invoke(default);
         return _frameRequested;
     }
 

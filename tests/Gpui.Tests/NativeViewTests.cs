@@ -177,4 +177,60 @@ public class NativeViewTests
         HostOf(cx, window).NativeView!.Detach();
         Assert.Equal(0, window.PlatformWindow.AttachedNativeViews);
     }
+
+    private sealed class NativeLeaf : IRender<NativeLeaf>
+    {
+        public required NativeView View;
+        public int Renders;
+
+        public IIntoElement Render(Window window, Context<NativeLeaf> cx)
+        {
+            Renders++;
+            return Div().Size(Px(100)).Child(View);
+        }
+    }
+
+    private sealed class CachingHost : IRender<CachingHost>
+    {
+        public required Entity<NativeLeaf> Leaf;
+        public bool Twice;
+
+        public IIntoElement Render(Window window, Context<CachingHost> cx) =>
+            Div().SizeFull().Flex()
+                .When(Twice, d => d.Child(Div().Absolute().Left(Px(200)).Top(Px(0)).Size(Px(40)).Child(cx.App.Read(Leaf).View)))
+                .Child(Leaf.Cached(new StyleRefinement().Size(Px(100))));
+    }
+
+    // A reused cached view replays its native view's paint record (Rust replays it with the scene's primitives); a
+    // native view also painted elsewhere still shows only where it was painted first (`keep_first_painted_native_views`).
+    [Fact]
+    public void AReusedCachedViewKeepsItsNativeView()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((w, app) =>
+        {
+            Assert.True(NativeView.TryCreate(0x1234, w, app, out NativeView? view));
+            return app.New(() => new CachingHost { Leaf = app.New(() => new NativeLeaf { View = view! }) });
+        }, new Size<Pixels>(400, 300));
+        Entity<NativeLeaf> leaf = cx.Update(app => window.RootView.Read(app).Leaf);
+        PaintNativeView first = Assert.Single(window.Scene.NativeViews);
+
+        cx.Update(app => window.RootView.Update(app, (_, rcx) => rcx.Notify()));
+        window.DrawIfDirty();
+        Assert.Equal(1, cx.Update(app => leaf.Read(app).Renders));
+        Assert.Equal(first, Assert.Single(window.Scene.NativeViews));
+        Assert.Equal(first.Id, window.Window.HitTestNativeView(new Point<Pixels>(50, 50)));
+
+        // Painted before the reused view too: that first paint wins over the replayed one.
+        cx.Update(app => window.RootView.Update(app, (root, rcx) =>
+        {
+            root.Twice = true;
+            rcx.Notify();
+        }));
+        window.DrawIfDirty();
+        Assert.Equal(1, cx.Update(app => leaf.Read(app).Renders));
+        PaintNativeView painted = Assert.Single(window.Scene.NativeViews);
+        Assert.Equal(200f * window.Window.ScaleFactor, painted.Bounds.Origin.X.Value);
+        Assert.Equal(painted.Id, window.Window.HitTestNativeView(new Point<Pixels>(210, 10)));
+    }
 }

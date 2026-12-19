@@ -727,8 +727,10 @@ Last updated: 2026-12-19 (Linux container session).
     frame (they fall back to software only if no device can be created). Atlas texture ids are unique process-wide,
     so scenes painted for the old atlas skip their sprites. Tested with a simulated loss under Xvfb
     (`ALostDeviceIsRecreatedInPlace`); a real GPU reset is untested. The lost shared device is not destroyed (other
-    windows may still hold resources on it). ⬜ Cached views that replay pre-loss paint output keep stale tiles until
-    they re-render (same as the software fallback).
+    windows may still hold resources on it). ✅ Cached views no longer replay pre-loss paint output: X11/Wayland
+    windows ask for the next frame with `RequestFrameOptions.ForceRender` (Rust's `force_render`) after a recovery or a
+    fall back to software, and the window refreshes, so every view renders again with the new atlas
+    (`CachedViewTests.AForcedFrameRendersCachedViewsAgain`, mutation-checked).
   - ✅ Wayland windows use it with `GPUI_RENDERER=vulkan` (`Wayland/WaylandVulkanPresenter.cs`; frame callback requested
     before the present so pacing still works), tested on headless Weston + lavapipe with screenshots. ⬜ Win32/Metal surfaces.
   - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer (wgpu's `opaque_quads`
@@ -892,8 +894,10 @@ Last updated: 2026-12-19 (Linux container session).
 - Native views (core, `src/Gpui/Window/NativeView.cs`): ✅ `NativeView.TryCreate`/`ReserveAction`/`SetBackground`/
   `Detach`, the element (hitbox + `Scene.NativeViews` paint record, first paint wins), focus sync, platform focus,
   hit testing and Rust's reserved/pending key rule before the view; the `IPlatformWindow` seam defaults to "can't
-  composite" (Linux and Windows, as in Rust); the test window attaches them (`NativeViewTests`). ⬜ Replaying a native
-  view's paint record inside a reused cached view; ending IME composition before focusing a native view.
+  composite" (Linux and Windows, as in Rust); the test window attaches them (`NativeViewTests`). ✅ A reused cached view
+  replays its native views' paint records (`PaintIndex.NativeViews`; Rust replays them as scene primitives), and the
+  scene keeps only each view's first paint when it finishes (`keep_first_painted_native_views`;
+  `AReusedCachedViewKeepsItsNativeView`, mutation-checked). ⬜ Ending IME composition before focusing a native view.
 - Linux windowing modes: ✅ `LinuxPlatform` (`src/Gpui.Platform/LinuxPlatform.cs`, `Application.Linux(WindowingModes)`,
   `WithWindowing`, `WithQuitMode`), Rust's `LinuxPlatform`/`DisplayConnection`: one main-thread queue, and a headless,
   X11 or Wayland connection whose loop runs in turn; `App.RequestWindowing`/`GraphicalEnvironment`/`CompositorName`
@@ -930,7 +934,7 @@ Last updated: 2026-12-19 (Linux container session).
   basic `Text` is an extension), `Table` and `Cache.GetItems` (AccessKit's Unix adapter implements neither), relations
   (GPUI sets no labelled-by/controls), registered-event filtering (AccessKit doesn't filter either).
   🧪 against Orca itself (not installed here).
-- Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
+- Windows: 🧪 see checklist above. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
   ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend
   uses the `IPlatform` defaults, so nothing is shown). ⬜ `RequestWindowing` (Rust checks `GraphicalEnvironment.SessionId`
   against the process's session).
@@ -938,7 +942,7 @@ Last updated: 2026-12-19 (Linux container session).
   Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
   ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
   implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops today, so Windows windows never build a tree).
-- macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
+- macOS: 🧪 see checklist above. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
   `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
   ⬜ Native views (Rust's `window/native_views.rs`): `AttachNativeView` (retain the `NSView` in a GPUI-owned container

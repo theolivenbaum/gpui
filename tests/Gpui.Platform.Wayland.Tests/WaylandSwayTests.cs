@@ -27,7 +27,7 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
         WaylandWindow window = OpenRawWindow(platform, options: options);
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.Callbacks.Input = _ => new DispatchEventResult(true, false);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0, describe: sway.ReadLog);
@@ -92,7 +92,7 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
         window.Callbacks.DisplayChanged = () => changes++;
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0 && changes > 0, describe: sway.ReadLog);
         Assert.Equal(1, changes);
@@ -445,7 +445,7 @@ public sealed class WaylandFractionalScaleTests(FractionalSway sway) : IClassFix
         WaylandWindow window = OpenRawWindow(platform);
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         float? reportedScale = null;
         window.Callbacks.Resize = (_, scale) => reportedScale = scale;
         window.RequestFrame();

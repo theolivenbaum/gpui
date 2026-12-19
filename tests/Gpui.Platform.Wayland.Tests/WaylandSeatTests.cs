@@ -25,7 +25,7 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         WaylandWindow window = OpenRawWindow(platform);
         var scene = new Scene();
         scene.Finish();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > 0 && window.IsActive);
         return window;

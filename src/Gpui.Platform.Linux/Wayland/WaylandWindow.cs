@@ -45,6 +45,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
     private bool _maximized;
     private bool _fullscreen;
     private bool _frameRequested;
+    // Set when the renderer's atlas was replaced: the next frame request renders cached views again.
+    private bool _forceRender;
     private bool _needsCommit;
     private bool _disposed;
     private int _preferredBufferScale;
@@ -1167,7 +1169,10 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
         if (_frameRequested && _frameCallback == 0)
         {
             _frameRequested = false;
-            Callbacks.RequestFrame?.Invoke();
+            // A pending forced render (after a device recovery) goes with the next frame request, as in Rust.
+            bool force = _forceRender;
+            _forceRender = false;
+            Callbacks.RequestFrame?.Invoke(new RequestFrameOptions { ForceRender = force });
             if (!_disposed)
             {
                 _platform.AfterFrame(this);
@@ -1211,13 +1216,16 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
             _frameCallback = 0;
             if (repaint)
             {
-                // The device was recreated in place with a new atlas: nothing was committed, paint again.
+                // The device was recreated in place with a new atlas: nothing was committed; render everything again
+                // with it (cached views too, whose replayed sprites point at the old atlas).
                 _frameRequested = true;
+                _forceRender = true;
                 return;
             }
-            // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
+            // This scene's sprites live in the Vulkan atlas: render again next frame with the software atlas.
             vulkan.Dispose();
             _vulkan = null;
+            _forceRender = true;
             _frameRequested = true;
             return;
         }

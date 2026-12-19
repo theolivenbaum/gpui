@@ -22,7 +22,7 @@ public sealed class WaylandDeadKeyTests(DeadKeySeatWeston weston) : IClassFixtur
         var scene = new Scene();
         scene.Finish();
         var keys = new List<KeyDownEvent>();
-        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.RequestFrame = _ => window.Draw(scene);
         window.Callbacks.Input = input =>
         {
             if (input is KeyDownEvent key)

@@ -30,7 +30,8 @@ internal readonly record struct PaintIndex(
     int ViewEdges,
     int Elements,
     int AccessedEntities,
-    TextSystem.LineLayoutIndex Lines);
+    TextSystem.LineLayoutIndex Lines,
+    int NativeViews);
 
 /// <summary>Reasons to render cached views every frame instead of reusing their output.</summary>
 [Flags]
@@ -221,7 +222,8 @@ public sealed partial class Window
             frame.ViewEdges.Count,
             frame.Elements.Count,
             frame.AccessedEntities.Count,
-            _app.TextSystemCore.LayoutIndex());
+            _app.TextSystemCore.LayoutIndex(),
+            frame.Scene.NativeViews.Count);
     }
 
     /// <summary>Copies what the previous frame recorded between two prepaint indices into this frame (GPUI's <c>reuse_prepaint</c>).</summary>
@@ -290,7 +292,8 @@ public sealed partial class Window
         index.ViewEdges - from.ViewEdges + to.ViewEdges,
         index.Elements - from.Elements + to.Elements,
         index.AccessedEntities - from.AccessedEntities + to.AccessedEntities,
-        Shift(index.Lines, from.Lines, to.Lines));
+        Shift(index.Lines, from.Lines, to.Lines),
+        index.NativeViews - from.NativeViews + to.NativeViews);
 
     private static TextSystem.LineLayoutIndex Shift(TextSystem.LineLayoutIndex index, TextSystem.LineLayoutIndex from, TextSystem.LineLayoutIndex to) =>
         new(to.Generation, index.Lines - from.Lines + to.Lines, index.Texts - from.Texts + to.Texts);
@@ -314,6 +317,12 @@ public sealed partial class Window
         Frame next = _nextFrame;
         PaintIndex target = CurrentPaintIndex();
         next.Scene.Replay(previous.Scene, start.SceneOperations, end.SceneOperations);
+        // Native views' paint records replay with the scene, as Rust's are primitives; a view painted earlier in this
+        // frame too is dropped again when the scene finishes (only its first paint counts).
+        for (int i = start.NativeViews; i < end.NativeViews; i++)
+        {
+            next.Scene.NativeViews.Add(previous.Scene.NativeViews[i]);
+        }
         for (int i = start.MouseListeners; i < end.MouseListeners; i++)
         {
             next.MouseListeners.Add(previous.MouseListeners[i]);

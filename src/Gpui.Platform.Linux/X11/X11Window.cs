@@ -792,6 +792,9 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     public void RequestFrame() => _frameRequested = true;
 
+    // Set when the renderer's atlas was replaced: the next frame request renders cached views again.
+    private bool _forceRender;
+
     /// <summary>A zenity/kdialog message box; null (GPUI draws the prompt in the window) when neither is installed.</summary>
     public Task<int>? Prompt(PromptLevel level, string message, string? detail, IReadOnlyList<PromptButton> answers) =>
         LinuxFileDialogs.FindTool() is { } tool ? LinuxFileDialogs.Prompt(tool, level, message, detail, answers) : null;
@@ -804,7 +807,10 @@ internal sealed unsafe class X11Window : IPlatformWindow
             return false;
         }
         _frameRequested = false;
-        Callbacks.RequestFrame?.Invoke();
+        // A pending forced render (after a device recovery) goes with the next frame request, as in Rust.
+        bool force = _forceRender;
+        _forceRender = false;
+        Callbacks.RequestFrame?.Invoke(new RequestFrameOptions { ForceRender = force });
         return _frameRequested;
     }
 
@@ -820,16 +826,19 @@ internal sealed unsafe class X11Window : IPlatformWindow
             {
                 if (repaint)
                 {
-                    // The device was recreated with a new atlas: paint again with it.
+                    // The device was recreated with a new atlas: render everything again with it (cached views too,
+                    // whose replayed sprites point at the old atlas).
+                    _forceRender = true;
                     RequestFrame();
                     return;
                 }
                 FrameCount++;
                 return;
             }
-            // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
+            // This scene's sprites live in the Vulkan atlas: render again next frame with the software atlas.
             _vulkan = null;
             vulkan.Dispose();
+            _forceRender = true;
             RequestFrame();
             return;
         }

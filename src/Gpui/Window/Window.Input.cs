@@ -17,9 +17,18 @@ public sealed partial class Window
     private void HookPlatformCallbacks()
     {
         PlatformWindowCallbacks callbacks = PlatformWindow.Callbacks;
-        callbacks.RequestFrame = () =>
+        callbacks.RequestFrame = options =>
         {
-            if (_dirty && !_disposed)
+            if (_disposed)
+            {
+                return;
+            }
+            if (options.ForceRender)
+            {
+                // Bypass cached view reuse so stale atlas tiles aren't replayed after a device recovery (Rust's force_render).
+                Refresh();
+            }
+            if (_dirty)
             {
                 Draw();
             }

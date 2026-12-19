@@ -147,7 +147,7 @@ internal sealed unsafe class Win32Window : IPlatformWindow
             return false;
         }
         _frameRequested = false;
-        Callbacks.RequestFrame?.Invoke();
+        Callbacks.RequestFrame?.Invoke(default);
         return _frameRequested;
     }
 
