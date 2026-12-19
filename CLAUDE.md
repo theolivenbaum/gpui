@@ -49,6 +49,12 @@ repo bump `<Version>` in `src/HarfBuzz/HarfBuzz.csproj`, run `./pack.sh`, copy
 old one), and bump `HarfBuzz.Net` in `Directory.Packages.props`. Shaping bugs are
 fixed there, not here.
 
+`OpenTypeTextSystem.LayoutLine` itemizes each line with `HarfBuzz.Unicode.TextItemizer`
+(UAX #9 bidi levels, UAX #24 scripts) intersected with the font runs, shapes each run in its
+direction, and lays runs out in visual order. `ShapedRun.Direction` marks right-to-left runs,
+whose glyphs come with decreasing `Index`; `LineLayout.XForIndex`/`ClosestIndexForX` handle
+both directions. Code that walks glyphs must not assume `Index` increases with x.
+
 ## Building and testing
 
 The container installs the SDK at `/root/.dotnet` (not on PATH by default):

@@ -141,11 +141,24 @@ Last updated: 2026-12-18 (Linux container session).
 ## Text (`HarfBuzz.Net` package, `src/Gpui.Text`)
 - Shaping/parsing/rasterization moved to the HarfBuzz.Net repository (curiosity-ai/harfbuzz), a full C# port of
   HarfBuzz in progress; consumed from the local feed `packages/` until published. Its own TODO.md tracks shaping work.
-- ✅ TrueType/CFF outlines, cmap 0/4/6/12/13, kern, GDEF/GSUB/GPOS, HarfBuzz-matching shaping for Latin/Cyrillic/Greek,
-  font collections and CSS matching, fallback, SIMD coverage rasterizer, zero steady-state allocations.
-- ⬜ Variable fonts (fvar/gvar/HVAR/CFF2) — common for system UI fonts.
+- ✅ HarfBuzz.Net 0.1.0-preview.2: the full managed HarfBuzz shaping pipeline (all OpenType complex
+  shapers: Arabic, Hebrew, Indic, Khmer, Myanmar, USE, Thai, Hangul; 95.6% of HarfBuzz's in-house
+  shaping tests, 100% of AOTS; differential tests against native HarfBuzz), TrueType/CFF outlines,
+  font collections and CSS matching, SIMD coverage rasterizer.
+- ✅ Bidi and script itemization per line (`TextItemizer`: UAX #9 + UAX #24), runs shaped in their
+  direction and laid out in visual order, per-cluster font fallback in both directions,
+  direction-aware `XForIndex`/`ClosestIndexForX` (`ShapedRun.Direction`); tests in
+  `tests/Gpui.Tests/BidiTextTests.cs` (Hebrew/Arabic/Devanagari via Noto fonts when installed).
+- 🟡 Wrapping (`TextSystem.ComputeWraps`) and wrapped-line painting split lines at visual x
+  positions, which is only right for left-to-right lines. Lines with right-to-left runs should be
+  wrapped in logical order and each visual line re-ordered (UAX #9 L1–L2 per line). Paragraph
+  direction is always taken from the first strong character (no explicit RTL paragraphs or
+  right alignment by default). Pre/post context is not passed across font-run boundaries, so
+  Arabic joining breaks where the font changes mid-word.
+- ⬜ Variable font instances from GPUI's font API (HarfBuzz.Net shapes with variations; GPUI passes none),
+  gvar outlines in the rasterizer, CFF2.
 - ⬜ Color glyphs (COLR/CPAL, CBDT, sbix) → polychrome emoji sprites.
-- ⬜ Bidi + complex scripts (Arabic joining, Indic), cmap 14, hinting, LCD subpixel AA.
+- ⬜ Hinting, LCD subpixel AA.
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 
 ## Renderers

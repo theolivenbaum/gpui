@@ -27,9 +27,12 @@ Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3
 | `layout/nested_wrap_d5_b4` | 7.39 ms | 3.35 ms | 0.45× | 0 B |
 | `port_only/software_render_labels_1280x800` | — | 838.4 µs | — | 0 B |
 | `port_only/vulkan_render_labels_1280x800` (lavapipe) | — | 6.70 ms | — | 0 B |
-| `text/layout_line_code_ligatures` | 60.1 µs | 33.1 µs | 0.55× | 4.5 KB |
-| `text/layout_line_latin_80` | 27.8 µs | 19.9 µs | 0.72× | 5.3 KB |
-| `text/rasterize_glyph_16px_2x` | 6.5 µs | 9.2 µs | 1.41× | 472 B |
+| `text/layout_line_code_ligatures` | 58.7 µs | 43.5 µs | 0.74× | 6.0 KB |
+| `text/layout_line_latin_80` | 27.2 µs | 30.1 µs | 1.11× | 7.2 KB |
+| `text/rasterize_glyph_16px_2x` | 6.6 µs | 8.7 µs | 1.32× | 472 B |
+
+The `text/*` rows were re-measured with HarfBuzz.Net 0.1.0-preview.2 (the full managed HarfBuzz
+port, plus bidi and script itemization per line); the other rows predate it.
 
 ### What each benchmark measures
 
@@ -53,9 +56,12 @@ Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3
   work (cache lookups, sprite emission) and text measurement during layout are the remaining gaps.
   Both frame benchmarks are allocation-light in C# (≈5–10 KB per frame) thanks to per-frame element
   pooling, which mirrors Rust's element arena.
-- **Text shaping** is faster in the port, but **not like for like**: the port's shaper skips work
-  that cosmic-text does (bidi analysis, script itemization for complex scripts). Rasterization is
-  1.4× slower, mostly because the port flattens curves at 0.01 px for FreeType-matching coverage.
+- **Text shaping** is now like for like: both sides run bidi analysis (UAX #9), script
+  itemization (UAX #24) and HarfBuzz shaping (rustybuzz in cosmic-text, the managed HarfBuzz.Net
+  port here) per line. The port is 1.1× slower on plain Latin and 0.74× (faster) on
+  ligature-heavy code; HarfBuzz.Net itself is still 2–5× slower than native HarfBuzz (see its
+  TODO.md), so there is headroom. Rasterization is 1.3× slower, mostly because the port flattens
+  curves at 0.01 px for FreeType-matching coverage.
 - **Layout:** `flex_grid` (identical results on both sides) is 1.5× slower in C#, mostly in the
   flexbox algorithm's large per-item structs and nullable-float arithmetic.
 - ⚠️ **`nested_wrap` is not comparable.** The port is a translation of Taffy **0.9.2**; GPUI uses
