@@ -207,6 +207,14 @@ public sealed partial class App : AppContextBase
         Updating(() => { });
     }
 
+    private void ReleaseDroppedFocusHandles()
+    {
+        foreach (Window window in _windows.Values)
+        {
+            window.BlurIfFocusReleased();
+        }
+    }
+
     private void ReleaseDroppedEntities()
     {
         while (Entities.TryTakeReleased(out EntitySlot? slot))
@@ -280,6 +288,7 @@ public sealed partial class App : AppContextBase
             while (true)
             {
                 ReleaseDroppedEntities();
+                ReleaseDroppedFocusHandles();
                 if (_pendingEffects.TryDequeue(out Effect? effect))
                 {
                     Apply(effect);

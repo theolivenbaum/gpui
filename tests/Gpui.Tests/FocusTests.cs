@@ -98,3 +98,54 @@ public class DefaultColorsTests
         Assert.Same(Colors.Light, cx.Update(app => app.DefaultColors()));
     }
 }
+
+/// <summary>
+/// Focus handles are released like entities (GC-assisted): a window whose focused handle is no
+/// longer reachable is blurred at the next effect flush (GPUI's <c>release_dropped_focus_handles</c>).
+/// Port of window.rs <c>test_dropped_focus_handle_blurs_only_its_windows</c>.
+/// </summary>
+public class FocusReleaseTests
+{
+    private sealed class EmptyView : IRender<EmptyView>
+    {
+        public IIntoElement Render(Window window, Context<EmptyView> cx) => Div();
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void FocusFreshHandles(Window[] windows) =>
+        // The handles are only referenced by this method's frame, so they're unreachable once it returns.
+        FocusShared(windows[0], windows[1], new FocusHandle(), windows[2], new FocusHandle());
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void FocusShared(Window a, Window b, FocusHandle shared, Window c, FocusHandle other)
+    {
+        a.Focus(shared);
+        b.Focus(shared);
+        c.Focus(other);
+    }
+
+    [Fact]
+    public void DroppedFocusHandleBlursOnlyItsWindows()
+    {
+        var cx = new TestAppContext(0);
+        Window[] windows = [.. Enumerable.Range(0, 5).Select(_ => cx.OpenWindow((_, app) => app.New(() => new EmptyView())).Window)];
+        var survivor = new FocusHandle();
+        cx.Update(_ => FocusFreshHandles(windows));
+        cx.Update(_ => windows[3].Focus(survivor));
+        foreach (Window window in windows)
+        {
+            window.Draw();
+        }
+        Assert.NotNull(windows[0].FocusedId);
+
+        cx.App.CollectReleasedEntities();
+
+        Assert.Null(windows[0].FocusedId);
+        Assert.Null(windows[1].FocusedId);
+        Assert.Null(windows[2].FocusedId);
+        Assert.Equal(survivor.Id, windows[3].FocusedId);
+        Assert.Same(survivor, windows[3].FocusedHandle);
+        Assert.Null(windows[4].FocusedId);
+        GC.KeepAlive(survivor);
+    }
+}

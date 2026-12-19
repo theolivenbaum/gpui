@@ -12,6 +12,8 @@ internal sealed class InteractiveState
     public MouseDownEvent? PendingClick;
     public bool TooltipPending;
     public int TooltipGeneration;
+    public bool TooltipHidePending;
+    public int TooltipHideGeneration;
 }
 
 /// <summary>

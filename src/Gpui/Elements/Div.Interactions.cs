@@ -6,6 +6,9 @@ public partial class Div
     /// <summary>How long the mouse must rest on an element before its tooltip shows (GPUI's <c>DEFAULT_TOOLTIP_SHOW_DELAY</c>).</summary>
     public static readonly TimeSpan TooltipShowDelay = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>How long a hoverable tooltip stays after the mouse leaves it and its element (GPUI's <c>HOVERABLE_TOOLTIP_HIDE_DELAY</c>).</summary>
+    public static readonly TimeSpan HoverableTooltipHideDelay = TimeSpan.FromMilliseconds(500);
+
     /// <summary>How far the mouse must move with the button down before a drag starts (GPUI's <c>DRAG_THRESHOLD</c>).</summary>
     public const float DragThreshold = 2f;
 
@@ -13,6 +16,7 @@ public partial class Div
     private (string Group, StyleRefinement Style)? _groupHoverStyle;
     private (string Group, StyleRefinement Style)? _groupActiveStyle;
     private Func<Window, App, IIntoElement>? _tooltip;
+    private bool _tooltipHoverable;
     private DragListener? _dragListener;
     private List<(Type Type, Action<object, Window, App> Handler)>? _dropListeners;
     private List<(Type Type, StyleRefinement Style)>? _dragOverStyles;
@@ -29,6 +33,7 @@ public partial class Div
         _groupHoverStyle = null;
         _groupActiveStyle = null;
         _tooltip = null;
+        _tooltipHoverable = false;
         _dragListener = null;
         _dropListeners = null;
         _dragOverStyles = null;
@@ -77,6 +82,19 @@ public partial class Div
     public Div Tooltip(Func<Window, App, IIntoElement> build)
     {
         _tooltip = build;
+        _tooltipHoverable = false;
+        return this;
+    }
+
+    /// <summary>
+    /// Like <see cref="Tooltip"/>, but the tooltip itself can be hovered: it stays while the mouse is
+    /// over it, and hides <see cref="HoverableTooltipHideDelay"/> after the mouse leaves both it and
+    /// this element (GPUI's <c>hoverable_tooltip</c>). Requires an id.
+    /// </summary>
+    public Div HoverableTooltip(Func<Window, App, IIntoElement> build)
+    {
+        _tooltip = build;
+        _tooltipHoverable = true;
         return this;
     }
 
@@ -285,11 +303,11 @@ public partial class Div
 
         if (_tooltip is { } build && state is not null)
         {
-            RegisterTooltipListeners(hitbox, build, state, window);
+            RegisterTooltipListeners(hitbox, build, _tooltipHoverable, state, window);
         }
     }
 
-    private static void RegisterTooltipListeners(Hitbox hitbox, Func<Window, App, IIntoElement> build, InteractiveState state, Window window)
+    private static void RegisterTooltipListeners(Hitbox hitbox, Func<Window, App, IIntoElement> build, bool hoverable, InteractiveState state, Window window)
     {
         window.OnMouseEvent<MouseMoveEvent>((e, phase, w, cx) =>
         {
@@ -297,13 +315,27 @@ public partial class Div
             {
                 return;
             }
+            bool visible = ReferenceEquals(w.TooltipOwner, state);
             bool hovered = hitbox.IsHovered(w) && e.PressedButton is null && !cx.HasActiveDrag;
+            if (!hovered && visible && hoverable)
+            {
+                if (w.TooltipContainsMouse)
+                {
+                    CancelTooltipHide(state);
+                }
+                else
+                {
+                    ScheduleTooltipHide(state, w, cx);
+                }
+                return;
+            }
             if (!hovered)
             {
                 CancelTooltip(state, w);
                 return;
             }
-            if (state.TooltipPending || ReferenceEquals(w.TooltipOwner, state))
+            CancelTooltipHide(state);
+            if (state.TooltipPending || visible)
             {
                 return;
             }
@@ -315,7 +347,7 @@ public partial class Div
                 if (state.TooltipGeneration == generation && state.TooltipPending)
                 {
                     state.TooltipPending = false;
-                    w.ShowTooltip(build, state);
+                    w.ShowTooltip(build, state, hoverable);
                 }
             });
         });
@@ -323,20 +355,60 @@ public partial class Div
         {
             if (phase == DispatchPhase.Capture)
             {
-                CancelTooltip(state, w);
+                CancelTooltipUnlessHoverable(state, hoverable, w);
             }
         });
         window.OnMouseEvent<ScrollWheelEvent>((_, phase, w, _) =>
         {
             if (phase == DispatchPhase.Capture)
             {
-                CancelTooltip(state, w);
+                CancelTooltipUnlessHoverable(state, hoverable, w);
             }
         });
     }
 
+    // A pending tooltip is cancelled; a visible hoverable one stays until the mouse leaves it (GPUI's
+    // `clear_active_tooltip_if_not_hoverable`).
+    private static void CancelTooltipUnlessHoverable(InteractiveState state, bool hoverable, Window window)
+    {
+        if (hoverable && ReferenceEquals(window.TooltipOwner, state))
+        {
+            return;
+        }
+        CancelTooltip(state, window);
+    }
+
+    private static void ScheduleTooltipHide(InteractiveState state, Window window, App cx)
+    {
+        if (state.TooltipHidePending)
+        {
+            return;
+        }
+        state.TooltipHidePending = true;
+        int generation = ++state.TooltipHideGeneration;
+        _ = cx.ForegroundExecutor.Spawn(async () =>
+        {
+            await cx.ForegroundExecutor.Timer(HoverableTooltipHideDelay);
+            if (state.TooltipHideGeneration == generation && state.TooltipHidePending)
+            {
+                state.TooltipHidePending = false;
+                window.HideTooltip(state);
+            }
+        });
+    }
+
+    private static void CancelTooltipHide(InteractiveState state)
+    {
+        if (state.TooltipHidePending)
+        {
+            state.TooltipHidePending = false;
+            state.TooltipHideGeneration++;
+        }
+    }
+
     private static void CancelTooltip(InteractiveState state, Window window)
     {
+        CancelTooltipHide(state);
         state.TooltipPending = false;
         state.TooltipGeneration++;
         window.HideTooltip(state);

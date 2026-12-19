@@ -127,13 +127,21 @@ Last updated: 2026-12-19 (Linux container session).
   `SvgElement.WithTimedTransformation(TimedTransformation)` (per-value easing, alternate, max fps). Tests:
   `AnimationTests` (ports of the Rust animation/spring/svg tests). Difference: Rust animates timed SVGs in the
   retained scene (`SpriteAnimation`) without rendering views; the port redraws the window each animation frame.
-- ⬜ Elements: `Surface`, hoverable tooltips,
-  external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
+- ✅ Hoverable tooltips (`Div.HoverableTooltip`, port of `hoverable_tooltip`/`ActiveTooltip::WaitingForHide`): the
+  tooltip stays while the mouse is over its drawn bounds, survives clicks and scrolls, and hides
+  `HoverableTooltipHideDelay` (500 ms) after the mouse leaves both it and its element; returning cancels the hide.
+  Tests in `InteractionTests`. Not ported: GPUI's prepaint-time visibility check for tooltips whose owner stops
+  being painted, and long-press tooltips (no touch input).
+- n/a `Surface`: GPUI's surface element only exists on macOS/iOS (`CVPixelBuffer`); revisit with the Metal renderer.
+- ⬜ Elements: external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
 - 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition on
   every backend remains.
 - ✅ Keymap: multi-keystroke sequences, context predicate grammar, NoAction, pending input timeout.
 - ✅ Tab stops: `FocusHandle.TabIndex/TabStop`, `Div.TabIndex/TabGroup`, `Window.FocusNext/FocusPrev` (port of `TabStopMap`).
-  ⬜ `FocusHandle` release tracking, focus-in/out listeners.
+  ✅ `FocusHandle` release tracking: the window holds its focused handle weakly and is blurred at the next effect
+  flush once the handle is garbage collected (GPUI's ref-counted `release_dropped_focus_handles`; GC-assisted like
+  entities, `App.CollectReleasedEntities()` forces it). Test: `FocusReleaseTests` (port of
+  `test_dropped_focus_handle_blurs_only_its_windows`). Focus-in/out listeners: ✅ (`Window.OnFocusIn/OnFocusOut/...`).
 - ⬜ Accessibility (AccessKit equivalent: UIA on Windows, NSAccessibility, AT-SPI).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
   🟡 Native prompt dialogs: X11 uses zenity/kdialog when installed (`LinuxFileDialogs.Prompt`); ⬜ NSAlert, TaskDialog, XDG portal, Wayland.

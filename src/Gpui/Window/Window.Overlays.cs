@@ -14,7 +14,11 @@ public sealed class ActiveDrag(object value, Func<Window, App, IIntoElement> ren
 }
 
 /// <summary>A tooltip requested by a hovered element: its contents and the mouse position when it was shown.</summary>
-internal sealed record ActiveTooltip(Func<Window, App, IIntoElement> Build, Point<Pixels> MousePosition, object Owner);
+internal sealed record ActiveTooltip(Func<Window, App, IIntoElement> Build, Point<Pixels> MousePosition, object Owner, bool Hoverable)
+{
+    /// <summary>Where the tooltip was last drawn, for hoverable tooltips.</summary>
+    public Bounds<Pixels> Bounds;
+}
 
 public sealed partial class Window
 {
@@ -193,9 +197,12 @@ public sealed partial class Window
     /// <summary>The element that owns the visible tooltip, if any.</summary>
     internal object? TooltipOwner => _activeTooltip?.Owner;
 
-    internal void ShowTooltip(Func<Window, App, IIntoElement> build, object owner)
+    /// <summary>Whether the mouse is over the visible tooltip, as last drawn.</summary>
+    internal bool TooltipContainsMouse => _activeTooltip is { } tooltip && tooltip.Bounds.Contains(MousePosition);
+
+    internal void ShowTooltip(Func<Window, App, IIntoElement> build, object owner, bool hoverable = false)
     {
-        _activeTooltip = new ActiveTooltip(build, MousePosition, owner);
+        _activeTooltip = new ActiveTooltip(build, MousePosition, owner, hoverable);
         Refresh();
     }
 
@@ -249,6 +256,7 @@ public sealed partial class Window
             origin = origin with { Y = y >= Pixels.Zero ? y : Pixels.Max(Pixels.Zero, ViewportSize.Height - size.Height) };
         }
         tip.PrepaintAt(origin, this, _app);
+        tooltip.Bounds = new Bounds<Pixels>(origin, size);
         _overlayElement = tip;
     }
 

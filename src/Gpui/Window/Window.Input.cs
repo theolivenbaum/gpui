@@ -9,7 +9,10 @@ public sealed partial class Window
     public FocusId? FocusedId => _focusedId;
 
     /// <summary>The focused handle, if any (GPUI's <c>window.focused()</c>).</summary>
-    public FocusHandle? FocusedHandle { get; private set; }
+    public FocusHandle? FocusedHandle => _focusedHandle is { } weak && weak.TryGetTarget(out FocusHandle? handle) ? handle : null;
+
+    // Weak, like GPUI's ref-counted focus handles: once no one holds the handle, the window blurs.
+    private WeakReference<FocusHandle>? _focusedHandle;
 
     private void HookPlatformCallbacks()
     {
@@ -163,7 +166,7 @@ public sealed partial class Window
             return;
         }
         _focusedId = handle.Id;
-        FocusedHandle = handle;
+        _focusedHandle = new WeakReference<FocusHandle>(handle);
         ResolveFocusPath(_renderedFrame);
         Refresh();
     }
@@ -171,9 +174,18 @@ public sealed partial class Window
     public void Blur()
     {
         _focusedId = null;
-        FocusedHandle = null;
+        _focusedHandle = null;
         _renderedFrame.FocusPath.Clear();
         Refresh();
+    }
+
+    /// <summary>Blurs the window if its focused handle was garbage collected (GPUI's <c>release_dropped_focus_handles</c>).</summary>
+    internal void BlurIfFocusReleased()
+    {
+        if (_focusedHandle is { } weak && !weak.TryGetTarget(out _))
+        {
+            Blur();
+        }
     }
 
     internal bool FocusPathContains(FocusId id) => CurrentFrameForQueries.FocusPath.Contains(id);
