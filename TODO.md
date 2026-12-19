@@ -289,7 +289,9 @@ Last updated: 2026-12-19 (Linux container session).
     → `IPlatform.OnKeyboardLayoutChange` when the layout name changes (E2E: setxkbmap two layouts + XkbLockGroup).
   - ✅ XInput 2.2 pointer events (core fallback; both E2E-tested), smooth-scroll valuators (🧪: Xvfb's XTest pointer has
     no scroll valuators, so only the wheel-button path is exercised), themed cursors via libXcursor, CursorStyle.None,
-    `HideCursorUntilMouseMoves`. ⬜ pinch gestures.
+    `HideCursorUntilMouseMoves`. ✅ Pinch gestures: XI 2.4 is announced, `XI_GesturePinchBegin/Update/End` selected
+    when the server has it, absolute scale → per-step `PinchEvent.Delta` (as Rust). Tested: the selection on Xvfb
+    (`XIGetSelectedEvents`) and the decoding from hand-built events (🧪 no touchpad gestures can be injected under Xvfb).
   - ✅ Displays from RandR 1.5 monitors (E2E with `xrandr --setmonitor`), scale from options → `GPUI_X11_SCALE_FACTOR`
     (number or `randr`) → Xft.dpi → RandR DPI. ✅ Per-monitor refresh rate (monitor output → CRTC → mode clock, Rust's
     `mode_refresh_rate`, 16 ms without a clock as under Xvfb); the loop paces frames at the fastest monitor with a

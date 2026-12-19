@@ -235,5 +235,43 @@ public sealed class PointerTests(XvfbFixture fixture) : IClassFixture<XvfbFixtur
         window.WaitForFrameAfter(frames);
     }
 
+    private sealed class PinchView : IRender<PinchView>
+    {
+        public readonly List<PinchEvent> Pinches = [];
+
+        public IIntoElement Render(Window window, Context<PinchView> cx) =>
+            Div().SizeFull().Bg(Rgb(0x223344)).OnPinch((e, _, _) => Pinches.Add(e));
+    }
+
+    [Fact]
+    public unsafe void PinchGesturesBecomePinchEventsWithScaleDeltas()
+    {
+        using X11TestApp app = X11TestApp.Start(Server);
+        Assert.SkipUnless(app.Invoke(_ => app.Platform.UsesXInput2), "No XInput 2.");
+        var window = app.OpenWindow(() => new PinchView());
+        // Xvfb speaks XI 2.4, so the window asks for gestures (a touchpad would send them).
+        Assert.True(app.Invoke(_ => app.Platform.XInput2!.SupportsGestures));
+        nuint xwindow = window.XWindow;
+        Assert.True(app.Invoke(_ => app.Platform.XInput2!.SelectsPinchGestures(xwindow)));
+
+        // XTest can't synthesize gestures: feed the decoded events as the cookie would carry them, from
+        // the event loop (outside an app update, like real input).
+        void Send(int type, double scale, int mods = 0) => app.Platform.Dispatcher.DispatchOnMainThread(new Gpui.Scheduler.Runnable(_ =>
+        {
+            var evt = new XIGesturePinchEvent { EvType = type, EventWindow = xwindow, EventX = 120, EventY = 80, Scale = scale, ModsEffective = mods };
+            app.Platform.XInput2!.HandlePinch(type, &evt);
+        }, null), Gpui.Scheduler.Priority.High);
+        Send(XInput2.XI_GesturePinchBegin, 1);
+        Send(XInput2.XI_GesturePinchUpdate, 1.25);
+        Send(XInput2.XI_GesturePinchUpdate, 1.5, mods: 4);
+        Send(XInput2.XI_GesturePinchEnd, 1.5);
+        app.WaitUntil(a => window.Handle.RootView(a).Read(a).Pinches.Count == 4, "the four pinch steps arrived");
+        PinchEvent[] pinches = window.Read(v => v.Pinches.ToArray());
+        Assert.Equal([TouchPhase.Started, TouchPhase.Moved, TouchPhase.Moved, TouchPhase.Ended], pinches.Select(p => p.Phase));
+        Assert.Equal([0f, 0.25f, 0.25f, 0f], pinches.Select(p => p.Delta));
+        Assert.Equal(new Point<Pixels>(120, 80), pinches[1].Position);
+        Assert.Equal(Modifiers.Control, pinches[2].Modifiers);
+    }
+
     private static void XClientPoll(Func<bool> condition, string description) => X11TestApp.Poll(condition, description);
 }

@@ -1235,6 +1235,20 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
     }
 
+    /// <summary>A pinch gesture step at device position (<paramref name="x"/>, <paramref name="y"/>).</summary>
+    internal void HandlePinch(double x, double y, float delta, Modifiers modifiers, TouchPhase phase)
+    {
+        float s = ScaleFactor;
+        var position = new Point<Pixels>((float)(x / s), (float)(y / s));
+        Modifiers = modifiers;
+        if (IsBlocked)
+        {
+            return;
+        }
+        MousePosition = position;
+        Dispatch(new PinchEvent(position, delta, modifiers, phase));
+    }
+
     internal void HandleXIButton(XIDeviceEvent* evt, bool pressed, bool sourceHasSmoothScrolling)
     {
         float s = ScaleFactor;
