@@ -204,16 +204,9 @@ public partial class Div
 
     private bool AcceptsDrag(ActiveDrag drag, Window window, App cx) => _canDrop is null || _canDrop(drag.Value, window, cx);
 
-    /// <summary>The paint-time refinements: group hover/active and drag-over. Port of part of <c>compute_style_internal</c>.</summary>
+    /// <summary>The paint-time refinements after hover and active: group active and drag-over. Port of part of <c>compute_style_internal</c>.</summary>
     private void RefinePaintTimeStyle(ref Style style, Window window, App cx)
     {
-        if (!cx.HasActiveDrag)
-        {
-            if (_groupHoverStyle is { } groupHover && window.StyleFromGroup(groupHover.Group) is { } groupHitbox && groupHitbox.IsHovered(window))
-            {
-                style.Refine(groupHover.Style);
-            }
-        }
         if (_groupActiveStyle is { } groupActive && window.StyleFromGroup(groupActive.Group) is { } activeHitbox
             && window.PendingMouseDown is { Button: MouseButton.Left } down && activeHitbox.Bounds.Contains(down.Position))
         {

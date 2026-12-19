@@ -5,6 +5,9 @@ internal sealed class InteractiveState
 {
     public bool Hovered;
     public bool Pressed;
+    // Whether the group this div's group hover style names was hovered at the last mouse move (GPUI's
+    // ElementHoverState.group): the style falls back to it where that group isn't being painted around it.
+    public bool GroupHovered;
     public Point<Pixels> ScrollOffset;
     public Size<Pixels> ContentSize;
     public Point<Pixels>? DragStart;
@@ -359,8 +362,8 @@ public partial class Div : Element, IStyled
     {
         EnsureTabIndexFocusHandle(id, window);
         ApplyInspectorStyle(window);
-        _state = id is { } gid && (IsInteractive || IsScrollable) ? window.ElementState<InteractiveState>(gid) : null;
-        ComputeStyle(window, ref _style);
+        _state = id is { } gid && (IsInteractive || IsScrollable || _groupHoverStyle is not null) ? window.ElementState<InteractiveState>(gid) : null;
+        ComputeStyle(window, ref _style, StylePhase.Layout);
         RefineLayoutStyle(id, ref _style, window, cx);
 
         _childLayouts.Clear();
@@ -391,7 +394,7 @@ public partial class Div : Element, IStyled
 
     // Writes into the element's style field: Style is a large struct, and copying it out was a visible share of
     // a frame of many divs.
-    private void ComputeStyle(Window window, ref Style style)
+    private void ComputeStyle(Window window, ref Style style, StylePhase phase)
     {
         style = Gpui.Style.Default;
         style.Refine(Style);
@@ -410,6 +413,10 @@ public partial class Div : Element, IStyled
                 style.Refine(_focusVisibleStyle);
             }
         }
+        if (_groupHoverStyle is { } groupHover && !window.App.HasActiveDrag && IsGroupHovered(groupHover.Group, window, phase))
+        {
+            style.Refine(groupHover.Style);
+        }
         if (_hoverStyle is not null && _state is { Hovered: true })
         {
             style.Refine(_hoverStyle);
@@ -418,6 +425,25 @@ public partial class Div : Element, IStyled
         {
             style.Refine(_activeStyle);
         }
+    }
+
+    /// <summary>
+    /// Whether the group a group hover style names is hovered (part of GPUI's <c>compute_style_internal</c>):
+    /// while painting, the innermost such group around this div; otherwise, or with no such group (a group
+    /// styling itself), what this div's mouse listener last saw, kept in its element state.
+    /// </summary>
+    private bool IsGroupHovered(string group, Window window, StylePhase phase) => phase switch
+    {
+        StylePhase.Paint when window.StyleFromGroup(group) is { } hitbox => hitbox.IsHovered(window),
+        StylePhase.Paint or StylePhase.Layout => _state is { GroupHovered: true },
+    };
+
+    private enum StylePhase
+    {
+        /// <summary>Request layout and prepaint: no groups are being painted.</summary>
+        Layout,
+        /// <summary>Paint: groups painted around this div are known.</summary>
+        Paint,
     }
 
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
@@ -630,6 +656,13 @@ public partial class Div : Element, IStyled
 
     protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
+        if (HasPaintTimeStyles)
+        {
+            // Group hover/active and drag-over depend on this frame's hit test, like GPUI's paint-time style,
+            // which is computed before a hidden element is skipped.
+            ComputeStyle(window, ref _style, StylePhase.Paint);
+            RefinePaintTimeStyle(ref _style, window, cx);
+        }
         if (_style.Display == Display.None || _style.Visibility == Visibility.Hidden)
         {
             return;
@@ -640,12 +673,6 @@ public partial class Div : Element, IStyled
             window.PushDispatchNode(_keyContext, _focusHandle);
             RegisterKeyListeners(window, cx);
             RegisterKeyboardClick(bounds, window);
-        }
-        if (HasPaintTimeStyles)
-        {
-            // Group hover/active and drag-over depend on this frame's hit test, like GPUI's paint-time style.
-            ComputeStyle(window, ref _style);
-            RefinePaintTimeStyle(ref _style, window, cx);
         }
         if (_tabGroup)
         {
@@ -659,6 +686,10 @@ public partial class Div : Element, IStyled
         if (pushedGroup)
         {
             window.PushGroupHitbox(_group!, _hitbox!.Value);
+        }
+        if (_groupHoverStyle is { } groupHover && _state is { } groupState && window.GroupHitbox(groupHover.Group) is { } groupHitbox)
+        {
+            RegisterGroupHoverListener(groupState, groupHitbox, window);
         }
         bool pushedOpacity = window.PushElementOpacity(_style.Opacity);
         try
@@ -778,6 +809,29 @@ public partial class Div : Element, IStyled
         {
             window.App.DebugBelow = false;
         }
+    }
+
+    /// <summary>Keeps <see cref="InteractiveState.GroupHovered"/> up to date (GPUI's group hover listener in <c>paint_mouse_listeners</c>).</summary>
+    private static void RegisterGroupHoverListener(InteractiveState state, Hitbox groupHitbox, Window window)
+    {
+        EntityId? currentView = window.CurrentView;
+        window.OnMouseEvent<MouseMoveEvent>((_, phase, w, cx) =>
+        {
+            bool hovered = groupHitbox.IsHovered(w);
+            if (phase != DispatchPhase.Capture || hovered == state.GroupHovered)
+            {
+                return;
+            }
+            state.GroupHovered = hovered;
+            if (currentView is { } view)
+            {
+                cx.Notify(view);
+            }
+            else
+            {
+                w.Refresh();
+            }
+        });
     }
 
     private void RegisterMouseListeners(Hitbox hitbox, Bounds<Pixels> bounds, Window window)

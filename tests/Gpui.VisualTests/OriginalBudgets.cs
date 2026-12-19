@@ -27,9 +27,9 @@ public static class OriginalBudgets
         ["quad_corners@1x-light"] = 0.00,
         ["shadows@1x-light"] = 0.00,
         ["sprites@1x-light"] = 0.01, // icon and SVG text rasterization
-        ["states.active@1x-light"] = 0.42, // the card's outer border and dot, not text
+        ["states.active@1x-light"] = 0.00,
         ["states.focus_visible@1x-light"] = 0.00,
-        ["states.hover@1x-light"] = 0.42, // the card's outer border and dot, not text
+        ["states.hover@1x-light"] = 0.00,
         ["states.normal@1x-light"] = 0.00,
         ["subpixel_position@1x-light"] = 0.00,
         ["text_baselines@1x-light"] = 0.00,
