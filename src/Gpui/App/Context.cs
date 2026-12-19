@@ -202,5 +202,40 @@ public sealed class Context<T> : AppContextBase where T : class
     }
 
     /// <summary>Runs <paramref name="callback"/> when this entity is released.</summary>
-    public void OnRelease(Action<T, App> callback) => _app.ObserveReleaseCore(EntityId, (state, app) => callback((T)state, app));
+    public Subscription OnRelease(Action<T, App> callback) => _app.ObserveReleaseCore(EntityId, (state, app) => callback((T)state, app));
+
+    /// <summary>
+    /// Runs <paramref name="onRelease"/> in <paramref name="window"/> when this entity is released, unless the window
+    /// closed first (Rust's <c>on_release_in</c>).
+    /// </summary>
+    public Subscription OnReleaseIn(Window window, Action<T, Window, App> onRelease) => _app.ObserveReleaseIn(Entity, window, onRelease);
+
+    /// <summary>
+    /// Runs <paramref name="onRelease"/> with this entity in <paramref name="window"/> when <paramref name="observed"/> is
+    /// released (Rust's <c>observe_release_in</c>); skipped if this entity or the window is gone by then.
+    /// </summary>
+    public Subscription ObserveReleaseIn<TOther>(Entity<TOther> observed, Window window, Action<T, TOther, Window, Context<T>> onRelease) where TOther : class
+    {
+        WeakEntity<T> self = WeakEntity;
+        return _app.ObserveReleaseIn(observed, window, (other, w, app) =>
+        {
+            if (self.TryUpgrade(out Entity<T> me))
+            {
+                app.UpdateEntity(me, (state, cx) => onRelease(state, other, w, cx));
+            }
+        });
+    }
+
+    /// <summary>Runs <paramref name="onRestart"/> with this entity when the app is about to restart (Rust's <c>on_app_restart</c>).</summary>
+    public Subscription OnAppRestart(Action<T, App> onRestart)
+    {
+        WeakEntity<T> self = WeakEntity;
+        return _app.OnAppRestart(app =>
+        {
+            if (self.TryUpgrade(out Entity<T> me))
+            {
+                app.UpdateEntity(me, (state, _) => onRestart(state, app));
+            }
+        });
+    }
 }

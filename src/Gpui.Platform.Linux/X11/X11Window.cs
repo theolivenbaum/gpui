@@ -12,6 +12,9 @@ namespace Gpui.Platform.Linux.X11;
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class X11Window : IPlatformWindow
 {
+    /// <summary>The GPUI window this native window belongs to.</summary>
+    internal WindowId Id { get; init; }
+
     private const int DoubleClickMilliseconds = 400;
     private const float DoubleClickDistance = 5f;
 

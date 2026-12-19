@@ -98,6 +98,17 @@ public sealed partial class Window
             case KeyDownEvent keyDown:
                 Modifiers = keyDown.Keystroke.Modifiers;
                 _keystrokeAction = null;
+                if (keyDown.Keystroke.KeyChar is not null && _app.CursorHideMode != CursorHideMode.Never)
+                {
+                    _app.PlatformCore.HideCursorUntilMouseMoves();
+                }
+                // Interceptors run first; stopping propagation there skips bindings, listeners and typing, and
+                // the keystroke isn't observed (Rust's dispatch_keystroke_interceptors).
+                _app.DispatchKeystrokeInterceptors(keyDown.Keystroke, this);
+                if (!_propagateEvent)
+                {
+                    break;
+                }
                 DispatchKeyEvent(keyDown);
                 _app.DispatchKeystrokeObservers(new KeystrokeEvent(keyDown.Keystroke, _keystrokeAction), this);
                 break;
@@ -415,6 +426,10 @@ public sealed partial class Window
                 if (binding.Action is { } action && DispatchAction(action, path))
                 {
                     _keystrokeAction = action;
+                    if (_app.CursorHideMode == CursorHideMode.OnTypingAndAction)
+                    {
+                        _app.PlatformCore.HideCursorUntilMouseMoves();
+                    }
                     return true;
                 }
             }

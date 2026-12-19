@@ -159,7 +159,7 @@ public sealed class PlatformWindowCallbacks
 }
 
 /// <summary>A native window, as GPUI sees it.</summary>
-public interface IPlatformWindow : IDisposable
+public partial interface IPlatformWindow : IDisposable
 {
     PlatformWindowCallbacks Callbacks { get; }
 
@@ -361,7 +361,7 @@ public interface IPlatformInputHandler
 }
 
 /// <summary>The OS integration: run loop, windows, displays, clipboard, text system.</summary>
-public interface IPlatform
+public partial interface IPlatform
 {
     IDispatcher Dispatcher { get; }
 

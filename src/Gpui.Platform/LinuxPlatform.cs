@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Gpui.Platform.Linux;
 using Gpui.Platform.Linux.Wayland;
 using Gpui.Platform.Linux.X11;
 using Gpui.Scheduler;
@@ -36,6 +37,7 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
     private (IReadOnlyList<MenuItem> Items, Keymap Keymap)? _dockMenu;
     private (string Identifier, string Name)? _appIdentity;
     private Action<SystemNotificationResponse>? _notificationResponse;
+    private Action<IReadOnlyList<string>>? _openUrls;
 
     /// <summary>Create it on the thread that will call <see cref="Run"/>: that thread becomes GPUI's main thread.</summary>
     public LinuxPlatform(IPlatformTextSystem textSystem, WindowingModes allowedModes = WindowingModes.All)
@@ -142,6 +144,10 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
         if (_notificationResponse is { } response)
         {
             connection.OnSystemNotificationResponse(response);
+        }
+        if (_openUrls is { } openUrls)
+        {
+            connection.OnOpenUrls(openUrls);
         }
     }
 
@@ -321,6 +327,36 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
         _notificationResponse = callback;
         _connection?.OnSystemNotificationResponse(callback);
     }
+
+    // ---- App services shared by every connection, as in Rust's LinuxPlatform ------------------
+
+    public void Restart(string? binaryPath, IReadOnlyList<string> arguments) => LinuxAppServices.Restart(binaryPath, arguments, Quit);
+
+    public string AppPath() => LinuxAppServices.AppPath();
+
+    public Task WriteCredentials(string key, string username, byte[] password) => LinuxAppServices.Keyring.WriteAsync(key, username, password);
+
+    public Task<Credentials?> ReadCredentials(string key) => LinuxAppServices.Keyring.ReadAsync(key);
+
+    public Task DeleteCredentials(string key) => LinuxAppServices.Keyring.DeleteAsync(key);
+
+    public Task RegisterUrlScheme(string scheme) => LinuxAppServices.RegisterUrlScheme(scheme);
+
+    public void OnOpenUrls(Action<IReadOnlyList<string>> callback)
+    {
+        _openUrls = callback;
+        _connection?.OnOpenUrls(callback);
+    }
+
+    public ClipboardItem? ReadFromPrimary() => Current.ReadFromPrimary();
+
+    public void WriteToPrimary(ClipboardItem item) => Current.WriteToPrimary(item);
+
+    public void HideCursorUntilMouseMoves() => _connection?.HideCursorUntilMouseMoves();
+
+    public bool IsCursorVisible => _connection?.IsCursorVisible ?? true;
+
+    public IReadOnlyList<WindowId>? WindowStack => _connection?.WindowStack;
 
     public void Dispose()
     {

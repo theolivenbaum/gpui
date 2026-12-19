@@ -169,4 +169,18 @@ public sealed class OpenboxTests(OpenboxFixture fixture) : IClassFixture<Openbox
         using var x = new XClient(server.Display!);
         X11TestApp.Poll(() => x.CardinalProperty(window.XWindow, "_NET_FRAME_EXTENTS").Any(v => v != 0), "openbox decorates the window", TimeSpan.FromSeconds(30));
     }
+
+    [Fact]
+    public void WindowStackListsTheAppsWindowsFrontToBack()
+    {
+        // Rust's X11 window_stack: _NET_CLIENT_LIST_STACKING, reversed.
+        XvfbServer server = fixture.Server;
+        using X11TestApp app = X11TestApp.Start(server);
+        var first = app.OpenWindow(() => new FillView(0x335577), At(10, 10, 200, 150));
+        var second = app.OpenWindow(() => new FillView(0x775533), At(300, 10, 200, 150));
+        app.Invoke(a => second.Window(a).Activate());
+        app.WaitUntil(a => a.WindowStack is [var top, _] && top == second.Id, "the second window is on top");
+        app.Invoke(a => first.Window(a).Activate());
+        app.WaitUntil(a => a.WindowStack is [var top, var below] && top == first.Id && below == second.Id, "raising the first window reorders the stack");
+    }
 }

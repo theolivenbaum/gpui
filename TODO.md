@@ -21,6 +21,8 @@ Last updated: 2026-12-19 (Linux container session).
 3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes.
 4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs; no UI Automation provider (accessibility
    seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
+5. App/window APIs that are default no-ops on Windows (Rust implements them): credentials (Credential Manager),
+   `Restart`, `SetWindowAppearance` (dark title bars), `RegisterUrlScheme`, `HideCursorUntilMouseMoves`, `WindowStack`.
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
@@ -29,6 +31,9 @@ Last updated: 2026-12-19 (Linux container session).
    `postEvent:atStart:` wake from background threads, `windowShouldClose:` close flow.
 4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal, no NSAccessibility
    (accessibility seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
+5. App/window APIs that are default no-ops on macOS (Rust implements them): `Hide/HideOtherApps/UnhideOtherApps`,
+   credentials (Keychain, incl. `WriteCredentialsIfNotExists`), `Restart`, `RegisterUrlScheme`, `OnOpenUrls`,
+   `HideCursorUntilMouseMoves`, `WindowStack`.
 
 ## Rust crate → C# project map
 
@@ -240,12 +245,26 @@ Last updated: 2026-12-19 (Linux container session).
   for an `IView` keyed on a data entity (view_example's string-backed `Input`) notifying the data entity loops forever
   with an editor that observes it; upstream GPUI hangs the same way (checked by running the Rust example code in a scratch
   crate). Tests: `ViewAndTestSupportTests` (incl. `KeyedStateNotifyingDoesNotNotifyTheViewsDataEntity`).
-  ⬜ still missing, core: `App.hide/hide_other_apps/unhide_other_apps`, `restart`/`set_restart_path`, `app_path`, credentials, `register_url_scheme`, `read/write_primary` on `App` (the Linux
-  platforms have them), `set_cursor_hide_mode`, `text_rendering_mode`,
-  `should_auto_hide_scrollbars`, thermal/power/sleep notifications, `window_stack`,
-  `active_display/find_display`, `set_window_appearance`, `intercept_keystrokes`, action registry
-  (`all_action_names`, `build_action`, schemas: no derive macros), `clear_key_bindings`, `drop_image`,
-  `observe_release_in/on_release_in`, `on_app_restart`, `on_open_urls`; window: `visibility`/`observe_window_visibility`,
+  ✅ App-level (`App.Platform.cs`, `Platform.AppServices.cs`): `Hide/HideOtherApps/UnhideOtherApps`, `Restart` (restart
+  callbacks first, then `IPlatform.Restart` with the path/arguments from `SetRestartPath/SetRestartArguments`, taken like
+  Rust), `OnAppRestart` (also `Context.OnAppRestart`), `AppPath`, `Write/ReadCredentials`, `WriteCredentialsIfNotExists`
+  (fails except on macOS/iOS, as in Rust), `DeleteCredentials`, `RegisterUrlScheme`, `OnOpenUrls`, `Read/WriteToPrimary`,
+  `CursorHideMode` (typing hides the cursor via `IPlatform.HideCursorUntilMouseMoves`; `OnTypingAndAction` also when a binding
+  dispatches), `IsCursorVisible`, `TextRenderingMode` (stored; no renderer does subpixel text yet), `ShouldAutoHideScrollbars`,
+  `WindowStack`, `ActiveDisplay`, `FindDisplay`, `SetWindowAppearance`, `InterceptKeystrokes` (before listeners and bindings;
+  stopping propagation skips dispatch and observers), `ClearKeyBindings` (and `BindKeys` now refreshes windows, as Rust),
+  `ObserveReleaseIn`/`Context.OnReleaseIn`/`Context.ObserveReleaseIn` (skipped once the window closed); action registry
+  (`ActionRegistry.Register`, no derive macros or reflection: register per process, e.g. in a module initializer; the app
+  snapshots it at creation like `load_actions`), `App.BuildAction(name, JsonElement?)` (`ActionBuildException`: not
+  found / build error), `AllActionNames`, `ActionDeprecatedAliases`. Linux: credentials in the Secret Service over D-Bus
+  (`SecretService`, as `oo7`: default collection, `credential-key`/`username` attributes, prompts answered; deviations: no
+  Flatpak file backend, `plain` session), restart via the same wait-then-exec bash script (no new process group),
+  `register_url_scheme` fails ("unimplemented", as Rust), `window_stack` from `_NET_CLIENT_LIST_STACKING` on X11 (null on
+  Wayland), cursor hiding on Wayland (null cursor until motion/enter/keyboard leave) and X11. Tests: `AppPlatformApiTests`,
+  Linux `AppServicesTests` (fake keyring on a private bus, restart script) and `OpenboxTests.WindowStack...`.
+  Deviation: an interceptor that stops propagation in Rust still runs the first key listener (it checks after calling);
+  the port runs none.
+  ⬜ still missing, core: thermal/power/sleep notifications, schemas for actions, `drop_image`; window: `visibility`/`observe_window_visibility`,
   `observe_window_display`, `set_window_edited`, `set_app_id`, `set_background_appearance`,
   `show_character_palette`, virtual keyboard, `capture_pointer/release_pointer`, `on_action_when`,
   `bindings_for_action*`, `available_actions`, `request_autoscroll`, `transact`, `paint_layer`,

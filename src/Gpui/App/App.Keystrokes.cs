@@ -19,6 +19,34 @@ public sealed partial class App
         return new Subscription(() => _keystrokeObservers.RemoveAll(o => o.Id == id));
     }
 
+    private readonly List<(ulong Id, Action<KeystrokeEvent, Window, App> Interceptor)> _keystrokeInterceptors = [];
+
+    /// <summary>
+    /// Calls <paramref name="interceptor"/> for every key down a window receives, before key listeners and bindings
+    /// see it (Rust's <c>intercept_keystrokes</c>); <see cref="Window.StopPropagation"/> inside it prevents action
+    /// dispatch and typing, and the keystroke is then not observed by <see cref="ObserveKeystrokes"/>.
+    /// The event's action is always null.
+    /// </summary>
+    public Subscription InterceptKeystrokes(Action<KeystrokeEvent, Window, App> interceptor)
+    {
+        ulong id = _nextKeystrokeObserverId++;
+        _keystrokeInterceptors.Add((id, interceptor));
+        return new Subscription(() => _keystrokeInterceptors.RemoveAll(o => o.Id == id));
+    }
+
+    internal void DispatchKeystrokeInterceptors(Keystroke keystroke, Window window)
+    {
+        if (_keystrokeInterceptors.Count == 0)
+        {
+            return;
+        }
+        var evt = new KeystrokeEvent(keystroke, null);
+        foreach (var (_, interceptor) in _keystrokeInterceptors.ToArray())
+        {
+            interceptor(evt, window, this);
+        }
+    }
+
     internal void DispatchKeystrokeObservers(KeystrokeEvent evt, Window window)
     {
         if (_keystrokeObservers.Count == 0)

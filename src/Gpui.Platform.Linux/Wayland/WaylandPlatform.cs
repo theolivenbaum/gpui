@@ -714,7 +714,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
     {
-        var window = new WaylandWindow(this, options);
+        var window = new WaylandWindow(this, options) { Id = id };
         _windows.Add(window.Surface, window);
         // The launcher's startup token goes to the first window (Rust's consume_startup_activation_token).
         if (_startupActivationToken is { } token && Activation != 0)
@@ -742,6 +742,10 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         if (_pointerWindow == window)
         {
             _pointerWindow = null;
+        }
+        if (_cursorHiddenWindow == window)
+        {
+            _cursorHiddenWindow = null;
         }
         if (_keyboardWindow == window)
         {
@@ -999,6 +1003,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     internal void OnPointerEnter(uint serial, nint surface, double x, double y)
     {
+        _cursorHiddenWindow = null;
         _pointerEnterSerial = serial;
         _pointerWindow = WindowFor(surface);
         _pointerPosition = new Point<Pixels>((float)x, (float)y);
@@ -1020,11 +1025,17 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         }
         _pointerWindow = null;
         _pressedButton = null;
+        _cursorHiddenWindow = null;
     }
 
     internal void OnPointerMotion(uint time, double x, double y)
     {
+        if (_pointerWindow is null)
+        {
+            return;
+        }
         _pointerPosition = new Point<Pixels>((float)x, (float)y);
+        RestoreCursorAfterHide();
         if (_pointerWindow is { } window)
         {
             window.MousePosition = _pointerPosition;
@@ -1146,10 +1157,40 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     // ---- cursor ----------------------------------------------------------------------------------
 
+    private WaylandWindow? _cursorHiddenWindow;
+
+    /// <summary>Hides the pointer over the hovered surface until it moves (Rust's <c>hide_cursor_until_mouse_moves</c>).</summary>
+    public void HideCursorUntilMouseMoves()
+    {
+        if (_cursorHiddenWindow is not null || _pointerWindow is not { } window || _pointer == 0)
+        {
+            return;
+        }
+        Proxy.Send(_pointer, Op.PointerSetCursor, WlArgument.UInt(_pointerEnterSerial), WlArgument.Ptr(0), WlArgument.Int(0), WlArgument.Int(0));
+        _cursorHiddenWindow = window;
+    }
+
+    /// <summary>False while <see cref="HideCursorUntilMouseMoves"/> is in effect.</summary>
+    public bool IsCursorVisible => _cursorHiddenWindow is null;
+
+    internal void RestoreCursorAfterHide()
+    {
+        if (_cursorHiddenWindow is null)
+        {
+            return;
+        }
+        _cursorHiddenWindow = null;
+        if (_pointerWindow is { } window)
+        {
+            ApplyCursor(window);
+        }
+    }
+
     /// <summary>Shows <paramref name="window"/>'s cursor if the pointer is over it.</summary>
     internal void ApplyCursor(WaylandWindow window)
     {
-        if (_pointer == 0 || _pointerWindow != window)
+        // Don't clobber the invisible cursor; restoring applies the window's style.
+        if (_pointer == 0 || _pointerWindow != window || _cursorHiddenWindow is not null)
         {
             return;
         }
@@ -1338,6 +1379,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     internal void OnKeyboardLeave(uint serial, nint surface)
     {
         StopKeyRepeat();
+        RestoreCursorAfterHide();
         if (_keyboardWindow is { } window)
         {
             _keyboard.ResetCompose();
@@ -1816,6 +1858,26 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     }
 
     // ---- clipboard, misc -----------------------------------------------------------------------
+
+
+    // ---- App services shared with the other Linux connections (Rust's LinuxPlatform) ----------
+
+    public void Restart(string? binaryPath, IReadOnlyList<string> arguments) => LinuxAppServices.Restart(binaryPath, arguments, Quit);
+
+    public string AppPath() => LinuxAppServices.AppPath();
+
+    public Task WriteCredentials(string key, string username, byte[] password) => LinuxAppServices.Keyring.WriteAsync(key, username, password);
+
+    public Task<Credentials?> ReadCredentials(string key) => LinuxAppServices.Keyring.ReadAsync(key);
+
+    public Task DeleteCredentials(string key) => LinuxAppServices.Keyring.DeleteAsync(key);
+
+    public Task RegisterUrlScheme(string scheme) => LinuxAppServices.RegisterUrlScheme(scheme);
+
+    /// <summary>Kept like Rust's <c>open_urls</c> callback, which nothing on Linux invokes.</summary>
+    public void OnOpenUrls(Action<IReadOnlyList<string>> callback) => _openUrls = callback;
+
+    private Action<IReadOnlyList<string>>? _openUrls;
 
     public void WriteToClipboard(ClipboardItem item) => Clipboard.Write(item);
 

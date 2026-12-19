@@ -43,7 +43,7 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
 
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
     {
-        var window = new TestWindow(options);
+        var window = new TestWindow(options) { Platform = this, Id = id };
         OpenWindows.Add(window);
         return window;
     }
@@ -235,8 +235,14 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
     public void SetInputHandler(IPlatformInputHandler? handler) => InputHandler = handler;
 
     /// <summary>Delivers input as the OS would.</summary>
-    public DispatchEventResult SimulateInput(PlatformInput input) =>
-        Callbacks.Input?.Invoke(input) ?? new DispatchEventResult(true, false);
+    public DispatchEventResult SimulateInput(PlatformInput input)
+    {
+        if (input is MouseMoveEvent)
+        {
+            Platform?.RestoreCursorVisibility();
+        }
+        return Callbacks.Input?.Invoke(input) ?? new DispatchEventResult(true, false);
+    }
 
     public void Dispose()
     {

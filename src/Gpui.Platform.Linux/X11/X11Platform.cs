@@ -1206,7 +1206,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
     {
-        var window = new X11Window(this, options);
+        var window = new X11Window(this, options) { Id = id };
         _windows.Add(window.XWindow, window);
         return window;
     }
@@ -1358,6 +1358,47 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         {
             Xlib.XDefineCursor(Display, hidden, Cursor(window.CursorStyle));
             Xlib.XFlush(Display);
+        }
+    }
+
+
+    // ---- App services shared with the other Linux connections (Rust's LinuxPlatform) ----------
+
+    public void Restart(string? binaryPath, IReadOnlyList<string> arguments) => LinuxAppServices.Restart(binaryPath, arguments, Quit);
+
+    public string AppPath() => LinuxAppServices.AppPath();
+
+    public Task WriteCredentials(string key, string username, byte[] password) => LinuxAppServices.Keyring.WriteAsync(key, username, password);
+
+    public Task<Credentials?> ReadCredentials(string key) => LinuxAppServices.Keyring.ReadAsync(key);
+
+    public Task DeleteCredentials(string key) => LinuxAppServices.Keyring.DeleteAsync(key);
+
+    public Task RegisterUrlScheme(string scheme) => LinuxAppServices.RegisterUrlScheme(scheme);
+
+    /// <summary>Kept like Rust's <c>open_urls</c> callback, which nothing on Linux invokes.</summary>
+    public void OnOpenUrls(Action<IReadOnlyList<string>> callback) => _openUrls = callback;
+
+    private Action<IReadOnlyList<string>>? _openUrls;
+
+    /// <summary>
+    /// The app's windows front to back, from the window manager's <c>_NET_CLIENT_LIST_STACKING</c> (back to front),
+    /// as Rust's X11 backend reads it; null when the property can't be read.
+    /// </summary>
+    public IReadOnlyList<WindowId>? WindowStack
+    {
+        get
+        {
+            nuint[] stacking = GetProperty32(Root, Atoms.NetClientListStacking, Xlib.XA_WINDOW);
+            var stack = new List<WindowId>(stacking.Length);
+            for (int i = stacking.Length - 1; i >= 0; i--)
+            {
+                if (_windows.TryGetValue(stacking[i], out X11Window? window))
+                {
+                    stack.Add(window.Id);
+                }
+            }
+            return stack;
         }
     }
 

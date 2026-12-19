@@ -19,6 +19,9 @@ namespace Gpui.Platform.Linux.Wayland;
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class WaylandWindow : IPlatformWindow
 {
+    /// <summary>The GPUI window this native window belongs to.</summary>
+    internal WindowId Id { get; init; }
+
     private const int MaxBuffers = 4;
 
     private readonly WaylandPlatform _platform;
