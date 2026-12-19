@@ -15,10 +15,24 @@ public sealed class ShapedLine(string text, LineLayout layout, DecorationRun[] d
 
     /// <summary>Paints the line with its top-left at <paramref name="origin"/>, centered in <paramref name="lineHeight"/>.</summary>
     public void Paint(Point<Pixels> origin, Pixels lineHeight, Window window) =>
-        TextPainter.PaintRange(window, Layout, Decorations, origin, lineHeight, 0, Layout.Length, Pixels.Zero);
+        TextPainter.PaintRange(window, Layout, Decorations, origin, lineHeight, 0, Layout.Length);
 }
 
-/// <summary>A paragraph line (no hard newlines) that may wrap into several visual lines.</summary>
+/// <summary>Selects a caret position at a soft wrap (Rust's <c>WrapAffinity</c>).</summary>
+public enum WrapAffinity : byte
+{
+    /// <summary>Place the caret at the end of the preceding row.</summary>
+    Upstream,
+
+    /// <summary>Place the caret at the start of the following row.</summary>
+    Downstream,
+}
+
+/// <summary>
+/// A paragraph line (no hard newlines) that may wrap into several visual lines. Wraps are
+/// logical offsets; each visual row covers a contiguous logical range and is re-ordered for
+/// display on its own (UAX #9 L1–L2), see <see cref="Rows"/>.
+/// </summary>
 public sealed class WrappedLine(string text, LineLayout layout, int[] wrapIndices, DecorationRun[] decorations)
 {
     public string Text { get; } = text;
@@ -34,107 +48,417 @@ public sealed class WrappedLine(string text, LineLayout layout, int[] wrapIndice
 
     public int Length => Layout.Length;
 
+    private LineLayout[]? _rows;
     private Pixels? _width;
+
+    /// <summary>
+    /// The visual rows: one layout per row with glyph x positions starting at 0, covering the
+    /// logical range [<see cref="LineLayout.Start"/>, <see cref="LineLayout.Length"/>). An
+    /// unwrapped line has the line's own layout as its single row.
+    /// </summary>
+    public LineLayout[] Rows => _rows ??= BuildRows();
 
     /// <summary>Width of the widest visual line.</summary>
     public Pixels Width => _width ??= ComputeWidth();
 
     private Pixels ComputeWidth()
     {
+        Pixels max = Pixels.Zero;
+        foreach (LineLayout row in Rows)
         {
-            if (WrapIndices.Length == 0)
-            {
-                return Layout.Width;
-            }
-            Pixels max = Pixels.Zero;
-            Pixels start = Pixels.Zero;
-            foreach (int wrap in WrapIndices)
-            {
-                Pixels x = Layout.XForIndex(wrap);
-                max = Pixels.Max(max, x - start);
-                start = x;
-            }
-            return Pixels.Max(max, Layout.Width - start);
+            max = Pixels.Max(max, row.Width);
         }
+        return max;
+    }
+
+    private LineLayout[] BuildRows()
+    {
+        if (WrapIndices.Length == 0)
+        {
+            return [Layout];
+        }
+        var rows = new LineLayout[WrapIndices.Length + 1];
+        int start = 0;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            int end = i < WrapIndices.Length ? WrapIndices[i] : Layout.Length;
+            rows[i] = BidiRows.Row(Text, Layout, start, end);
+            start = end;
+        }
+        return rows;
     }
 
     public Size<Pixels> Size(Pixels lineHeight) => new(Width, lineHeight * (WrapCount + 1));
 
+    private static Pixels AlignOffset(LineLayout row, TextAlign align, Pixels? alignWidth) => align switch
+    {
+        TextAlign.Left => Pixels.Zero,
+        TextAlign.Center => alignWidth is { } w ? (w - row.Width) / 2f : Pixels.Zero,
+        TextAlign.Right => alignWidth is { } w ? w - row.Width : Pixels.Zero,
+    };
+
     public void Paint(Point<Pixels> origin, Pixels lineHeight, TextAlign align, Pixels? alignWidth, Window window)
     {
-        int start = 0;
-        Pixels startX = Pixels.Zero;
-        for (int line = 0; line <= WrapIndices.Length; line++)
+        LineLayout[] rows = Rows;
+        for (int i = 0; i < rows.Length; i++)
         {
-            int end = line < WrapIndices.Length ? WrapIndices[line] : Layout.Length;
-            Pixels endX = line < WrapIndices.Length ? Layout.XForIndex(end) : Layout.Width;
-            Pixels lineWidth = endX - startX;
-            Pixels alignOffset = align switch
+            LineLayout row = rows[i];
+            var rowOrigin = new Point<Pixels>(origin.X + AlignOffset(row, align, alignWidth), origin.Y + (lineHeight * i));
+            TextPainter.PaintRange(window, row, Decorations, rowOrigin, lineHeight, row.Start, row.Length);
+        }
+    }
+
+    /// <summary>
+    /// The caret position (top of its row, relative to the line's origin) before UTF-16
+    /// <paramref name="index"/>, or null past the end. At a wrap, <paramref name="affinity"/>
+    /// chooses between the end of the preceding row and the start of the following one.
+    /// </summary>
+    public Point<Pixels>? PositionForIndex(int index, Pixels lineHeight, WrapAffinity affinity = WrapAffinity.Upstream,
+        TextAlign align = TextAlign.Left, Pixels? alignWidth = null)
+    {
+        if (index < 0 || index > Length)
+        {
+            return null;
+        }
+        LineLayout[] rows = Rows;
+        int r = 0;
+        while (r + 1 < rows.Length && (affinity switch
+        {
+            WrapAffinity.Upstream => index > rows[r].Length,
+            WrapAffinity.Downstream => index >= rows[r].Length,
+        }))
+        {
+            r++;
+        }
+        LineLayout row = rows[r];
+        return new Point<Pixels>(AlignOffset(row, align, alignWidth) + row.XForIndex(index), lineHeight * r);
+    }
+
+    /// <summary>The caret index closest to <paramref name="position"/> (relative to the line's origin).</summary>
+    public int ClosestIndexForPosition(Point<Pixels> position, Pixels lineHeight, TextAlign align = TextAlign.Left, Pixels? alignWidth = null)
+    {
+        if (position.Y < Pixels.Zero)
+        {
+            return 0;
+        }
+        LineLayout[] rows = Rows;
+        int r = (int)MathF.Floor(position.Y.Value / lineHeight.Value);
+        if (r >= rows.Length)
+        {
+            return Length;
+        }
+        LineLayout row = rows[r];
+        return row.ClosestIndexForX(position.X - AlignOffset(row, align, alignWidth));
+    }
+}
+
+/// <summary>Builds the visual rows of a wrapped mixed-direction line.</summary>
+internal static class BidiRows
+{
+    private readonly record struct Piece(int Run, int First, int Last, byte Level, int LogicalStart);
+
+    /// <summary>
+    /// The visual row for the logical range [<paramref name="start"/>, <paramref name="end"/>) of
+    /// <paramref name="layout"/>: its glyphs are cut into pieces of one run and one level, trailing
+    /// whitespace is reset to the paragraph level (UAX #9 L1), the pieces are re-ordered (L2) and
+    /// laid out from x = 0, each glyph keeping the advance it had in the unwrapped line.
+    /// </summary>
+    public static LineLayout Row(string text, LineLayout layout, int start, int end)
+    {
+        byte paragraphLevel = layout.ParagraphDirection == TextDirection.RightToLeft ? (byte)1 : (byte)0;
+        int trailing = end;
+        while (trailing > start && trailing <= text.Length && char.IsWhiteSpace(text[trailing - 1]))
+        {
+            trailing--;
+        }
+
+        // Glyph right edges in the unwrapped line: the next glyph's x, or the width for the last.
+        int glyphCount = 0;
+        foreach (ShapedRun run in layout.Runs)
+        {
+            glyphCount += run.Glyphs.Length;
+        }
+        var pieces = new List<Piece>();
+        int open = -1;
+        for (int r = 0; r < layout.Runs.Length; r++)
+        {
+            ShapedGlyph[] glyphs = layout.Runs[r].Glyphs;
+            for (int g = 0; g < glyphs.Length; g++)
             {
-                TextAlign.Left => Pixels.Zero,
-                TextAlign.Center => alignWidth is { } w ? (w - lineWidth) / 2f : Pixels.Zero,
-                TextAlign.Right => alignWidth is { } w ? w - lineWidth : Pixels.Zero,
-            };
-            var lineOrigin = new Point<Pixels>(origin.X + alignOffset - startX, origin.Y + (lineHeight * line));
-            TextPainter.PaintRange(window, Layout, Decorations, lineOrigin, lineHeight, start, end, startX);
-            start = end;
-            startX = endX;
+                int index = glyphs[g].Index;
+                if (index < start || index >= end)
+                {
+                    open = -1;
+                    continue;
+                }
+                byte level = index >= trailing ? paragraphLevel : layout.Runs[r].BidiLevel;
+                if (open >= 0 && pieces[open].Run == r && pieces[open].Level == level && pieces[open].Last == g - 1)
+                {
+                    Piece p = pieces[open];
+                    pieces[open] = p with { Last = g, LogicalStart = Math.Min(p.LogicalStart, index) };
+                }
+                else
+                {
+                    pieces.Add(new Piece(r, g, g, level, index));
+                    open = pieces.Count - 1;
+                }
+            }
+        }
+
+        // Logical order, then rule L2.
+        pieces.Sort(static (a, b) => a.LogicalStart.CompareTo(b.LogicalStart));
+        Span<byte> levels = pieces.Count <= 256 ? stackalloc byte[pieces.Count] : new byte[pieces.Count];
+        Span<int> order = pieces.Count <= 256 ? stackalloc int[pieces.Count] : new int[pieces.Count];
+        for (int i = 0; i < pieces.Count; i++)
+        {
+            levels[i] = pieces[i].Level;
+        }
+        ReorderVisual(levels, order);
+
+        var runs = new List<ShapedRun>(pieces.Count);
+        var runGlyphs = new List<ShapedGlyph>(glyphCount);
+        FontId font = default;
+        byte runLevel = 0;
+        float x = 0;
+        foreach (int o in order)
+        {
+            Piece piece = pieces[o];
+            ShapedRun source = layout.Runs[piece.Run];
+            if (runGlyphs.Count > 0 && (source.FontId != font || piece.Level != runLevel))
+            {
+                runs.Add(new ShapedRun(font, [.. runGlyphs], Direction(runLevel), runLevel));
+                runGlyphs.Clear();
+            }
+            font = source.FontId;
+            runLevel = piece.Level;
+            // A piece whose direction changed under L1 (trailing whitespace) is mirrored glyph by glyph.
+            bool reverse = (piece.Level & 1) != (source.BidiLevel & 1);
+            for (int k = 0; k <= piece.Last - piece.First; k++)
+            {
+                int g = reverse ? piece.Last - k : piece.First + k;
+                ShapedGlyph glyph = source.Glyphs[g];
+                float left = glyph.Position.X.Value;
+                float right = RightEdge(layout, piece.Run, g);
+                runGlyphs.Add(glyph with { Position = new Point<Pixels>(new Pixels(x), glyph.Position.Y) });
+                x += right - left;
+            }
+        }
+        if (runGlyphs.Count > 0)
+        {
+            runs.Add(new ShapedRun(font, [.. runGlyphs], Direction(runLevel), runLevel));
+        }
+        return new LineLayout
+        {
+            FontSize = layout.FontSize,
+            Width = new Pixels(x),
+            Ascent = layout.Ascent,
+            Descent = layout.Descent,
+            Runs = [.. runs],
+            Start = start,
+            Length = end,
+            ParagraphDirection = layout.ParagraphDirection,
+        };
+    }
+
+    private static TextDirection Direction(byte level) => (level & 1) != 0 ? TextDirection.RightToLeft : TextDirection.LeftToRight;
+
+    private static float RightEdge(LineLayout layout, int run, int glyph)
+    {
+        if (glyph + 1 < layout.Runs[run].Glyphs.Length)
+        {
+            return layout.Runs[run].Glyphs[glyph + 1].Position.X.Value;
+        }
+        for (int r = run + 1; r < layout.Runs.Length; r++)
+        {
+            if (layout.Runs[r].Glyphs.Length > 0)
+            {
+                return layout.Runs[r].Glyphs[0].Position.X.Value;
+            }
+        }
+        return layout.Width.Value;
+    }
+
+    /// <summary>UAX #9 rule L2: the visual order of items with the given levels (in logical order).</summary>
+    public static void ReorderVisual(ReadOnlySpan<byte> levels, Span<int> order)
+    {
+        byte max = 0, minOdd = byte.MaxValue;
+        for (int i = 0; i < levels.Length; i++)
+        {
+            order[i] = i;
+            max = Math.Max(max, levels[i]);
+            if ((levels[i] & 1) != 0)
+            {
+                minOdd = Math.Min(minOdd, levels[i]);
+            }
+        }
+        for (int level = max; level >= minOdd && level > 0; level--)
+        {
+            int i = 0;
+            while (i < levels.Length)
+            {
+                if (levels[order[i]] < level)
+                {
+                    i++;
+                    continue;
+                }
+                int j = i;
+                while (j < levels.Length && levels[order[j]] >= level)
+                {
+                    j++;
+                }
+                order[i..j].Reverse();
+                i = j;
+            }
         }
     }
 }
 
 internal static class TextPainter
 {
+    /// <summary>Finds the decoration run of a UTF-16 offset; glyphs may come in any order.</summary>
+    internal struct DecorationCursor(DecorationRun[] decorations)
+    {
+        private int _index = -1;
+        private int _start;
+        private int _end;
+
+        /// <summary>The decoration run containing <paramref name="index"/> (the last one past the end), or -1 without decorations.</summary>
+        public int IndexFor(int index)
+        {
+            if (_index >= 0 && index >= _start && index < _end)
+            {
+                return _index;
+            }
+            if (decorations.Length == 0)
+            {
+                return -1;
+            }
+            int start = 0;
+            for (int d = 0; d < decorations.Length; d++)
+            {
+                int end = start + decorations[d].Length;
+                if (index < end || d == decorations.Length - 1)
+                {
+                    (_index, _start, _end) = (d, start, d == decorations.Length - 1 ? int.MaxValue : end);
+                    return d;
+                }
+                start = end;
+            }
+            return -1;
+        }
+    }
+
+    internal interface IDecorationSpanVisitor
+    {
+        void Span(int decoration, Pixels x0, Pixels x1);
+    }
+
+    private readonly struct ActionVisitor(Action<int, Pixels, Pixels> action) : IDecorationSpanVisitor
+    {
+        public void Span(int decoration, Pixels x0, Pixels x1) => action(decoration, x0, x1);
+    }
+
+    internal static void ForEachDecorationSpan(LineLayout layout, DecorationRun[] decorations, int start, int end, Action<int, Pixels, Pixels> span)
+    {
+        var visitor = new ActionVisitor(span);
+        ForEachDecorationSpan(layout, decorations, start, end, ref visitor);
+    }
+
+    /// <summary>
+    /// Visits maximal visual spans of glyphs with cluster index in [start, end) that share a
+    /// decoration run, left to right (a decoration of mixed-direction text can cover several spans).
+    /// </summary>
+    internal static void ForEachDecorationSpan<TVisitor>(LineLayout layout, DecorationRun[] decorations, int start, int end, ref TVisitor visitor)
+        where TVisitor : struct, IDecorationSpanVisitor
+    {
+        var cursor = new DecorationCursor(decorations);
+        int current = -1;
+        float x0 = 0, x1 = 0;
+        ShapedRun[] runs = layout.Runs;
+        for (int r = 0; r < runs.Length; r++)
+        {
+            ShapedGlyph[] glyphs = runs[r].Glyphs;
+            for (int g = 0; g < glyphs.Length; g++)
+            {
+                int index = glyphs[g].Index;
+                int d = index >= start && index < end ? cursor.IndexFor(index) : -1;
+                float left = glyphs[g].Position.X.Value;
+                if (d != current)
+                {
+                    if (current >= 0)
+                    {
+                        visitor.Span(current, new Pixels(x0), new Pixels(x1));
+                    }
+                    current = d;
+                    x0 = left;
+                }
+                x1 = NextX(runs, r, g, layout.Width.Value);
+            }
+        }
+        if (current >= 0)
+        {
+            visitor.Span(current, new Pixels(x0), new Pixels(x1));
+        }
+    }
+
+    private static float NextX(ShapedRun[] runs, int run, int glyph, float width)
+    {
+        if (glyph + 1 < runs[run].Glyphs.Length)
+        {
+            return runs[run].Glyphs[glyph + 1].Position.X.Value;
+        }
+        for (int r = run + 1; r < runs.Length; r++)
+        {
+            if (runs[r].Glyphs.Length > 0)
+            {
+                return runs[r].Glyphs[0].Position.X.Value;
+            }
+        }
+        return width;
+    }
+
+    private struct DecorationPainter(Window window, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, Pixels baseline, LineLayout layout)
+        : IDecorationSpanVisitor
+    {
+        public void Span(int decoration, Pixels x0, Pixels x1)
+        {
+            DecorationRun run = decorations[decoration];
+            x0 += origin.X;
+            x1 += origin.X;
+            if (run.BackgroundColor is { } background)
+            {
+                window.PaintQuad(PaintQuad.Fill(new Bounds<Pixels>(new(x0, origin.Y), new(x1 - x0, lineHeight)), background));
+            }
+            if (run.Underline is { } underline)
+            {
+                window.PaintUnderline(new Point<Pixels>(x0, baseline + (layout.Descent * 0.5f)), x1 - x0, underline with { Color = underline.Color ?? run.Color });
+            }
+            if (run.Strikethrough is { } strike)
+            {
+                Pixels y = baseline - (layout.Ascent * 0.35f);
+                window.PaintQuad(PaintQuad.Fill(new Bounds<Pixels>(new(x0, y), new(x1 - x0, strike.Thickness)), strike.Color ?? run.Color));
+            }
+        }
+    }
+
     /// <summary>
     /// Paints glyphs whose cluster index is in [start, end). <paramref name="origin"/> is where x = 0
-    /// of the layout would be; <paramref name="clipStartX"/> is the layout x where this visual line starts.
+    /// of the layout is painted.
     /// </summary>
-    public static void PaintRange(Window window, LineLayout layout, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, int start, int end, Pixels clipStartX)
+    public static void PaintRange(Window window, LineLayout layout, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, int start, int end)
     {
         Pixels padding = (lineHeight - layout.Ascent - layout.Descent) / 2f;
         Pixels baseline = origin.Y + padding + layout.Ascent;
 
-        // Backgrounds and decorations per decoration run.
-        int runStart = 0;
-        foreach (DecorationRun run in decorations)
-        {
-            int runEnd = runStart + run.Length;
-            int s = Math.Max(runStart, start);
-            int e = Math.Min(runEnd, end);
-            if (e > s)
-            {
-                Pixels x0 = origin.X + layout.XForIndex(s);
-                Pixels x1 = origin.X + (e >= layout.Length ? layout.Width : layout.XForIndex(e));
-                if (run.BackgroundColor is { } background)
-                {
-                    window.PaintQuad(PaintQuad.Fill(new Bounds<Pixels>(new(x0, origin.Y), new(x1 - x0, lineHeight)), background));
-                }
-                if (run.Underline is { } underline)
-                {
-                    window.PaintUnderline(new Point<Pixels>(x0, baseline + (layout.Descent * 0.5f)), x1 - x0, underline with { Color = underline.Color ?? run.Color });
-                }
-                if (run.Strikethrough is { } strike)
-                {
-                    Pixels y = baseline - (layout.Ascent * 0.35f);
-                    window.PaintQuad(PaintQuad.Fill(new Bounds<Pixels>(new(x0, y), new(x1 - x0, strike.Thickness)), strike.Color ?? run.Color));
-                }
-            }
-            runStart = runEnd;
-        }
+        // Backgrounds and decorations per visual span of a decoration run.
+        var painter = new DecorationPainter(window, decorations, origin, lineHeight, baseline, layout);
+        ForEachDecorationSpan(layout, decorations, start, end, ref painter);
 
-        int decorationIndex = 0;
-        int decorationEnd = decorations.Length > 0 ? decorations[0].Length : int.MaxValue;
-        Hsla color = decorations.Length > 0 ? decorations[0].Color : Hsla.Black;
+        var cursor = new DecorationCursor(decorations);
         foreach (ShapedRun run in layout.Runs)
         {
             foreach (ShapedGlyph glyph in run.Glyphs)
             {
-                while (glyph.Index >= decorationEnd && decorationIndex + 1 < decorations.Length)
-                {
-                    decorationIndex++;
-                    decorationEnd += decorations[decorationIndex].Length;
-                    color = decorations[decorationIndex].Color;
-                }
                 if (glyph.Index < start || glyph.Index >= end)
                 {
                     continue;
@@ -146,10 +470,10 @@ internal static class TextPainter
                 }
                 else
                 {
-                    window.PaintGlyph(glyphOrigin, run.FontId, glyph.Id, layout.FontSize, color);
+                    int d = cursor.IndexFor(glyph.Index);
+                    window.PaintGlyph(glyphOrigin, run.FontId, glyph.Id, layout.FontSize, d >= 0 ? decorations[d].Color : Hsla.Black);
                 }
             }
         }
-        _ = clipStartX;
     }
 }

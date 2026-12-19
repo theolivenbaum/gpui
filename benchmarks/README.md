@@ -33,7 +33,12 @@ Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3
 | `text/rasterize_glyph_16px_2x` | 6.6 µs | 8.7 µs | 1.32× | 472 B |
 
 The `text/*` rows were re-measured with HarfBuzz.Net 0.1.0-preview.2 (the full managed HarfBuzz
-port, plus bidi and script itemization per line); the other rows predate it.
+port, plus bidi and script itemization per line); the other rows predate it. With 0.1.0-preview.3
+(pre/post context across font runs, color glyph detection per run, logical-order wrapping) an
+interleaved A/B against preview.2 on a busy container (5 runs each, median of medians) showed no
+difference beyond noise: `layout_line_code_ligatures` 46.6 vs 47.1 µs, `layout_line_latin_80`
+36.6 vs 34.1 µs, `rasterize_glyph_16px_2x` 9.2 vs 9.1 µs (minimums 42.0 vs 42.0, 24.4 vs 24.5,
+8.4 vs 8.2 µs), so the table keeps the quieter preview.2 numbers.
 
 ### What each benchmark measures
 

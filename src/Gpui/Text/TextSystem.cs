@@ -294,52 +294,86 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         }
     }
 
-    /// <summary>Greedy word wrap: returns UTF-16 indices where new visual lines start.</summary>
-    private static int[] ComputeWraps(string text, LineLayout layout, Pixels width)
+    /// <summary>
+    /// Greedy word wrap in logical order: returns UTF-16 indices where new visual lines start.
+    /// Each cluster's width is the advance its glyphs have in the shaped line, so the result does
+    /// not depend on the visual order of mixed-direction text; the rows are re-ordered for display
+    /// by <see cref="WrappedLine.Rows"/>. Trailing whitespace may hang past the edge.
+    /// </summary>
+    internal static int[] ComputeWraps(string text, LineLayout layout, Pixels width)
     {
         if (layout.Width <= width || text.Length == 0)
         {
             return [];
         }
-        int glyphCount = 0;
-        foreach (ShapedRun run in layout.Runs)
+        // advances[i] is the advance of the cluster starting at i, or NaN if no cluster starts there.
+        using var owner = new Gpui.Util.Pooling.SpanOwner<float>(text.Length);
+        Span<float> advances = owner.Span;
+        advances.Fill(float.NaN);
+        ShapedRun[] runs = layout.Runs;
+        for (int r = 0; r < runs.Length; r++)
         {
-            glyphCount += run.Glyphs.Length;
-        }
-        using var positions = new Gpui.Util.Pooling.SpanOwner<(int Index, float X)>(glyphCount);
-        Span<(int Index, float X)> glyphs = positions.Span;
-        int n = 0;
-        foreach (ShapedRun run in layout.Runs)
-        {
-            foreach (ShapedGlyph glyph in run.Glyphs)
+            ShapedGlyph[] glyphs = runs[r].Glyphs;
+            for (int g = 0; g < glyphs.Length; g++)
             {
-                glyphs[n++] = (glyph.Index, glyph.Position.X.Value);
+                int index = glyphs[g].Index;
+                if ((uint)index >= (uint)text.Length)
+                {
+                    continue;
+                }
+                float next = layout.Width.Value;
+                if (g + 1 < glyphs.Length)
+                {
+                    next = glyphs[g + 1].Position.X.Value;
+                }
+                else
+                {
+                    for (int n = r + 1; n < runs.Length; n++)
+                    {
+                        if (runs[n].Glyphs.Length > 0)
+                        {
+                            next = runs[n].Glyphs[0].Position.X.Value;
+                            break;
+                        }
+                    }
+                }
+                float advance = next - glyphs[g].Position.X.Value;
+                advances[index] = float.IsNaN(advances[index]) ? advance : advances[index] + advance;
             }
         }
 
         var wraps = new List<int>();
-        float lineStartX = 0;
-        int lineStartGlyph = 0;
-        int lastBreakGlyph = -1;
-        for (int g = 0; g < glyphs.Length; g++)
+        int lineStart = 0;
+        int lastBreak = -1;
+        float lineWidth = 0;
+        for (int i = 0; i < text.Length; i++)
         {
-            (int index, float x) = glyphs[g];
-            float endX = g + 1 < glyphs.Length ? glyphs[g + 1].X : layout.Width.Value;
-            char c = index < text.Length ? text[index] : ' ';
-            bool isSpace = char.IsWhiteSpace(c);
-            if (g > lineStartGlyph && !isSpace && index > 0 && char.IsWhiteSpace(text[index - 1]))
+            float advance = advances[i];
+            if (float.IsNaN(advance))
             {
-                lastBreakGlyph = g;
+                continue;
             }
-            // Trailing whitespace may hang past the edge.
-            if (!isSpace && endX - lineStartX > width.Value && g > lineStartGlyph)
+            bool isSpace = char.IsWhiteSpace(text[i]);
+            if (i > lineStart && !isSpace && char.IsWhiteSpace(text[i - 1]))
             {
-                int wrapGlyph = lastBreakGlyph > lineStartGlyph ? lastBreakGlyph : g;
-                wraps.Add(glyphs[wrapGlyph].Index);
-                lineStartX = glyphs[wrapGlyph].X;
-                lineStartGlyph = wrapGlyph;
-                lastBreakGlyph = -1;
+                lastBreak = i;
             }
+            if (!isSpace && i > lineStart && lineWidth + advance > width.Value)
+            {
+                int wrap = lastBreak > lineStart ? lastBreak : i;
+                wraps.Add(wrap);
+                lineWidth = 0;
+                for (int k = wrap; k < i; k++)
+                {
+                    if (!float.IsNaN(advances[k]))
+                    {
+                        lineWidth += advances[k];
+                    }
+                }
+                lineStart = wrap;
+                lastBreak = -1;
+            }
+            lineWidth += advance;
         }
         return [.. wraps];
     }
