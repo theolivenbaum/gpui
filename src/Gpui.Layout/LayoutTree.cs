@@ -317,17 +317,20 @@ public sealed partial class LayoutTree
 
         children.CopyTo(_children.AsSpan(childStart));
         _liveCount++;
-        _nodes[index] = new Node
-        {
-            Style = style,
-            Measure = measure,
-            ChildStart = childStart,
-            ChildCount = children.Length,
-            ChildCapacity = children.Length,
-            Parent = NoParent,
-            Cache = new LayoutCache(),
-            Alive = true,
-        };
+        // Field by field in place: a whole-Node initializer is built on the stack and then copied into the array
+        // with a write-barrier bulk move (the style holds references), the largest cost of building a tree.
+        ref var node = ref _nodes[index];
+        node.Style = style;
+        node.Measure = measure;
+        node.ChildStart = childStart;
+        node.ChildCount = children.Length;
+        node.ChildCapacity = children.Length;
+        node.Parent = NoParent;
+        node.Alive = true;
+        node.HiddenLayout = false;
+        node.UnroundedLayout = default;
+        node.FinalLayout = default;
+        node.Cache = new LayoutCache();
         return new NodeId(index);
     }
 
