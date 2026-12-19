@@ -42,5 +42,6 @@
     <ProjectReference Include="../../examples/ImageLoading/ImageLoading.csproj" />
     <ProjectReference Include="../../examples/SystemNotifications/SystemNotifications.csproj" />
     <ProjectReference Include="../../examples/LayerShell/LayerShell.csproj" />
+    <ProjectReference Include="../../examples/ToggleHeadless/ToggleHeadless.csproj" />
   </ItemGroup>
 </Project>

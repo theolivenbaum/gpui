@@ -65,7 +65,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     private const float DoubleClickDistance = 5f;
     private const string ActivationTokenVariable = "XDG_ACTIVATION_TOKEN";
 
-    private readonly MainThreadDispatcher _dispatcher = new();
+    private readonly MainThreadDispatcher _dispatcher;
 
     /// <summary>Runs the software renderer's bands in parallel.</summary>
     internal Gpui.Scheduler.BackgroundExecutor RenderExecutor => _renderExecutor ??= new Gpui.Scheduler.BackgroundExecutor(_dispatcher);
@@ -124,10 +124,15 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     private Keystroke? _repeatKeystroke;
     private TimeSpan _repeatNext;
 
-    /// <summary>Connects to <paramref name="displayName"/>, or to <c>$WAYLAND_DISPLAY</c> when null.</summary>
-    public WaylandPlatform(IPlatformTextSystem textSystem, string? displayName = null)
+    /// <summary>
+    /// Connects to <paramref name="displayName"/>, or to <c>$WAYLAND_DISPLAY</c> when null. <paramref name="dispatcher"/>
+    /// is a main-thread queue to service instead of a new one (a platform that switches display servers keeps one).
+    /// </summary>
+    public WaylandPlatform(IPlatformTextSystem textSystem, string? displayName = null, MainThreadDispatcher? dispatcher = null)
     {
+        _dispatcher = dispatcher ?? new MainThreadDispatcher();
         TextSystem = textSystem;
+        DisplayName = displayName ?? Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
         SelfHandle = GCHandle.Alloc(this);
         Clipboard = new WaylandClipboard(this);
         Notifications = new Gpui.Platform.Linux.DBus.FreedesktopNotifications(_dispatcher);
@@ -496,6 +501,17 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     }
 
     // ---- event loop --------------------------------------------------------------------------
+
+    /// <summary>The socket this platform connected to (a name relative to <c>XDG_RUNTIME_DIR</c>, or a path).</summary>
+    public string? DisplayName { get; }
+
+    public string CompositorName => "Wayland";
+
+    public GraphicalEnvironment? GraphicalEnvironment => new()
+    {
+        WaylandDisplay = DisplayName,
+        XdgRuntimeDir = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"),
+    };
 
     public void Run(Action onFinishLaunching)
     {
@@ -1837,6 +1853,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             return;
         }
         _disposed = true;
+        _dispatcher.Wake -= WakeLoop;
         foreach (WaylandWindow window in _windows.Values.ToArray())
         {
             window.Dispose();

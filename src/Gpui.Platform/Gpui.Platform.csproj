@@ -10,4 +10,8 @@
     <ProjectReference Include="../Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
     <ProjectReference Include="../Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.Linux.Tests" />
+    <InternalsVisibleTo Include="Gpui.Platform.Wayland.Tests" />
+  </ItemGroup>
 </Project>

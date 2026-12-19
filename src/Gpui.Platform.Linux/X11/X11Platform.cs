@@ -36,6 +36,12 @@ public sealed record X11PlatformOptions
 
     /// <summary>Tests: keep the server's release/press auto-repeat pairs to exercise their detection.</summary>
     internal bool DisableDetectableAutoRepeat { get; init; }
+
+    /// <summary>
+    /// The main-thread queue to service instead of a new one, so a platform that switches display servers keeps one
+    /// dispatcher (and the app its executors) across connections. Must belong to the thread that runs the platform.
+    /// </summary>
+    public MainThreadDispatcher? Dispatcher { get; init; }
 }
 
 /// <summary>How a window's frames reach the X server.</summary>
@@ -68,7 +74,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     [ThreadStatic] private static int t_errorCount;
     [ThreadStatic] private static byte t_lastErrorCode;
 
-    private readonly MainThreadDispatcher _dispatcher = new();
+    private readonly MainThreadDispatcher _dispatcher;
 
     /// <summary>Runs the software renderer's bands in parallel.</summary>
     internal Gpui.Scheduler.BackgroundExecutor RenderExecutor => _renderExecutor ??= new Gpui.Scheduler.BackgroundExecutor(_dispatcher);
@@ -99,7 +105,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     public X11Platform(IPlatformTextSystem textSystem, X11PlatformOptions options)
     {
         EnsureXlibInitialized();
+        _dispatcher = options.Dispatcher ?? new MainThreadDispatcher();
         TextSystem = textSystem;
+        DisplayName = options.DisplayName ?? Environment.GetEnvironmentVariable("DISPLAY");
         _options = new X11Options(options.DisableShm || Environment.GetEnvironmentVariable("GPUI_X11_NO_SHM") is "1",
             options.DisableXInput2 || Environment.GetEnvironmentVariable("GPUI_X11_NO_XINPUT2") is "1");
         if (options.DisplayName is { } name)
@@ -845,8 +853,21 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         LibC.write(_wakeFd, &one, sizeof(ulong));
     }
 
+    /// <summary>The display this platform connected to.</summary>
+    public string? DisplayName { get; }
+
+    /// <summary>Whether the connection was closed (tests).</summary>
+    internal bool IsDisposed => _disposed;
+
+    public string CompositorName => "X11";
+
+    public GraphicalEnvironment? GraphicalEnvironment => new() { X11Display = DisplayName };
+
     public void Run(Action onFinishLaunching)
     {
+        // Run can follow a Quit (a platform that switches display servers stops this loop to switch, and resumes it
+        // when the switch fails).
+        _quit = false;
         _ = WatchAppearanceAsync();
         onFinishLaunching();
         var fds = stackalloc LibC.PollFd[2];

@@ -414,6 +414,21 @@ public interface IPlatform
     {
     }
 
+    /// <summary>Sets the windowing mode the platform starts in; called before <see cref="Run"/> (Rust's <c>set_initial_windowing</c>).</summary>
+    void SetInitialWindowing(WindowingRequest request)
+    {
+    }
+
+    /// <summary>Switches a capable platform between headless and windowed modes (see <see cref="App.RequestWindowing"/>).</summary>
+    Task RequestWindowing(WindowingRequest request) =>
+        Task.FromException(new NotSupportedException("this platform cannot switch between headless and windowed modes"));
+
+    /// <summary>The environment of the display server a mode-switching platform is connected to; null while headless or when it can't switch.</summary>
+    GraphicalEnvironment? GraphicalEnvironment => null;
+
+    /// <summary>On Linux, the kind of display server in use; "" elsewhere.</summary>
+    string CompositorName => "";
+
     /// <summary>Sets the app's identifier and user-visible name (Rust's <c>set_app_identity</c>).</summary>
     void SetAppIdentity(string identifier, string name)
     {

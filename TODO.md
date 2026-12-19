@@ -486,6 +486,14 @@ Last updated: 2026-12-19 (Linux container session).
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
   dialogs get the focused window's xdg-foreign handle as parent).
+- Linux windowing modes: ✅ `LinuxPlatform` (`src/Gpui.Platform/LinuxPlatform.cs`, `Application.Linux(WindowingModes)`,
+  `WithWindowing`, `WithQuitMode`), Rust's `LinuxPlatform`/`DisplayConnection`: one main-thread queue, and a headless,
+  X11 or Wayland connection whose loop runs in turn; `App.RequestWindowing`/`GraphicalEnvironment`/`CompositorName`
+  with Rust's refusals (already in the mode, windowed→windowed, open windows, mode not allowed, no/unreachable display
+  server — which leaves the current connection running). Tested in `WindowingModeTests` (headless⇄X11 under Xvfb) and
+  `WaylandWindowingModeTests` (headless⇄Weston); toggle_headless verified on X11 and Sway. ⬜ `Application.Create`
+  still picks one fixed backend (Rust's `application()` is a `LinuxPlatform` too); the session-independent parts
+  (notifications, power listener) are per connection here; XDG_ACTIVATION_TOKEN from `open` isn't passed to Wayland.
 - Linux accessibility (`src/Gpui.Platform.Linux/Accessibility/`, shared by X11 and Wayland): ✅ `AtSpiBridge`, a pure C#
   AT-SPI2 adapter on the D-Bus client (what `accesskit_unix` does for Rust). Lazy start: the first window asks the session
   bus's `org.a11y.Status` (IsEnabled/ScreenReaderEnabled, followed through `PropertiesChanged`, so a screen reader starting
@@ -506,7 +514,8 @@ Last updated: 2026-12-19 (Linux container session).
   🧪 against Orca itself (not installed here).
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
   ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend
-  uses the `IPlatform` defaults, so nothing is shown).
+  uses the `IPlatform` defaults, so nothing is shown). ⬜ `RequestWindowing` (Rust checks `GraphicalEnvironment.SessionId`
+  against the process's session).
   🧪 `StartWindowMove` (caption drag via `WM_NCLBUTTONDOWN`/`HTCAPTION`) skipped when `IsMovable` is false. ⬜ the rest of
   Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
   ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
@@ -515,7 +524,8 @@ Last updated: 2026-12-19 (Linux container session).
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
   `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
   ⬜ System notifications (Rust: `UNUserNotificationCenter`, delivered only from an app bundle; the C# backend uses
-  the `IPlatform` defaults).
+  the `IPlatform` defaults). ⬜ `RequestWindowing`/`WithWindowing` (Rust: headless = `Accessory` activation policy, no Dock
+  icon or menu bar; windowed = `Regular`).
   ⬜ Accessibility: NSAccessibility elements (an `NSAccessibilityElement` subclass per node under the content view,
   `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
 
@@ -577,7 +587,10 @@ Last updated: 2026-12-19 (Linux container session).
   `ActionInvoked`/`NotificationClosed` wins, tags don't replace and dismiss is a no-op, as in Rust; tested against a
   fake daemon on a private bus (`NotificationTests`, also through an X11 app), round trip verified on X11).
   LayerShell (a clock on a transparent layer surface; verified on headless Sway with grim, see `WaylandLayerShellTests`).
-  ⬜ Skipped: a11y, native_view, native_view_appkit_field, toggle_headless (switching platforms at runtime), testing,
+  ToggleHeadless (terminal-driven todos that switch between headless and X11/Wayland, see Linux windowing modes;
+  `--screenshot` shows the window with two todos on the headless platform; on macOS/Windows `open` fails until their
+  backends can switch).
+  ⬜ Skipped: a11y, native_view, native_view_appkit_field, testing,
   view_example (an editor/text-area demo; candidates for a later pass).
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all

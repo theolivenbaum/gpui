@@ -35,6 +35,33 @@ public sealed class Application
     public static Application Create(IPlatform platform) => new(platform);
 
     /// <summary>
+    /// The Linux platform that can switch between <paramref name="allowedModes"/> at run time (Rust's
+    /// <c>gpui_platform::linux</c>): see <see cref="App.RequestWindowing"/> and <see cref="WithWindowing"/>.
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    public static Application Linux(WindowingModes allowedModes) => new(new LinuxPlatform(CreateTextSystem(), allowedModes));
+
+    private QuitMode? _quitMode;
+
+    /// <summary>
+    /// Sets the windowing mode the app starts in (Rust's <c>with_windowing</c>). Defaults to windowed; on Linux the
+    /// default environment is the process's own, and the app starts headless if that names no allowed display server.
+    /// Only platforms that can switch modes (<see cref="Linux"/>) use it.
+    /// </summary>
+    public Application WithWindowing(WindowingRequest request)
+    {
+        Platform.SetInitialWindowing(request);
+        return this;
+    }
+
+    /// <summary>Sets when the app quits on its own (Rust's <c>with_quit_mode</c>).</summary>
+    public Application WithQuitMode(QuitMode mode)
+    {
+        _quitMode = mode;
+        return this;
+    }
+
+    /// <summary>
     /// Picks the backend. On Linux: Wayland when <c>WAYLAND_DISPLAY</c> is set, else X11 when
     /// <c>DISPLAY</c> is set, else headless. <c>GPUI_PLATFORM=wayland|x11|headless</c> forces one;
     /// <c>GPUI_HEADLESS=1</c> still forces headless everywhere.
@@ -108,6 +135,10 @@ public sealed class Application
     public void Run(Action<App> onLaunch)
     {
         var app = new App(Platform);
+        if (_quitMode is { } quitMode)
+        {
+            app.QuitMode = quitMode;
+        }
         Platform.Run(() => app.Updating(() => onLaunch(app)));
     }
 }
