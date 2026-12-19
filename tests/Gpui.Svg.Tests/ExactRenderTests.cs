@@ -47,9 +47,9 @@ public class ExactRenderTests
             File.WriteAllBytes(Path.Combine(dump, $"{name}.{reference.Width}x{reference.Height}.bgra"), bgra);
         }
         (int max, double off, string where) = Diff(reference, bgra);
-        // The kernels are bit-exact; f_transform's group opacity rounds faint pixels differently
-        // (float compositing here, tiny-skia's 8-bit pipeline there).
-        int tolerance = name == "f_transform" ? 1 : 0;
+        // The kernels are bit-exact; f_transform's group opacity and the markers' layers composite
+        // with a different rounding (float here, tiny-skia's 8-bit pipeline there).
+        int tolerance = name == "f_transform" || name.StartsWith("m_", StringComparison.Ordinal) ? 1 : 0;
         Assert.True(max <= tolerance, $"{name}: max |Δ| {max} at {where}, {off:P3} of channels off by > 1");
     }
 }

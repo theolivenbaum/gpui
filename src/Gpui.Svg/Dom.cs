@@ -441,7 +441,14 @@ internal static class Css
                 important = true;
                 value = value[..bang].Trim();
             }
-            if (name.Length > 0 && value.Length > 0)
+            if (name == "marker")
+            {
+                // The shorthand sets all three markers (usvg's write_declaration).
+                result.Add(new CssDeclaration("marker-start", value, important));
+                result.Add(new CssDeclaration("marker-mid", value, important));
+                result.Add(new CssDeclaration("marker-end", value, important));
+            }
+            else if (name.Length > 0 && value.Length > 0)
             {
                 result.Add(new CssDeclaration(name, value, important));
             }

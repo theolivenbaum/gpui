@@ -10,6 +10,10 @@ internal enum PaintKind : byte
     Color,
     CurrentColor,
     Server,
+    /// <summary><c>context-fill</c>: the fill of the shape a marker is drawn for.</summary>
+    ContextFill,
+    /// <summary><c>context-stroke</c>: the stroke of the shape a marker is drawn for.</summary>
+    ContextStroke,
 }
 
 /// <summary>A fill or stroke paint: none, a color, currentColor, or a paint server with a fallback.</summary>
@@ -30,6 +34,11 @@ internal readonly record struct Paint(PaintKind Kind, SvgColor Color, string? Se
         if (text == "currentColor")
         {
             paint = new Paint(PaintKind.CurrentColor, default, null, PaintKind.None, default);
+            return true;
+        }
+        if (text is "context-fill" or "context-stroke")
+        {
+            paint = new Paint(text == "context-fill" ? PaintKind.ContextFill : PaintKind.ContextStroke, default, null, PaintKind.None, default);
             return true;
         }
         if (text.StartsWith("url(", StringComparison.Ordinal))
@@ -214,6 +223,7 @@ internal sealed partial class SvgRenderer : IDisposable
         _viewportDiagonal = parent._viewportDiagonal;
         _active = parent._active;
         _maxBbox = maxBbox;
+        _markerContext = parent._markerContext;
     }
 
     private static int SatMul(int a, int b) => (int)Math.Clamp((long)a * b, int.MinValue, int.MaxValue);
@@ -426,7 +436,7 @@ internal sealed partial class SvgRenderer : IDisposable
             default:
                 if (Shapes.Build(node, _viewport) is { } path && state.Visible)
                 {
-                    PaintShape(path, ctm, state, target);
+                    PaintShapeInOrder(node, path, ctm, state, target);
                 }
                 break;
         }
@@ -702,6 +712,12 @@ internal sealed partial class SvgRenderer : IDisposable
 
     private void PaintShape(SvgPath path, SvgTransform ctm, RenderState state, Layer target, (Vector2 Min, Vector2 Max)? objectBounds = null)
     {
+        PaintFill(path, ctm, state, target, objectBounds);
+        PaintStroke(path, ctm, state, target, objectBounds);
+    }
+
+    private void PaintFill(SvgPath path, SvgTransform ctm, RenderState state, Layer target, (Vector2 Min, Vector2 Max)? objectBounds = null)
+    {
         if (!ctm.IsInvertible)
         {
             return;
@@ -716,6 +732,15 @@ internal sealed partial class SvgRenderer : IDisposable
             (int minY, int maxY) = _raster.Resolve(state.FillRule, _coverage);
             Composite(target, minY, maxY, state.Fill, state.FillOpacity, state, bounds, ctm);
         }
+    }
+
+    private void PaintStroke(SvgPath path, SvgTransform ctm, RenderState state, Layer target, (Vector2 Min, Vector2 Max)? objectBounds = null)
+    {
+        if (!ctm.IsInvertible)
+        {
+            return;
+        }
+        var bounds = objectBounds ?? path.Bounds();
         if (state.Stroke.Kind != PaintKind.None && state.StrokeWidth > 0)
         {
             float scale = MathF.Max(ctm.MeanScale, 1e-6f);
@@ -737,6 +762,22 @@ internal sealed partial class SvgRenderer : IDisposable
         if (maxY < minY)
         {
             return;
+        }
+        if (paint.Kind is PaintKind.ContextFill or PaintKind.ContextStroke)
+        {
+            // The paint of the shape whose marker this is, with that shape's bounding box and transform.
+            if (_markerContext is not { } context)
+            {
+                return;
+            }
+            paint = paint.Kind == PaintKind.ContextFill ? context.State.Fill : context.State.Stroke;
+            if (paint.Kind is PaintKind.ContextFill or PaintKind.ContextStroke)
+            {
+                return;
+            }
+            state = context.State;
+            bounds = context.Bounds;
+            ctm = context.Ctm;
         }
         Gradient? gradient = null;
         SvgColor color;
@@ -790,6 +831,7 @@ internal sealed partial class SvgRenderer : IDisposable
                     color = default;
                 }
                 break;
+            case PaintKind.None or PaintKind.ContextFill or PaintKind.ContextStroke:
             default:
                 return;
         }
