@@ -13,7 +13,7 @@ public static class OriginalBudgets
     {
         ["content_masks@1x-light"] = 0.00,
         ["draw_order@1x-light"] = 0.00,
-        ["gradients@1x-light"] = 0.01,
+        ["gradients@1x-light"] = 0.01, // pixel centers exactly on a hard stop of the diagonal gradient (float ties)
         ["image_fit@1x-light"] = 0.00,
         ["kitchen_sink.editor@1x-light"] = 0.00,
         ["kitchen_sink.modal@1x-light"] = 0.00,
@@ -21,7 +21,7 @@ public static class OriginalBudgets
         ["lists_scrolled@1x-light"] = 0.00,
         ["opacity_blend@1x-light"] = 0.00,
         ["path_geometry@1x-light"] = 0.00,
-        ["paths@1x-light"] = 0.03, // dash ends and miter tips
+        ["paths@1x-light"] = 0.03, // edge antialiasing: wgpu's ray-weighted path coverage (fs_path_tile) vs exact area coverage, single pixels ≤ 60 levels
         ["patterns@1x-light"] = 0.00,
         ["quad_borders@1x-light"] = 0.00,
         ["quad_corners@1x-light"] = 0.00,
@@ -35,8 +35,8 @@ public static class OriginalBudgets
         ["text_baselines@1x-light"] = 0.00,
         ["text_contrast@1x-light"] = 0.00,
         ["text_decorations@1x-light"] = 0.00,
-        ["text_scripts@1x-light"] = 0.57, // Rust wraps right-to-left paragraphs at visual positions; the CJK fallback rows sit a pixel lower
-        ["text_shaping@1x-light"] = 0.07, // color glyph edges in the color glyph and face fallback rows
+        ["text_scripts@1x-light"] = 0.57, // 0.52: Rust wraps right-to-left paragraphs at visual positions (rows read last to first, a UAX #9 bug kept deliberately unported); 0.04: Devanagari stems hinted differently
+        ["text_shaping@1x-light"] = 0.07, // Rust multiplies swash's premultiplied color glyphs by alpha again (fs_poly_sprite), darkening their edges
         ["text_sizes@1x-light"] = 0.00,
         ["text_subpixel@1x-light"] = 0.00,
         ["text_wrap@1x-light"] = 0.00,

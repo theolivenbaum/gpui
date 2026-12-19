@@ -607,6 +607,33 @@ Last updated: 2026-12-19 (Linux container session).
   never overrides). `OriginalParityTests` unchanged (no scene's count of pixels differing by > 32 moved; the
   bundled fonts are static, and GpuiTestColor's red square was already placed alike); text_shaping references
   move by ≤ 4 levels. Left: COLRv1-only glyphs are painted in color here, while swash falls back to a black mask.
+- ✅ Parity with the original's renders (`OriginalParityTests`), causes found by diffing each scene against Rust:
+  - Words are shaped apart at UAX #14 break opportunities, as cosmic-text's `ShapeSpan::build` does (each word, and
+    each whitespace character before a break, is its own HarfBuzz buffer, so nothing kerns across them; a break
+    between two ASCII punctuation characters that ligate when shaped alone is skipped). `LineBreaks` is a port of the
+    `unicode-linebreak` crate cosmic-text uses (tables from `scripts/generate-linebreak-tables.py`). Tests:
+    `LineBreakTests`, `TextRenderingTests.WordsAreShapedApartAtLineBreakOpportunities`/`PunctuationPairsThatLigateAreNotSplit`.
+    text_wrap 0.07% → 0.00% (the ellipsis no longer kerns with the next letter), sprites 0.01% → 0.00%.
+  - Group hover: an element's paint style is computed before a hidden element is skipped (a group hover can show an
+    invisible child), and an identified group styling itself falls back to the group hover its mouse listener
+    recorded in element state (GPUI's `ElementHoverState.group`). `InteractionTests`. states.hover/active 0.42% → 0.00%.
+  - A clipping div's content mask leaves out a visible border (`Style.OverflowMask`, GPUI's `overflow_mask`, one
+    visible axis included). `OverflowMaskTests`. content_masks 0.02% → 0.00%.
+  - An underline or strikethrough continues across decoration runs with the same style and is snapped once, as
+    `paint_line` does (one without a color restarts at every run, as in Rust). text_decorations 0.01% → 0.00%.
+  - Left, not ported on purpose: text_scripts (0.52% of 0.57%) is Rust wrapping right-to-left paragraphs at visual
+    positions; upstream's `test_wrap_right_to_left_text` asserts it and its comment calls it a workaround for
+    incomplete UAX #9, but it puts a paragraph's last words on its first row (the original's Arabic card reads
+    bottom row first), against UAX #9 §3.4 (break in logical order, then reorder each line). text_shaping (0.07%) is
+    Rust drawing swash's premultiplied color glyphs through `fs_poly_sprite`, which multiplies by alpha again: edge
+    pixels come out darker than both the glyph and the backdrop (212,54,54 between 253,2,2 and white); simulating
+    that on the port's render leaves 0 differing pixels.
+  - Left: Devanagari stems in text_scripts (0.04%) rasterize differently with identical shaping (glyph ids and
+    advances equal real HarfBuzz's): a HarfBuzz.Net hinting difference for Noto Sans Devanagari, to fix there.
+    paths (0.03%): single edge pixels ≤ 60 levels apart, wgpu's ray-weighted coverage vs exact area coverage.
+    gradients (0.001%): pixel centers exactly on a diagonal hard stop.
+  - Seen while testing: giving every group-hover div a hitbox, as Rust's `should_insert_hitbox` does, made
+    `CachedGroupTests.CachedChildFollowsAnOuterGroupItDoesNotRender` render the cached child once more; not done.
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 
 ## Renderers
@@ -908,8 +935,9 @@ Last updated: 2026-12-19 (Linux container session).
   Known differences the references record: no font-feature toggling.
   ✅ Cross-implementation check: `Original/` has the Rust renders at 1x light (`scripts/render-original-scenes.sh`);
   `OriginalParityTests` fails when a scene's share of pixels differing by > 32 grows 0.1% beyond `OriginalBudgets`
-  (all scenes now ≤ 1.9%, most < 0.6%; what remains is mostly glyph rasterization). ⬜ Left:
-  Rust's visual-order wrapping of right-to-left paragraphs (text_scripts' wrapped Arabic card).
+  (every scene but text_scripts 0.57%, text_shaping 0.07%, paths 0.03% and gradients 0.01% is at 0.00%; see the
+  parity entry under Text for why those remain). Not ported on purpose: Rust's visual-order wrapping of right-to-left
+  paragraphs (text_scripts' wrapped Arabic card).
   ✅ Paths: curves and arcs were ~0.25 px inside the original's (chords of a quarter-pixel flattening; the original
   covers quadratics exactly), now flattened within 0.02 px; filled cubics go through lyon's quadratic
   approximation (0.25 px) first, as `Outline::cubic_to` does; `LineJoin.MiterClip` (tiny-skia's clipped miter, also
