@@ -848,8 +848,13 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
   and parallel software rows added with the renderer work (before/after in the README). After the Taffy 0.16.1
   port and painting text lines in layers: `frame/boxes_1000` 0.84× Rust, `frame/labels_200` 0.98×,
-  `labels_200_cached` 1.04×, `layout/flex_grid` 1.83× and `nested_wrap` 1.86× (both compute bit-identical
-  layouts to Rust's, checked with `GPUI_BENCH_CHECK=1` digests), glyph rasterization 1.38×.
+  `labels_200_cached` 1.04×. After the layout/rasterization round (store-forwarding stalls and copies in the
+  flexbox code, HarfBuzz.Net 0.1.0-preview.5): `layout/flex_grid` 1.83× → 1.16× and `nested_wrap` 1.86× → 1.28×
+  (both compute bit-identical layouts to Rust's, checked with `GPUI_BENCH_CHECK=1` digests), glyph rasterization
+  1.38× → 1.06×. ⬜ Layout: what is left is spread over the flexbox passes (RyuJIT spills of nullable-float state);
+  next candidates are reusing style-derived flex item data across the many uncached calls a container gets
+  (15,601 uncached layouts for 1,365 nodes per `nested_wrap` iteration), and fewer `float?` locals in
+  `DetermineFlexBaseSize`.
 - 🧪 Benchmarks in CI: the `benchmarks` job of `dotnet.yml` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits

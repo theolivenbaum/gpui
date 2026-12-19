@@ -17,28 +17,27 @@ binaries print layout results instead, to check they compute the same thing.
 ## Results
 
 Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3. Lower is better;
-**C# / Rust < 1 means the port is faster.** Full run after the Taffy 0.16.1 port and painting text
-lines in layers (see below).
+**C# / Rust < 1 means the port is faster.** Full run (`RUNS=3 ./run.sh`) after the layout and glyph
+rasterization round below, with another job loading the container: both sides ran slower than in the previous
+round (Rust `nested_wrap` 7.45 ms instead of 7.17 ms), and the multi-threaded and Vulkan port-only rows, which
+compete for the same cores, read up to 2× their unloaded values (2.53 ms, 474.8 µs and 2.71 ms before).
 
 | Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
 |---|---:|---:|---:|---:|
-| `frame/boxes_1000` | 1.25 ms | 1.05 ms | 0.84× | 432 B |
-| `frame/labels_200` | 804.4 µs | 792.1 µs | 0.98× | 9.2 KB |
-| `frame/labels_200_cached` | 287.0 µs | 299.6 µs | 1.04× | 1.2 KB |
-| `layout/flex_grid_100x10` | 582.2 µs | 1.07 ms | 1.83× | 0 B |
-| `layout/nested_wrap_d5_b4` | 7.17 ms | 13.37 ms | 1.86× | 6 B |
-| `port_only/software_render_labels_1280x800` | — | 947.8 µs | — | 0 B |
-| `port_only/software_render_labels_1280x800_parallel` | — | 474.8 µs | — | 120 B |
+| `frame/boxes_1000` | 1.30 ms | 1.16 ms | 0.89× | 480 B |
+| `frame/labels_200` | 852.0 µs | 860.9 µs | 1.01× | 9.6 KB |
+| `frame/labels_200_cached` | 296.4 µs | 325.5 µs | 1.10× | 1.2 KB |
+| `layout/flex_grid_100x10` | 617.3 µs | 717.8 µs | 1.16× | 0 B |
+| `layout/nested_wrap_d5_b4` | 7.45 ms | 9.55 ms | 1.28× | 3 B |
+| `port_only/software_render_labels_1280x800` | — | 988.7 µs | — | 0 B |
+| `port_only/software_render_labels_1280x800_parallel` | — | 527.2 µs | — | 120 B |
 | `port_only/software_render_paths_1280x800` | — | 9.09 ms | — | 0 B |
-| `port_only/software_render_paths_1280x800_parallel` | — | 2.53 ms | — | 120 B |
-| `port_only/vulkan_render_labels_1280x800` | — | 2.71 ms | — | 0 B |
-| `port_only/vulkan_render_paths_1280x800` | — | 25.93 ms | — | 0 B |
-| `text/layout_line_code_ligatures` | 58.8 µs | 43.3 µs | 0.74× | 6.0 KB |
-| `text/layout_line_latin_80` | 26.9 µs | 27.5 µs | 1.02× | 7.2 KB |
-| `text/rasterize_glyph_16px_2x` | 6.3 µs | 8.7 µs | 1.38× | 472 B |
-
-The `text/*` rows still measure the same code as the HarfBuzz.Net 0.1.0-preview.2/3 rounds (no
-difference beyond noise between those, see git history of this file).
+| `port_only/software_render_paths_1280x800_parallel` | — | 5.02 ms | — | 120 B |
+| `port_only/vulkan_render_labels_1280x800` | — | 5.05 ms | — | 0 B |
+| `port_only/vulkan_render_paths_1280x800` | — | 29.42 ms | — | 0 B |
+| `text/layout_line_code_ligatures` | 59.6 µs | 46.9 µs | 0.79× | 6.0 KB |
+| `text/layout_line_latin_80` | 28.5 µs | 29.2 µs | 1.03× | 7.2 KB |
+| `text/rasterize_glyph_16px_2x` | 6.7 µs | 7.0 µs | 1.06× | 472 B |
 
 ### What each benchmark measures
 
@@ -58,6 +57,41 @@ difference beyond noise between those, see git history of this file).
 | `port_only/software_render_paths_1280x800` | C# only: a path-heavy frame, a filled 2,000-point area chart across the frame plus 300 even-odd icon rings (24-gons, two contours), CPU-rasterized |
 | `port_only/software_render_paths_1280x800_parallel` | C# only: the same path frame with parallel bands |
 | `port_only/vulkan_render_paths_1280x800` | C# only: the same path frame on the Vulkan renderer (lavapipe here), including readback |
+
+## Layout and glyph rasterization
+
+Interleaved runs of the commit before this round (aaaa4a3) and after it, 3 runs each on the same container at the
+same time; results unchanged (layout fixtures, incremental-layout fuzz, `GPUI_BENCH_CHECK=1` digests equal to
+Rust's, visual and original-parity tests, HarfBuzz.Net's golden masks and native comparisons):
+
+| Benchmark | Before | After | Rust | |
+|---|---:|---:|---:|---|
+| `layout/flex_grid_100x10` | 1.12 ms | 702 µs | 617 µs | 1.83× → 1.16× Rust |
+| `layout/nested_wrap_d5_b4` | 13.90 ms | 9.79 ms | 7.45 ms | 1.86× → 1.28× Rust |
+| `text/rasterize_glyph_16px_2x` | 8.7 µs | 6.9 µs | 6.6 µs | 1.38× → 1.06× Rust |
+
+- **Layout.** Both sides make exactly the same layout calls (57,681 per `nested_wrap` iteration, 42,080 of them
+  cache hits, counted with an instrumented copy of Taffy 0.16.1), so the gap was per-call cost. `perf` showed most
+  of it in store-forwarding stalls: small structs (`Size<float>`, `Rect<float?>`, `LayoutOutput`) written field by
+  field to the stack and reloaded whole when passed to or returned from helpers that were not inlined, and
+  `FlexItem`s (228 bytes) and `Node`s (944 bytes) built in a temporary and bulk-copied into their arrays (the latter
+  with a write barrier, as styles hold references). The axis and maybe-math helpers are now `AggressiveInlining`,
+  `IsRow`/`IsReverse` are bit tests, items and nodes are written in place, the relative inset resolves from the
+  style in place, layout outputs are constructed directly, locals are not zeroed (`[module: SkipLocalsInit]`, a
+  576-byte prologue loop in `ComputeFlexPreliminary`), cache keys compare inline, flex children are iterated
+  through a span, and flex/block item buffers come from per-tree LIFO scratch stacks instead of
+  `ArrayPool.Shared` (whose nested same-size rentals went through its locked per-core stacks). Tried and dropped
+  as no better than noise: a struct-of-arrays measure cache, a size-only cache-hit path, if-chains instead of
+  dimension-kind switches, reordering node fields, hoisting the node array, `NoInlining` on measurements.
+  What is left is spread thinly over the flexbox passes (no function above ~15% self time): RyuJIT keeps far more
+  of the nullable-float state in stack slots than LLVM does once Taffy is inlined into one function.
+- **Glyphs** (HarfBuzz.Net 0.1.0-preview.5, byte-identical masks): the flattened segments of an outline reached
+  `CoverageRasterizer.AddLine` through interface dispatch (`FlatteningSink<CoverageRasterizer>` is shared generic
+  code over a class) and now go through a struct forwarder; `AddLine` uses native min/max and float → int
+  conversions where values are provably in range (the saturating conversions and NaN-aware `MathF.Min/Max` cost
+  fix-up instructions on the critical path) plus a single-row fast path; curve points are computed four at a time
+  with the same per-lane operations; the canvas is no longer cleared twice. 'g' at 32 px is ~250 segments, and
+  `AddLine` is still half of the time.
 
 ## Taffy 0.16.1 and text layers
 
@@ -117,17 +151,17 @@ fixed since by painting lines in layers, see above).
 
 ## Reading the results
 
-- **Whole frames:** all three are now on par with Rust (0.84–1.04×). Both sides assign draw orders through
+- **Whole frames:** all three are on par with Rust (0.84–1.04× unloaded, 0.89–1.10× in the loaded run above). Both sides assign draw orders through
   the same bounds tree and paint text lines as layers; both frame benchmarks are allocation-light in C#
   (≈0.4–10 KB per frame) thanks to per-frame element pooling, which mirrors Rust's element arena.
 - **Text shaping** is now like for like: both sides run bidi analysis (UAX #9), script
   itemization (UAX #24) and HarfBuzz shaping (rustybuzz in cosmic-text, the managed HarfBuzz.Net
-  port here) per line. The port is on par on plain Latin and 0.74× (faster) on
+  port here) per line. The port is on par on plain Latin and 0.79× (faster) on
   ligature-heavy code; HarfBuzz.Net itself is still 2–5× slower than native HarfBuzz (see its
-  TODO.md), so there is headroom. Rasterization is 1.4× slower, mostly because the port flattens
+  TODO.md), so there is headroom. Rasterization is within 1.1× of swash although the port flattens
   curves at 0.01 px for FreeType-matching coverage.
-- **Layout:** both rows compute bit-identical layouts on both sides and run 1.8–1.9× slower in C#, mostly
-  in the flexbox algorithm (per-item structs, nullable-float arithmetic, the exact cache's probes).
+- **Layout:** both rows compute bit-identical layouts on both sides and run 1.16× (`flex_grid`) and 1.28×
+  (`nested_wrap`) slower in C#; see "Layout and glyph rasterization" for what is left.
 
 ## Renderer work (port-only rows)
 
