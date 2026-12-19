@@ -387,7 +387,8 @@ internal sealed class ViewElement : Element
                 && state.PaintDraw == previousDraw
                 && state.Key == key
                 && !window.IsViewDirty(entity)
-                && !window.IsRefreshing)
+                && !window.IsRefreshing
+                && window.OuterGroupsMatch(state.PaintStart.GroupBindings, state.PaintEnd.GroupBindings, state.GroupDepth))
             {
                 PrepaintIndex reuseStart = window.CurrentPrepaintIndex();
                 window.ReusePrepaint(state.PrepaintStart, state.PrepaintEnd);
@@ -408,6 +409,7 @@ internal sealed class ViewElement : Element
             child.PrepaintAt(bounds.Origin - window.ElementOffset, window, cx);
             _child = child;
             state.Key = key;
+            state.GroupDepth = window.PrepaintGroupDepth;
             state.PrepaintStart = start;
             state.PrepaintEnd = window.CurrentPrepaintIndex();
             state.PrepaintDraw = window.DrawGeneration;
@@ -441,11 +443,13 @@ internal sealed class ViewElement : Element
             }
             else
             {
-                window.ReusePaint(state.PaintStart, state.PaintEnd);
-                if (state.PaintOpacity != window.ElementOpacity)
+                bool groupHoverChanged = window.ReusePaint(state.PaintStart, state.PaintEnd, state.GroupDepth);
+                state.GroupDepth = window.PaintGroupDepth;
+                if (groupHoverChanged || state.PaintOpacity != window.ElementOpacity)
                 {
-                    // The replayed output was painted at another inherited opacity: draw it again
-                    // next frame (GPUI requests an animation frame here).
+                    // The replayed output was painted at another inherited opacity, or with an outer
+                    // group hovered differently: draw it again next frame (GPUI requests an
+                    // animation frame here).
                     window.MarkViewNotified(_entity.Id);
                 }
             }

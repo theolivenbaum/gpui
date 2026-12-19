@@ -165,12 +165,12 @@ public partial class Div
     {
         if (!cx.HasActiveDrag)
         {
-            if (_groupHoverStyle is { } groupHover && window.GroupHitbox(groupHover.Group) is { } groupHitbox && groupHitbox.IsHovered(window))
+            if (_groupHoverStyle is { } groupHover && window.StyleFromGroup(groupHover.Group) is { } groupHitbox && groupHitbox.IsHovered(window))
             {
                 style.Refine(groupHover.Style);
             }
         }
-        if (_groupActiveStyle is { } groupActive && window.GroupHitbox(groupActive.Group) is { } activeHitbox
+        if (_groupActiveStyle is { } groupActive && window.StyleFromGroup(groupActive.Group) is { } activeHitbox
             && window.PendingMouseDown is { Button: MouseButton.Left } down && activeHitbox.Bounds.Contains(down.Position))
         {
             style.Refine(groupActive.Style);

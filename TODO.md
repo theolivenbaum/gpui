@@ -93,9 +93,17 @@ Last updated: 2026-12-19 (Linux container session).
   `App.Refresh`), `Invalidate()` redraws with caching; hover changes dirty the views owning the hitboxes entered or
   left, and `Div` hover styles notify the current view as in GPUI; `RequestAnimationFrame` re-renders the requesting
   view. Tests: `CachedViewTests` (17, mutation-checked). Bench: `frame/labels_200_cached` (both sides).
-  ⬜ Not ported: upstream's outer-group bindings (a `GroupHover` inside a cached child of the group's view doesn't
-  update until that child re-renders), a11y/inspector bypass, accessed-entity tracking (notifying a model a cached
-  view reads doesn't re-render it: the view must observe the model and notify itself), `ImageCacheElement`.
+  ✅ Accessed-entity tracking (`Frame.AccessedEntities`, append-only and replayed with cached ranges; GPUI's
+  `accessed_entities`/`record_frame_entity_accesses`): every entity read or updated while a window draws keeps that
+  window subscribed, so notifying it redraws the window even if no view observes it. As in GPUI this redraws
+  rather than re-rendering cached views that read it (they still need a notify). Tests: `AccessedEntityTests` (6).
+  ✅ Outer-group bindings (GPUI's `OuterGroupBinding`/`outer_groups_match`/`rebind_reused_outer_groups`): paint-time
+  group lookups are recorded (`Frame.GroupBindings`), prepaint keeps a group stack with mouse containment, and a
+  cached view whose output styled itself from a group outside it renders again when that group appears, disappears,
+  or changes containment/hover; replayed bindings are rebound to the group's current hitbox, and a replay painted
+  with a stale hover is redrawn next frame. Tests: `CachedGroupTests` (4, port of
+  `nested_cached_child_updates_when_ancestor_group_changes` plus occlusion cases).
+  ⬜ Not ported: a11y/inspector bypass, `ImageCacheElement`.
 - ✅ Elements: `UniformList`, `List` (Fenwick height index instead of `SumTree`), `Anchored`, `Deferred`,
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
   flip), drag & drop (`OnDrag`/`OnDrop`/`DragOver`/`CanDrop`, 2 px threshold, preview overlay), `Group`/`GroupHover`/

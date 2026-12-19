@@ -332,6 +332,12 @@ public partial class Div : Element, IStyled
         bool pushedOffset = window.PushElementOffset(scroll);
         // Children see this div's text style during prepaint too (custom elements shape text there).
         bool pushedText = window.PushTextStyle(_style.Text);
+        // Cached views inside compare the groups around them with the ones they were painted in.
+        bool pushedGroup = _group is not null && _hitbox is not null;
+        if (pushedGroup)
+        {
+            window.PushPrepaintGroup(_group!, _hitbox!.Value);
+        }
         try
         {
             foreach (Element child in _children)
@@ -341,6 +347,10 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            if (pushedGroup)
+            {
+                window.PopPrepaintGroup();
+            }
             if (pushedText)
             {
                 window.PopTextStyle();

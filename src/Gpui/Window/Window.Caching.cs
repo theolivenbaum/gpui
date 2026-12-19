@@ -12,6 +12,7 @@ internal readonly record struct PrepaintIndex(
     int ElementStates,
     int ViewEdges,
     int Elements,
+    int AccessedEntities,
     TextSystem.LineLayoutIndex Lines);
 
 /// <summary>A position in every per-frame buffer written during paint (GPUI's <c>PaintIndex</c>).</summary>
@@ -23,9 +24,11 @@ internal readonly record struct PaintIndex(
     int InputHandlers,
     int TabStops,
     int WindowControlHitboxes,
+    int GroupBindings,
     int ElementStates,
     int ViewEdges,
     int Elements,
+    int AccessedEntities,
     TextSystem.LineLayoutIndex Lines);
 
 /// <summary>What a cached view's output depends on besides its own state (GPUI's <c>ViewCacheKey</c>).</summary>
@@ -47,6 +50,9 @@ internal sealed class CachedViewState
     public ulong PrepaintDraw;
     public ulong PaintDraw;
     public float PaintOpacity;
+
+    /// <summary>How many groups were open around the view when it rendered (prepaint).</summary>
+    public int GroupDepth;
 }
 
 // Cached views (Rust: view.rs `ViewElement::cached`, window.rs `reuse_prepaint`/`reuse_paint`,
@@ -155,6 +161,7 @@ public sealed partial class Window
             frame.AccessedElementStates.Count,
             frame.ViewEdges.Count,
             frame.Elements.Count,
+            frame.AccessedEntities.Count,
             _app.TextSystemCore.LayoutIndex());
     }
 
@@ -169,9 +176,11 @@ public sealed partial class Window
             frame.InputHandlers.Count,
             frame.TabStops.OperationCount,
             frame.WindowControlHitboxes.Count,
+            frame.GroupBindings.Count,
             frame.AccessedElementStates.Count,
             frame.ViewEdges.Count,
             frame.Elements.Count,
+            frame.AccessedEntities.Count,
             _app.TextSystemCore.LayoutIndex());
     }
 
@@ -196,6 +205,7 @@ public sealed partial class Window
         ReuseElementStates(start.ElementStates, end.ElementStates);
         ReuseViewEdges(start.ViewEdges, end.ViewEdges);
         next.Elements.TakeFrom(previous.Elements, start.Elements, end.Elements);
+        ReuseAccessedEntities(start.AccessedEntities, end.AccessedEntities);
         _app.TextSystemCore.ReuseLayouts(start.Lines, end.Lines);
 
         // Cached views nested in the range now have their output at new positions.
@@ -219,6 +229,7 @@ public sealed partial class Window
         index.ElementStates - from.ElementStates + to.ElementStates,
         index.ViewEdges - from.ViewEdges + to.ViewEdges,
         index.Elements - from.Elements + to.Elements,
+        index.AccessedEntities - from.AccessedEntities + to.AccessedEntities,
         Shift(index.Lines, from.Lines, to.Lines));
 
     private static PaintIndex Shift(in PaintIndex index, in PaintIndex from, in PaintIndex to) => new(
@@ -229,17 +240,24 @@ public sealed partial class Window
         index.InputHandlers - from.InputHandlers + to.InputHandlers,
         index.TabStops - from.TabStops + to.TabStops,
         index.WindowControlHitboxes - from.WindowControlHitboxes + to.WindowControlHitboxes,
+        index.GroupBindings - from.GroupBindings + to.GroupBindings,
         index.ElementStates - from.ElementStates + to.ElementStates,
         index.ViewEdges - from.ViewEdges + to.ViewEdges,
         index.Elements - from.Elements + to.Elements,
+        index.AccessedEntities - from.AccessedEntities + to.AccessedEntities,
         Shift(index.Lines, from.Lines, to.Lines));
 
     private static TextSystem.LineLayoutIndex Shift(TextSystem.LineLayoutIndex index, TextSystem.LineLayoutIndex from, TextSystem.LineLayoutIndex to) =>
         new(to.Generation, index.Lines - from.Lines + to.Lines, index.Texts - from.Texts + to.Texts);
 
-    /// <summary>Copies what the previous frame recorded between two paint indices into this frame (GPUI's <c>reuse_paint</c>).</summary>
-    internal void ReusePaint(in PaintIndex start, in PaintIndex end)
+    /// <summary>
+    /// Copies what the previous frame recorded between two paint indices into this frame (GPUI's
+    /// <c>reuse_paint</c>). Returns whether a group outside the range that the output styled itself
+    /// from is now hovered differently.
+    /// </summary>
+    internal bool ReusePaint(in PaintIndex start, in PaintIndex end, int recordedGroupDepth = 0)
     {
+        int groupDelta = _groupHitboxes.Count - recordedGroupDepth;
         Frame previous = _renderedFrame;
         Frame next = _nextFrame;
         PaintIndex target = CurrentPaintIndex();
@@ -262,9 +280,11 @@ public sealed partial class Window
         {
             next.WindowControlHitboxes.Add(previous.WindowControlHitboxes[i]);
         }
+        bool groupHoverChanged = ReuseGroupBindings(start.GroupBindings, end.GroupBindings, recordedGroupDepth);
         ReuseElementStates(start.ElementStates, end.ElementStates);
         ReuseViewEdges(start.ViewEdges, end.ViewEdges);
         next.Elements.TakeFrom(previous.Elements, start.Elements, end.Elements);
+        ReuseAccessedEntities(start.AccessedEntities, end.AccessedEntities);
         _app.TextSystemCore.ReuseLayouts(start.Lines, end.Lines);
 
         for (int i = start.ElementStates; i < end.ElementStates; i++)
@@ -277,8 +297,10 @@ public sealed partial class Window
                 nested.PaintStart = Shift(nested.PaintStart, start, target);
                 nested.PaintEnd = Shift(nested.PaintEnd, start, target);
                 nested.PaintDraw = _drawGeneration;
+                nested.GroupDepth += groupDelta;
             }
         }
+        return groupHoverChanged;
     }
 
     private void ReuseElementStates(int start, int end)
@@ -293,6 +315,42 @@ public sealed partial class Window
                 next.ElementStates[key] = state;
             }
             next.AccessedElementStates.Add(key);
+        }
+    }
+
+    private void ReuseAccessedEntities(int start, int end)
+    {
+        List<EntityId> previous = _renderedFrame.AccessedEntities;
+        List<EntityId> next = _nextFrame.AccessedEntities;
+        for (int i = start; i < end; i++)
+        {
+            next.Add(previous[i]);
+        }
+    }
+
+    // ---- Accessed entities ----------------------------------------------------------------
+
+    // Every entity the last completed frame read (GPUI's `tracked_entities` for this window).
+    private readonly HashSet<EntityId> _trackedEntities = [];
+
+    /// <summary>Records that the frame being drawn read or updated <paramref name="entity"/>.</summary>
+    internal void RecordAccessedEntity(EntityId entity)
+    {
+        List<EntityId> accessed = _nextFrame.AccessedEntities;
+        // Consecutive reads of one entity are common (a view reading its model field by field).
+        if (accessed.Count == 0 || accessed[^1] != entity)
+        {
+            accessed.Add(entity);
+        }
+    }
+
+    /// <summary>Subscribes the window to exactly the entities the frame just drawn accessed (GPUI's <c>record_frame_entity_accesses</c>).</summary>
+    private void TrackAccessedEntities()
+    {
+        _trackedEntities.Clear();
+        foreach (EntityId entity in _renderedFrame.AccessedEntities)
+        {
+            _trackedEntities.Add(entity);
         }
     }
 

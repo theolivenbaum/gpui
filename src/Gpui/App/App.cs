@@ -42,6 +42,9 @@ public sealed partial class App : AppContextBase
     internal TextSystem TextSystemCore { get; }
     internal EntityMap Entities { get; } = new();
 
+    /// <summary>The window whose frame is being drawn: entity reads and updates are recorded into it.</summary>
+    internal Window? DrawingWindow { get; set; }
+
     public Keymap Keymap { get; }
 
     /// <summary>The drag in progress, started by an element's <c>OnDrag</c> (GPUI's <c>cx.active_drag</c>).</summary>
@@ -101,6 +104,7 @@ public sealed partial class App : AppContextBase
     internal T ReadEntity<T>(Entity<T> entity) where T : class
     {
         EntitySlot slot = Entities.Get(entity.EntityId);
+        DrawingWindow?.RecordAccessedEntity(slot.Id);
         if (slot.Leased)
         {
             throw new InvalidOperationException($"Cannot read {typeof(T).Name} while it is being updated.");
@@ -119,6 +123,7 @@ public sealed partial class App : AppContextBase
     {
         _pendingUpdates++;
         EntitySlot slot = Entities.Get(entity.EntityId);
+        DrawingWindow?.RecordAccessedEntity(slot.Id);
         if (slot.Leased)
         {
             _pendingUpdates--;

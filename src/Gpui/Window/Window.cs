@@ -141,6 +141,13 @@ public sealed partial class Window : IDisposable
         {
             MarkViewNotified(entity);
         }
+        else if (!_drawing && _trackedEntities.Contains(entity))
+        {
+            // Read during the last draw: redraw. Cached views that read it are still reused
+            // unless they're notified themselves, as in GPUI. Notifications during a draw don't
+            // dirty the window again (GPUI only invalidates outside its draw phases).
+            Invalidate();
+        }
     }
 
     /// <summary>Records that <paramref name="entity"/> is rendered inside the view being rendered.</summary>
@@ -273,14 +280,19 @@ public sealed partial class Window : IDisposable
         _contentMaskStack.Clear();
         _textStyleStack.Clear();
         _opacityStack.Clear();
+        _groupHitboxes.Clear();
+        _prepaintGroups.Clear();
 
         ElementArena? previousArena = ElementArena.Enter(_nextFrame.Elements);
+        Window? previousDrawing = _app.DrawingWindow;
+        _app.DrawingWindow = this;
         try
         {
             DrawElements();
         }
         finally
         {
+            _app.DrawingWindow = previousDrawing;
             ElementArena.Exit(previousArena);
         }
 
@@ -289,6 +301,7 @@ public sealed partial class Window : IDisposable
         _nextFrame.Scene.Finish();
         ResolveFocusPath(_nextFrame);
         (_renderedFrame, _nextFrame) = (_nextFrame, _renderedFrame);
+        TrackAccessedEntities();
         _renderedViews.Clear();
         // Not UnionWith: on an empty set it rebuilds the backing arrays from the source set.
         foreach (EntityId view in _renderedFrame.RenderedViews)
