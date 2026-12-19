@@ -139,4 +139,48 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         // Weston 13 has no xdg-decoration, so the app draws its own decorations.
         Assert.Equal(platform.DecorationManager == 0 ? WindowDecorations.Client : WindowDecorations.Server, window.Decorations.Kind);
     }
+
+    [Fact]
+    public void DroppedFilesArriveAsFileDropEvents()
+    {
+        Require("xdotool");
+        using WaylandPlatform platform = Connect(weston);
+        WaylandWindow window = FocusedWindow(platform);
+        var drops = new List<FileDropEvent>();
+        window.Callbacks.Input = input =>
+        {
+            if (input is FileDropEvent drop)
+            {
+                drops.Add(drop);
+            }
+            return new DispatchEventResult(true, false);
+        };
+        var (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousemove", "30", "40"]));
+        Assert.True(exit == 0, output);
+        RunUntil(platform, () => window.IsHovered);
+        (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousedown", "1"]));
+        Assert.True(exit == 0, output);
+        RunUntil(platform, () => platform.LastPointerPressSerial is not null);
+
+        // The kiosk shell shows one toplevel, so the drag comes from this window itself (the outgoing
+        // path, Rust's start_external_drag); Weston gives the drag to the surface under the pointer.
+        string[] paths = ["/tmp/gpui drop/a file.txt", "/tmp/ünï.rs"];
+        Assert.True(platform.Clipboard.StartDrag(window, paths));
+        RunUntil(platform, () => drops.Count >= 1, describe: () => $"offer {platform.Clipboard.DragOffer}\n{weston.ReadLog()}");
+        Assert.Equal(FileDropPhase.Entered, drops[0].Phase);
+        Assert.Equal(paths, drops[0].Paths);
+        Assert.Equal(new Point<Pixels>(30, 40), drops[0].Position);
+
+        _ = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousemove", "60", "70"]));
+        RunUntil(platform, () => drops.Any(d => d.Phase == FileDropPhase.Pending));
+        Assert.Equal(new Point<Pixels>(60, 70), drops.First(d => d.Phase == FileDropPhase.Pending).Position);
+
+        _ = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mouseup", "1"]));
+        RunUntil(platform, () => drops[^1].Phase == FileDropPhase.Submit, describe: () => string.Join(", ", drops.Select(d => d.Phase)));
+        Assert.Equal(paths, drops[^1].Paths);
+        Assert.Equal(new Point<Pixels>(60, 70), drops[^1].Position);
+        Assert.Equal(0, platform.Clipboard.DragOffer);
+        // The source hears the drop was finished and goes away.
+        RunUntil(platform, () => !platform.Clipboard.IsDragging);
+    }
 }

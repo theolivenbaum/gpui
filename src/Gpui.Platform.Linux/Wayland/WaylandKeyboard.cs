@@ -7,7 +7,10 @@ namespace Gpui.Platform.Linux.Wayland;
 /// An xkbcommon keymap and state: turns Wayland key codes into GPUI keystrokes, like Rust's
 /// <c>keystroke_from_xkb</c> (<c>gpui_platform_linux/src/linux/platform.rs</c>).
 /// </summary>
-/// <remarks>TODO(port): dead keys and compose sequences (<c>xkb_compose</c>) and IME pre-edit.</remarks>
+/// <remarks>
+/// Dead keys and Compose sequences go through an <c>xkb_compose</c> state built from the locale's
+/// Compose table (Rust's <c>get_xkb_compose_state</c>).
+/// </remarks>
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class WaylandKeyboard : IDisposable
 {
@@ -17,6 +20,8 @@ internal sealed unsafe class WaylandKeyboard : IDisposable
     private readonly nint _context;
     private nint _keymap;
     private nint _state;
+    private nint _composeTable;
+    private nint _compose;
 
     public WaylandKeyboard()
     {
@@ -28,6 +33,28 @@ internal sealed unsafe class WaylandKeyboard : IDisposable
     }
 
     public bool HasKeymap => _state != 0;
+
+    /// <summary>True when a Compose table was found for the locale.</summary>
+    public bool HasCompose => _compose != 0;
+
+    /// <summary>The effective layout's index (wl_keyboard.modifiers' group).</summary>
+    public uint LayoutIndex => _state == 0 ? 0 : Xkb.xkb_state_serialize_layout(_state, Xkb.StateLayoutEffective);
+
+    /// <summary>The effective layout's name from the keymap, e.g. "English (US)"; "unknown" without a keymap.</summary>
+    public string LayoutName
+    {
+        get
+        {
+            if (_keymap == 0)
+            {
+                return KeyboardLayout.Unknown.Name;
+            }
+            uint index = LayoutIndex;
+            return index < Xkb.xkb_keymap_num_layouts(_keymap) && Proxy.String(Xkb.xkb_keymap_layout_get_name(_keymap, index)) is { Length: > 0 } name
+                ? name
+                : KeyboardLayout.Unknown.Name;
+        }
+    }
 
     public Modifiers Modifiers { get; private set; }
 
@@ -78,8 +105,121 @@ internal sealed unsafe class WaylandKeyboard : IDisposable
         _keymap = keymap;
         _state = state;
         Modifiers = Modifiers.None;
+        EnsureCompose();
         return true;
     }
+
+    /// <summary>Loads the Compose table for $LC_ALL / $LC_CTYPE / $LANG, falling back to "C".</summary>
+    private void EnsureCompose()
+    {
+        if (_compose != 0)
+        {
+            Xkb.xkb_compose_state_reset(_compose);
+            return;
+        }
+        string?[] candidates =
+        [
+            Environment.GetEnvironmentVariable("LC_ALL"),
+            Environment.GetEnvironmentVariable("LC_CTYPE"),
+            Environment.GetEnvironmentVariable("LANG"),
+            "C",
+        ];
+        foreach (string? locale in candidates)
+        {
+            if (string.IsNullOrEmpty(locale))
+            {
+                continue;
+            }
+            byte[] bytes = Encoding.UTF8.GetBytes(locale + "\0");
+            fixed (byte* p = bytes)
+            {
+                // SAFETY: p is NUL-terminated and alive for the call; xkb copies what it needs.
+                _composeTable = Xkb.xkb_compose_table_new_from_locale(_context, p, 0);
+            }
+            if (_composeTable != 0)
+            {
+                _compose = Xkb.xkb_compose_state_new(_composeTable, 0);
+                return;
+            }
+        }
+    }
+
+    /// <summary>Feeds a pressed key's keysym into the Compose state (Rust's <c>compose.feed</c> + <c>status</c>).</summary>
+    public ComposeStatus FeedCompose(uint sym)
+    {
+        if (_compose == 0)
+        {
+            return ComposeStatus.Nothing;
+        }
+        Xkb.xkb_compose_state_feed(_compose, sym);
+        return (ComposeStatus)Xkb.xkb_compose_state_get_status(_compose);
+    }
+
+    public void ResetCompose()
+    {
+        if (_compose != 0)
+        {
+            Xkb.xkb_compose_state_reset(_compose);
+        }
+    }
+
+    /// <summary>The composed (or partial) text, or null when there is none.</summary>
+    public string? ComposeUtf8()
+    {
+        if (_compose == 0)
+        {
+            return null;
+        }
+        Span<byte> buffer = stackalloc byte[64];
+        fixed (byte* p = buffer)
+        {
+            // SAFETY: xkb writes at most buffer.Length bytes including the NUL terminator.
+            int length = Xkb.xkb_compose_state_get_utf8(_compose, p, (nuint)buffer.Length);
+            return length <= 0 ? null : Encoding.UTF8.GetString(p, Math.Min(length, buffer.Length - 1));
+        }
+    }
+
+    /// <summary>The composed keysym, or 0 when the result isn't a single keysym.</summary>
+    public uint ComposeKeySym() => _compose == 0 ? 0 : Xkb.xkb_compose_state_get_one_sym(_compose);
+
+    /// <summary>The character a dead key shows while composing (Rust's <c>keystroke_underlying_dead_key</c>).</summary>
+    public static string? UnderlyingDeadKey(uint sym) => sym switch
+    {
+        0xfe50 => "`",
+        0xfe51 => "´",
+        0xfe52 => "^",
+        0xfe53 => "~",
+        0xfe54 => "¯",
+        0xfe55 => "˘",
+        0xfe56 => "˙",
+        0xfe57 => "¨",
+        0xfe58 => "˚",
+        0xfe59 => "˝",
+        0xfe5a => "ˇ",
+        0xfe5b => "¸",
+        0xfe5c => "˛",
+        0xfe5d => "\u0345",
+        0xfe5e => "\u3099",
+        0xfe5f => "\u309a",
+        0xfe60 => "\u0323\u0323",
+        0xfe61 => "\u0321",
+        0xfe62 => "\u031b",
+        0xfe63 => "\u0336\u0336",
+        0xfe64 => "\u0313\u0313",
+        0xfe65 => "ʽ",
+        0xfe66 => "\u030f",
+        0xfe67 => "˳",
+        0xfe68 => "\u0331",
+        0xfe69 => "ꞈ",
+        0xfe6a => "\u0330",
+        0xfe6b => "\u032e",
+        0xfe6c => "\u0324",
+        0xfe6d => "\u032f",
+        0xfe6e => "\u0326",
+        0xfe8a => "ə",
+        0xfe8b => "Ə",
+        _ => null,
+    };
 
     /// <summary>Applies <c>wl_keyboard.modifiers</c>; returns the effective GPUI modifiers.</summary>
     public Modifiers UpdateMask(uint depressed, uint latched, uint locked, uint group)
@@ -264,6 +404,25 @@ internal sealed unsafe class WaylandKeyboard : IDisposable
     public void Dispose()
     {
         ReleaseKeymap();
+        if (_compose != 0)
+        {
+            Xkb.xkb_compose_state_unref(_compose);
+            _compose = 0;
+        }
+        if (_composeTable != 0)
+        {
+            Xkb.xkb_compose_table_unref(_composeTable);
+            _composeTable = 0;
+        }
         Xkb.xkb_context_unref(_context);
     }
+}
+
+/// <summary><c>enum xkb_compose_status</c>.</summary>
+internal enum ComposeStatus
+{
+    Nothing = Xkb.ComposeNothing,
+    Composing = Xkb.ComposeComposing,
+    Composed = Xkb.ComposeComposed,
+    Cancelled = Xkb.ComposeCancelled,
 }

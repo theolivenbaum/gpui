@@ -53,10 +53,28 @@ internal static unsafe class Protocol
     public static readonly WlInterface* FractionalScaleManager = Alloc();
     public static readonly WlInterface* FractionalScale = Alloc();
 
+    // primary-selection-unstable-v1, xdg-activation-v1, text-input-unstable-v3, cursor-shape-v1,
+    // KDE blur, ext-background-effect-v1.
+    public static readonly WlInterface* PrimarySelectionDeviceManager = Alloc();
+    public static readonly WlInterface* PrimarySelectionDevice = Alloc();
+    public static readonly WlInterface* PrimarySelectionOffer = Alloc();
+    public static readonly WlInterface* PrimarySelectionSource = Alloc();
+    public static readonly WlInterface* Activation = Alloc();
+    public static readonly WlInterface* ActivationToken = Alloc();
+    public static readonly WlInterface* TextInputManager = Alloc();
+    public static readonly WlInterface* TextInput = Alloc();
+    public static readonly WlInterface* CursorShapeManager = Alloc();
+    public static readonly WlInterface* CursorShapeDevice = Alloc();
+    public static readonly WlInterface* KdeBlurManager = Alloc();
+    public static readonly WlInterface* KdeBlur = Alloc();
+    public static readonly WlInterface* BackgroundEffectManager = Alloc();
+    public static readonly WlInterface* BackgroundEffectSurface = Alloc();
+
     /// <summary>Highest versions the tables describe; we bind <c>min(advertised, this)</c>.</summary>
     public const uint CompositorVersion = 6, ShmVersion = 1, SeatVersion = 5, OutputVersion = 4,
         DataDeviceManagerVersion = 3, XdgWmBaseVersion = 5, DecorationManagerVersion = 1, ViewporterVersion = 1,
-        FractionalScaleManagerVersion = 1;
+        FractionalScaleManagerVersion = 1, PrimarySelectionDeviceManagerVersion = 1, ActivationVersion = 1,
+        TextInputManagerVersion = 1, CursorShapeManagerVersion = 1, KdeBlurManagerVersion = 1, BackgroundEffectManagerVersion = 1;
 
     static Protocol()
     {
@@ -169,6 +187,79 @@ internal static unsafe class Protocol
         Define(FractionalScale, "wp_fractional_scale_v1", 1,
             [M("destroy", "")],
             [M("preferred_scale", "u")]);
+
+        Define(PrimarySelectionDeviceManager, "zwp_primary_selection_device_manager_v1", 1,
+            [M("create_source", "n", PrimarySelectionSource), M("get_device", "no", PrimarySelectionDevice, Seat), M("destroy", "")], []);
+        Define(PrimarySelectionDevice, "zwp_primary_selection_device_v1", 1,
+            [M("set_selection", "?ou", PrimarySelectionSource, n), M("destroy", "")],
+            [M("data_offer", "n", PrimarySelectionOffer), M("selection", "?o", PrimarySelectionOffer)]);
+        Define(PrimarySelectionOffer, "zwp_primary_selection_offer_v1", 1,
+            [M("receive", "sh"), M("destroy", "")],
+            [M("offer", "s")]);
+        Define(PrimarySelectionSource, "zwp_primary_selection_source_v1", 1,
+            [M("offer", "s"), M("destroy", "")],
+            [M("send", "sh"), M("cancelled", "")]);
+
+        Define(Activation, "xdg_activation_v1", 1,
+            [M("destroy", ""), M("get_activation_token", "n", ActivationToken), M("activate", "so", n, Surface)], []);
+        Define(ActivationToken, "xdg_activation_token_v1", 1,
+            [M("set_serial", "uo", n, Seat), M("set_app_id", "s"), M("set_surface", "o", Surface), M("commit", ""), M("destroy", "")],
+            [M("done", "s")]);
+
+        Define(TextInputManager, "zwp_text_input_manager_v3", 1,
+            [M("destroy", ""), M("get_text_input", "no", TextInput, Seat)], []);
+        Define(TextInput, "zwp_text_input_v3", 1,
+            [
+                M("destroy", ""), M("enable", ""), M("disable", ""), M("set_surrounding_text", "sii"), M("set_text_change_cause", "u"),
+                M("set_content_type", "uu"), M("set_cursor_rectangle", "iiii"), M("commit", ""),
+            ],
+            [
+                M("enter", "o", Surface), M("leave", "o", Surface), M("preedit_string", "?sii"), M("commit_string", "?s"),
+                M("delete_surrounding_text", "uu"), M("done", "u"),
+            ]);
+
+        Define(CursorShapeManager, "wp_cursor_shape_manager_v1", 1,
+            [M("destroy", ""), M("get_pointer", "no", CursorShapeDevice, Pointer), M("get_tablet_tool_v2", "no", CursorShapeDevice, n)], []);
+        Define(CursorShapeDevice, "wp_cursor_shape_device_v1", 1,
+            [M("destroy", ""), M("set_shape", "uu")], []);
+
+        Define(KdeBlurManager, "org_kde_kwin_blur_manager", 1,
+            [M("create", "no", KdeBlur, Surface), M("unset", "o", Surface)], []);
+        Define(KdeBlur, "org_kde_kwin_blur", 1,
+            [M("commit", ""), M("set_region", "?o", Region), M("release", "")], []);
+        Define(BackgroundEffectManager, "ext_background_effect_manager_v1", 1,
+            [M("destroy", ""), M("get_background_effect", "no", BackgroundEffectSurface, Surface)],
+            [M("capabilities", "u")]);
+        Define(BackgroundEffectSurface, "ext_background_effect_surface_v1", 1,
+            [M("destroy", ""), M("set_blur_region", "?o", Region)], []);
+    }
+
+    /// <summary>
+    /// Builds an interface table outside this class (test clients implement protocols the
+    /// backend only consumes, such as an input method). <paramref name="methods"/> and
+    /// <paramref name="events"/> are <c>(name, signature, argument interfaces)</c>.
+    /// </summary>
+    internal static WlInterface* DefineExternal(string name, int version,
+        ReadOnlySpan<(string Name, string Signature, nint[] Types)> methods,
+        ReadOnlySpan<(string Name, string Signature, nint[] Types)> events)
+    {
+        static MessageSpec[] Specs(ReadOnlySpan<(string Name, string Signature, nint[] Types)> specs)
+        {
+            var result = new MessageSpec[specs.Length];
+            for (int i = 0; i < specs.Length; i++)
+            {
+                var types = new WlInterface*[specs[i].Types.Length];
+                for (int t = 0; t < types.Length; t++)
+                {
+                    types[t] = (WlInterface*)specs[i].Types[t];
+                }
+                result[i] = M(specs[i].Name, specs[i].Signature, types);
+            }
+            return result;
+        }
+        WlInterface* iface = Alloc();
+        Define(iface, name, version, Specs(methods), Specs(events));
+        return iface;
     }
 
     private readonly record struct MessageSpec(string Name, string Signature, nint[] Types);
@@ -266,4 +357,25 @@ internal static class Op
     public const uint ViewportDestroy = 0, ViewportSetDestination = 2;
     public const uint FractionalScaleManagerGetFractionalScale = 1;
     public const uint FractionalScaleDestroy = 0;
+    public const uint PrimarySelectionDeviceManagerCreateSource = 0, PrimarySelectionDeviceManagerGetDevice = 1, PrimarySelectionDeviceManagerDestroy = 2;
+    public const uint PrimarySelectionDeviceSetSelection = 0, PrimarySelectionDeviceDestroy = 1;
+    public const uint PrimarySelectionOfferReceive = 0, PrimarySelectionOfferDestroy = 1;
+    public const uint PrimarySelectionSourceOffer = 0, PrimarySelectionSourceDestroy = 1;
+    public const uint ActivationDestroy = 0, ActivationGetActivationToken = 1, ActivationActivate = 2;
+    public const uint ActivationTokenSetSerial = 0, ActivationTokenSetAppId = 1, ActivationTokenSetSurface = 2, ActivationTokenCommit = 3,
+        ActivationTokenDestroy = 4;
+    public const uint TextInputManagerDestroy = 0, TextInputManagerGetTextInput = 1;
+    public const uint TextInputDestroy = 0, TextInputEnable = 1, TextInputDisable = 2, TextInputSetSurroundingText = 3,
+        TextInputSetTextChangeCause = 4, TextInputSetContentType = 5, TextInputSetCursorRectangle = 6, TextInputCommit = 7;
+    public const uint CursorShapeManagerDestroy = 0, CursorShapeManagerGetPointer = 1;
+    public const uint CursorShapeDeviceDestroy = 0, CursorShapeDeviceSetShape = 1;
+    public const uint KdeBlurManagerCreate = 0, KdeBlurManagerUnset = 1;
+    public const uint KdeBlurCommit = 0, KdeBlurSetRegion = 1, KdeBlurRelease = 2;
+    public const uint BackgroundEffectManagerDestroy = 0, BackgroundEffectManagerGetBackgroundEffect = 1;
+    public const uint BackgroundEffectSurfaceDestroy = 0, BackgroundEffectSurfaceSetBlurRegion = 1;
+    public const uint RegionDestroy = 0, RegionAdd = 1;
+    public const uint CompositorCreateRegion = 1;
+    public const uint DataSourceSetActions = 2;
+    public const uint DataDeviceStartDrag = 0;
+    public const uint DataOfferAccept = 0, DataOfferFinish = 3, DataOfferSetActions = 4;
 }

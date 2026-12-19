@@ -11,7 +11,7 @@ internal static class WaylandTestSupport
 
     public static IPlatformTextSystem TestTextSystem => s_textSystem.Value;
 
-    public static WaylandPlatform Connect(WestonFixture fixture)
+    public static WaylandPlatform Connect(CompositorFixture fixture)
     {
         fixture.SkipIfUnavailable();
         return new WaylandPlatform(TestTextSystem, fixture.SocketPath);
@@ -67,7 +67,7 @@ internal static class WaylandTestSupport
             new Bounds<Pixels>(default, new Size<Pixels>(width, height)), options ?? new WindowOptions()));
 
     /// <summary>Reads one pixel of a PNG as 0xRRGGBB with ImageMagick, or null when it isn't installed.</summary>
-    public static async Task<uint?> PngPixelAsync(WestonFixture fixture, string png, int x, int y)
+    public static async Task<uint?> PngPixelAsync(CompositorFixture fixture, string png, int x, int y)
     {
         if (WestonFixture.FindOnPath("convert") is null)
         {

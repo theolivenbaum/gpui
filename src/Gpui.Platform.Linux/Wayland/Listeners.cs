@@ -418,7 +418,7 @@ internal static unsafe class Listeners
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DataDeviceEnter(nint data, nint device, uint serial, nint surface, int x, int y, nint offer)
     {
-        try { Target<WaylandPlatform>(data).Clipboard.OnDragEnter(offer); }
+        try { Target<WaylandPlatform>(data).Clipboard.OnDragEnter(serial, surface, Proxy.FromFixed(x), Proxy.FromFixed(y), offer); }
         catch (Exception e) { Capture(e); }
     }
 
@@ -432,19 +432,21 @@ internal static unsafe class Listeners
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DataDeviceMotion(nint data, nint device, uint time, int x, int y)
     {
+        try { Target<WaylandPlatform>(data).Clipboard.OnDragMotion(Proxy.FromFixed(x), Proxy.FromFixed(y)); }
+        catch (Exception e) { Capture(e); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DataDeviceDrop(nint data, nint device)
     {
-        try { Target<WaylandPlatform>(data).Clipboard.OnDragLeave(); }
+        try { Target<WaylandPlatform>(data).Clipboard.OnDragDrop(); }
         catch (Exception e) { Capture(e); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DataDeviceSelection(nint data, nint device, nint offer)
     {
-        try { Target<WaylandPlatform>(data).Clipboard.OnSelection(offer); }
+        try { Target<WaylandPlatform>(data).Clipboard.OnSelection(WaylandSelection.Clipboard, offer); }
         catch (Exception e) { Capture(e); }
     }
 
@@ -493,7 +495,7 @@ internal static unsafe class Listeners
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DataSourceCancelled(nint data, nint source)
     {
-        try { Target<WaylandPlatform>(data).Clipboard.OnSourceCancelled(source); }
+        try { Target<WaylandPlatform>(data).Clipboard.OnSourceCancelled(WaylandSelection.Clipboard, source); }
         catch (Exception e) { Capture(e); }
     }
 
@@ -505,10 +507,120 @@ internal static unsafe class Listeners
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DataSourceDndFinished(nint data, nint source)
     {
+        try { Target<WaylandPlatform>(data).Clipboard.OnDragSourceDone(source); }
+        catch (Exception e) { Capture(e); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DataSourceAction(nint data, nint source, uint action)
     {
+    }
+
+    // ---- zwp_primary_selection_device_v1 / offer / source --------------------------------
+
+    public static readonly nint* PrimarySelectionDevice = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&PrimaryDeviceDataOffer,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&PrimaryDeviceSelection);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PrimaryDeviceDataOffer(nint data, nint device, nint offer)
+    {
+        try { Target<WaylandPlatform>(data).Clipboard.OnPrimaryOffer(offer); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PrimaryDeviceSelection(nint data, nint device, nint offer)
+    {
+        try { Target<WaylandPlatform>(data).Clipboard.OnSelection(WaylandSelection.Primary, offer); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    public static readonly nint* PrimarySelectionOffer = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte*, void>)&DataOfferOffer);
+
+    public static readonly nint* PrimarySelectionSource = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte*, int, void>)&DataSourceSend,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&PrimarySourceCancelled);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PrimarySourceCancelled(nint data, nint source)
+    {
+        try { Target<WaylandPlatform>(data).Clipboard.OnSourceCancelled(WaylandSelection.Primary, source); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    // ---- xdg_activation_token_v1 ---------------------------------------------------------
+
+    public static readonly nint* ActivationToken = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte*, void>)&ActivationTokenDone);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ActivationTokenDone(nint data, nint token, byte* value)
+    {
+        try { Target<WaylandWindow>(data).OnActivationTokenDone(token, Proxy.String(value) ?? ""); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    // ---- zwp_text_input_v3 ---------------------------------------------------------------
+
+    public static readonly nint* TextInput = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&TextInputEnter,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&TextInputLeave,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte*, int, int, void>)&TextInputPreeditString,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte*, void>)&TextInputCommitString,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, void>)&TextInputDeleteSurroundingText,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&TextInputDone);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void TextInputEnter(nint data, nint textInput, nint surface)
+    {
+        try { Target<WaylandPlatform>(data).OnTextInputEnter(surface); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void TextInputLeave(nint data, nint textInput, nint surface)
+    {
+        try { Target<WaylandPlatform>(data).OnTextInputLeave(surface); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void TextInputPreeditString(nint data, nint textInput, byte* text, int cursorBegin, int cursorEnd)
+    {
+        try { Target<WaylandPlatform>(data).OnTextInputPreedit(Proxy.String(text), cursorBegin, cursorEnd); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void TextInputCommitString(nint data, nint textInput, byte* text)
+    {
+        try { Target<WaylandPlatform>(data).OnTextInputCommit(Proxy.String(text)); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void TextInputDeleteSurroundingText(nint data, nint textInput, uint before, uint after)
+    {
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void TextInputDone(nint data, nint textInput, uint serial)
+    {
+        try { Target<WaylandPlatform>(data).OnTextInputDone(serial); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    // ---- ext_background_effect_manager_v1 ------------------------------------------------
+
+    public static readonly nint* BackgroundEffectManager = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&BackgroundEffectCapabilities);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void BackgroundEffectCapabilities(nint data, nint manager, uint capabilities)
+    {
+        try { Target<WaylandPlatform>(data).BackgroundEffectCapabilities = capabilities; }
+        catch (Exception e) { Capture(e); }
     }
 }
