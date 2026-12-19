@@ -3,6 +3,7 @@ using HarfBuzz;
 using HarfBuzz.Collection;
 using HarfBuzz.Raster;
 using HarfBuzz.Shaping;
+using HarfBuzz.Unicode;
 using OT = HarfBuzz;
 
 namespace Gpui.Text;
@@ -156,46 +157,75 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         return new RasterizedTile(rasterBounds.Size, bytes);
     }
 
+    /// <summary>
+    /// Shapes one line: the text is itemized into runs of one font, script and bidi level
+    /// (<see cref="TextItemizer"/>: UAX #9 levels with the paragraph direction taken from the
+    /// first strong character, UAX #24 scripts), each run is shaped with HarfBuzz in its
+    /// direction, glyphs the font lacks are re-shaped cluster by cluster with a fallback face,
+    /// and the runs are laid out left to right in visual order (rule L2).
+    /// </summary>
     public LineLayout LayoutLine(ReadOnlySpan<char> text, Pixels fontSize, ReadOnlySpan<FontRun> runs)
     {
-        var shapedRuns = new List<ShapedRun>(runs.Length);
-        var glyphs = new List<Gpui.ShapedGlyph>(text.Length);
-        float x = 0;
-        int offset = 0;
-        float ascent = 0;
-        float descent = 0;
-        foreach (FontRun run in runs)
-        {
-            int end = Math.Min(text.Length, offset + run.Length);
-            FontFace face = Face(run.FontId);
-            UpdateExtents(face, fontSize.Value, ref ascent, ref descent);
-            glyphs.Clear();
-            FontId currentFont = run.FontId;
-            ReadOnlySpan<OT.Shaping.ShapedGlyph> shaped = TextShaper.Shared.Shape(text[offset..end], face, fontSize.Value);
-            // Copy: the shaper's span is reused by nested fallback shaping below.
-            OT.Shaping.ShapedGlyph[] primary = shaped.ToArray();
-            for (int i = 0; i < primary.Length; i++)
-            {
-                OT.Shaping.ShapedGlyph g = primary[i];
-                if (g.IsMissing && TryFallback(text, offset, end, primary, i, run.FontId, fontSize, ref x, shapedRuns, glyphs, ref currentFont, ref ascent, ref descent, out int consumed))
-                {
-                    i += consumed - 1;
-                    continue;
-                }
-                if (currentFont != run.FontId)
-                {
-                    Flush(shapedRuns, glyphs, currentFont);
-                    currentFont = run.FontId;
-                }
-                glyphs.Add(new Gpui.ShapedGlyph(new Gpui.GlyphId(g.Glyph.Value), new Point<Pixels>(x + g.XOffset, -g.YOffset), offset + g.Cluster, false));
-                x += g.XAdvance;
-            }
-            Flush(shapedRuns, glyphs, currentFont);
-            offset = end;
-        }
         if (runs.IsEmpty)
         {
             return LineLayout.Empty(fontSize);
+        }
+        float ascent = 0;
+        float descent = 0;
+        var segments = new List<Segment>(runs.Length + 2);
+        Itemize(text, runs, segments);
+
+        // Shape every segment in logical order into pieces (one per font) in visual order within the segment.
+        var pieces = new List<Piece>(segments.Count);
+        var glyphs = new List<PendingGlyph>(text.Length);
+        for (int i = 0; i < segments.Count; i++)
+        {
+            FontFace face = Face(segments[i].Font);
+            UpdateExtents(face, fontSize.Value, ref ascent, ref descent);
+            ShapeSegment(text, i, segments[i], face, fontSize, glyphs, pieces, ref ascent, ref descent);
+        }
+
+        // Rule L2 over segments, then lay out pieces left to right.
+        Span<byte> levels = segments.Count <= 128 ? stackalloc byte[segments.Count] : new byte[segments.Count];
+        Span<int> order = segments.Count <= 128 ? stackalloc int[segments.Count] : new int[segments.Count];
+        for (int i = 0; i < segments.Count; i++)
+        {
+            levels[i] = segments[i].Level;
+        }
+        BidiParagraph.ReorderVisual(levels, order);
+
+        var shapedRuns = new List<ShapedRun>(pieces.Count);
+        var runGlyphs = new List<Gpui.ShapedGlyph>(glyphs.Count);
+        FontId currentFont = default;
+        TextDirection currentDirection = TextDirection.LeftToRight;
+        float x = 0;
+        foreach (int s in order)
+        {
+            foreach (Piece piece in pieces)
+            {
+                if (piece.Segment != s)
+                {
+                    continue;
+                }
+                TextDirection direction = (segments[s].Level & 1) != 0 ? TextDirection.RightToLeft : TextDirection.LeftToRight;
+                if (runGlyphs.Count > 0 && (piece.Font != currentFont || direction != currentDirection))
+                {
+                    shapedRuns.Add(new ShapedRun(currentFont, [.. runGlyphs], currentDirection));
+                    runGlyphs.Clear();
+                }
+                currentFont = piece.Font;
+                currentDirection = direction;
+                for (int g = piece.Start; g < piece.End; g++)
+                {
+                    PendingGlyph p = glyphs[g];
+                    runGlyphs.Add(new Gpui.ShapedGlyph(p.Id, new Point<Pixels>(x + p.XOffset, -p.YOffset), p.Index, false));
+                    x += p.XAdvance;
+                }
+            }
+        }
+        if (runGlyphs.Count > 0)
+        {
+            shapedRuns.Add(new ShapedRun(currentFont, [.. runGlyphs], currentDirection));
         }
         return new LineLayout
         {
@@ -208,6 +238,84 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         };
     }
 
+    /// <summary>A logical range of one font, script and bidi level.</summary>
+    private readonly record struct Segment(int Start, int End, FontId Font, OT.Script Script, byte Level);
+
+    /// <summary>Glyphs [Start, End) of the pending list, of one font, belonging to one segment.</summary>
+    private readonly record struct Piece(int Segment, FontId Font, int Start, int End);
+
+    private readonly record struct PendingGlyph(Gpui.GlyphId Id, float XOffset, float YOffset, float XAdvance, int Index);
+
+    /// <summary>Intersects the font runs with the itemizer's script and bidi runs.</summary>
+    private static void Itemize(ReadOnlySpan<char> text, ReadOnlySpan<FontRun> runs, List<Segment> segments)
+    {
+        ReadOnlySpan<TextItem> items = TextItemizer.Shared.Itemize(text);
+        int item = 0;
+        int offset = 0;
+        foreach (FontRun run in runs)
+        {
+            int runEnd = Math.Min(text.Length, offset + run.Length);
+            int start = offset;
+            while (start < runEnd)
+            {
+                while (item < items.Length && items[item].End <= start)
+                {
+                    item++;
+                }
+                if (item >= items.Length)
+                {
+                    segments.Add(new Segment(start, runEnd, run.FontId, OT.Script.Invalid, 0));
+                    break;
+                }
+                int end = Math.Min(runEnd, items[item].End);
+                segments.Add(new Segment(start, end, run.FontId, items[item].Script, items[item].BidiLevel));
+                start = end;
+            }
+            offset = runEnd;
+        }
+        if (segments.Count == 0 && runs.Length > 0)
+        {
+            segments.Add(new Segment(0, 0, runs[0].FontId, OT.Script.Invalid, 0));
+        }
+    }
+
+    private void ShapeSegment(ReadOnlySpan<char> text, int index, Segment segment, FontFace face, Pixels fontSize, List<PendingGlyph> glyphs,
+        List<Piece> pieces, ref float ascent, ref float descent)
+    {
+        OT.Direction direction = (segment.Level & 1) != 0 ? OT.Direction.RightToLeft : OT.Direction.LeftToRight;
+        ReadOnlySpan<char> slice = text[segment.Start..segment.End];
+        // Copy: the shaper's span is reused by the fallback shaping below.
+        OT.Shaping.ShapedGlyph[] primary = TextShaper.Shared.Shape(slice, face, fontSize.Value, direction, segment.Script, OT.Language.Invalid).ToArray();
+        int pieceStart = glyphs.Count;
+        FontId pieceFont = segment.Font;
+        for (int i = 0; i < primary.Length; i++)
+        {
+            OT.Shaping.ShapedGlyph g = primary[i];
+            if (g.IsMissing && TryFallback(text, segment, primary, i, direction, fontSize, glyphs, pieces, index, ref pieceStart, ref pieceFont,
+                ref ascent, ref descent, out int consumed))
+            {
+                i += consumed - 1;
+                continue;
+            }
+            if (pieceFont != segment.Font)
+            {
+                ClosePiece(pieces, index, pieceFont, ref pieceStart, glyphs.Count);
+                pieceFont = segment.Font;
+            }
+            glyphs.Add(new PendingGlyph(new Gpui.GlyphId(g.Glyph.Value), g.XOffset, g.YOffset, g.XAdvance, segment.Start + g.Cluster));
+        }
+        ClosePiece(pieces, index, pieceFont, ref pieceStart, glyphs.Count);
+    }
+
+    private static void ClosePiece(List<Piece> pieces, int segment, FontId font, ref int start, int end)
+    {
+        if (end > start)
+        {
+            pieces.Add(new Piece(segment, font, start, end));
+        }
+        start = end;
+    }
+
     private static void UpdateExtents(FontFace face, float fontSize, ref float ascent, ref float descent)
     {
         OT.FontMetrics m = face.Metrics;
@@ -215,49 +323,56 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         descent = MathF.Max(descent, fontSize * -m.Descent / m.UnitsPerEm);
     }
 
-    private static void Flush(List<ShapedRun> runs, List<Gpui.ShapedGlyph> glyphs, FontId font)
-    {
-        if (glyphs.Count > 0)
-        {
-            runs.Add(new ShapedRun(font, [.. glyphs]));
-            glyphs.Clear();
-        }
-    }
-
-    /// <summary>Shapes a run of missing glyphs' clusters with a fallback face. Returns how many primary glyphs it replaced.</summary>
-    private bool TryFallback(ReadOnlySpan<char> text, int runStart, int runEnd, OT.Shaping.ShapedGlyph[] primary, int index, FontId primaryFont, Pixels fontSize,
-        ref float x, List<ShapedRun> runs, List<Gpui.ShapedGlyph> glyphs, ref FontId currentFont, ref float ascent, ref float descent, out int consumed)
+    /// <summary>
+    /// Re-shapes a run of missing glyphs with a fallback face. The clusters of consecutive
+    /// missing glyphs form one logical range (clusters are monotone in either direction), which
+    /// is shaped in the segment's direction and put in place of the missing glyphs.
+    /// </summary>
+    private bool TryFallback(ReadOnlySpan<char> text, Segment segment, OT.Shaping.ShapedGlyph[] primary, int index, OT.Direction direction, Pixels fontSize,
+        List<PendingGlyph> glyphs, List<Piece> pieces, int segmentIndex, ref int pieceStart, ref FontId pieceFont, ref float ascent, ref float descent,
+        out int consumed)
     {
         consumed = 0;
-        int clusterStart = primary[index].Cluster;
         int last = index;
         while (last + 1 < primary.Length && primary[last + 1].IsMissing)
         {
             last++;
         }
-        int clusterEnd = last + 1 < primary.Length ? primary[last + 1].Cluster : runEnd - runStart;
-        ReadOnlySpan<char> segment = text.Slice(runStart + clusterStart, clusterEnd - clusterStart);
-        if (segment.IsEmpty || char.IsWhiteSpace(segment[0]))
+        int clusterStart = int.MaxValue, clusterMax = -1;
+        for (int i = index; i <= last; i++)
+        {
+            clusterStart = Math.Min(clusterStart, primary[i].Cluster);
+            clusterMax = Math.Max(clusterMax, primary[i].Cluster);
+        }
+        int clusterEnd = segment.End - segment.Start;
+        foreach (OT.Shaping.ShapedGlyph g in primary)
+        {
+            if (g.Cluster > clusterMax && g.Cluster < clusterEnd)
+            {
+                clusterEnd = g.Cluster;
+            }
+        }
+        ReadOnlySpan<char> run = text.Slice(segment.Start + clusterStart, clusterEnd - clusterStart);
+        if (run.IsEmpty || char.IsWhiteSpace(run[0]))
         {
             return false;
         }
-        int codepoint = char.IsHighSurrogate(segment[0]) && segment.Length > 1 ? char.ConvertToUtf32(segment[0], segment[1]) : segment[0];
-        FontId? fallback = Fallback(primaryFont, codepoint);
+        int codepoint = char.IsHighSurrogate(run[0]) && run.Length > 1 ? char.ConvertToUtf32(run[0], run[1]) : run[0];
+        FontId? fallback = Fallback(segment.Font, codepoint);
         if (fallback is not { } fallbackId)
         {
             return false;
         }
         FontFace face = Face(fallbackId);
         UpdateExtents(face, fontSize.Value, ref ascent, ref descent);
-        if (currentFont != fallbackId)
+        if (pieceFont != fallbackId)
         {
-            Flush(runs, glyphs, currentFont);
-            currentFont = fallbackId;
+            ClosePiece(pieces, segmentIndex, pieceFont, ref pieceStart, glyphs.Count);
+            pieceFont = fallbackId;
         }
-        foreach (OT.Shaping.ShapedGlyph g in TextShaper.Shared.Shape(segment, face, fontSize.Value))
+        foreach (OT.Shaping.ShapedGlyph g in TextShaper.Shared.Shape(run, face, fontSize.Value, direction, segment.Script, OT.Language.Invalid))
         {
-            glyphs.Add(new Gpui.ShapedGlyph(new Gpui.GlyphId(g.Glyph.Value), new Point<Pixels>(x + g.XOffset, -g.YOffset), runStart + clusterStart + g.Cluster, false));
-            x += g.XAdvance;
+            glyphs.Add(new PendingGlyph(new Gpui.GlyphId(g.Glyph.Value), g.XOffset, g.YOffset, g.XAdvance, segment.Start + clusterStart + g.Cluster));
         }
         consumed = last - index + 1;
         return true;

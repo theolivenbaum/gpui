@@ -64,11 +64,24 @@ public readonly record struct FontRun(int Length, FontId FontId);
 /// <summary>A positioned glyph. <see cref="Index"/> is the UTF-16 offset of its cluster.</summary>
 public readonly record struct ShapedGlyph(GlyphId Id, Point<Pixels> Position, int Index, bool IsEmoji);
 
-public sealed class ShapedRun(FontId fontId, ShapedGlyph[] glyphs)
+/// <summary>
+/// Glyphs of one font and one direction, in visual (left-to-right) order. In a right-to-left
+/// run the glyphs' <see cref="ShapedGlyph.Index"/> values decrease from left to right.
+/// </summary>
+public sealed class ShapedRun(FontId fontId, ShapedGlyph[] glyphs, TextDirection direction = TextDirection.LeftToRight)
 {
     public FontId FontId { get; } = fontId;
 
     public ShapedGlyph[] Glyphs { get; } = glyphs;
+
+    public TextDirection Direction { get; } = direction;
+}
+
+/// <summary>The direction of a shaped run.</summary>
+public enum TextDirection : byte
+{
+    LeftToRight,
+    RightToLeft,
 }
 
 /// <summary>A shaped line of text: glyph runs positioned along a baseline at y = ascent.</summary>
@@ -85,40 +98,187 @@ public sealed class LineLayout
 
     public static LineLayout Empty(Pixels fontSize) => new() { FontSize = fontSize };
 
-    /// <summary>The x position of the glyph at UTF-16 <paramref name="index"/>, or the width at the end.</summary>
-    public Pixels XForIndex(int index)
+    /// <summary>True when some run is right-to-left, so glyph order is not logical order.</summary>
+    public bool HasRightToLeft
     {
-        foreach (ShapedRun run in Runs)
+        get
         {
-            foreach (ShapedGlyph glyph in run.Glyphs)
+            foreach (ShapedRun run in Runs)
             {
-                if (glyph.Index >= index)
+                if (run.Direction == TextDirection.RightToLeft)
                 {
-                    return glyph.Position.X;
+                    return true;
                 }
             }
+            return false;
         }
-        return Width;
     }
 
-    /// <summary>The UTF-16 index of the glyph closest to <paramref name="x"/>.</summary>
-    public int ClosestIndexForX(Pixels x)
+    /// <summary>
+    /// The x position of the caret before UTF-16 <paramref name="index"/> (the leading edge of its
+    /// cluster: the left edge in left-to-right runs, the right edge in right-to-left runs), or of
+    /// the end of the text for <c>index &gt;= Length</c>. Inside a multi-character cluster (a
+    /// ligature) the position is interpolated across the cluster.
+    /// </summary>
+    public Pixels XForIndex(int index)
     {
-        Pixels previousX = Pixels.Zero;
-        int previousIndex = 0;
+        if (!HasRightToLeft)
+        {
+            foreach (ShapedRun run in Runs)
+            {
+                foreach (ShapedGlyph glyph in run.Glyphs)
+                {
+                    if (glyph.Index >= index)
+                    {
+                        return glyph.Position.X;
+                    }
+                }
+            }
+            return Width;
+        }
+
+        index = Math.Clamp(index, 0, Length);
+        // The cluster containing index: the largest cluster start at or before it.
+        int cluster = -1;
         foreach (ShapedRun run in Runs)
         {
             foreach (ShapedGlyph glyph in run.Glyphs)
             {
-                if (glyph.Position.X >= x)
+                if (glyph.Index <= index && glyph.Index > cluster)
                 {
-                    return glyph.Position.X - x < x - previousX ? glyph.Index : previousIndex;
+                    cluster = glyph.Index;
                 }
-                previousX = glyph.Position.X;
-                previousIndex = glyph.Index;
             }
         }
-        return Width - x < x - previousX ? Length : previousIndex;
+        if (cluster < 0)
+        {
+            return Pixels.Zero;
+        }
+        ClusterExtent(cluster, out float left, out float right, out bool rtl);
+        int end = ClusterEnd(cluster);
+        float f = end > cluster ? (float)(index - cluster) / (end - cluster) : 0f;
+        return new Pixels(rtl ? right - (f * (right - left)) : left + (f * (right - left)));
+    }
+
+    /// <summary>The UTF-16 caret index closest to <paramref name="x"/>.</summary>
+    public int ClosestIndexForX(Pixels x)
+    {
+        if (!HasRightToLeft)
+        {
+            Pixels previousX = Pixels.Zero;
+            int previousIndex = 0;
+            foreach (ShapedRun run in Runs)
+            {
+                foreach (ShapedGlyph glyph in run.Glyphs)
+                {
+                    if (glyph.Position.X >= x)
+                    {
+                        return glyph.Position.X - x < x - previousX ? glyph.Index : previousIndex;
+                    }
+                    previousX = glyph.Position.X;
+                    previousIndex = glyph.Index;
+                }
+            }
+            return Width - x < x - previousX ? Length : previousIndex;
+        }
+
+        // The glyph under x (or the nearest one at either end), in visual order; a glyph's right
+        // edge is the next glyph's x, or the width for the last one.
+        float px = x.Value;
+        ShapedGlyph? hit = null;
+        float hitLeft = 0, hitRight = 0;
+        bool hitRtl = false;
+        ShapedGlyph? previous = null;
+        float previousLeft = 0;
+        bool previousRtl = false;
+        foreach (ShapedRun run in Runs)
+        {
+            foreach (ShapedGlyph glyph in run.Glyphs)
+            {
+                float left = glyph.Position.X.Value;
+                if (hit is null && previous is not null && px < left)
+                {
+                    (hit, hitLeft, hitRight, hitRtl) = (previous, previousLeft, left, previousRtl);
+                }
+                previous = glyph;
+                previousLeft = left;
+                previousRtl = run.Direction == TextDirection.RightToLeft;
+            }
+        }
+        if (previous is null)
+        {
+            return 0;
+        }
+        if (hit is null)
+        {
+            (hit, hitLeft, hitRight, hitRtl) = (previous, previousLeft, Width.Value, previousRtl);
+        }
+        int cluster = hit.Value.Index;
+        int end = ClusterEnd(cluster);
+        float width = hitRight - hitLeft;
+        float f = width > 0 ? Math.Clamp((px - hitLeft) / width, 0f, 1f) : 0f;
+        if (hitRtl)
+        {
+            f = 1f - f;
+        }
+        if (end - cluster <= 2)
+        {
+            // One character (possibly a surrogate pair): snap to the nearer edge.
+            return f < 0.5f ? cluster : end;
+        }
+        return cluster + (int)MathF.Round(f * (end - cluster));
+    }
+
+    /// <summary>The first cluster start after <paramref name="cluster"/>, or <see cref="Length"/>.</summary>
+    private int ClusterEnd(int cluster)
+    {
+        int end = Length;
+        foreach (ShapedRun run in Runs)
+        {
+            foreach (ShapedGlyph glyph in run.Glyphs)
+            {
+                if (glyph.Index > cluster && glyph.Index < end)
+                {
+                    end = glyph.Index;
+                }
+            }
+        }
+        return end;
+    }
+
+    /// <summary>The visual extent of the glyphs of a cluster (a glyph's right edge is the next glyph's x).</summary>
+    private void ClusterExtent(int cluster, out float left, out float right, out bool rtl)
+    {
+        left = float.MaxValue;
+        right = float.MinValue;
+        rtl = false;
+        bool previousInCluster = false;
+        foreach (ShapedRun run in Runs)
+        {
+            foreach (ShapedGlyph glyph in run.Glyphs)
+            {
+                float x = glyph.Position.X.Value;
+                if (previousInCluster)
+                {
+                    right = MathF.Max(right, x);
+                }
+                previousInCluster = glyph.Index == cluster;
+                if (previousInCluster)
+                {
+                    left = MathF.Min(left, x);
+                    right = MathF.Max(right, x);
+                    rtl = run.Direction == TextDirection.RightToLeft;
+                }
+            }
+        }
+        if (previousInCluster)
+        {
+            right = MathF.Max(right, Width.Value);
+        }
+        if (left > right)
+        {
+            left = right = 0;
+        }
     }
 }
 
