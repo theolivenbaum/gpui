@@ -11,7 +11,7 @@ public static class OriginalBudgets
 {
     public static IReadOnlyDictionary<string, double> Shares { get; } = new Dictionary<string, double>
     {
-        ["content_masks@1x-light"] = 0.02,
+        ["content_masks@1x-light"] = 0.00,
         ["draw_order@1x-light"] = 0.00,
         ["gradients@1x-light"] = 0.01,
         ["image_fit@1x-light"] = 0.00,

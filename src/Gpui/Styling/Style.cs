@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Gpui;
 
 /// <summary>
@@ -79,6 +81,36 @@ public struct Style
 
     /// <summary>True when the element clips its content on either axis.</summary>
     public readonly bool ClipsContent => Overflow.X != Gpui.Overflow.Visible || Overflow.Y != Gpui.Overflow.Visible;
+
+    /// <summary>
+    /// The content mask this style gives its children (GPUI's <c>Style::overflow_mask</c>): null unless
+    /// an axis clips. Without a visible border, the border box; with one, the box inside it, except that
+    /// with one axis visible, that axis keeps the inset and the clipping axis takes the border box.
+    /// </summary>
+    public readonly ContentMask<Pixels>? OverflowMask(Bounds<Pixels> bounds, Pixels remSize)
+    {
+        bool xVisible = Overflow.X == Gpui.Overflow.Visible;
+        bool yVisible = Overflow.Y == Gpui.Overflow.Visible;
+        if (xVisible && yVisible)
+        {
+            return null;
+        }
+        Point<Pixels> min = bounds.Origin;
+        Point<Pixels> max = bounds.BottomRight;
+        if (BorderColor is { IsTransparent: false })
+        {
+            min = new Point<Pixels>(min.X + BorderWidths.Left.ToPixels(remSize), min.Y + BorderWidths.Top.ToPixels(remSize));
+            max = new Point<Pixels>(max.X - BorderWidths.Right.ToPixels(remSize), max.Y - BorderWidths.Bottom.ToPixels(remSize));
+        }
+        Bounds<Pixels> mask = (xVisible, yVisible) switch
+        {
+            (true, false) => Bounds<Pixels>.FromCorners(new Point<Pixels>(min.X, bounds.Origin.Y), new Point<Pixels>(max.X, bounds.BottomRight.Y)),
+            (false, true) => Bounds<Pixels>.FromCorners(new Point<Pixels>(bounds.Origin.X, min.Y), new Point<Pixels>(bounds.BottomRight.X, max.Y)),
+            (false, false) => Bounds<Pixels>.FromCorners(min, max),
+            (true, true) => throw new UnreachableException(),
+        };
+        return new ContentMask<Pixels>(mask);
+    }
 
     /// <summary>Applies the set fields of <paramref name="refinement"/>.</summary>
     public void Refine(StyleRefinement refinement)

@@ -458,7 +458,7 @@ public partial class Div : Element, IStyled
             window.InsertInspectorHitbox(inserted.Id, InspectorId);
         }
 
-        ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
+        ContentMask<Pixels>? mask = _style.OverflowMask(bounds, window.RemSize);
         _scrollAnchor?.Update(bounds.Origin, window);
         bool scrollToBottom = false;
         if (_scrollHandle is { } scrollHandle)
@@ -712,7 +712,7 @@ public partial class Div : Element, IStyled
                 }
             }
             PaintBackground(bounds, window, out Corners<Pixels> radii);
-            ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
+            ContentMask<Pixels>? mask = _style.OverflowMask(bounds, window.RemSize);
             bool pushedMask = window.PushContentMask(mask);
             bool pushedText = window.PushTextStyle(_style.Text);
             bool pushedCache = window.PushImageCache(_imageCache);
