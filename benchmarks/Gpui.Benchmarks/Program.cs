@@ -32,14 +32,32 @@ void Bench(string name, Action body)
     // GPUI_BENCH_SAMPLES lengthens runs, e.g. for a profiler.
     int samples = int.TryParse(Environment.GetEnvironmentVariable("GPUI_BENCH_SAMPLES"), out int n) && n > 0 ? n : 25;
     TimeSpan sampleTime = TimeSpan.FromMilliseconds(80);
+    // Warm up for at least 500 ms (as the Rust side), and then until the JIT has compiled nothing new for 250 ms
+    // (at most 10 s): tiering and on-stack replacement go on in the background, and timing before they settle measures
+    // partly unoptimized code, most of all in a fresh process (run.sh runs each benchmark in its own).
     long start = Stopwatch.GetTimestamp();
     long warmIterations = 0;
-    while (Stopwatch.GetElapsedTime(start) < warmup)
+    long lastCompiled = System.Runtime.JitInfo.GetCompiledMethodCount();
+    long settledSince = start;
+    while (true)
     {
         body();
         warmIterations++;
+        long now = Stopwatch.GetTimestamp();
+        long compiled = System.Runtime.JitInfo.GetCompiledMethodCount();
+        if (compiled != lastCompiled)
+        {
+            lastCompiled = compiled;
+            settledSince = now;
+        }
+        TimeSpan elapsed = Stopwatch.GetElapsedTime(start, now);
+        if (elapsed >= TimeSpan.FromSeconds(10)
+            || (elapsed >= warmup && Stopwatch.GetElapsedTime(settledSince, now) >= TimeSpan.FromMilliseconds(250)))
+        {
+            break;
+        }
     }
-    double perIteration = warmup.TotalSeconds / Math.Max(1, warmIterations);
+    double perIteration = Stopwatch.GetElapsedTime(start).TotalSeconds / Math.Max(1, warmIterations);
     long batch = Math.Max(1, (long)Math.Ceiling(sampleTime.TotalSeconds / perIteration));
     var times = new double[samples];
     long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
