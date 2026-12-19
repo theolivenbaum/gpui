@@ -7,7 +7,7 @@ namespace Gpui;
 /// Builds a filled vector path in logical pixels. Curves are flattened into line segments with a
 /// tolerance of a quarter pixel, so renderers only rasterize polygons.
 /// </summary>
-public sealed class PathBuilder : IDisposable
+public sealed partial class PathBuilder : IDisposable
 {
     private const float Tolerance = 0.25f;
     private Vector2 _current;
@@ -22,7 +22,7 @@ public sealed class PathBuilder : IDisposable
 
     public PathBuilder MoveTo(Point<Pixels> point)
     {
-        Close();
+        EndContour(closed: false);
         _current = _start = ToVector(point);
         Vertices.Add(_current);
         _open = true;
@@ -72,13 +72,19 @@ public sealed class PathBuilder : IDisposable
     /// <summary>Closes the current contour.</summary>
     public PathBuilder Close()
     {
+        EndContour(closed: true);
+        return this;
+    }
+
+    private void EndContour(bool closed)
+    {
         if (_open)
         {
             ContourEnds.Add(Vertices.Count);
+            _contourClosed.Add(closed);
             _current = _start;
             _open = false;
         }
-        return this;
     }
 
     private void EnsureOpen()

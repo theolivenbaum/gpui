@@ -59,6 +59,8 @@ public sealed class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem?
     public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Task.FromResult<IReadOnlyList<string>?>(null);
 
     public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Task.FromResult<string?>(null);
+
+    public KeyboardLayout KeyboardLayout => new("gpui.keyboard.example", "gpui.keyboard.example");
 }
 
 public sealed class TestDisplay : IPlatformDisplay

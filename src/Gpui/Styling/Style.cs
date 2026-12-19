@@ -153,8 +153,11 @@ public readonly record struct SizeOf<T>(T Width, T Height)
 /// Optional overrides of every <see cref="Style"/> field. Elements accumulate these through
 /// the fluent <see cref="IStyled"/> API and apply them on top of <see cref="Style.Default"/>.
 /// </summary>
-public sealed class StyleRefinement
+public sealed class StyleRefinement : IStyled
 {
+    /// <summary>Refinements are styled with the same fluent API as elements: <c>.Hover(s =&gt; s.Bg(...))</c>.</summary>
+    StyleRefinement IStyled.Style => this;
+
     public Display? Display;
     public Visibility? Visibility;
     public Overflow? OverflowX;

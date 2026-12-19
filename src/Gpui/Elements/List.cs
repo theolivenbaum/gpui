@@ -203,6 +203,25 @@ public sealed class ListState
 
     public bool IsScrolledToEnd => ClampedScrollTop() >= MaxScroll() - 0.5f;
 
+    /// <summary>Whether every item is measured on layout, so scroll extents are exact (see <see cref="MeasureAll"/>).</summary>
+    public bool MeasuresAll { get; private set; }
+
+    /// <summary>Measures every item on layout instead of only visible ones (Rust's <c>measure_all</c>).</summary>
+    public ListState MeasureAll()
+    {
+        MeasuresAll = true;
+        return this;
+    }
+
+    /// <summary>The largest scroll offset; only <c>Y</c> is used (Rust's <c>max_offset_for_scrollbar</c>).</summary>
+    public Point<Pixels> MaxOffsetForScrollbar => new(Pixels.Zero, new Pixels(MaxScroll()));
+
+    /// <summary>The scroll offset as a negative <c>Y</c> (Rust's <c>scroll_px_offset_for_scrollbar</c>).</summary>
+    public Point<Pixels> ScrollPxOffsetForScrollbar => new(Pixels.Zero, new Pixels(-ClampedScrollTop()));
+
+    /// <summary>The list's bounds from the last frame.</summary>
+    public Bounds<Pixels> ViewportBounds => LastBounds;
+
     /// <summary>The item's bounds from the last frame, if it was laid out.</summary>
     public Bounds<Pixels>? BoundsForItem(int index)
     {
@@ -282,6 +301,16 @@ public sealed class List(ListState state, Func<int, Window, App, IIntoElement> r
         }
 
         var available = new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.MinContent);
+        if (state.MeasuresAll)
+        {
+            for (int i = 0; i < state.ItemCount; i++)
+            {
+                if (!state.IsMeasured(i))
+                {
+                    state.RecordHeight(i, renderItem(i, window, cx).IntoElement().LayoutAsRoot(available, window, cx).Height.Value);
+                }
+            }
+        }
         float overdraw = state.Overdraw.Value;
         // Measure from the scroll top downward; measuring can change heights (and so the clamped
         // scroll top), so the visible range is computed after the first pass settles.

@@ -28,6 +28,7 @@ public sealed class TextElement : Element, IMeasurable
         _wrapWidth = null;
         _probe0 = _probe1 = _probe2 = default;
         _nextProbe = 0;
+        _highlights = null;
     }
 
     internal override void ReturnToPool()
@@ -42,6 +43,60 @@ public sealed class TextElement : Element, IMeasurable
     private Pixels? _wrapWidth;
 
     public string Text { get; private set; }
+
+    private List<(Range Range, HighlightStyle Style)>? _highlights;
+
+    /// <summary>
+    /// Styles ranges of the text (UTF-16 offsets, sorted and non-overlapping), like Rust's
+    /// <c>StyledText::with_highlights</c>.
+    /// </summary>
+    public TextElement WithHighlights(IEnumerable<(Range Range, HighlightStyle Style)> highlights)
+    {
+        (_highlights ??= []).AddRange(highlights);
+        return this;
+    }
+
+    private TextRun[] HighlightedRuns(TextStyle style)
+    {
+        var runs = new List<TextRun>(_highlights!.Count * 2 + 1);
+        int offset = 0;
+        foreach ((Range range, HighlightStyle highlight) in _highlights)
+        {
+            (int start, int length) = range.GetOffsetAndLength(Text.Length);
+            if (start > offset)
+            {
+                runs.Add(style.ToRun(start - offset));
+            }
+            if (length > 0)
+            {
+                runs.Add(Highlighted(style, highlight).ToRun(length));
+            }
+            offset = Math.Max(offset, start + length);
+        }
+        if (offset < Text.Length)
+        {
+            runs.Add(style.ToRun(Text.Length - offset));
+        }
+        return [.. runs];
+    }
+
+    private static TextStyle Highlighted(TextStyle style, HighlightStyle highlight)
+    {
+        Hsla color = highlight.Color is { } c ? style.Color.Blend(c) : style.Color;
+        if (highlight.FadeOut is { } fade)
+        {
+            color = color.FadeOut(fade);
+        }
+        return style with
+        {
+            Color = color,
+            FontWeight = highlight.FontWeight ?? style.FontWeight,
+            FontStyle = highlight.FontStyle ?? style.FontStyle,
+            BackgroundColor = highlight.BackgroundColor ?? style.BackgroundColor,
+            Underline = highlight.Underline ?? style.Underline,
+            Strikethrough = highlight.Strikethrough ?? style.Strikethrough,
+        };
+    }
 
     public static implicit operator TextElement(string text) => Create(text);
 
@@ -96,8 +151,8 @@ public sealed class TextElement : Element, IMeasurable
         if (_probe2.Lines is not null && _probe2.Width == wrapWidth) { _lines = _probe2.Lines; return; }
         Pixels fontSize = style.FontSize.ToPixels(window.RemSize);
         _lineHeight = style.LineHeightInPixels(window.RemSize);
-        TextRun run = style.ToRun(Text.Length);
-        _lines = window.App.TextSystem.ShapeText(Text, fontSize, [run], wrapWidth, style.LineClamp);
+        TextRun[] runs = _highlights is null ? [style.ToRun(Text.Length)] : HighlightedRuns(style);
+        _lines = window.App.TextSystem.ShapeText(Text, fontSize, runs, wrapWidth, style.LineClamp);
         switch (_nextProbe++ % 3)
         {
             case 0: _probe0 = (wrapWidth, _lines); break;

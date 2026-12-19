@@ -6,7 +6,7 @@ namespace Gpui;
 /// The application: owns every entity, window and global, and runs effects (notifications,
 /// events, deferred callbacks) after each top-level update. Lives on the main thread.
 /// </summary>
-public sealed class App : AppContextBase
+public sealed partial class App : AppContextBase
 {
     private readonly Queue<Effect> _pendingEffects = new();
     private readonly HashSet<EntityId> _pendingNotifications = [];

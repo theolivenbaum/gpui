@@ -806,6 +806,14 @@ public sealed partial class Window : IDisposable
     /// <summary>Fills a path built with <see cref="PathBuilder"/>.</summary>
     public void PaintPath(PathBuilder path, Background color)
     {
+        if (path.IsStroke)
+        {
+            using PathBuilder outline = path.StrokeOutline();
+            PaintPath(outline, color);
+            return;
+        }
+        // Fills close their last contour implicitly, as Rust's PathBuilder::build does.
+        path.Close();
         float s = ScaleFactor;
         using var vertices = new SpanOwner<System.Numerics.Vector2>(path.Vertices.Count);
         Span<System.Numerics.Vector2> scaled = vertices.Span;

@@ -49,8 +49,15 @@ internal sealed class ElementArena
         _elements.Clear();
     }
 
+    /// <summary>
+    /// Per-thread pools: each app's foreground thread rents and releases its own elements, and apps on
+    /// different threads (parallel tests) must not share a non-thread-safe stack.
+    /// </summary>
     internal static class Pool<T> where T : Element
     {
-        public static readonly Stack<T> Items = new();
+        [ThreadStatic]
+        private static Stack<T>? t_items;
+
+        public static Stack<T> Items => t_items ??= new Stack<T>();
     }
 }

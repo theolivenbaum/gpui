@@ -281,6 +281,15 @@ public interface IPlatform
     void SetAppMenuCallbacks(AppMenuCallbacks callbacks)
     {
     }
+
+    /// <summary>The active keyboard layout. Backends that can't query it report <see cref="KeyboardLayout.Unknown"/>.</summary>
+    KeyboardLayout KeyboardLayout => KeyboardLayout.Unknown;
+}
+
+/// <summary>A keyboard layout (Rust's <c>PlatformKeyboardLayout</c>): a unique id and a display name.</summary>
+public sealed record KeyboardLayout(string Id, string Name)
+{
+    public static KeyboardLayout Unknown { get; } = new("unknown", "unknown");
 }
 
 public sealed record PathPromptOptions(bool Files = true, bool Directories = false, bool Multiple = false, string? Prompt = null);

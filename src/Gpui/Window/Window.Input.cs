@@ -71,7 +71,9 @@ public sealed partial class Window
                 break;
             case KeyDownEvent keyDown:
                 Modifiers = keyDown.Keystroke.Modifiers;
+                _keystrokeAction = null;
                 DispatchKeyEvent(keyDown);
+                _app.DispatchKeystrokeObservers(new KeystrokeEvent(keyDown.Keystroke, _keystrokeAction), this);
                 break;
             case KeyUpEvent keyUp:
                 Modifiers = keyUp.Keystroke.Modifiers;
@@ -374,6 +376,7 @@ public sealed partial class Window
             {
                 if (binding.Action is { } action && DispatchAction(action, path))
                 {
+                    _keystrokeAction = action;
                     return true;
                 }
             }
@@ -435,6 +438,9 @@ public sealed partial class Window
             return; // AltGr arrives as ctrl+alt on Windows and still types.
         }
         handler.ReplaceTextInRange(null, text, this, _app);
+        // The text was typed: report the key as handled so backends that type unhandled keys
+        // themselves (X11's handle_input, as in Rust) don't insert it a second time.
+        _propagateEvent = false;
     }
 
     /// <summary>Drops a half-typed key sequence (e.g. when a menu opens).</summary>

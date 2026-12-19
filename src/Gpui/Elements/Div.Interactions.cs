@@ -150,7 +150,7 @@ public partial class Div
         }
         _focusHandle = window.ElementState<TabFocusState>(gid).Handle;
         _focusHandle.TabIndex = index;
-        _focusHandle.TabStop = true;
+        _focusHandle.TabStop = _tabStop ?? true;
     }
 
     private sealed class TabFocusState

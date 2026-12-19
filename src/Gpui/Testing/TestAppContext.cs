@@ -113,6 +113,23 @@ public sealed class TestWindowHandle<TView>(TestAppContext cx, WindowHandle<TVie
         }
     }
 
+    /// <summary>
+    /// Types <paramref name="text"/> one character at a time, as key downs carrying the character
+    /// (Rust's <c>simulate_input</c>).
+    /// </summary>
+    public void SimulateInput(string text)
+    {
+        foreach (System.Text.Rune rune in text.EnumerateRunes())
+        {
+            string ch = rune.ToString();
+            string key = ch == " " ? "space" : ch.ToLowerInvariant();
+            Modifiers modifiers = ch != key && ch.Length == 1 && char.IsUpper(ch[0]) ? Modifiers.Shift : Modifiers.None;
+            var keystroke = new Keystroke(modifiers, key, ch);
+            SimulateInput(new KeyDownEvent(keystroke));
+            SimulateInput(new KeyUpEvent(keystroke));
+        }
+    }
+
     public void SimulateScroll(Point<Pixels> position, Point<Pixels> delta) =>
         SimulateInput(new ScrollWheelEvent(position, ScrollDelta.FromPixels(delta), Modifiers.None));
 }

@@ -101,6 +101,14 @@ Last updated: 2026-12-18 (Linux container session).
   `WM_NCHITTEST` (Windows), traffic lights (macOS). ⬜ window positioning on displays, blurred background.
 - ✅ Asset system: `IAssetSource` (filesystem, embedded resources, composite), `cx.SetAssetSource`, `AssetCache` global
   (`IAsset<TSource, TOutput>`, one shared load per source, waiting views notified on completion), `RetainAllImageCache`.
+- ✅ Added for the examples: `Div.OnMouseDownOut/OnMouseUpOut/WhenSome/Map/TabStop`, `App.ObserveKeystrokes`
+  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ⬜ query it on X11/Wayland/Windows/macOS),
+  `Window.LineHeight()`, `StyleRefinement : IStyled` (fluent `.Hover(s => s.Bg(...))`), `TextOverflow`/`TextDecoration*`
+  helpers, `StyledText(...).WithHighlights(...)`, `ContainerQuery`, `Canvas<TState>(prepaint, paint)`,
+  `ListState.MeasureAll/MaxOffsetForScrollbar/ScrollPxOffsetForScrollbar/ViewportBounds`,
+  `UniformListScrollHandle.Bounds/Offset/SetOffset/ContentHeight`, `PathBuilder.Stroke/Fill/WithStyle/DashArray/ArcTo/AddPolygon`
+  (strokes via `Gpui.Svg`'s stroker), `TestWindowHandle.SimulateInput(string)`. Fixes: `Div` pushes its text style during
+  prepaint too (custom elements shaping text there saw the parent's size); fill paths close their last contour implicitly; element pools are per thread (parallel test apps raced on the shared stacks); a key the window typed as text is reported as handled, so X11 (which types unhandled keys itself, as in Rust) no longer inserts it twice.
 - ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Spring/easing animations, gestures (pinch, touch, long press).
 - ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.
@@ -230,7 +238,22 @@ Last updated: 2026-12-18 (Linux container session).
 - ⬜ Add the benchmarks to CI and track regressions; add scroll/hover/input-latency scenarios.
 - ⬜ NuGet packaging.
 - ✅ `examples/Image`, `examples/Svg` (headless `--screenshot`). The image example uses a `file://` URI instead of HTTP.
-- ⬜ More examples ported from `crates/gpui/examples` (input, scrollable, uniform_list, animation, painting...).
+- 🟡 Examples ported from `crates/gpui/examples` (one console project each under `examples/`, all with headless
+  `--screenshot path.png` via `examples/Shared/ExampleApp.cs`; tests in `tests/Gpui.Examples.Tests` render every example
+  and drive Input, TabStop, FocusVisible, DragDrop, Popover and Painting through simulated input):
+  ✅ Input (TextInput editor: actions + keymap in context `TextInput`, grapheme-aware cursor movement, selection, mouse
+  drag/shift-click selection, platform clipboard, IME marked text, keystroke log; typing verified on X11 under Xvfb),
+  UniformList, ListExample, Scrollable, DragDrop, TabStop (verified on X11), Anchor, Popover, Shadow, Gradient, Opacity,
+  Pattern, Painting, Text, TextWrapper, TextLayout, Tree, DataTable, FocusVisible, WindowDemo (window.rs), WindowShadow,
+  GridLayout. Known differences: Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
+  `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
+  changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
+  implemented by `TextElement` yet); Text's emoji/CJK fall back to tofu without system fonts.
+  ⬜ Skipped (missing features): animation (spring animations), svg_animation (`TimedTransformation`, `repeat_synced`),
+  image_gallery/image_loading (HTTP image loading; could use `file://`), gif_viewer, a11y, native_view,
+  native_view_appkit_field, set_menus (native menus), system_notifications, layer_shell, mouse_pressure (pressure
+  events), window_positioning, window_movable, move_entity_between_windows, toggle_headless, on_window_close_quit,
+  active_state_bug, ownership_post, paths_bench, testing, view_example.
 - ⬜ Imaging: WebP (lossless VP8L, then lossy VP8 + alpha + animation), APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
   CMYK JPEG ICC handling. SVG: `<text>` (via HarfBuzz.Net outlines), `<image>`, filters, patterns, markers,
   `@media`/attribute/pseudo-class selectors.

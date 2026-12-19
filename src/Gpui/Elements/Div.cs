@@ -76,6 +76,7 @@ public partial class Div : Element, IStyled
         _hitbox = null;
         _state = null;
         ResetInteractions();
+        ResetOutsideListeners();
         Style.Reset();
     }
 
@@ -237,7 +238,8 @@ public partial class Div : Element, IStyled
     private bool IsInteractive =>
         _clickListeners is not null || _mouseDownListeners is not null || _mouseUpListeners is not null || _mouseMoveListeners is not null
         || _scrollListeners is not null || _hoverStyle is not null || _activeStyle is not null || _hoverListener is not null
-        || _focusHandle is not null || _occlude || Style.MouseCursor is not null || HasExtendedInteractivity;
+        || _focusHandle is not null || _occlude || Style.MouseCursor is not null || HasExtendedInteractivity
+        || HasOutsideListeners;
 
     /// <summary>
     /// Lets subclasses (<see cref="Img"/>, <see cref="Svg"/>) adjust the computed style before layout,
@@ -328,6 +330,8 @@ public partial class Div : Element, IStyled
         }
         bool pushedMask = window.PushContentMask(mask);
         bool pushedOffset = window.PushElementOffset(scroll);
+        // Children see this div's text style during prepaint too (custom elements shape text there).
+        bool pushedText = window.PushTextStyle(_style.Text);
         try
         {
             foreach (Element child in _children)
@@ -337,6 +341,10 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            if (pushedText)
+            {
+                window.PopTextStyle();
+            }
             if (pushedOffset)
             {
                 window.PopElementOffset();
@@ -394,6 +402,7 @@ public partial class Div : Element, IStyled
             {
                 RegisterMouseListeners(hitbox, bounds, window);
                 RegisterExtendedMouseListeners(hitbox, window);
+                RegisterOutsideListeners(hitbox, window);
                 if (_style.MouseCursor is { } cursor)
                 {
                     window.SetCursorStyle(cursor, hitbox);

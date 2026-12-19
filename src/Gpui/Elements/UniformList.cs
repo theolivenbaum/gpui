@@ -36,6 +36,18 @@ public sealed class UniformListScrollHandle
 
     public Pixels ScrollOffset => ScrollTop;
 
+    /// <summary>The list's bounds from the last frame (Rust's <c>base_handle.bounds()</c>).</summary>
+    public Bounds<Pixels> Bounds { get; internal set; }
+
+    /// <summary>The scroll offset as a point with a negative <c>Y</c> (Rust's <c>base_handle.offset()</c>).</summary>
+    public Point<Pixels> Offset => new(Pixels.Zero, -ScrollTop);
+
+    /// <summary>The height of all items (Rust's <c>last_item_size.contents.height</c>).</summary>
+    public Pixels ContentHeight => ItemHeight * ItemCount;
+
+    /// <summary>Scrolls to <paramref name="offset"/> (negative <c>Y</c> scrolls down), clamped at the next prepaint.</summary>
+    public void SetOffset(Point<Pixels> offset) => ScrollTop = -offset.Y;
+
     internal void ApplyDeferredScroll()
     {
         if (_deferredScroll is not { } request || ItemHeight.Value <= 0)
@@ -133,6 +145,7 @@ public sealed class UniformList : Element, IStyled
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
         UniformListScrollHandle state = _state!;
+        state.Bounds = bounds;
         _hitbox = window.InsertHitbox(bounds, HitboxBehavior.Normal);
         _items.Clear();
         if (_itemCount == 0)
