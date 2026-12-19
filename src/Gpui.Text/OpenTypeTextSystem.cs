@@ -312,8 +312,10 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         return glyph.IsNotDef ? null : new Gpui.GlyphId(glyph.Value);
     }
 
+    // As GPUI's render_glyph_image: the variant fraction is divided by the scale factor.
     private static Vector2 SubpixelOffset(in RenderGlyphParams glyph) =>
-        new((float)glyph.SubpixelVariantX / TextSystem.SubpixelVariantsX, (float)glyph.SubpixelVariantY / TextSystem.SubpixelVariantsY);
+        new((float)glyph.SubpixelVariantX / TextSystem.SubpixelVariantsX / glyph.ScaleFactor,
+            (float)glyph.SubpixelVariantY / TextSystem.SubpixelVariantsY / glyph.ScaleFactor);
 
     public Bounds<DevicePixels> GlyphRasterBounds(in RenderGlyphParams glyph)
     {

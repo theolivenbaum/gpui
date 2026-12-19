@@ -154,6 +154,26 @@ public class SubpixelTextTests
     }
 
     [Fact]
+    public void SubpixelVariantOffsetsAreDividedByTheScaleFactorLikeGpui()
+    {
+        // GPUI's render_glyph_image hands swash `variant / SUBPIXEL_VARIANTS / scale_factor`, so at 2x
+        // variant 2 of 4 shifts the outline by 0.25 device pixels, not 0.5.
+        OpenTypeTextSystem text = Plex();
+        FontId font = text.FontId(Font.Create("IBM Plex Sans"));
+        GlyphId glyph = text.GlyphForChar(font, 'W')!.Value;
+        var parameters = new RenderGlyphParams(font, glyph, new Pixels(15), 2, 0, 2f, IsEmoji: false);
+        Bounds<DevicePixels> bounds = text.GlyphRasterBounds(parameters);
+        byte[] mask = text.RasterizeGlyph(parameters, bounds)!.Bytes;
+
+        var raster = new HarfBuzz.Raster.RasterBounds(bounds.Origin.X.Value, bounds.Origin.Y.Value, bounds.Size.Width.Value, bounds.Size.Height.Value);
+        HarfBuzz.FontFace face = HarfBuzz.FontFace.Load(text.FontData(font)!.Value.Data, text.FontData(font)!.Value.Index);
+        byte[] expected = new byte[raster.Width * raster.Height];
+        Assert.True(HarfBuzz.Raster.GlyphRasterizer.Shared.Rasterize(face, new HarfBuzz.GlyphId((ushort)glyph.Value), 30f,
+            new System.Numerics.Vector2(0.25f, 0), raster, expected, raster.Width));
+        Assert.Equal(expected, mask);
+    }
+
+    [Fact]
     public void TheSoftwareRendererBlendsEachChannelWithItsOwnCoverage()
     {
         var atlas = new SoftwareAtlas();
