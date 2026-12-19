@@ -77,7 +77,8 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA
   lanes (Vector256/Vector128 scans, scalar fallback), three size tiers, max-key pruning, dropping/overwriting of
   contained bounds; `Scene` assigns orders through it (`MaxSharedKind`) and inserts layers as one order each,
-  like `push_layer`/`pop_layer`. The batch iterator compares `(order, kind)` like Rust. All Rust tests ported
+  like `push_layer`/`pop_layer`. Every renderer uses it, the software renderer included, as in Rust (decided: no
+  per-renderer opt-out, although only GPU batching gains from it). The batch iterator compares `(order, kind)` like Rust. All Rust tests ported
   (`BoundsTreeTests`, `SceneTests`). Not ported: native-view layer splitting and `PaintOperation` replay
   (`FlatLayer`), since the port has neither native views nor recorded paint operations yet.
 - ⬜ Quad splitting (`insert_quad` interior/strip split) — only a GPU optimization; software renderer doesn't need it.
