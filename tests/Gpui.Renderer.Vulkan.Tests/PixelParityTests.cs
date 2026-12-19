@@ -86,6 +86,23 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         s.Insert(new Quad { Bounds = Rect(100, 70, 90, 60), ContentMask = mask, Background = Checkerboard(Rgba(0x00000080), 8) });
     });
 
+    /// <summary>
+    /// The slash pattern packs width and gap into one float; decoding it must give the software
+    /// renderer's stripes exactly (fractional widths antialias the same), including shifted boxes.
+    /// </summary>
+    [Fact]
+    public void SlashPatternsDecodeExactly() => _compare.AssertMatches(nameof(SlashPatternsDecodeExactly), 330, 150, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(330, 150);
+        (float Width, float Interval)[] patterns = [(1, 3), (2.5f, 4.5f), (6, 2), (0.75f, 1.25f), (12.5f, 7)];
+        for (int i = 0; i < patterns.Length; i++)
+        {
+            Background bg = PatternSlash(Rgb(0x2255cc), patterns[i].Width, patterns[i].Interval);
+            s.Insert(new Quad { Bounds = Rect(4 + (i * 64), 4, 60, 64), ContentMask = mask, Background = bg });
+            s.Insert(new Quad { Bounds = Rect(7.5f + (i * 64), 78.25f, 60, 64), ContentMask = mask, Background = bg, CornerRadii = Corners<ScaledPixels>.All(new(12)) });
+        }
+    }, tolerance: 3, maxDifferingFraction: 0);
+
     [Fact]
     public void Shadows() => _compare.AssertMatches(nameof(Shadows), 200, 120, (s, _) =>
     {

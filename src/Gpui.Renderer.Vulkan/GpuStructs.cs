@@ -133,8 +133,34 @@ internal static class GpuConvert
         return (Color(background.SolidColor), default);
     }
 
-    public static Vector4 BackgroundParams(in Background background) =>
-        new(background.GradientAngleOrPatternHeight, background.Colors[0].Percentage, background.Colors[1].Percentage, 0);
+    /// <summary>
+    /// The background's shader parameters: angle and stop percentages for gradients, the cell size
+    /// for checkerboards. The slash pattern's packed width/gap float is decoded here, with the
+    /// software renderer's exact float math, into (period, threshold, stripe x, stripe y): the
+    /// shader's <c>fmod</c> on the packed value (≈2²⁴) lost the gap's fractional bits.
+    /// </summary>
+    public static Vector4 BackgroundParams(in Background background)
+    {
+        switch (background.Tag)
+        {
+            case BackgroundTag.PatternSlash:
+            {
+                float encoded = background.GradientAngleOrPatternHeight;
+                float patternWidth = encoded / 65535f / 255f;
+                float patternInterval = encoded % 65535f / 255f;
+                float patternHeight = patternWidth + patternInterval;
+                float angle = MathF.PI / 4f;
+                float period = patternHeight * MathF.Sin(angle);
+                float threshold = period * (patternWidth / patternHeight) / 2f;
+                return new(period, threshold, MathF.Cos(angle), MathF.Sin(angle));
+            }
+            case BackgroundTag.Solid:
+            case BackgroundTag.LinearGradient:
+            case BackgroundTag.Checkerboard:
+                return new(background.GradientAngleOrPatternHeight, background.Colors[0].Percentage, background.Colors[1].Percentage, 0);
+        }
+        return new(background.GradientAngleOrPatternHeight, background.Colors[0].Percentage, background.Colors[1].Percentage, 0);
+    }
 
     public static void Write(in Quad quad, ref GpuQuad gpu)
     {

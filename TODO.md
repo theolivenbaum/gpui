@@ -349,7 +349,8 @@ Last updated: 2026-12-19 (Linux container session).
   the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
   invariants (only "render twice → identical"), the comparison site. Known differences the references record:
   CJK as `.notdef` (no Noto CJK), no SVG `<text>`, no font-feature toggling, completions popover detail text wrapping in `kitchen_sink`.
-  ⬜ Fix the Vulkan slash-pattern decode precision (`patterns` differs from software by up to 26 levels).
+  ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
+  software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Remaining gaps to close:
   `frame/labels_200` is 2.8× Rust (per-glyph paint, text measure during layout), `layout/flex_grid` 1.5×,
   glyph rasterization 1.4×.
