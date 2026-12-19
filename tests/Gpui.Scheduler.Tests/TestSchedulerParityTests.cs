@@ -47,12 +47,16 @@ public class TestSchedulerParityTests
     }
 
     [Fact]
-    public void ZeroDurationTimersAreReadyWithoutScheduling()
+    public async Task ZeroDurationTimersAreReadyWithoutScheduling()
     {
         var dispatcher = new TestDispatcher(0);
-        Assert.True(new BackgroundExecutor(dispatcher).Timer(TimeSpan.Zero).IsCompleted);
-        Assert.True(new ForegroundExecutor(dispatcher).Timer(TimeSpan.Zero).IsCompleted);
+        ValueTask background = new BackgroundExecutor(dispatcher).Timer(TimeSpan.Zero);
+        ValueTask foreground = new ForegroundExecutor(dispatcher).Timer(TimeSpan.Zero);
+        Assert.True(background.IsCompleted);
+        Assert.True(foreground.IsCompleted);
         Assert.False(dispatcher.HasPendingTasks);
+        await background;
+        await foreground;
     }
 
     [Fact]
@@ -283,7 +287,10 @@ public class TestSchedulerParityTests
         {
             Assert.False(foreground.BlockWithTimeout(TimeSpan.Zero, pending));
         }
+        // The test stays on the dispatcher's thread, so it waits synchronously.
+#pragma warning disable xUnit1031
         Assert.True(spawner.Wait(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken));
+#pragma warning restore xUnit1031
         dispatcher.RunUntilParked();
         Assert.False(dispatcher.HasPendingWork);
     }
@@ -324,8 +331,11 @@ public class TestSchedulerParityTests
             return Task.CompletedTask;
         });
         Assert.NotNull(context);
+        // The test stays on the dispatcher's thread, so it waits synchronously.
+#pragma warning disable xUnit1031
         Task.Factory.StartNew(() => context.Post(_ => { }, null), TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)
             .Wait(TestContext.Current.CancellationToken);
+#pragma warning restore xUnit1031
         var error = Assert.Throws<InvalidOperationException>(dispatcher.EndTest);
         Assert.Contains("Your test is not deterministic", error.Message);
     }
@@ -478,15 +488,15 @@ public class TestSchedulerParityTests
             started.SetResult(Environment.CurrentManagedThreadId);
             Assert.True(release.TryTake(out int value, TimeSpan.FromSeconds(5)));
             return value;
-        });
+        }, TestContext.Current.CancellationToken);
         executor.ForbidBlockingThreads();
         Assert.NotEqual(caller, foreground.BlockOn(async () => await started.Task));
-        Assert.Equal(caller, dispatcher.RunUntil(executor.SpawnBlocking(() => Environment.CurrentManagedThreadId)));
+        Assert.Equal(caller, dispatcher.RunUntil(executor.SpawnBlocking(() => Environment.CurrentManagedThreadId, TestContext.Current.CancellationToken)));
         release.Add(42, TestContext.Current.CancellationToken);
         Assert.Equal(42, foreground.BlockOn(task));
 
         executor.AllowParking();
-        Assert.Equal(caller, dispatcher.RunUntil(executor.SpawnBlocking(() => Environment.CurrentManagedThreadId)));
+        Assert.Equal(caller, dispatcher.RunUntil(executor.SpawnBlocking(() => Environment.CurrentManagedThreadId, TestContext.Current.CancellationToken)));
         executor.ForbidParking();
         dispatcher.EndTest();
     }
@@ -498,7 +508,7 @@ public class TestSchedulerParityTests
         var dispatcher = new MainThreadDispatcher();
         var background = new BackgroundExecutor(dispatcher);
         int caller = Environment.CurrentManagedThreadId;
-        (int worker, int result) = await background.SpawnBlocking(() => (Environment.CurrentManagedThreadId, 42));
+        (int worker, int result) = await background.SpawnBlocking(() => (Environment.CurrentManagedThreadId, 42), TestContext.Current.CancellationToken);
         Assert.NotEqual(caller, worker);
         Assert.Equal(42, result);
     }

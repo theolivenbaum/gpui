@@ -128,6 +128,7 @@ public sealed partial class Window : IDisposable
     /// <summary>Schedules a redraw.</summary>
     public void Invalidate()
     {
+        NoteInvalidation();
         if (!_dirty)
         {
             _dirty = true;
@@ -237,6 +238,9 @@ public sealed partial class Window : IDisposable
         _dirty = false;
         _requestAnimationFrame = false;
         _animationFrameViews.Clear();
+        WindowProfiler profiler = Profiler;
+        (TimeSpan? dirtyAt, ulong invalidations) = TakeInvalidations();
+        profiler.BeginDraw();
         try
         {
             _app.Updating(_drawCore ??= DrawCore);
@@ -244,9 +248,12 @@ public sealed partial class Window : IDisposable
         finally
         {
             _drawing = false;
+            profiler.EndDraw(dirtyAt, invalidations);
         }
         FrameCount++;
+        TimeSpan presentStart = profiler.Now;
         PlatformWindow.Draw(_renderedFrame.Scene);
+        profiler.RecordPresent(presentStart, profiler.Now, IsActive, _requestAnimationFrame, sceneAnimating: false);
 
         _app.Updating(_dispatchFocusEvents ??= DispatchFocusEvents);
 
@@ -282,6 +289,7 @@ public sealed partial class Window : IDisposable
         _drawGeneration++;
         _refreshing = _refreshRequested;
         _refreshRequested = false;
+        BeginInspectorFrame();
         ComputeDirtyViews();
         BeginA11yFrame();
         if (!ReferenceEquals(_glyphCacheAtlas, PlatformWindow.SpriteAtlas))
@@ -321,6 +329,7 @@ public sealed partial class Window : IDisposable
         _nextFrame.Scene.Finish();
         ResolveFocusPath(_nextFrame);
         (_renderedFrame, _nextFrame) = (_nextFrame, _renderedFrame);
+        EndInspectorFrame();
         TrackAccessedEntities();
         _renderedViews.Clear();
         // Not UnionWith: on an empty set it rebuilds the backing arrays from the source set.
@@ -335,13 +344,19 @@ public sealed partial class Window : IDisposable
     private void DrawElements()
     {
         Element root = _rootView!.IntoElement();
-        var available = new SizeOf<AvailableSpace>(AvailableSpace.Definite(ViewportSize.Width), AvailableSpace.Definite(ViewportSize.Height));
+        // An open inspector takes a strip on the right (GPUI's `root_size`).
+        Pixels rootWidth = Pixels.Max(ViewportSize.Width - InspectorWidth, 0);
+        var available = new SizeOf<AvailableSpace>(AvailableSpace.Definite(rootWidth), AvailableSpace.Definite(ViewportSize.Height));
 
+        WindowProfiler profiler = Profiler;
+        TimeSpan requestLayoutStart = profiler.Now;
         _phase = DrawPhase.Layout;
         root.LayoutAsRoot(available, this, _app);
 
+        TimeSpan prepaintStart = profiler.Now;
         _phase = DrawPhase.Prepaint;
         root.PrepaintInternal(this, _app);
+        Element? inspector = PrepaintInspector();
         PrepaintDeferredDraws();
         int overlayDeferredStart = _nextFrame.DeferredDraws.Count;
         PrepaintOverlay();
@@ -350,14 +365,18 @@ public sealed partial class Window : IDisposable
         // Hover state for this frame's paint comes from the new hitboxes.
         _nextFrame.ComputeHitTest(MousePosition);
 
+        TimeSpan paintStart = profiler.Now;
         _phase = DrawPhase.Paint;
         PushDispatchNode(null, null); // the window's root node: the dispatch path when nothing is focused
         root.PaintInternal(this, _app);
+        PaintInspector(inspector);
         PaintDeferredDraws(0, overlayDeferredStart);
         PaintOverlay();
         PaintDeferredDraws(overlayDeferredStart, _nextFrame.DeferredDraws.Count);
+        PaintInspectorHitbox();
         PopDispatchNode();
         _phase = DrawPhase.None;
+        profiler.RecordDrawPhases(new DrawPhases(prepaintStart - requestLayoutStart, paintStart - prepaintStart, profiler.Now - paintStart));
     }
 
     // ---- Deferred draws ---------------------------------------------------------------------

@@ -47,5 +47,6 @@
     <ProjectReference Include="../../examples/ToggleHeadless/ToggleHeadless.csproj" />
     <ProjectReference Include="../../examples/NativeView/NativeView.csproj" />
     <ProjectReference Include="../../examples/NativeViewAppKitField/NativeViewAppKitField.csproj" />
+    <ProjectReference Include="../../examples/Inspector/Inspector.csproj" />
   </ItemGroup>
 </Project>

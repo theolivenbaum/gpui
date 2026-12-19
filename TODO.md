@@ -152,8 +152,8 @@ Last updated: 2026-12-19 (Linux container session).
   with a stale hover is redrawn next frame. Tests: `CachedGroupTests` (4, port of
   `nested_cached_child_updates_when_ancestor_group_changes` plus occlusion cases).
   ✅ Cache bypass hook: `Window.BeginViewCacheBypass/EndViewCacheBypass(ViewCacheBypass.Accessibility|Inspector)`
-  (internal; GPUI's `is_a11y_active`/`is_inspector_picking` checks) renders every cached view while set — for a
-  future inspector (the accessibility tree copies reused views' nodes instead). Test in `CachedViewTests`.
+  (internal; GPUI's `is_a11y_active`/`is_inspector_picking` checks) renders every cached view while set — used by
+  the inspector while picking (the accessibility tree copies reused views' nodes instead). Test in `CachedViewTests`.
   ✅ Line layouts are cached per window (`TextSystem.LayoutCache`, active while a window draws; GPUI's per-window
   `WindowTextSystem`), so the layout ranges cached views replay keep their generation when other windows draw in
   between; text shaped outside draws uses the app's cache. Tests: `MultiWindowTextLayoutTests`.
@@ -285,7 +285,37 @@ Last updated: 2026-12-19 (Linux container session).
   activation (Enter/Space clicks the focused element), `on_aux_click`, `on_drag_move`, `on_file_drop_exit`,
   `block_mouse_except_scroll`, `text_ellipsis_middle`, `with_dynamic_prepaint_order`, pressure/touch/back
   gestures, `debug`/`debug_below`. Most window items need platform-window methods.
-- ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
+- ✅ **Inspector** (GPUI's `inspector` feature; `Inspector/Inspector.cs`, `Window/Window.Inspector.cs`): `SourceLocation`
+  (`[CallerFilePath]/[CallerLineNumber]` on `Elements.Div()`, Rust's `#[track_caller]`), `Element.SourceLocation`/
+  `InspectorId`, `InspectorElementPath` (nearest id'd ancestor's global id + source location) and `InspectorElementId`
+  (+ per-frame instance number for siblings built on one line), `Inspector` entity (active element, pick depth,
+  per-element states by type, `StartPicking`, `RenderInspectorStates`), `DivInspectorState` (base style the inspector
+  edits, bounds, children's size; applied in `Div` request-layout/prepaint), `Window.ToggleInspector/IsInspectorOpen/
+  IsInspectorPicking/WithInspectorState/InsertInspectorHitbox`, `App.SetInspectorRenderer/RegisterInspectorElement`.
+  While open the root is laid out 30 rem narrower and the inspector view drawn on the right; while picking every div
+  gets a hitbox, cached views render in full (the existing `ViewCacheBypass.Inspector` hook), mouse input goes to the
+  inspector (move hovers, a mouse down selects, the wheel picks deeper: 36 px per layer) and the hovered element is
+  highlighted (`rgba(0x61afef4d)`). Bookkeeping exists only while open. Tests: `InspectorTests` (port of
+  `inspector_only_tracks_its_open_window` with a cached child, plus picking/highlight/caching/wheel/panel tests;
+  mutation-checked). Example: `examples/Inspector` (GPUI has no inspector UI of its own; Zed's `inspector_ui` crate
+  isn't ported) with a panel that picks, shows source location/bounds and edits padding/width/background, and a frame
+  profiler readout; `InspectorExampleTests`. Not ported: `derive_inspector_reflection` (method reflection of
+  `Styled` for an editor UI), source navigation.
+- ✅ **Frame profiler** (the frame part of GPUI's `profiler` feature; `Profiler/Profiler.cs`, `Window/Window.Profiler.cs`):
+  `Window.Profiler` (`WindowProfiler`, on the dispatcher clock, so deterministic in tests) records each draw
+  (`FrameTiming`: first invalidation and count coalesced, draw start/end, `DrawPhases` layout/prepaint/paint, refresh
+  interval and frame signal when a platform reports them) and present (`PresentTiming`, animation intervals), view
+  phases (`ViewTiming` above the 500 µs floor, self time excluding nested views), action handlers and input dispatches
+  (input-to-present latency, events per frame, mid-draw input dropped); aggregates per refresh interval
+  (`RefreshIntervalFrames`: on time/late against the budget, missed refreshes, work histograms, `Since`) in a
+  three-significant-digit `DurationHistogram` (hdrhistogram's role), `Profiler.HistogramBucketCounts` with GPUI's
+  bucket bounds; tracing (`SetTraceEnabled`, nested `TraceScope`) feeds `FrameTimingCollector`/`TraceCollector`.
+  No allocation per frame unless tracing. Tests: `ProfilerTests` (ports of the `profiler.rs` frame tests plus a window
+  integration test; mutation-checked). Not ported: per-thread task timings and `ProfilingCollector`, the foreground
+  journal's power/sleep invalidation and serialization, the hang monitor, platform refresh-interval/frame-signal
+  reporting (no backend reports them yet), `bench_metrics`. GPUI core has no debug overlay beyond the inspector
+  highlight (`Style.Debug` outlines aside).
+- ⬜ Hot reload.
 - ⬜ Complex-UI test bed: Zed's `ui` crate was considered but is GPL-3.0-or-later (removed from `.references` pending
   the owner's decision). Don't fetch or port it without that decision.
 - 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
