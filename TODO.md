@@ -213,8 +213,8 @@ Last updated: 2026-12-19 (Linux container session).
   `block_mouse_except_scroll`, `text_ellipsis_middle`, `with_dynamic_prepaint_order`, pressure/touch/back
   gestures, `debug`/`debug_below`. Most window items need platform-window methods.
 - ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
-- ⬜ Complex-UI test bed: Zed's `ui` crate is in `.references/zed` (GPL-3.0-or-later). A port must live in a separate
-  GPL project, not here; decide where before porting.
+- ⬜ Complex-UI test bed: Zed's `ui` crate was considered but is GPL-3.0-or-later (removed from `.references` pending
+  the owner's decision). Don't fetch or port it without that decision.
 - 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
   back gesture.
 - ✅ Platform settings and shell hooks (`App.PlatformSettings.cs`): `App.OnKeyboardLayoutChange` (`IPlatform.OnKeyboardLayoutChange`),
