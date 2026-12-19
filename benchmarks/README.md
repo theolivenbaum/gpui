@@ -20,28 +20,25 @@ binaries print layout results instead, to check they compute the same thing.
 ## Results
 
 Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3. Lower is better;
-**C# / Rust < 1 means the port is faster.** Full run (`RUNS=3 ./run.sh`) after the style-copy and harness round
-below, on a quiet container. `frame/labels_200` regressed with the Linux gaps work merged in this round (subpixel text and
-the rest; ⬜ not investigated here): 4268d03 reads ~830 µs and that branch's tip ~1.2 ms, both in one process.
-The other frame and text rows improved mostly through the harness change (one process per benchmark, warm-up
-until the JIT settles).
+**C# / Rust < 1 means the port is faster.** Full run (`RUNS=3 ./run.sh`) after the glyph-inlining fix below, on a
+quiet container. Every frame and layout benchmark is now at or below Rust; glyph rasterization is 1.1×.
 
 | Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
 |---|---:|---:|---:|---:|
-| `frame/boxes_1000` | 1.29 ms | 870.0 µs | 0.68× | 312 B |
-| `frame/labels_200` | 865.6 µs | 1.24 ms | 1.43× | 9.1 KB |
-| `frame/labels_200_cached` | 307.5 µs | 266.8 µs | 0.87× | 1.3 KB |
-| `layout/flex_grid_100x10` | 621.2 µs | 554.8 µs | 0.89× | 0 B |
-| `layout/nested_wrap_d5_b4` | 7.22 ms | 7.13 ms | 0.99× | 0 B |
-| `port_only/software_render_labels_1280x800` | — | 956.5 µs | — | 0 B |
-| `port_only/software_render_labels_1280x800_parallel` | — | 488.2 µs | — | 120 B |
-| `port_only/software_render_paths_1280x800` | — | 9.15 ms | — | 0 B |
-| `port_only/software_render_paths_1280x800_parallel` | — | 2.63 ms | — | 120 B |
-| `port_only/vulkan_render_labels_1280x800` | — | 2.77 ms | — | 0 B |
-| `port_only/vulkan_render_paths_1280x800` | — | 26.40 ms | — | 0 B |
-| `text/layout_line_code_ligatures` | 59.6 µs | 44.2 µs | 0.74× | 6.0 KB |
-| `text/layout_line_latin_80` | 28.0 µs | 24.2 µs | 0.86× | 7.2 KB |
-| `text/rasterize_glyph_16px_2x` | 6.6 µs | 7.1 µs | 1.08× | 472 B |
+| `frame/boxes_1000` | 1.29 ms | 891.5 µs | 0.69× | 312 B |
+| `frame/labels_200` | 873.9 µs | 852.9 µs | 0.98× | 9.1 KB |
+| `frame/labels_200_cached` | 301.6 µs | 276.0 µs | 0.91× | 1.3 KB |
+| `layout/flex_grid_100x10` | 605.2 µs | 547.7 µs | 0.91× | 0 B |
+| `layout/nested_wrap_d5_b4` | 7.32 ms | 7.18 ms | 0.98× | 0 B |
+| `port_only/software_render_labels_1280x800` | — | 981.5 µs | — | 0 B |
+| `port_only/software_render_labels_1280x800_parallel` | — | 521.3 µs | — | 120 B |
+| `port_only/software_render_paths_1280x800` | — | 9.19 ms | — | 0 B |
+| `port_only/software_render_paths_1280x800_parallel` | — | 2.99 ms | — | 120 B |
+| `port_only/vulkan_render_labels_1280x800` | — | 3.12 ms | — | 0 B |
+| `port_only/vulkan_render_paths_1280x800` | — | 27.54 ms | — | 0 B |
+| `text/layout_line_code_ligatures` | 61.8 µs | 44.2 µs | 0.72× | 6.0 KB |
+| `text/layout_line_latin_80` | 28.0 µs | 23.6 µs | 0.84× | 7.2 KB |
+| `text/rasterize_glyph_16px_2x` | 6.6 µs | 7.3 µs | 1.10× | 472 B |
 
 ### What each benchmark measures
 
@@ -61,6 +58,16 @@ until the JIT settles).
 | `port_only/software_render_paths_1280x800` | C# only: a path-heavy frame, a filled 2,000-point area chart across the frame plus 300 even-odd icon rings (24-gons, two contours), CPU-rasterized |
 | `port_only/software_render_paths_1280x800_parallel` | C# only: the same path frame with parallel bands |
 | `port_only/vulkan_render_paths_1280x800` | C# only: the same path frame on the Vulkan renderer (lavapipe here), including readback |
+
+## Text frames: glyph painting inlined deterministically
+
+`frame/labels_200` had moved to ~1.3 ms after subpixel text was merged. Profiles of fast and slow processes
+showed the cause: tiered PGO sometimes inlined `Window.PaintGlyph` into its only caller,
+`TextPainter.PaintRange`, and sometimes did not. The subpixel branch made the method larger and the "not
+inlined" outcome more common, and out of line every glyph paid for passing its structs through the stack.
+`PaintGlyph`, its cache-hit lookup and `ScaledContentMask` are now `AggressiveInlining`. The cache miss and the
+subpixel sprite are `NoInlining`. Twelve processes in a row read 832–883 µs, against a mix of ~0.85 and ~1.35 ms
+before.
 
 ## Layout: style copies and the harness
 

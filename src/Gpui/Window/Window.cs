@@ -778,6 +778,7 @@ public sealed partial class Window : IDisposable
     private ContentMask<ScaledPixels> _scaledMask;
 
     /// <summary>The current content mask snapped to device pixels, memoized: it's needed per primitive.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ContentMask<ScaledPixels> ScaledContentMask()
     {
         ContentMask<Pixels> mask = ContentMask;
@@ -937,6 +938,9 @@ public sealed partial class Window : IDisposable
     private static float SnapStroke(float device) => device == 0 ? 0 : MathF.Max(RoundHalfTowardZero(MathF.Max(device, 0)), 1);
 
     /// <summary>Paints a glyph whose baseline origin is <paramref name="origin"/>.</summary>
+    // Aggressively inlined into its one caller (TextPainter.PaintRange): left to tiered PGO the JIT inlined it in
+    // some processes and not others, and frames with text ran 1.5x slower when it didn't.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PaintGlyph(Point<Pixels> origin, FontId fontId, GlyphId glyphId, Pixels fontSize, Hsla color)
     {
         float s = ScaleFactor;
@@ -1090,6 +1094,7 @@ public sealed partial class Window : IDisposable
     private readonly record struct GlyphCacheEntry(Bounds<DevicePixels> RasterBounds, AtlasTile Tile, bool HasTile);
 
     /// <summary>The cache entry for <paramref name="glyph"/>, valid until the next glyph is resolved.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref readonly GlyphCacheEntry ResolveGlyph(in RenderGlyphParams glyph)
     {
         ref GlyphCacheEntry cached = ref CollectionsMarshal.GetValueRefOrNullRef(_glyphCache, glyph);
@@ -1097,6 +1102,12 @@ public sealed partial class Window : IDisposable
         {
             return ref cached;
         }
+        return ref AddGlyph(glyph);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private ref readonly GlyphCacheEntry AddGlyph(in RenderGlyphParams glyph)
+    {
         Bounds<DevicePixels> rasterBounds = _app.TextSystemCore.GlyphRasterBounds(glyph);
         AtlasTile? tile = rasterBounds.Size.Width.Value <= 0 || rasterBounds.Size.Height.Value <= 0
             ? null

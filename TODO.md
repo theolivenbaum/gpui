@@ -959,7 +959,8 @@ Last updated: 2026-12-19 (Linux container session).
   flexbox code for the grid's profile); the remaining per-call cost is spread over the flexbox passes. Candidates:
   reusing style-derived flex item data across a container's many uncached layouts (15,601 for 1,365 nodes per
   `nested_wrap` iteration). A NaN-sentinel `OptionF32` instead of `float?` was tried and was no faster (README).
-  ⬜ `frame/labels_200` regressed 0.98× → 1.43× with the Linux gaps work (subpixel text); not yet investigated.
+  ✅ `frame/labels_200` regressed 0.98× → 1.43× with subpixel text: tiered PGO inlined `PaintGlyph` only in some
+  processes. It is now `AggressiveInlining` (miss path and subpixel sprite out of line): 0.98× Rust again.
 - ⏸ Benchmarks in CI (disabled with the workflow): the `benchmarks` job of `dotnet.yml.disabled` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits
