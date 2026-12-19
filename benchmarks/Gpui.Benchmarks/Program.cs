@@ -198,6 +198,9 @@ FrameBench("frame/labels_200", () => new Labels(200));
     var framebuffer = new Framebuffer();
     framebuffer.Resize(1280, 800);
     Bench("port_only/software_render_labels_1280x800", () => renderer.Draw(window.Scene, framebuffer));
+    // The same frame with bands shared between the caller and background-executor workers.
+    var parallel = new SoftwareRenderer(renderer.Atlas, new Gpui.Scheduler.BackgroundExecutor(new Gpui.Scheduler.MainThreadDispatcher()));
+    Bench("port_only/software_render_labels_1280x800_parallel", () => parallel.Draw(window.Scene, framebuffer));
 }
 
 // ---- Port-only: the same frame on the Vulkan renderer, including readback to the CPU ----
@@ -230,6 +233,8 @@ else
     var framebuffer = new Framebuffer();
     framebuffer.Resize(1280, 800);
     Bench("port_only/software_render_paths_1280x800", () => renderer.Draw(paths, framebuffer));
+    var parallel = new SoftwareRenderer(renderer.Atlas, new Gpui.Scheduler.BackgroundExecutor(new Gpui.Scheduler.MainThreadDispatcher()));
+    Bench("port_only/software_render_paths_1280x800_parallel", () => parallel.Draw(paths, framebuffer));
     if (Gpui.Renderer.Vulkan.VulkanRenderer.TryCreate(out Gpui.Renderer.Vulkan.VulkanRenderer? vulkanPaths, out _))
     {
         using (vulkanPaths)
