@@ -683,8 +683,11 @@ Last updated: 2026-12-19 (Linux container session).
     location from SelectedTextRange/BoundsForRange, commit via input handler, unhandled KeyDown text → ReplaceTextInRange,
     keys named like Rust's keystroke_from_xkb, ModifiersChanged, IsHeld via detectable auto-repeat or release/press
     pairing (15 ms hold-back). E2E: typing, ctrl/named keys, Compose sequence, auto-repeat in both modes, preedit
-    application. 🧪 preedit callbacks against a real IM server (IBus/Fcitx) — none under Xvfb. ⬜ XIM instantiate/destroy
-    callbacks (IM server restarts). ✅ Keyboard layout change notifications: XKB new-keyboard/map/state events (group changes)
+    application. 🧪 preedit callbacks against a real IM server (IBus/Fcitx) — none under Xvfb. ✅ IM server going away: Rust
+    drops its XIM client on a server error and keeps handling keys; the port registers Xlib's destroy callback, stops
+    using the dead IM/ICs (using them crashed Xlib) and carries on with Xlib's local method (E2E
+    `InputMethodServerTests`: typing through a real uim-xim, killing it, typing again; skips without `uim-xim` and an
+    `en_US.UTF-8` locale). n/a: reconnecting when a server starts later (instantiate callback) — Rust connects once. ✅ Keyboard layout change notifications: XKB new-keyboard/map/state events (group changes)
     → `IPlatform.OnKeyboardLayoutChange` when the layout name changes (E2E: setxkbmap two layouts + XkbLockGroup).
   - ✅ XInput 2.2 pointer events (core fallback; both E2E-tested), smooth-scroll valuators (🧪: Xvfb's XTest pointer has
     no scroll valuators, so only the wheel-button path is exercised), themed cursors via libXcursor, CursorStyle.None,

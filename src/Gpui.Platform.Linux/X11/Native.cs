@@ -111,6 +111,7 @@ internal static unsafe partial class Xlib
     [LibraryImport(Lib, EntryPoint = "XGetIMValues")] public static partial nint XGetIMValues1(nint im, byte* name, void* value, nint terminator);
     [LibraryImport(Lib, EntryPoint = "XCreateIC")] public static partial nint XCreateIC3(nint im, byte* n1, nint v1, byte* n2, nint v2, byte* n3, nint v3, nint terminator);
     [LibraryImport(Lib, EntryPoint = "XCreateIC")] public static partial nint XCreateIC4(nint im, byte* n1, nint v1, byte* n2, nint v2, byte* n3, nint v3, byte* n4, nint v4, nint terminator);
+    [LibraryImport(Lib, EntryPoint = "XSetIMValues")] public static partial nint XSetIMValues1(nint im, byte* name, nint value, nint terminator);
     [LibraryImport(Lib, EntryPoint = "XSetICValues")] public static partial nint XSetICValues1(nint ic, byte* name, nint value, nint terminator);
     [LibraryImport(Lib, EntryPoint = "XVaCreateNestedList")] public static partial nint XVaCreateNestedList1(int unused, byte* n1, nint v1, nint terminator);
     [LibraryImport(Lib, EntryPoint = "XGetICValues")] public static partial nint XGetICValues1(nint ic, byte* name, void* value, nint terminator);

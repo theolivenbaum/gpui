@@ -23,7 +23,11 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private readonly Framebuffer _framebuffer = new();
     private readonly X11Surface _surface;
     private X11VulkanPresenter? _vulkan;
-    private readonly X11InputContext? _ic;
+    private X11InputContext? _inputContext;
+    private readonly nint _eventMask;
+
+    /// <summary>The window's input context while its input method is alive.</summary>
+    private X11InputContext? Ic => _inputContext is { IsAlive: true } context ? context : null;
     private readonly nuint _colormap;
     private readonly bool[] _pressedKeys = new bool[256];
     private readonly List<PendingIme> _pendingIme = [];
@@ -181,14 +185,8 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
 
         platform.XInput2?.SelectWindowEvents(XWindow);
-        if (platform.InputMethod is { } im)
-        {
-            _ic = im.CreateContext(XWindow, this);
-            if (_ic is { FilterEvents: not 0 } ic)
-            {
-                Xlib.XSelectInput(display, XWindow, eventMask | ic.FilterEvents);
-            }
-        }
+        _eventMask = eventMask;
+        CreateInputContext(platform.InputMethod);
         _surface = new X11Surface(platform, XWindow, visual, depth);
         _vulkan = X11VulkanPresenter.TryCreate(display, XWindow);
         _vulkan?.SetSubpixelLayout(platform.SubpixelLayoutIsBgr);
@@ -922,12 +920,12 @@ internal sealed unsafe class X11Window : IPlatformWindow
     /// <summary>Moves the input method's candidate window under the selection, as the Rust backend does.</summary>
     private void UpdateImeSpot(IPlatformInputHandler handler)
     {
-        if (_ic is null || handler.SelectedTextRange() is not { } selection || handler.BoundsForRange(selection.Range) is not { } bounds)
+        if (Ic is null || handler.SelectedTextRange() is not { } selection || handler.BoundsForRange(selection.Range) is not { } bounds)
         {
             return;
         }
         float s = ScaleFactor;
-        _ic.SetSpotLocation((int)((bounds.Origin.X.Value + bounds.Size.Width.Value) * s), (int)((bounds.Origin.Y.Value + bounds.Size.Height.Value) * s));
+        Ic.SetSpotLocation((int)((bounds.Origin.X.Value + bounds.Size.Width.Value) * s), (int)((bounds.Origin.Y.Value + bounds.Size.Height.Value) * s));
         LastImeSpot = bounds;
     }
 
@@ -950,11 +948,11 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     private void ResetIme()
     {
-        if (_ic is null || !_composing)
+        if (Ic is null || !_composing)
         {
             return;
         }
-        _ic.Reset();
+        Ic.Reset();
         _composing = false;
         _preedit = "";
         _inputHandler?.UnmarkText();
@@ -1014,7 +1012,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
                     {
                         SetUrgency(false);
                     }
-                    _ic?.Focus();
+                    Ic?.Focus();
                     Callbacks.ActiveStatusChange?.Invoke(true);
                 }
                 break;
@@ -1032,7 +1030,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
                     _platform.RestoreCursorAfterHide();
                     if (_composing)
                     {
-                        _ic?.Reset();
+                        Ic?.Reset();
                         _composing = false;
                         _preedit = "";
                     }
@@ -1041,7 +1039,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
                     {
                         focusHandler.ReplaceTextInRange(marked, "");
                     }
-                    _ic?.Unfocus();
+                    Ic?.Unfocus();
                     Callbacks.ActiveStatusChange?.Invoke(false);
                 }
                 break;
@@ -1474,6 +1472,36 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     // ---- Keyboard ------------------------------------------------------------------------------
 
+    private void CreateInputContext(X11InputMethod? method)
+    {
+        _inputContext = method?.CreateContext(XWindow, this);
+        if (_inputContext is { FilterEvents: not 0 } context)
+        {
+            Xlib.XSelectInput(_platform.Display, XWindow, _eventMask | context.FilterEvents);
+        }
+    }
+
+    /// <summary>
+    /// The platform replaced an input method whose server went away: the composition it held is gone (as on focus
+    /// loss, uncommitted marked text is dropped), and keys go through a context of <paramref name="method"/>.
+    /// </summary>
+    internal void ReplaceInputContext(X11InputMethod? method)
+    {
+        _inputContext?.Dispose();
+        _inputContext = null;
+        _composing = false;
+        _preedit = "";
+        if (_inputHandler is { } handler && handler.MarkedTextRange() is { } marked)
+        {
+            handler.ReplaceTextInRange(marked, "");
+        }
+        CreateInputContext(method);
+        if (IsActive)
+        {
+            Ic?.Focus();
+        }
+    }
+
     private void HandleKeyPress(ref XEvent evt)
     {
         Modifiers = X11Keys.FromState(evt.State);
@@ -1484,17 +1512,17 @@ internal sealed unsafe class X11Window : IPlatformWindow
         string text;
         fixed (XEvent* p = &evt)
         {
-            if (_ic is not null)
+            if (Ic is { } ic)
             {
                 // SAFETY: Xutf8LookupString writes at most 64 bytes; on overflow it reports the size
                 // needed and we retry with a heap buffer of that size.
-                length = Xlib.Xutf8LookupString(_ic.Handle, p, buffer, 64, &keysym, &status);
+                length = Xlib.Xutf8LookupString(ic.Handle, p, buffer, 64, &keysym, &status);
                 if (status == Xlib.XBufferOverflow)
                 {
                     byte[] large = new byte[length];
                     fixed (byte* l = large)
                     {
-                        length = Xlib.Xutf8LookupString(_ic.Handle, p, l, large.Length, &keysym, &status);
+                        length = Xlib.Xutf8LookupString(ic.Handle, p, l, large.Length, &keysym, &status);
                         text = Encoding.UTF8.GetString(l, Math.Max(0, length));
                     }
                 }
@@ -1623,7 +1651,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
         _parent?._children.Remove(this);
         _platform.ForgetWindow(this);
-        _ic?.Dispose();
+        _inputContext?.Dispose();
         _vulkan?.Dispose();
         _surface.Dispose();
         if (_syncCounter != 0)

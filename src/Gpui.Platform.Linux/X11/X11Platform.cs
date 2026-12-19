@@ -37,6 +37,9 @@ public sealed record X11PlatformOptions
     /// <summary>Tests: keep the server's release/press auto-repeat pairs to exercise their detection.</summary>
     internal bool DisableDetectableAutoRepeat { get; init; }
 
+    /// <summary>Tests: the XIM locale modifiers (e.g. <c>@im=uim</c>) instead of <c>$XMODIFIERS</c>.</summary>
+    internal string? InputMethodModifiers { get; init; }
+
     /// <summary>
     /// The main-thread queue to service instead of a new one, so a platform that switches display servers keeps one
     /// dispatcher (and the app its executors) across connections. Must belong to the thread that runs the platform.
@@ -139,7 +142,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         ScaleFactor = ReadScaleFactor(options.ScaleFactor);
         Shm = _options.DisableShm ? null : X11ShmSupport.TryCreate(Display);
         XInput2 = _options.DisableXInput2 ? null : X11XInput2.TryCreate(this);
-        InputMethod = X11InputMethod.TryOpen(Display);
+        InputMethod = X11InputMethod.TryOpen(Display, options.InputMethodModifiers ?? "");
         HasSync = InitSync();
         InitXkbEvents();
         Clipboard = new X11Clipboard(this);
@@ -160,7 +163,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     internal bool DetectableAutoRepeat { get; }
     internal X11ShmSupport? Shm { get; }
     internal X11XInput2? XInput2 { get; }
-    internal X11InputMethod? InputMethod { get; }
+    internal X11InputMethod? InputMethod { get; private set; }
 
     /// <summary>Whether the X Synchronization extension is available (for <c>_NET_WM_SYNC_REQUEST</c>).</summary>
     internal bool HasSync { get; }
@@ -192,6 +195,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     /// <summary>True when an input method (an IM server such as IBus, or Xlib's built-in compose) is open.</summary>
     public bool HasInputMethod => InputMethod is not null;
+
+    /// <summary>Whether keys go through an input method server (not Xlib's local compose method).</summary>
+    internal bool InputMethodIsServer => InputMethod is { IsServer: true };
 
     /// <summary>True when pointer events come from XInput 2.</summary>
     public bool UsesXInput2 => XInput2 is not null;
@@ -1073,6 +1079,10 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
                 evt.CookieData = 0;
             }
         }
+        if (InputMethod is { Destroyed: true })
+        {
+            ReplaceDestroyedInputMethod();
+        }
         // Preedit callbacks only record what the input method did; apply it now, outside Xlib.
         while (_pendingImeWindows.Count > 0)
         {
@@ -1080,6 +1090,21 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
             _pendingImeWindows.RemoveAt(_pendingImeWindows.Count - 1);
             pending.FlushPendingIme();
         }
+    }
+
+    /// <summary>
+    /// The input method server went away (Rust drops its XIM client then and keeps handling keys): carry on with Xlib's
+    /// local method, so lookups stay UTF-8 and Compose keeps working, and give every window a context from it.
+    /// </summary>
+    private void ReplaceDestroyedInputMethod()
+    {
+        X11InputMethod? destroyed = InputMethod;
+        InputMethod = X11InputMethod.TryOpen(Display, "@im=none");
+        foreach (X11Window window in _windows.Values.ToArray())
+        {
+            window.ReplaceInputContext(InputMethod);
+        }
+        destroyed?.Dispose();
     }
 
     /// <summary>Called from input-method callbacks: <paramref name="window"/> has preedit changes to apply.</summary>
