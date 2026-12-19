@@ -42,6 +42,7 @@ internal sealed unsafe class FrameResources : IDisposable
             new GrowableBuffer(device, storage, 16 * GpuPolySprite.Size),
             new GrowableBuffer(device, storage, 16 * GpuPath.Size),
             new GrowableBuffer(device, storage, 256 * 16),
+            new GrowableBuffer(device, storage, 64 * GpuPathBand.Size),
         ];
         Staging = new GrowableBuffer(device, VkBufferUsageFlags.TransferSrc, 64 * 1024);
         DescriptorsStale = true;
@@ -99,6 +100,8 @@ internal sealed unsafe class SceneRenderer : IDisposable
     private readonly VkDescriptorPool _descriptorPool;
     private readonly FrameResources[] _frames = new FrameResources[FramesInFlight];
     private int _frameIndex;
+    private readonly PathBinning _binning = new();
+    private readonly Gpui.Util.Pooling.PooledList<UInt4> _pathBands = new();
 
     public SceneRenderer(VulkanDevice device, VulkanAtlas atlas, VkFormat format, VkImageLayout finalLayout)
     {
@@ -168,7 +171,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
     /// </summary>
     public void Record(FrameResources frame, Scene scene, VkFramebuffer framebuffer, uint width, uint height, uint clearColor)
     {
-        Upload(frame, scene);
+        Upload(frame, scene, height);
         VkDeviceApi api = _device.Api;
         VkCommandBuffer cmd = frame.CommandBuffer;
         // SAFETY: the frame's fence was waited on, so the command buffer is not pending.
@@ -280,10 +283,26 @@ internal sealed unsafe class SceneRenderer : IDisposable
         _device.Submit(info, fence);
     }
 
-    private static void Upload(FrameResources frame, Scene scene)
+    private void Upload(FrameResources frame, Scene scene, uint viewportHeight)
     {
         GrowableBuffer[] buffers = frame.Buffers;
         int monoCount = scene.MonochromeSprites.Count + scene.SubpixelSprites.Count;
+
+        // Paths: edges (x0, y0, x1, y1) binned into row bands, closing every contour.
+        ReadOnlySpan<PaintedPath> scenePaths = scene.Paths.AsReadOnlySpan();
+        ReadOnlySpan<Vector2> allVertices = scene.PathVertices.AsReadOnlySpan();
+        ReadOnlySpan<int> allContours = scene.PathContourEnds.AsReadOnlySpan();
+        _binning.Clear();
+        _pathBands.Clear();
+        _pathBands.EnsureCapacity(scenePaths.Length);
+        for (int p = 0; p < scenePaths.Length; p++)
+        {
+            ref readonly PaintedPath path = ref scenePaths[p];
+            (int row0, int rowCount) = PathBinning.Rows(path.Bounds, path.ContentMask, viewportHeight);
+            (int firstBand, int bandCount, int bandHeight) = _binning.Bin(allVertices.Slice(path.VertexStart, path.VertexCount), allContours.Slice(path.ContourStart, path.ContourCount), row0, rowCount);
+            _pathBands.Add(new((uint)firstBand, (uint)bandCount, (uint)row0, (uint)bandHeight));
+        }
+
         bool replaced = false;
         replaced |= buffers[(int)InstanceBinding.Quads].Ensure((ulong)scene.Quads.Count * GpuQuad.Size);
         replaced |= buffers[(int)InstanceBinding.Shadows].Ensure((ulong)scene.Shadows.Count * GpuShadow.Size);
@@ -291,7 +310,8 @@ internal sealed unsafe class SceneRenderer : IDisposable
         replaced |= buffers[(int)InstanceBinding.MonoSprites].Ensure((ulong)monoCount * GpuMonoSprite.Size);
         replaced |= buffers[(int)InstanceBinding.PolySprites].Ensure((ulong)scene.PolychromeSprites.Count * GpuPolySprite.Size);
         replaced |= buffers[(int)InstanceBinding.Paths].Ensure((ulong)scene.Paths.Count * GpuPath.Size);
-        replaced |= buffers[(int)InstanceBinding.PathEdges].Ensure((ulong)scene.PathVertices.Count * 16);
+        replaced |= buffers[(int)InstanceBinding.PathEdges].Ensure((ulong)_binning.Edges.Count * 16);
+        replaced |= buffers[(int)InstanceBinding.PathBands].Ensure((ulong)_binning.Bands.Count * GpuPathBand.Size);
         if (replaced || frame.DescriptorsStale)
         {
             frame.DescriptorsStale = false;
@@ -338,32 +358,13 @@ internal sealed unsafe class SceneRenderer : IDisposable
             GpuConvert.Write(scenePoly[i], ref poly[i]);
         }
 
-        // Paths: one edge (x0, y0, x1, y1) per polyline segment, closing every contour.
         Span<GpuPath> paths = buffers[(int)InstanceBinding.Paths].Current.AsSpan<GpuPath>(scene.Paths.Count);
-        Span<Vector4> edges = buffers[(int)InstanceBinding.PathEdges].Current.AsSpan<Vector4>(scene.PathVertices.Count);
-        ReadOnlySpan<PaintedPath> scenePaths = scene.Paths.AsReadOnlySpan();
-        ReadOnlySpan<Vector2> allVertices = scene.PathVertices.AsReadOnlySpan();
-        ReadOnlySpan<int> allContours = scene.PathContourEnds.AsReadOnlySpan();
-        int edgeCount = 0;
         for (int p = 0; p < paths.Length; p++)
         {
-            ref readonly PaintedPath path = ref scenePaths[p];
-            ReadOnlySpan<Vector2> vertices = allVertices.Slice(path.VertexStart, path.VertexCount);
-            ReadOnlySpan<int> contours = allContours.Slice(path.ContourStart, path.ContourCount);
-            int firstEdge = edgeCount;
-            int start = 0;
-            foreach (int end in contours)
-            {
-                for (int i = start; i < end; i++)
-                {
-                    Vector2 a = vertices[i];
-                    Vector2 b = vertices[i + 1 < end ? i + 1 : start];
-                    edges[edgeCount++] = new Vector4(a.X, a.Y, b.X, b.Y);
-                }
-                start = end;
-            }
-            GpuConvert.Write(path, (uint)firstEdge, (uint)(edgeCount - firstEdge), ref paths[p]);
+            GpuConvert.Write(scenePaths[p], _pathBands[p], ref paths[p]);
         }
+        _binning.Edges.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.PathEdges].Current.AsSpan<Vector4>(_binning.Edges.Count));
+        _binning.Bands.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.PathBands].Current.AsSpan<GpuPathBand>(_binning.Bands.Count));
     }
 
     private static void WriteDescriptors(FrameResources frame)

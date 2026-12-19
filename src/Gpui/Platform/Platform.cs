@@ -247,6 +247,28 @@ public interface IPlatformWindow : IDisposable
     /// <summary>Presents a finished scene.</summary>
     void Draw(Scene scene);
 
+    /// <summary>
+    /// Connects the window to the platform's accessibility adapter (gpui's <c>a11y_init</c>). The
+    /// adapter calls <paramref name="callbacks"/> when assistive technology connects, disconnects or
+    /// requests an action. Default: no adapter, the tree is never built.
+    /// </summary>
+    void A11yInit(A11yCallbacks callbacks)
+    {
+    }
+
+    /// <summary>
+    /// Hands the adapter the tree's changes since the last update, on the foreground thread while
+    /// drawing. <paramref name="update"/> and its nodes are reused after the call: copy what you keep.
+    /// </summary>
+    void A11yTreeUpdate(A11yTreeUpdate update)
+    {
+    }
+
+    /// <summary>Tells the adapter that the window moved or resized (gpui's <c>a11y_update_window_bounds</c>).</summary>
+    void A11yUpdateWindowBounds()
+    {
+    }
+
     /// <summary>Sets where IME candidate windows appear and receives composed text.</summary>
     void SetInputHandler(IPlatformInputHandler? handler);
 }

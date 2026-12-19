@@ -8,7 +8,7 @@ Last updated: 2026-12-19 (Linux container session).
 
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
-| Linux (X11) | ✅ | ✅ all passing, incl. 114 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
+| Linux (X11) | ✅ | ✅ all passing, incl. 117 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon, at-spi2-core) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
 | Linux (Wayland) | ✅ | ✅ 66 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
@@ -19,14 +19,16 @@ Last updated: 2026-12-19 (Linux container session).
    renders with references made on Linux x64, so a mismatch there is either a determinism bug or a real difference).
 2. `dotnet run --project examples/HelloWorld`: check window opens, DPI scaling, resize redraw, close quits.
 3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes.
-4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs.
+4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs; no UI Automation provider (accessibility
+   seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
 3. Verify `objc_msgSend` signatures (NSRect returns use `_stret` on x86-64 only), `isFlipped` coordinates,
    `postEvent:atStart:` wake from background threads, `windowShouldClose:` close flow.
-4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal.
+4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal, no NSAccessibility
+   (accessibility seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
 
 ## Rust crate → C# project map
 
@@ -94,7 +96,7 @@ Last updated: 2026-12-19 (Linux container session).
   left, and `Div` hover styles notify the current view as in GPUI; `RequestAnimationFrame` re-renders the requesting
   view. Tests: `CachedViewTests` (17, mutation-checked). Bench: `frame/labels_200_cached` (both sides).
   ⬜ Not ported: upstream's outer-group bindings (a `GroupHover` inside a cached child of the group's view doesn't
-  update until that child re-renders), a11y/inspector bypass, accessed-entity tracking (notifying a model a cached
+  update until that child re-renders), inspector bypass (a11y is handled: reused views copy their nodes), accessed-entity tracking (notifying a model a cached
   view reads doesn't re-render it: the view must observe the model and notify itself), `ImageCacheElement`.
 - ✅ Elements: `UniformList`, `List` (Fenwick height index instead of `SumTree`), `Anchored`, `Deferred`,
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
@@ -123,7 +125,24 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Keymap: multi-keystroke sequences, context predicate grammar, NoAction, pending input timeout.
 - ✅ Tab stops: `FocusHandle.TabIndex/TabStop`, `Div.TabIndex/TabGroup`, `Window.FocusNext/FocusPrev` (port of `TabStopMap`).
   ⬜ `FocusHandle` release tracking, focus-in/out listeners.
-- ⬜ Accessibility (AccessKit equivalent: UIA on Windows, NSAccessibility, AT-SPI).
+- 🟡 Accessibility (port of `window/a11y.rs` and AccessKit's data model; `src/Gpui/Accessibility`, `Window.Accessibility.cs`,
+  `Div.Accessibility.cs`): ✅ `Role`/`AccessibleAction`/`Toggled`/`Orientation`, `A11yNode` (label, description, value,
+  placeholder, shortcut, author id, disabled/selected/expanded/toggled, numeric value/min/max/step, orientation, level,
+  position/size of set, row/column index/count, actions), `Element.A11yRole/WriteA11yInfo/A11ySyntheticChildren`
+  (`A11ySubtreeBuilder`), `Div.Role/Aria*/AriaActiveDescendant/OnA11yAction/A11ySyntheticChildren`, labels from
+  `Elements.Text(id, …)`/`AccessibleText(…)` (GPUI's `text!`), `Window.OnA11yAction/IsA11yActive/IsA11yEnabled/A11yNodes/
+  A11yFocus/DebugA11yTree`, built-in Click (clicks the node's center)/Focus/Blur, focus and active descendant,
+  root labelled with the window title, `GPUI_A11Y=0` disables. The tree is built in prepaint into an append-only
+  per-frame node list (pooled nodes; a reused cached view copies its recorded node range with its listeners, and
+  activation forces a refresh so no reused range lacks nodes) and diffed against what the adapter has: only new/changed
+  nodes, removed ids and focus changes are sent, nothing when nothing changed, no allocation in steady state.
+  Seam: `IPlatformWindow.A11yInit(A11yCallbacks)/A11yTreeUpdate/A11yUpdateWindowBounds` (callbacks from any thread,
+  queued on the foreground executor). Tests: `AccessibilityTests` (22, mutation-checked, incl. steady-state allocation),
+  example `InteractionTests.AccessibilityExampleExposesItsTreeAndActions`.
+  ⬜ Not ported: transactional rollback of nodes on a failed prepaint (no `Window::transact` here yet), the debug JSON
+  dump with per-node provenance (`DebugA11yTree` is a text dump), `Application::new_inaccessible`, text selection/
+  caret ranges (AccessKit `TextPosition`/`text_runs`), scroll actions, hit-testing from the platform (`a11y` bounds only).
+  Platforms: ✅ Linux AT-SPI2 (below); ⬜ Windows UI Automation and ⬜ macOS NSAccessibility (seam only, see Platforms).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
   🟡 Native prompt dialogs: X11 uses zenity/kdialog when installed (`LinuxFileDialogs.Prompt`); ⬜ NSAlert, TaskDialog, XDG portal, Wayland.
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
@@ -219,7 +238,18 @@ Last updated: 2026-12-19 (Linux container session).
   underlines (straight/wavy), monochrome/polychrome sprites, paths (signed-area accumulation), SIMD row blending, PNG output.
 - ✅ Software: monochrome sprites scale (box filter) when the tile size differs from the bounds (2× SVG masks).
 - ✅ Software: monochrome sprite transformations (inverse-mapped pixel centers, bilinear tile sampling, like the Vulkan shader).
-- ⬜ Software: polychrome sprite transformations, subpixel (LCD) sprites, multi-threaded tile rendering on the background executor.
+- ✅ Software: the frame is drawn in horizontal bands (`BandHeight`, default 32 rows; primitives counting-sorted into
+  the bands they touch, paint order kept). With a `BackgroundExecutor` (`new SoftwareRenderer(atlas, executor)`), bands are
+  shared between the caller and up to `MaxParallelism − 1` workers dispatched on it; the caller claims bands too and
+  only spins for bands a worker already started, so it never waits on queued work (the `TestDispatcher` case). Frames
+  are byte-identical for any band height and thread count (`SoftwareRendererBandTests`): path edges are evaluated at
+  absolute rows instead of stepping x from the buffer's top. Paths with ≥ 64 edges spanning several bands have their
+  edges binned per band. Coverage rows (glyphs, solid paths under a row-covering mask) blend with SIMD, bit-identical
+  to the scalar loop. ⬜ The platform windows (`X11Window`, `WaylandWindow`, `Win32Window`, `MacWindow`, headless)
+  still construct `new SoftwareRenderer()` without the app's background executor, so they draw single-threaded.
+- ➖ Software/Vulkan polychrome sprite transformations: GPUI's `PolychromeSprite` has no transformation (only
+  monochrome sprites do), so there is nothing to port.
+- ⬜ Subpixel (LCD) sprites in both renderers: blocked on LCD rasterization in `Gpui.Text` (glyphs are grayscale).
 - 🟡 **Vulkan** (`src/Gpui.Renderer.Vulkan`): hand-written P/Invoke over libvulkan (function pointers via
   `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`), device selection (discrete > integrated > virtual > CPU;
   `GPUI_VULKAN_DEVICE` picks by name), `GPUI_VULKAN_VALIDATION=1` turns on the Khronos layer + debug messenger.
@@ -227,8 +257,9 @@ Last updated: 2026-12-19 (Linux container session).
     fractional mask coverage in the shader. Shaders (`Shaders/*.vert|frag`, GLSL) port the software renderer's math
     (itself a port of the WGSL); SPIR-V is committed in `Shaders/Spirv.g.cs`, regenerate with `Shaders/compile.sh`
     (needs `glslang-tools`).
-  - ✅ Paths: exact area coverage per pixel in the fragment shader (loops the path's edges, same result as the software
-    accumulation), nonzero + even-odd, solid and gradient fills. No intermediate texture.
+  - ✅ Paths: exact area coverage per pixel in the fragment shader (same result as the software accumulation),
+    nonzero + even-odd, solid and gradient fills. No intermediate texture (an MSAA atlas like wgpu's would quantize
+    coverage and break parity with the software renderer).
   - ✅ GPU atlas (`VulkanAtlas`: R8 mono/subpixel, BGRA8 poly, staged uploads flushed at frame start, new textures
     cleared). Texture ids are never reused, so sprites referring to evicted textures (`Clear`, device loss) are
     skipped instead of sampling the wrong pixels.
@@ -239,16 +270,33 @@ Last updated: 2026-12-19 (Linux container session).
     (max channel delta 0–1, tolerance ±3).
   - ✅ Presentation: `VulkanSurfacePresenter` (VK_KHR_xlib_surface, VK_KHR_wayland_surface; FIFO; swapchain
     recreation on resize / out-of-date). X11 windows use it with `GPUI_RENDERER=vulkan`
-    (`X11/X11VulkanPresenter.cs`), falling back to software if init fails or the device is lost. Smoke-tested under
+    (`X11/X11VulkanPresenter.cs`), falling back to software if init fails or no device can be recreated after a loss. Smoke-tested under
     Xvfb + lavapipe (pixels read back with XGetImage, resize recreates the swapchain).
-  - ⬜ Paths loop over all of a path's edges per pixel: fine for UI icons/charts, slow for huge paths. Bin edges into
-    tiles/rows (compute pass) like the WGSL path tiles.
-  - ⬜ Device-loss recovery that recreates the device in place (today: the X11 window falls back to software).
+  - ✅ Path edges are binned into row bands on the CPU (`PathBinning`: counting sort into a band table, binding 7);
+    each pixel sums only the edges crossing its row. A band per row unless that would copy more than
+    max(65,536, 8 × edges) edges, then taller power-of-two bands (≤ 64 rows). `port_only/vulkan_render_paths_1280x800`
+    (2,000-point area chart + 300 icons) went from 477 ms to 25 ms on lavapipe. ⬜ Column tiles with a per-tile
+    backdrop winding (as the WGSL path tiles) would make interior pixels O(1).
+  - ✅ Device-loss recovery in place (as wgpu's `recover`): `VulkanSurfacePresenter.Draw` catches VK_ERROR_DEVICE_LOST,
+    releases everything made on the lost device, adopts a replacement (`VulkanDevice.Replace`: the shared device is
+    recreated once for every window; a private one is recreated with the same options), recreates the surface on its
+    instance and a new, empty atlas, and returns `PresentOutcome.DeviceRecovered`; X11/Wayland windows then request a
+    frame (they fall back to software only if no device can be created). Atlas texture ids are unique process-wide,
+    so scenes painted for the old atlas skip their sprites. Tested with a simulated loss under Xvfb
+    (`ALostDeviceIsRecreatedInPlace`); a real GPU reset is untested. The lost shared device is not destroyed (other
+    windows may still hold resources on it). ⬜ Cached views that replay pre-loss paint output keep stale tiles until
+    they re-render (same as the software fallback).
   - ✅ Wayland windows use it with `GPUI_RENDERER=vulkan` (`Wayland/WaylandVulkanPresenter.cs`; frame callback requested
     before the present so pacing still works), tested on headless Weston + lavapipe with screenshots. ⬜ Win32/Metal surfaces.
-  - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer; surfaces (video) primitive.
-  - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer). sRGB swapchain formats are not handled
-    specially (UNORM preferred; blending happens in sRGB-encoded space like GPUI).
+  - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer (wgpu's `opaque_quads`
+    pipeline + Depth32 buffer with per-quad depths); surfaces (video) primitive. Not done: on lavapipe the label
+    frame (2.7 ms) is dominated by submit/readback and glyph sprites, so the gain can't be measured here; worth
+    doing once a real GPU is available to measure overdraw.
+  - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer), until `Gpui.Text` rasterizes LCD coverage.
+  - ✅ sRGB swapchain formats (port of wgpu's `SurfaceFormats::choose`): 8-bit UNORM preferred, then any non-sRGB format;
+    an sRGB-only surface is drawn through UNORM views with VK_KHR_swapchain_mutable_format (+ image_format_list), so
+    sRGB-encoded shader output is not encoded twice (`SrgbOnlySurfacesDrawThroughAUnormView`, Xvfb + lavapipe).
+    Without the extension a diagnostic is logged (colors too light), as in Rust.
   - ✅ Fixed: untransformed monochrome sprites whose tile size differs from their bounds (2× SVG masks) were drawn
     1:1 instead of scaled (`UntransformedSpritesWithLargerTilesScaleDown`, found by the visual tests).
   - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
@@ -373,8 +421,30 @@ Last updated: 2026-12-19 (Linux container session).
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
   dialogs get the focused window's xdg-foreign handle as parent).
+- Linux accessibility (`src/Gpui.Platform.Linux/Accessibility/`, shared by X11 and Wayland): ✅ `AtSpiBridge`, a pure C#
+  AT-SPI2 adapter on the D-Bus client (what `accesskit_unix` does for Rust). Lazy start: the first window asks the session
+  bus's `org.a11y.Status` (IsEnabled/ScreenReaderEnabled, followed through `PropertiesChanged`, so a screen reader starting
+  later turns it on and off) — or `GPUI_A11Y=1`/`X11PlatformOptions.Accessibility`, `AT_SPI_BUS_ADDRESS` — and only then
+  connects to the accessibility bus (`org.a11y.Bus.GetAddress`), embeds the app in the registry (`Socket.Embed`) and
+  exports `Accessible`, `Application`, `Component` (extents in screen/window/parent coordinates, hit test, GrabFocus),
+  `Action` (DoAction → `A11yCallbacks.Action` → foreground executor), `Text` (basic: text, characters, char boundaries),
+  `Value` (incl. setting it → SetValue), `Properties`, `Introspectable`, an empty `Cache`. The window trees are mirrored
+  under a lock (D-Bus calls arrive on reader threads) and changes are announced in order: `ChildrenChanged`,
+  `PropertyChange` (name/description/value), `StateChanged` (focused, checked, expanded, selected, enabled, …), window
+  `Activate`/`Deactivate`. Tests (`Gpui.Platform.Linux.Tests/AccessibilityTests`, mutation-checked): a real at-spi2-core
+  stack (`at-spi-bus-launcher` + `at-spi2-registryd` on a private session bus, `GSETTINGS_BACKEND=memory`) with an X11 app
+  under Xvfb, walked and driven by a C# AT-SPI client (roles, names, states, extents, hit test, actions, focus, events) and
+  by libatspi through python3-pyatspi when installed; lazy start/stop through `IsEnabled`. Wayland checked by hand
+  (Weston + pyatspi dump of `examples/Accessibility`), no automated Wayland test. ⬜ Text caret/selection/attributes and
+  `Text` change events, `EditableText`, `Selection`/`Table` interfaces, relations (labelled-by), `Cache.GetItems` contents,
+  registered-event filtering (`GetRegisteredEvents`), window screen position on Wayland (unknown to clients: reported as 0,0).
+  🧪 against Orca itself (not installed here).
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
+  ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
+  implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops today, so Windows windows never build a tree).
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
+  ⬜ Accessibility: NSAccessibility elements (an `NSAccessibilityElement` subclass per node under the content view,
+  `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
 
 ## Infrastructure
 - 🧪 CI for the .NET port: `.github/workflows/dotnet.yml` (ubuntu-24.04/windows/macos matrix; .NET from `global.json`
@@ -390,8 +460,10 @@ Last updated: 2026-12-19 (Linux container session).
   the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
   invariants (only "render twice → identical"), the comparison site. Known differences the references record:
   CJK as `.notdef` (no Noto CJK), no SVG `<text>`, no font-feature toggling, completions popover detail text wrapping in `kitchen_sink`.
-  ⬜ Fix the Vulkan slash-pattern decode precision (`patterns` differs from software by up to 26 levels).
-- ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Remaining gaps to close:
+  ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
+  software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
+- ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
+  and parallel software rows added with the renderer work (before/after in the README). Remaining gaps to close:
   `frame/labels_200` is 2.8× Rust (per-glyph paint, text measure during layout), `layout/flex_grid` 1.5×,
   glyph rasterization 1.4×.
 - ⬜ Add the benchmarks to CI and track regressions; add scroll/hover/input-latency scenarios.

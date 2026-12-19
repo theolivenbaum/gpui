@@ -1,4 +1,5 @@
 using System.Numerics;
+using Gpui.Scheduler;
 using Gpui.Util.Pooling;
 
 namespace Gpui.Renderer.Software;
@@ -7,51 +8,475 @@ namespace Gpui.Renderer.Software;
 /// Rasterizes a <see cref="Scene"/> into a <see cref="Framebuffer"/> on the CPU. Used for
 /// headless rendering, screenshots, tests, and as a fallback where no GPU backend runs.
 /// </summary>
+/// <remarks>
+/// The frame is drawn in horizontal bands of <see cref="BandHeight"/> rows. Each band draws the
+/// primitives that touch it, in paint order, clipped to its rows; every pixel's math depends only
+/// on its own coordinates (paths evaluate edges at absolute rows), so the frame is the same byte
+/// for byte whatever the band height or the number of threads. With an <see cref="Executor"/>,
+/// bands are shared between the calling thread and background workers: the caller claims bands
+/// too and only waits for bands a worker has already started, never for queued work.
+/// </remarks>
 public sealed class SoftwareRenderer
 {
-    private readonly PooledList<float> _accumulation = new();
-    private readonly PooledList<byte> _coverage = new();
+    /// <summary>A primitive that touches rows [Y0, Y1), in paint order.</summary>
+    private readonly record struct DrawItem(PrimitiveKind Kind, int Index, int Y0, int Y1, int EdgeBands);
 
-    public SoftwareRenderer(SoftwareAtlas? atlas = null) => Atlas = atlas ?? new SoftwareAtlas();
+    private readonly PooledList<DrawItem> _items = new();
+    private readonly PooledList<int> _bandStarts = new();
+    private readonly PooledList<int> _bandItems = new();
+    private readonly PooledList<int> _bandCursor = new();
+    // Binned path edges (absolute coordinates) and, per binned path band, its run of them.
+    private readonly PooledList<Vector4> _binnedEdges = new();
+    private readonly PooledList<(int Start, int Count)> _edgeBands = new();
+    private readonly BandScratch _scratch = new();
+    private readonly Stack<BandScratch> _scratchPool = new();
+    private readonly Stack<FrameJob> _jobPool = new();
+    private readonly Lock _poolLock = new();
+    private int _bandHeight = 32;
+    private int _parallelFrames;
+
+    public SoftwareRenderer(SoftwareAtlas? atlas = null, BackgroundExecutor? executor = null)
+    {
+        Atlas = atlas ?? new SoftwareAtlas();
+        Executor = executor;
+    }
 
     public SoftwareAtlas Atlas { get; }
+
+    /// <summary>Runs band workers when set; otherwise the calling thread draws every band.</summary>
+    public BackgroundExecutor? Executor { get; }
 
     /// <summary>Background the framebuffer is cleared to (premultiplied BGRA).</summary>
     public uint ClearColor { get; set; } = 0xFFFFFFFF;
 
+    /// <summary>Rows per band (≥ 1). Does not change the output, only work granularity.</summary>
+    public int BandHeight
+    {
+        get => _bandHeight;
+        set => _bandHeight = Math.Max(1, value);
+    }
+
+    /// <summary>Most threads drawing one frame, the caller included.</summary>
+    public int MaxParallelism { get; set; } = Environment.ProcessorCount;
+
+    /// <summary>Frames smaller than this many pixels are drawn on the calling thread alone.</summary>
+    public int MinParallelPixels { get; set; } = 256 * 256;
+
+    /// <summary>Paths with at least this many edges spanning several bands get their edges binned per band.</summary>
+    internal int PathBinningMinEdges { get; set; } = 64;
+
+    /// <summary>Frames that dispatched band workers (tests).</summary>
+    internal int ParallelFrames => _parallelFrames;
+
     public void Draw(Scene scene, Framebuffer target)
     {
-        target.Clear(ClearColor);
+        int height = target.Height;
+        if (target.Width == 0 || height == 0)
+        {
+            return;
+        }
+        int bandHeight = _bandHeight;
+        int bandCount = (height + bandHeight - 1) / bandHeight;
+        Prepare(scene, target, bandHeight, bandCount);
+        int threads = Math.Min(MaxParallelism, bandCount);
+        if (Executor is null || threads < 2 || (long)target.Width * height < MinParallelPixels)
+        {
+            for (int band = 0; band < bandCount; band++)
+            {
+                DrawBand(scene, target, band, _scratch);
+            }
+            return;
+        }
+        DrawParallel(scene, target, bandCount, threads - 1, Executor);
+    }
+
+    /// <summary>Lists the primitives in paint order with their rows, bins them per band, and bins large paths' edges.</summary>
+    private void Prepare(Scene scene, Framebuffer target, int bandHeight, int bandCount)
+    {
+        _items.Clear();
+        _binnedEdges.Clear();
+        _edgeBands.Clear();
         foreach (PrimitiveBatch batch in scene.Batches())
         {
             for (int i = batch.Start; i < batch.Start + batch.Count; i++)
             {
+                bool visible;
+                int y0, y1;
                 switch (batch.Kind)
                 {
                     case PrimitiveKind.Shadow:
-                        DrawShadow(scene.Shadows[i], target);
+                        visible = Rows(scene.Shadows[i].Bounds, scene.Shadows[i].ContentMask, target, out y0, out y1);
                         break;
                     case PrimitiveKind.Quad:
-                        DrawQuad(scene.Quads[i], target);
+                        visible = Rows(scene.Quads[i].Bounds, scene.Quads[i].ContentMask, target, out y0, out y1);
                         break;
                     case PrimitiveKind.Path:
-                        DrawPath(scene, scene.Paths[i], target);
+                        visible = Rows(scene.Paths[i].Bounds, scene.Paths[i].ContentMask, target, out y0, out y1);
                         break;
                     case PrimitiveKind.Underline:
-                        DrawUnderline(scene.Underlines[i], target);
+                        visible = Rows(scene.Underlines[i].Bounds, scene.Underlines[i].ContentMask, target, out y0, out y1);
                         break;
                     case PrimitiveKind.MonochromeSprite:
-                        DrawMonochrome(scene.MonochromeSprites[i], target);
+                    {
+                        ref readonly MonochromeSprite sprite = ref scene.MonochromeSprites[i];
+                        visible = Rows(sprite.Transformation.IsUnit ? sprite.Bounds : sprite.Transformation.TransformBounds(sprite.Bounds), sprite.ContentMask, target, out y0, out y1);
                         break;
+                    }
                     case PrimitiveKind.SubpixelSprite:
-                        DrawSubpixel(scene.SubpixelSprites[i], target);
+                    {
+                        ref readonly SubpixelSprite sprite = ref scene.SubpixelSprites[i];
+                        visible = Rows(sprite.Transformation.IsUnit ? sprite.Bounds : sprite.Transformation.TransformBounds(sprite.Bounds), sprite.ContentMask, target, out y0, out y1);
                         break;
+                    }
                     case PrimitiveKind.PolychromeSprite:
-                        DrawPolychrome(scene.PolychromeSprites[i], target);
+                        visible = Rows(scene.PolychromeSprites[i].Bounds, scene.PolychromeSprites[i].ContentMask, target, out y0, out y1);
+                        break;
+                    default:
+                        visible = false;
+                        y0 = y1 = 0;
                         break;
                 }
+                if (!visible)
+                {
+                    continue;
+                }
+                int edgeBands = -1;
+                if (batch.Kind == PrimitiveKind.Path && (y1 - 1) / bandHeight > y0 / bandHeight)
+                {
+                    edgeBands = BinPathEdges(scene, scene.Paths[i], y0, y1, bandHeight);
+                }
+                _items.Add(new DrawItem(batch.Kind, i, y0, y1, edgeBands));
             }
         }
+
+        // Counting sort of the items into bands, keeping paint order within each band.
+        _bandStarts.Clear();
+        _bandStarts.EnsureCapacity(bandCount + 1);
+        for (int b = 0; b <= bandCount; b++)
+        {
+            _bandStarts.Add(0);
+        }
+        Span<int> starts = _bandStarts.AsSpan();
+        ReadOnlySpan<DrawItem> items = _items.AsReadOnlySpan();
+        foreach (DrawItem item in items)
+        {
+            for (int b = item.Y0 / bandHeight; b <= (item.Y1 - 1) / bandHeight; b++)
+            {
+                starts[b + 1]++;
+            }
+        }
+        for (int b = 0; b < bandCount; b++)
+        {
+            starts[b + 1] += starts[b];
+        }
+        _bandCursor.Clear();
+        _bandCursor.AddRange(starts[..bandCount]);
+        Span<int> cursor = _bandCursor.AsSpan();
+        _bandItems.Clear();
+        _bandItems.EnsureCapacity(starts[bandCount]);
+        for (int i = 0; i < starts[bandCount]; i++)
+        {
+            _bandItems.Add(0);
+        }
+        Span<int> bandItems = _bandItems.AsSpan();
+        for (int i = 0; i < items.Length; i++)
+        {
+            for (int b = items[i].Y0 / bandHeight; b <= (items[i].Y1 - 1) / bandHeight; b++)
+            {
+                bandItems[cursor[b]++] = i;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Copies a large path's edges into a run per band it spans (contour order kept, so each
+    /// band accumulates the same edges in the same order as without binning). Returns the index
+    /// of the path's first band run, or -1 for paths too small to bother.
+    /// </summary>
+    private int BinPathEdges(Scene scene, in PaintedPath path, int y0, int y1, int bandHeight)
+    {
+        if (path.VertexCount < PathBinningMinEdges)
+        {
+            return -1;
+        }
+        ReadOnlySpan<Vector2> vertices = scene.PathVertices.AsReadOnlySpan().Slice(path.VertexStart, path.VertexCount);
+        ReadOnlySpan<int> contours = scene.PathContourEnds.AsReadOnlySpan().Slice(path.ContourStart, path.ContourCount);
+        int b0 = y0 / bandHeight, b1 = ((y1 - 1) / bandHeight) + 1;
+        int first = _edgeBands.Count;
+        for (int b = b0; b < b1; b++)
+        {
+            _edgeBands.Add((0, 0));
+        }
+        Span<(int Start, int Count)> runs = _edgeBands.AsSpan(first, b1 - b0);
+        int start = 0;
+        foreach (int end in contours)
+        {
+            for (int i = start; i < end; i++)
+            {
+                if (EdgeBands(vertices[i], vertices[i + 1 < end ? i + 1 : start], bandHeight, b0, b1, out int e0, out int e1))
+                {
+                    for (int b = e0; b < e1; b++)
+                    {
+                        runs[b - b0].Count++;
+                    }
+                }
+            }
+            start = end;
+        }
+        int total = _binnedEdges.Count;
+        for (int b = 0; b < runs.Length; b++)
+        {
+            runs[b].Start = total;
+            total += runs[b].Count;
+            runs[b].Count = 0;
+        }
+        int edgeBase = _binnedEdges.Count;
+        _binnedEdges.EnsureCapacity(total);
+        for (int i = edgeBase; i < total; i++)
+        {
+            _binnedEdges.Add(default);
+        }
+        Span<Vector4> edges = _binnedEdges.AsSpan();
+        start = 0;
+        foreach (int end in contours)
+        {
+            for (int i = start; i < end; i++)
+            {
+                Vector2 a = vertices[i], c = vertices[i + 1 < end ? i + 1 : start];
+                if (EdgeBands(a, c, bandHeight, b0, b1, out int e0, out int e1))
+                {
+                    for (int b = e0; b < e1; b++)
+                    {
+                        ref (int Start, int Count) run = ref runs[b - b0];
+                        edges[run.Start + run.Count++] = new Vector4(a.X, a.Y, c.X, c.Y);
+                    }
+                }
+            }
+            start = end;
+        }
+        return first;
+    }
+
+    /// <summary>The bands [e0, e1) ∩ [b0, b1) whose rows <see cref="AccumulateLine"/> would touch for the edge a→c.</summary>
+    private static bool EdgeBands(Vector2 a, Vector2 c, int bandHeight, int b0, int b1, out int e0, out int e1)
+    {
+        e0 = e1 = 0;
+        if (a.Y == c.Y || float.IsNaN(a.Y) || float.IsNaN(c.Y))
+        {
+            return false;
+        }
+        float lo = MathF.Floor(MathF.Min(a.Y, c.Y)), hi = MathF.Ceiling(MathF.Max(a.Y, c.Y));
+        // Rows [lo, hi); clamp in float first so huge coordinates don't overflow int.
+        float top = b0 * (float)bandHeight, bottom = b1 * (float)bandHeight;
+        if (hi <= top || lo >= bottom)
+        {
+            return false;
+        }
+        e0 = Math.Max(b0, (int)MathF.Max(lo, top) / bandHeight);
+        e1 = Math.Min(b1, (((int)MathF.Min(hi, bottom) - 1) / bandHeight) + 1);
+        return e1 > e0;
+    }
+
+    /// <summary>Clears the band's rows and draws its primitives, in paint order, clipped to its rows.</summary>
+    private void DrawBand(Scene scene, Framebuffer target, int band, BandScratch scratch)
+    {
+        int bandHeight = _bandHeight;
+        var rows = new RowSpan(band * bandHeight, Math.Min(target.Height, (band + 1) * bandHeight), band);
+        target.Pixels.Slice(rows.Start * target.Width, (rows.End - rows.Start) * target.Width).Fill(ClearColor);
+        ReadOnlySpan<DrawItem> items = _items.AsReadOnlySpan();
+        ReadOnlySpan<int> bandItems = _bandItems.AsReadOnlySpan()[_bandStarts[band].._bandStarts[band + 1]];
+        foreach (int index in bandItems)
+        {
+            DrawItem item = items[index];
+            int i = item.Index;
+            switch (item.Kind)
+            {
+                case PrimitiveKind.Shadow:
+                    DrawShadow(scene.Shadows[i], target, rows);
+                    break;
+                case PrimitiveKind.Quad:
+                    DrawQuad(scene.Quads[i], target, rows);
+                    break;
+                case PrimitiveKind.Path:
+                    DrawPath(scene, scene.Paths[i], item, target, rows, scratch);
+                    break;
+                case PrimitiveKind.Underline:
+                    DrawUnderline(scene.Underlines[i], target, rows);
+                    break;
+                case PrimitiveKind.MonochromeSprite:
+                    DrawMonochrome(scene.MonochromeSprites[i], target, rows);
+                    break;
+                case PrimitiveKind.SubpixelSprite:
+                    DrawSubpixel(scene.SubpixelSprites[i], target, rows);
+                    break;
+                case PrimitiveKind.PolychromeSprite:
+                    DrawPolychrome(scene.PolychromeSprites[i], target, rows);
+                    break;
+            }
+        }
+    }
+
+    private void DrawParallel(Scene scene, Framebuffer target, int bandCount, int workers, BackgroundExecutor executor)
+    {
+        FrameJob job;
+        lock (_poolLock)
+        {
+            job = _jobPool.Count > 0 ? _jobPool.Pop() : new FrameJob();
+        }
+        job.Start(this, scene, target, bandCount, workers + 1);
+        for (int w = 0; w < workers; w++)
+        {
+            executor.Dispatcher.Dispatch(new Runnable(static state => ((FrameJob)state!).RunWorker(), job), Priority.High);
+        }
+        _parallelFrames++;
+        // The caller draws bands too, then waits only for bands that workers have claimed.
+        job.DrawBands(_scratch);
+        var spin = default(SpinWait);
+        while (Volatile.Read(ref job.Done) < bandCount)
+        {
+            spin.SpinOnce(sleep1Threshold: -1);
+        }
+        Exception? error = job.Error;
+        job.Release();
+        if (error is not null)
+        {
+            throw new AggregateException("A software renderer band failed.", error);
+        }
+    }
+
+    private BandScratch RentScratch()
+    {
+        lock (_poolLock)
+        {
+            return _scratchPool.Count > 0 ? _scratchPool.Pop() : new BandScratch();
+        }
+    }
+
+    private void Return(BandScratch scratch)
+    {
+        lock (_poolLock)
+        {
+            _scratchPool.Push(scratch);
+        }
+    }
+
+    private void Return(FrameJob job)
+    {
+        lock (_poolLock)
+        {
+            _jobPool.Push(job);
+        }
+    }
+
+    /// <summary>
+    /// One frame's band queue, shared by the caller and its workers. Pooled: it returns to the
+    /// renderer only once every worker dispatched for it has run (late workers find no bands).
+    /// </summary>
+    private sealed class FrameJob
+    {
+        private SoftwareRenderer? _renderer;
+        private Scene? _scene;
+        private Framebuffer? _target;
+        private int _bandCount;
+        private int _next;
+        private int _references;
+        public int Done;
+        public Exception? Error;
+
+        public void Start(SoftwareRenderer renderer, Scene scene, Framebuffer target, int bandCount, int references)
+        {
+            _renderer = renderer;
+            _scene = scene;
+            _target = target;
+            _bandCount = bandCount;
+            _next = 0;
+            Done = 0;
+            Error = null;
+            Volatile.Write(ref _references, references);
+        }
+
+        public void RunWorker()
+        {
+            SoftwareRenderer renderer = _renderer!;
+            BandScratch? scratch = null;
+            try
+            {
+                if (Volatile.Read(ref _next) < _bandCount)
+                {
+                    scratch = renderer.RentScratch();
+                    DrawBands(scratch);
+                }
+            }
+            finally
+            {
+                if (scratch is not null)
+                {
+                    renderer.Return(scratch);
+                }
+                Release();
+            }
+        }
+
+        public void DrawBands(BandScratch scratch)
+        {
+            while (true)
+            {
+                int band = Interlocked.Increment(ref _next) - 1;
+                if (band >= _bandCount)
+                {
+                    return;
+                }
+                try
+                {
+                    _renderer!.DrawBand(_scene!, _target!, band, scratch);
+                }
+                catch (Exception e)
+                {
+                    Interlocked.CompareExchange(ref Error, e, null);
+                }
+                Interlocked.Increment(ref Done);
+            }
+        }
+
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _references) == 0)
+            {
+                SoftwareRenderer renderer = _renderer!;
+                _scene = null;
+                _target = null;
+                renderer.Return(this);
+            }
+        }
+    }
+
+    /// <summary>Per-thread scratch buffers for path accumulation.</summary>
+    private sealed class BandScratch
+    {
+        public PooledList<float> Accumulation { get; } = new();
+        public PooledList<byte> Coverage { get; } = new();
+    }
+
+    /// <summary>The rows [Start, End) of band <see cref="Band"/>.</summary>
+    private readonly record struct RowSpan(int Start, int End, int Band);
+
+    /// <summary>The pixel rows covered by <paramref name="bounds"/> ∩ <paramref name="mask"/> ∩ target, as <see cref="PixelRect"/>.</summary>
+    private static bool Rows(in Bounds<ScaledPixels> bounds, in ContentMask<ScaledPixels> mask, Framebuffer target, out int y0, out int y1)
+    {
+        bool visible = PixelRect(bounds, mask, target, out _, out y0, out _, out y1);
+        return visible;
+    }
+
+    /// <summary><see cref="PixelRect"/> limited to the band's rows.</summary>
+    private static bool PixelRect(in Bounds<ScaledPixels> bounds, in ContentMask<ScaledPixels> mask, Framebuffer target, RowSpan rows, out int x0, out int y0, out int x1, out int y1)
+    {
+        if (!PixelRect(bounds, mask, target, out x0, out y0, out x1, out y1))
+        {
+            return false;
+        }
+        y0 = Math.Max(y0, rows.Start);
+        y1 = Math.Min(y1, rows.End);
+        return y1 > y0;
     }
 
     /// <summary>The pixel rectangle covered by <paramref name="bounds"/> ∩ <paramref name="mask"/> ∩ target.</summary>
@@ -79,9 +504,9 @@ public sealed class SoftwareRenderer
         b.Left.Value == MathF.Floor(b.Left.Value) && b.Top.Value == MathF.Floor(b.Top.Value)
         && b.Right.Value == MathF.Floor(b.Right.Value) && b.Bottom.Value == MathF.Floor(b.Bottom.Value);
 
-    private static void DrawQuad(in Quad quad, Framebuffer target)
+    private static void DrawQuad(in Quad quad, Framebuffer target, RowSpan rows)
     {
-        if (!PixelRect(quad.Bounds, quad.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
+        if (!PixelRect(quad.Bounds, quad.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
@@ -116,9 +541,9 @@ public sealed class SoftwareRenderer
         }
     }
 
-    private static void DrawShadow(in Shadow shadow, Framebuffer target)
+    private static void DrawShadow(in Shadow shadow, Framebuffer target, RowSpan rows)
     {
-        if (!PixelRect(shadow.Bounds, shadow.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
+        if (!PixelRect(shadow.Bounds, shadow.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
@@ -148,9 +573,9 @@ public sealed class SoftwareRenderer
         }
     }
 
-    private static void DrawUnderline(in Underline underline, Framebuffer target)
+    private static void DrawUnderline(in Underline underline, Framebuffer target, RowSpan rows)
     {
-        if (!PixelRect(underline.Bounds, underline.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
+        if (!PixelRect(underline.Bounds, underline.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
@@ -187,7 +612,7 @@ public sealed class SoftwareRenderer
         }
     }
 
-    private void DrawMonochrome(in MonochromeSprite sprite, Framebuffer target)
+    private void DrawMonochrome(in MonochromeSprite sprite, Framebuffer target, RowSpan rows)
     {
         AtlasTexture texture = Atlas.Texture(sprite.Tile.TextureId);
         if (texture.Alpha is not { } alpha)
@@ -196,10 +621,10 @@ public sealed class SoftwareRenderer
         }
         if (!sprite.Transformation.IsUnit)
         {
-            DrawTransformedMonochrome(sprite, texture, alpha, target);
+            DrawTransformedMonochrome(sprite, texture, alpha, target, rows);
             return;
         }
-        if (!PixelRect(sprite.Bounds, sprite.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
+        if (!PixelRect(sprite.Bounds, sprite.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
@@ -237,7 +662,7 @@ public sealed class SoftwareRenderer
     /// pixel whose center maps back inside the sprite's bounds samples the tile bilinearly there,
     /// times the content mask's coverage.
     /// </summary>
-    private static void DrawTransformedMonochrome(in MonochromeSprite sprite, AtlasTexture texture, byte[] alpha, Framebuffer target)
+    private static void DrawTransformedMonochrome(in MonochromeSprite sprite, AtlasTexture texture, byte[] alpha, Framebuffer target, RowSpan rows)
     {
         TransformationMatrix m = sprite.Transformation;
         float det = (m.M00 * m.M11) - (m.M01 * m.M10);
@@ -247,7 +672,7 @@ public sealed class SoftwareRenderer
             return;
         }
         Bounds<ScaledPixels> transformed = m.TransformBounds(sprite.Bounds);
-        if (!PixelRect(transformed, sprite.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
+        if (!PixelRect(transformed, sprite.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
@@ -352,17 +777,17 @@ public sealed class SoftwareRenderer
         }
     }
 
-    private void DrawSubpixel(in SubpixelSprite sprite, Framebuffer target) =>
-        DrawMonochrome(new MonochromeSprite { Tile = sprite.Tile, Bounds = sprite.Bounds, ContentMask = sprite.ContentMask, Color = sprite.Color, Transformation = sprite.Transformation }, target);
+    private void DrawSubpixel(in SubpixelSprite sprite, Framebuffer target, RowSpan rows) =>
+        DrawMonochrome(new MonochromeSprite { Tile = sprite.Tile, Bounds = sprite.Bounds, ContentMask = sprite.ContentMask, Color = sprite.Color, Transformation = sprite.Transformation }, target, rows);
 
-    private void DrawPolychrome(in PolychromeSprite sprite, Framebuffer target)
+    private void DrawPolychrome(in PolychromeSprite sprite, Framebuffer target, RowSpan rows)
     {
         AtlasTexture texture = Atlas.Texture(sprite.Tile.TextureId);
         if (texture.Bgra is not { } pixels)
         {
             return;
         }
-        if (!PixelRect(sprite.Bounds, sprite.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
+        if (!PixelRect(sprite.Bounds, sprite.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
@@ -410,53 +835,74 @@ public sealed class SoftwareRenderer
 
     /// <summary>
     /// Fills a path with signed-area accumulation (as font rasterizers do): each edge adds its
-    /// exact area coverage to a float buffer; a prefix sum per row gives winding coverage.
+    /// exact area coverage to a float buffer; a prefix sum per row gives winding coverage. Only
+    /// the band's rows are accumulated, with each edge evaluated at absolute rows, so a row's
+    /// coverage is the same whichever band draws it.
     /// </summary>
-    private void DrawPath(Scene scene, in PaintedPath path, Framebuffer target)
+    private void DrawPath(Scene scene, in PaintedPath path, DrawItem item, Framebuffer target, RowSpan rows, BandScratch scratch)
     {
-        if (!PixelRect(path.Bounds, path.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
+        if (!PixelRect(path.Bounds, path.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
         int width = x1 - x0 + 2;
         int height = y1 - y0;
-        _accumulation.Clear();
-        _accumulation.EnsureCapacity(width * height);
+        PooledList<float> accumulation = scratch.Accumulation;
+        accumulation.Clear();
+        accumulation.EnsureCapacity(width * height);
         for (int i = 0; i < width * height; i++)
         {
-            _accumulation.Add(0f);
+            accumulation.Add(0f);
         }
-        Span<float> acc = _accumulation.AsSpan();
-        ReadOnlySpan<Vector2> vertices = scene.PathVertices.AsReadOnlySpan().Slice(path.VertexStart, path.VertexCount);
-        ReadOnlySpan<int> contours = scene.PathContourEnds.AsReadOnlySpan().Slice(path.ContourStart, path.ContourCount);
-        int start = 0;
-        var origin = new Vector2(x0, y0);
-        foreach (int end in contours)
+        Span<float> acc = accumulation.AsSpan();
+        var origin = new Vector2(x0, 0);
+        if (item.EdgeBands >= 0)
         {
-            for (int i = start; i < end; i++)
+            (int start, int count) = _edgeBands[item.EdgeBands + rows.Band - (item.Y0 / _bandHeight)];
+            foreach (Vector4 edge in _binnedEdges.AsReadOnlySpan().Slice(start, count))
             {
-                Vector2 a = vertices[i] - origin;
-                Vector2 b = vertices[i + 1 < end ? i + 1 : start] - origin;
-                AccumulateLine(acc, width, height, a, b);
+                AccumulateLine(acc, width, y0, y1, new Vector2(edge.X, edge.Y) - origin, new Vector2(edge.Z, edge.W) - origin);
             }
-            start = end;
+        }
+        else
+        {
+            ReadOnlySpan<Vector2> vertices = scene.PathVertices.AsReadOnlySpan().Slice(path.VertexStart, path.VertexCount);
+            ReadOnlySpan<int> contours = scene.PathContourEnds.AsReadOnlySpan().Slice(path.ContourStart, path.ContourCount);
+            int start = 0;
+            foreach (int end in contours)
+            {
+                for (int i = start; i < end; i++)
+                {
+                    AccumulateLine(acc, width, y0, y1, vertices[i] - origin, vertices[i + 1 < end ? i + 1 : start] - origin);
+                }
+                start = end;
+            }
         }
 
-        _coverage.Clear();
-        _coverage.EnsureCapacity(width);
+        PooledList<byte> coverageList = scratch.Coverage;
+        coverageList.Clear();
+        coverageList.EnsureCapacity(width);
         for (int i = 0; i < width; i++)
         {
-            _coverage.Add(0);
+            coverageList.Add(0);
         }
-        Span<byte> coverage = _coverage.AsSpan();
+        Span<byte> coverage = coverageList.AsSpan();
         Shaders.PreparedBackground prepared = Shaders.Prepare(path.Color);
         bool solid = path.Color.Tag == BackgroundTag.Solid;
         ColorF solidColor = prepared.Color0;
         bool evenOdd = path.FillRule == FillRule.EvenOdd;
+        Bounds<ScaledPixels> clip = path.ContentMask.Bounds;
+        bool clipCoversColumns = clip.Left.Value <= x0 && clip.Right.Value >= x1;
         for (int y = 0; y < height; y++)
         {
             Blend.AccumulationToCoverage(acc.Slice(y * width, width), coverage, evenOdd);
             Span<uint> row = target.Row(y0 + y);
+            if (solid && clipCoversColumns && clip.Top.Value <= y0 + y && clip.Bottom.Value >= y0 + y + 1)
+            {
+                // The mask covers the whole row (coverage factor exactly 1): blend it with SIMD.
+                Blend.OverRowWithCoverage(row.Slice(x0, x1 - x0), coverage[..(x1 - x0)], solidColor);
+                continue;
+            }
             for (int x = 0; x < x1 - x0; x++)
             {
                 byte c = coverage[x];
@@ -472,8 +918,13 @@ public sealed class SoftwareRenderer
         }
     }
 
-    /// <summary>Adds a line's signed area coverage (font-rs algorithm).</summary>
-    internal static void AccumulateLine(Span<float> acc, int width, int height, Vector2 p0, Vector2 p1)
+    /// <summary>
+    /// Adds a line's signed area coverage (font-rs algorithm) to rows [<paramref name="rowStart"/>,
+    /// <paramref name="rowEnd"/>) of <paramref name="acc"/>. Points have x relative to the buffer's
+    /// left and absolute y; x at each row is evaluated from p0 directly (not stepped from the row
+    /// above), so a row's contribution does not depend on where the buffer starts.
+    /// </summary>
+    internal static void AccumulateLine(Span<float> acc, int width, int rowStart, int rowEnd, Vector2 p0, Vector2 p1)
     {
         if (p0.Y == p1.Y)
         {
@@ -485,18 +936,17 @@ public sealed class SoftwareRenderer
             (p0, p1) = (p1, p0);
         }
         float dxdy = (p1.X - p0.X) / (p1.Y - p0.Y);
-        float x = p0.X;
-        if (p0.Y < 0)
-        {
-            x -= p0.Y * dxdy;
-        }
-        int yStart = Math.Max(0, (int)p0.Y);
-        int yEnd = Math.Min(height, (int)MathF.Ceiling(p1.Y));
+        // Clamp in float before converting so far-offscreen points don't overflow int.
+        int yStart = (int)MathF.Max(rowStart, MathF.Floor(p0.Y));
+        int yEnd = (int)MathF.Min(rowEnd, MathF.Ceiling(p1.Y));
         for (int y = yStart; y < yEnd; y++)
         {
-            int linestart = y * width;
-            float dy = MathF.Min(y + 1f, p1.Y) - MathF.Max(y, p0.Y);
-            float xnext = x + (dxdy * dy);
+            int linestart = (y - rowStart) * width;
+            float top = MathF.Max(y, p0.Y);
+            float bottom = MathF.Min(y + 1f, p1.Y);
+            float dy = bottom - top;
+            float x = p0.X + ((top - p0.Y) * dxdy);
+            float xnext = p0.X + ((bottom - p0.Y) * dxdy);
             float d = dy * dir;
             (float xa, float xb) = x < xnext ? (x, xnext) : (xnext, x);
             xa = Math.Clamp(xa, 0, width - 1);
@@ -544,7 +994,6 @@ public sealed class SoftwareRenderer
                     acc[linestart + x1i] += d * am;
                 }
             }
-            x = xnext;
         }
     }
 }

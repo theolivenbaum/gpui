@@ -8,7 +8,7 @@ namespace Gpui.Platform.Linux.X11;
 /// Opt-in Vulkan presentation for <see cref="X11Window"/> (<c>GPUI_RENDERER=vulkan</c>): draws
 /// scenes to a <c>VK_KHR_xlib_surface</c> swapchain on the process-wide <see cref="VulkanDevice"/>.
 /// Creation returns null, and the window keeps its software renderer, when Vulkan isn't requested
-/// or can't start; after a device loss the window falls back to software as well.
+/// or can't start. A lost device is recreated in place; the window falls back to software only if that fails.
 /// </summary>
 [SupportedOSPlatform("linux")]
 internal sealed class X11VulkanPresenter : IDisposable
@@ -44,12 +44,21 @@ internal sealed class X11VulkanPresenter : IDisposable
         }
     }
 
-    /// <summary>Draws and presents; false when Vulkan failed and the window should switch to software.</summary>
-    public bool TryDraw(Scene scene, int width, int height)
+    /// <summary>
+    /// Draws and presents; false when Vulkan failed and the window should switch to software.
+    /// <paramref name="repaint"/> is set when the device was lost and recreated in place: nothing
+    /// was drawn and the window must paint a new scene with the new atlas.
+    /// </summary>
+    public bool TryDraw(Scene scene, int width, int height, out bool repaint)
     {
+        repaint = false;
         try
         {
-            _presenter.Draw(scene, (uint)width, (uint)height);
+            repaint = _presenter.Draw(scene, (uint)width, (uint)height) == PresentOutcome.DeviceRecovered;
+            if (repaint)
+            {
+                Console.Error.WriteLine($"GPUI: Vulkan device lost; recreated it in place ({_presenter.Device.DeviceName}).");
+            }
             return true;
         }
         catch (VulkanException e)

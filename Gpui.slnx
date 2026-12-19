@@ -48,6 +48,7 @@
     <Project Path="examples/Popover/Popover.csproj" />
     <Project Path="examples/Anchor/Anchor.csproj" />
     <Project Path="examples/TabStop/TabStop.csproj" />
+    <Project Path="examples/Accessibility/Accessibility.csproj" />
     <Project Path="examples/Pattern/Pattern.csproj" />
     <Project Path="examples/DragDrop/DragDrop.csproj" />
     <Project Path="examples/ListExample/ListExample.csproj" />

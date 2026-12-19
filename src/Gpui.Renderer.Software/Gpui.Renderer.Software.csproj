@@ -5,4 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="../Gpui/Gpui.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Tests" />
+  </ItemGroup>
 </Project>

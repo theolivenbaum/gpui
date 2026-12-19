@@ -51,6 +51,7 @@ public enum VkResult
     ErrorExtensionNotPresent = -7,
     ErrorFeatureNotPresent = -8,
     ErrorIncompatibleDriver = -9,
+    ErrorFormatNotSupported = -11,
     ErrorSurfaceLostKhr = -1000000000,
     ErrorNativeWindowInUseKhr = -1000000001,
     SuboptimalKhr = 1000001003,
@@ -95,6 +96,7 @@ public enum VkStructureType
     ImageMemoryBarrier = 45,
     MemoryBarrier = 46,
     SwapchainCreateInfoKhr = 1000001000,
+    ImageFormatListCreateInfo = 1000147000,
     PresentInfoKhr = 1000001001,
     XlibSurfaceCreateInfoKhr = 1000004000,
     WaylandSurfaceCreateInfoKhr = 1000006000,
@@ -111,6 +113,9 @@ public enum VkFormat
     R8G8B8A8Srgb = 43,
     B8G8R8A8Unorm = 44,
     B8G8R8A8Srgb = 50,
+    A8B8G8R8UnormPack32 = 51,
+    A8B8G8R8SrgbPack32 = 57,
+    A2B10G10R10UnormPack32 = 64,
 }
 
 public enum VkImageLayout
@@ -244,6 +249,7 @@ public static class VkConst
 {
     public const uint ApiVersion10 = 1u << 22;
     public const uint ApiVersion11 = (1u << 22) | (1u << 12);
+    public const uint SwapchainCreateMutableFormat = 0x4;
     public const uint QueueFamilyIgnored = ~0u;
     public const uint SubpassExternal = ~0u;
     public const ulong WholeSize = ~0ul;
@@ -1053,6 +1059,16 @@ public struct VkSurfaceFormatKhr
 {
     public VkFormat Format;
     public VkColorSpaceKhr ColorSpace;
+}
+
+/// <summary>VkImageFormatListCreateInfo (VK_KHR_image_format_list): the formats a mutable-format swapchain's views may use.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VkImageFormatListCreateInfo
+{
+    public VkStructureType SType;
+    public void* PNext;
+    public uint ViewFormatCount;
+    public VkFormat* PViewFormats;
 }
 
 [StructLayout(LayoutKind.Sequential)]

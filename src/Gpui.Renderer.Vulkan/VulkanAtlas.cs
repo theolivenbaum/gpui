@@ -77,7 +77,8 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
     private readonly List<VkDescriptorPool> _pools = [];
     private readonly List<PendingUpload> _pending = [];
     private uint _setsInPool = SetsPerPool;
-    private uint _nextTextureIndex;
+    /// <summary>Texture ids are unique across every atlas of the process, so a scene painted for an atlas that was replaced (device loss) misses instead of sampling another atlas's texture.</summary>
+    private static uint s_nextTextureIndex;
     private uint _nextTileId;
     private bool _disposed;
     private bool _dirty;
@@ -373,7 +374,7 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
         };
         // SAFETY: the set was just allocated and no command buffer uses it yet.
         _device.Api.UpdateDescriptorSets(_device.Device, 1, &write, 0, null);
-        var id = new AtlasTextureId(_nextTextureIndex++, kind);
+        var id = new AtlasTextureId(Interlocked.Increment(ref s_nextTextureIndex) - 1, kind);
         var texture = new VulkanAtlasTexture(id, image, set, size);
         _textures.Add(id.Index, texture);
         _dirty = true;

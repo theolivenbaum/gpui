@@ -92,8 +92,22 @@ internal static class Blend
         }
     }
 
-    /// <summary>Composites a constant straight color with per-pixel 8-bit coverage over a row.</summary>
+    /// <summary>
+    /// Composites a constant straight color with per-pixel 8-bit coverage over a row. The SIMD
+    /// path evaluates <see cref="ColorF.ToPremultiplied"/> and <see cref="Over"/> with the same
+    /// float and integer operations, four pixels at a time, so it is bit-identical to the scalar one.
+    /// </summary>
     public static void OverRowWithCoverage(Span<uint> row, ReadOnlySpan<byte> coverage, ColorF color)
+    {
+        int i = 0;
+        if (Vector128.IsHardwareAccelerated && row.Length >= 4)
+        {
+            i = OverRowWithCoverageSimd(row, coverage, color);
+        }
+        OverRowWithCoverageScalar(row[i..], coverage[i..], color);
+    }
+
+    internal static void OverRowWithCoverageScalar(Span<uint> row, ReadOnlySpan<byte> coverage, ColorF color)
     {
         uint full = color.ToPremultiplied(1f);
         for (int i = 0; i < row.Length; i++)
@@ -105,6 +119,49 @@ internal static class Blend
             }
             row[i] = c == 255 ? Over(full, row[i]) : Over(color.ToPremultiplied(c / 255f), row[i]);
         }
+    }
+
+    /// <summary>Blends whole groups of four pixels; returns how many pixels it did.</summary>
+    private static int OverRowWithCoverageSimd(Span<uint> row, ReadOnlySpan<byte> coverage, ColorF color)
+    {
+        Vector128<float> alpha = Vector128.Create(color.A);
+        Vector128<float> r = Vector128.Create(Math.Clamp(color.R, 0f, 1f));
+        Vector128<float> g = Vector128.Create(Math.Clamp(color.G, 0f, 1f));
+        Vector128<float> b = Vector128.Create(Math.Clamp(color.B, 0f, 1f));
+        Vector128<float> zero = Vector128<float>.Zero, one = Vector128<float>.One;
+        Vector128<float> k255 = Vector128.Create(255f), half = Vector128.Create(0.5f);
+        Vector128<uint> lowMask = Vector128.Create(0x00FF00FFu), highMask = Vector128.Create(0xFF00FF00u);
+        Vector128<uint> round = Vector128.Create(0x00800080u), c255 = Vector128.Create(255u);
+        ref uint dstRef = ref System.Runtime.InteropServices.MemoryMarshal.GetReference(row);
+        ref byte covRef = ref System.Runtime.InteropServices.MemoryMarshal.GetReference(coverage);
+        int i = 0;
+        for (; i <= row.Length - 4; i += 4)
+        {
+            uint packed = Unsafe.ReadUnaligned<uint>(ref Unsafe.Add(ref covRef, i));
+            if (packed == 0)
+            {
+                continue;
+            }
+            Vector128<uint> c = Vector128.Create(packed & 0xFF, (packed >> 8) & 0xFF, (packed >> 16) & 0xFF, packed >> 24);
+            // ColorF.ToPremultiplied(c / 255f), lane-wise.
+            Vector128<float> a = Vector128.Min(Vector128.Max(alpha * (Vector128.ConvertToSingle(c.AsInt32()) / k255), zero), one);
+            Vector128<uint> ai = Vector128.ConvertToUInt32((a * k255) + half);
+            Vector128<uint> ri = Vector128.ConvertToUInt32((r * a * k255) + half);
+            Vector128<uint> gi = Vector128.ConvertToUInt32((g * a * k255) + half);
+            Vector128<uint> bi = Vector128.ConvertToUInt32((b * a * k255) + half);
+            Vector128<uint> src = (ai << 24) | (ri << 16) | (gi << 8) | bi;
+            // Over(src, dst), lane-wise: alpha 255 and 0 need no branch (inv 0 keeps src, src 0 keeps dst).
+            Vector128<uint> dst = Vector128.LoadUnsafe(ref Unsafe.Add(ref dstRef, i));
+            Vector128<uint> inv = c255 - (src >> 24);
+            Vector128<uint> rb = ((dst & lowMask) * inv) + round;
+            rb = ((rb + ((rb >> 8) & lowMask)) >> 8) & lowMask;
+            Vector128<uint> ag = (((dst >> 8) & lowMask) * inv) + round;
+            ag = (ag + ((ag >> 8) & lowMask)) & highMask;
+            Vector128<uint> blended = src + rb + ag;
+            // Pixels with zero coverage are left untouched, as the scalar loop skips them.
+            Vector128.ConditionalSelect(Vector128.Equals(c, Vector128<uint>.Zero), dst, blended).StoreUnsafe(ref Unsafe.Add(ref dstRef, i));
+        }
+        return i;
     }
 
     /// <summary>Converts accumulated signed area to 8-bit coverage with SIMD.</summary>

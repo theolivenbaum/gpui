@@ -160,8 +160,12 @@ internal sealed class Frame : IDisposable
 
     public List<(WindowControlArea Area, HitboxId Hitbox)> WindowControlHitboxes { get; } = [];
 
+    /// <summary>The accessibility nodes built during prepaint (empty unless assistive technology is connected).</summary>
+    public A11yFrameTree A11y { get; } = new();
+
     public void Clear()
     {
+        A11y.Clear();
         WindowControlHitboxes.Clear();
         TabStops.Clear();
         Elements.Release();

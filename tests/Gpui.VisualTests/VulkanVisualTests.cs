@@ -42,14 +42,6 @@ public sealed class VulkanVisualTests(VulkanDeviceFixture fixture, ITestOutputHe
     /// <summary>The share of pixels allowed past <see cref="Tolerance"/>.</summary>
     private const double MaxDifferingFraction = 0.002;
 
-    /// <summary>
-    /// Scenes with a known difference between the renderers. The slash pattern packs its stripe
-    /// width and gap into one float (as GPUI's shaders do); the shader's <c>fmod</c> recovers the
-    /// gap less precisely than the software renderer's exact <c>%</c>, so fractional stripes
-    /// antialias differently (max delta ~26).
-    /// </summary>
-    private static readonly Dictionary<string, double> s_knownDifferences = new() { ["patterns"] = 0.03 };
-
     [Theory]
     [MemberData(nameof(Catalog.Cases), MemberType = typeof(Catalog))]
     public void VulkanRenderMatchesTheReference(string scene, float scale, Backdrop backdrop)
@@ -71,7 +63,7 @@ public sealed class VulkanVisualTests(VulkanDeviceFixture fixture, ITestOutputHe
             Assert.SkipWhen(expected is null, $"no reference for {image.FileStem}");
             ImageDiff diff = ReferenceImages.Compare(expected!, image.Pixels, Tolerance);
             output.WriteLine($"{image.FileStem} (vulkan): {diff}");
-            if (diff.SizeMismatch || diff.DifferingFraction > s_knownDifferences.GetValueOrDefault(scene, MaxDifferingFraction))
+            if (diff.SizeMismatch || diff.DifferingFraction > MaxDifferingFraction)
             {
                 failures.Add($"{image.FileStem}: {diff} (saved {ReferenceImages.SaveFailure(image.FileStem + ".vulkan", image.Pixels, expected)})");
             }

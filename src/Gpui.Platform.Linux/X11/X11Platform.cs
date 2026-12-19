@@ -28,6 +28,12 @@ public sealed record X11PlatformOptions
     /// </summary>
     public string? SessionBusAddress { get; init; }
 
+    /// <summary>
+    /// When to expose windows to assistive technology over AT-SPI (on <see cref="SessionBusAddress"/>'s
+    /// accessibility bus). Defaults to <c>GPUI_A11Y</c>, else only when the session says it's enabled.
+    /// </summary>
+    public Gpui.Platform.Linux.Accessibility.AccessibilityMode? Accessibility { get; init; }
+
     /// <summary>Tests: keep the server's release/press auto-repeat pairs to exercise their detection.</summary>
     internal bool DisableDetectableAutoRepeat { get; init; }
 }
@@ -63,6 +69,11 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     [ThreadStatic] private static byte t_lastErrorCode;
 
     private readonly MainThreadDispatcher _dispatcher = new();
+
+    /// <summary>Runs the software renderer's bands in parallel.</summary>
+    internal Gpui.Scheduler.BackgroundExecutor RenderExecutor => _renderExecutor ??= new Gpui.Scheduler.BackgroundExecutor(_dispatcher);
+
+    private Gpui.Scheduler.BackgroundExecutor? _renderExecutor;
     private readonly Dictionary<nuint, X11Window> _windows = [];
     private readonly List<X11Window> _windowSnapshot = [];
     private readonly List<XEvent> _deferred = [];
@@ -125,6 +136,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         InitXkbEvents();
         Clipboard = new X11Clipboard(this);
         Portal = new XdgDesktopPortal(options.SessionBusAddress);
+        Accessibility = new Gpui.Platform.Linux.Accessibility.AtSpiBridge(options.SessionBusAddress, options.Accessibility);
         _wakeFd = LibC.eventfd(0, LibC.EFD_NONBLOCK | LibC.EFD_CLOEXEC);
         _dispatcher.Wake += WakeLoop;
     }
@@ -147,6 +159,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     /// <summary>The XDG desktop portal (connected on first use).</summary>
     internal XdgDesktopPortal Portal { get; }
+
+    /// <summary>The AT-SPI bridge (connects to the accessibility bus only once assistive technology is enabled).</summary>
+    internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; }
     internal int RandREventBase { get; private set; } = -1;
     internal bool HasRandRMonitors { get; private set; }
 
@@ -1365,6 +1380,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         Clipboard.Dispose();
         _appearanceWatch?.Dispose();
         Portal.Dispose();
+        Accessibility.Dispose();
         InputMethod?.Dispose();
         foreach (nuint cursor in _cursors.Values)
         {

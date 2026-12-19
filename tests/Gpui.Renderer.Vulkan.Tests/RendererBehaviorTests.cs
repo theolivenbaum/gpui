@@ -160,6 +160,13 @@ public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelp
             {
                 scene.Insert(new Quad { Bounds = Rect(i % 50, i % 40, 8, 8), ContentMask = Mask(64, 64), Background = Rgb(0x112233), CornerRadii = Corners<ScaledPixels>.All(new(2)) });
                 scene.Insert(new MonochromeSprite { Tile = glyph, Bounds = Rect(i % 54, i % 30, 10, 10), ContentMask = Mask(64, 64), Color = Black(), Transformation = TransformationMatrix.Unit });
+                if (i % 20 == 0)
+                {
+                    // Paths are binned into row bands every frame, into reused buffers.
+                    using var tri = new PathBuilder();
+                    tri.MoveTo(new(new(i % 40), new(i % 30))).LineTo(new(new((i % 40) + 20), new((i % 30) + 4))).LineTo(new(new((i % 40) + 6), new((i % 30) + 25))).Close();
+                    scene.InsertPath(tri.Vertices.AsReadOnlySpan(), tri.ContourEnds.AsReadOnlySpan(), Rgba(0x9900ccaa), FillRule.NonZero, Mask(64, 64));
+                }
             }
             scene.Finish();
             var fb = new Framebuffer();

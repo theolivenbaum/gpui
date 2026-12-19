@@ -23,7 +23,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     private readonly WaylandPlatform _platform;
     private readonly GCHandle _self;
-    private readonly SoftwareRenderer _renderer = new();
+    private readonly SoftwareRenderer _renderer;
     private readonly Framebuffer _framebuffer = new();
     private readonly List<ShmBuffer> _buffers = [];
     private readonly HashSet<nint> _outputs = [];
@@ -62,6 +62,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     public WaylandWindow(WaylandPlatform platform, WindowParams options)
     {
         _platform = platform;
+        _renderer = new SoftwareRenderer(executor: platform.RenderExecutor);
         _self = GCHandle.Alloc(this);
         _size = new Size<Pixels>(Math.Max(1, MathF.Round(options.Bounds.Size.Width.Value)), Math.Max(1, MathF.Round(options.Bounds.Size.Height.Value)));
         _resizable = options.Options.IsResizable;
@@ -366,6 +367,19 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     internal bool HasInputHandler => _inputHandler is not null;
 
     internal IPlatformInputHandler? InputHandler => _inputHandler;
+
+    /// <summary>This window in the platform's AT-SPI bridge (after <see cref="A11yInit"/>).</summary>
+    internal Gpui.Platform.Linux.Accessibility.AtSpiWindow? A11y { get; private set; }
+
+    public void A11yInit(A11yCallbacks callbacks)
+    {
+        A11y = _platform.Accessibility.AddWindow(callbacks);
+        // Wayland doesn't tell clients where their windows are: screen coordinates are window coordinates.
+        A11y.SetScreenOrigin(0, 0);
+        A11y.SetWindowActive(IsActive);
+    }
+
+    public void A11yTreeUpdate(A11yTreeUpdate update) => A11y?.Update(update);
 
     public void SetTitle(string title)
     {
@@ -717,15 +731,21 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             // Ask for the next frame callback before Vulkan commits, so it belongs to that commit.
             _frameCallback = Proxy.Create(_surface, Op.SurfaceFrame, Protocol.Callback, WlArgument.NewId);
             Proxy.AddListener(_frameCallback, Listeners.FrameCallback, _self);
-            if (vulkan.TryDraw(scene, width, height))
+            if (vulkan.TryDraw(scene, width, height, out bool repaint) && !repaint)
             {
                 _needsCommit = false;
                 CommittedFrames++;
                 return;
             }
-            // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
             Wl.wl_proxy_destroy(_frameCallback);
             _frameCallback = 0;
+            if (repaint)
+            {
+                // The device was recreated in place with a new atlas: nothing was committed, paint again.
+                _frameRequested = true;
+                return;
+            }
+            // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
             vulkan.Dispose();
             _vulkan = null;
             _frameRequested = true;
@@ -1032,6 +1052,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             return;
         }
         _disposed = true;
+        A11y?.Dispose();
         _platform.ForgetWindow(this);
         _vulkan?.Dispose();
         _vulkan = null;

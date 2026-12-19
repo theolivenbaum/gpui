@@ -16,7 +16,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private const float DoubleClickDistance = 5f;
 
     private readonly X11Platform _platform;
-    private readonly SoftwareRenderer _renderer = new();
+    private readonly SoftwareRenderer _renderer;
     private readonly Framebuffer _framebuffer = new();
     private readonly X11Surface _surface;
     private X11VulkanPresenter? _vulkan;
@@ -54,6 +54,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     public X11Window(X11Platform platform, WindowParams parameters)
     {
         _platform = platform;
+        _renderer = new SoftwareRenderer(executor: platform.RenderExecutor);
         WindowOptions options = parameters.Options;
         _bounds = parameters.Bounds;
         float scale = platform.ScaleFactor;
@@ -246,6 +247,20 @@ internal sealed unsafe class X11Window : IPlatformWindow
     public IPlatformAtlas SpriteAtlas => _vulkan?.Atlas ?? _renderer.Atlas;
 
     // ---- Window management ---------------------------------------------------------------------
+
+    private Gpui.Platform.Linux.Accessibility.AtSpiWindow? _a11y;
+
+    public void A11yInit(A11yCallbacks callbacks)
+    {
+        _a11y = _platform.Accessibility.AddWindow(callbacks);
+        A11yUpdateWindowBounds();
+        _a11y.SetWindowActive(IsActive);
+    }
+
+    public void A11yTreeUpdate(A11yTreeUpdate update) => _a11y?.Update(update);
+
+    public void A11yUpdateWindowBounds() =>
+        _a11y?.SetScreenOrigin(_bounds.Origin.X.Value * ScaleFactor, _bounds.Origin.Y.Value * ScaleFactor);
 
     public void SetTitle(string title)
     {
@@ -720,8 +735,14 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
         if (_vulkan is { } vulkan)
         {
-            if (vulkan.TryDraw(scene, _deviceWidth, _deviceHeight))
+            if (vulkan.TryDraw(scene, _deviceWidth, _deviceHeight, out bool repaint))
             {
+                if (repaint)
+                {
+                    // The device was recreated with a new atlas: paint again with it.
+                    RequestFrame();
+                    return;
+                }
                 FrameCount++;
                 return;
             }
@@ -892,6 +913,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
                 if (evt.FocusDetail != Xlib.NotifyPointer)
                 {
                     IsActive = true;
+                    _a11y?.SetWindowActive(true);
                     _platform.FocusedWindow = this;
                     // The urgency hint has no withdrawal signal of its own: focus is the conventional one.
                     if (_urgent)
@@ -906,6 +928,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
                 if (evt.FocusDetail != Xlib.NotifyPointer)
                 {
                     IsActive = false;
+                    _a11y?.SetWindowActive(false);
                     if (_platform.FocusedWindow == this)
                     {
                         _platform.FocusedWindow = null;
@@ -1013,6 +1036,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         _deviceWidth = Math.Max(1, evt.ConfigureWidth);
         _deviceHeight = Math.Max(1, evt.ConfigureHeight);
         _bounds = new Bounds<Pixels>(origin, new Size<Pixels>(_deviceWidth / s, _deviceHeight / s));
+        A11yUpdateWindowBounds();
         if (!_wmState.Fullscreen && !IsMaximized && !_stateChangePending)
         {
             _restoreBounds = _bounds;
@@ -1486,6 +1510,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
             return;
         }
         _disposed = true;
+        _a11y?.Dispose();
         foreach (X11Window child in _children.ToArray())
         {
             child._parent?._children.Remove(child);

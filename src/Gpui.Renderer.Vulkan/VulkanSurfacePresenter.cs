@@ -10,6 +10,76 @@ public enum PresentOutcome
 
     /// <summary>The surface has no area (e.g. a minimized window) or the swapchain could not be rebuilt yet; nothing was drawn.</summary>
     Skipped,
+
+    /// <summary>
+    /// The device was lost and has been recreated in place, with a new <see cref="VulkanSurfacePresenter.Atlas"/>;
+    /// nothing was drawn. The caller must paint a new scene (its sprites must come from the new atlas) and draw again.
+    /// </summary>
+    DeviceRecovered,
+}
+
+/// <summary>
+/// The format of a swapchain's images, and the format GPUI draws into them with (a port of
+/// <c>SurfaceFormats</c> in gpui_renderer_wgpu). The shaders write sRGB-encoded colors and
+/// blend in that space, so they draw through a non-sRGB view, which stores them unchanged; an
+/// sRGB view would encode them a second time and every color would be too light.
+/// </summary>
+public readonly record struct SurfaceFormats(VkSurfaceFormatKhr Texture, VkFormat View)
+{
+    /// <summary>True when views differ from the images' format (needs a mutable-format swapchain).</summary>
+    public bool NeedsMutableFormat => Texture.Format != View;
+
+    /// <summary>True when colors will be encoded twice (an sRGB-only surface without mutable formats).</summary>
+    public bool EncodesTwice => IsSrgb(View);
+
+    /// <summary>
+    /// Picks the formats for a surface offering <paramref name="available"/>: 8-bit non-sRGB
+    /// formats first, then any non-sRGB format; for an sRGB-only surface, its non-sRGB counterpart
+    /// as the view when <paramref name="mutableFormatSupported"/>. Null when nothing is offered.
+    /// </summary>
+    public static SurfaceFormats? Choose(ReadOnlySpan<VkSurfaceFormatKhr> available, bool mutableFormatSupported)
+    {
+        if (available.Length == 1 && available[0].Format == VkFormat.Undefined)
+        {
+            // The surface takes any format.
+            return new SurfaceFormats(new VkSurfaceFormatKhr { Format = VkFormat.B8G8R8A8Unorm, ColorSpace = VkColorSpaceKhr.SrgbNonlinear }, VkFormat.B8G8R8A8Unorm);
+        }
+        foreach (VkFormat wanted in (ReadOnlySpan<VkFormat>)[VkFormat.B8G8R8A8Unorm, VkFormat.R8G8B8A8Unorm])
+        {
+            foreach (VkSurfaceFormatKhr format in available)
+            {
+                if (format.Format == wanted)
+                {
+                    return new SurfaceFormats(format, format.Format);
+                }
+            }
+        }
+        foreach (VkSurfaceFormatKhr format in available)
+        {
+            if (!IsSrgb(format.Format))
+            {
+                return new SurfaceFormats(format, format.Format);
+            }
+        }
+        if (available.IsEmpty)
+        {
+            return null;
+        }
+        VkSurfaceFormatKhr texture = available[0];
+        return new SurfaceFormats(texture, mutableFormatSupported ? WithoutSrgb(texture.Format) : texture.Format);
+    }
+
+    public static bool IsSrgb(VkFormat format) =>
+        format is VkFormat.B8G8R8A8Srgb or VkFormat.R8G8B8A8Srgb or VkFormat.A8B8G8R8SrgbPack32;
+
+    /// <summary>The UNORM format with the same layout as an sRGB format; other formats unchanged.</summary>
+    public static VkFormat WithoutSrgb(VkFormat format) => format switch
+    {
+        VkFormat.B8G8R8A8Srgb => VkFormat.B8G8R8A8Unorm,
+        VkFormat.R8G8B8A8Srgb => VkFormat.R8G8B8A8Unorm,
+        VkFormat.A8B8G8R8SrgbPack32 => VkFormat.A8B8G8R8UnormPack32,
+        _ => format,
+    };
 }
 
 /// <summary>
@@ -19,8 +89,10 @@ public enum PresentOutcome
 /// </summary>
 public sealed unsafe class VulkanSurfacePresenter : IDisposable
 {
-    private readonly VulkanDevice _device;
-    private readonly VkSurfaceKHR _surface;
+    private readonly Func<VulkanDevice, VkSurfaceKHR> _createSurface;
+    private VulkanDevice _device;
+    private bool _ownsDevice;
+    private VkSurfaceKHR _surface;
     private SceneRenderer? _scene;
     private VkSwapchainKHR _swapchain;
     private VkExtent2D _extent;
@@ -31,27 +103,38 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
     private VkSemaphore[] _renderFinished = [];
     private bool _stale = true;
     private bool _disposed;
+    private bool _simulateLoss;
 
-    private VulkanSurfacePresenter(VulkanDevice device, VkSurfaceKHR surface)
+    private VulkanSurfacePresenter(VulkanDevice device, Func<VulkanDevice, VkSurfaceKHR> createSurface)
     {
         _device = device;
-        _surface = surface;
+        _createSurface = createSurface;
+        _surface = CreateSupportedSurface(device, createSurface);
         try
         {
-            uint supported = 0;
-            // SAFETY: surface and physical device are live; supported is a stack out-parameter.
-            device.InstanceApi.GetPhysicalDeviceSurfaceSupportKhr(device.PhysicalDevice, device.QueueFamily, surface, &supported).Check("vkGetPhysicalDeviceSurfaceSupportKHR");
-            if (supported == 0)
-            {
-                throw new VulkanException(VkResult.ErrorFeatureNotPresent, "the graphics queue cannot present to this surface");
-            }
             Atlas = new VulkanAtlas(device);
         }
         catch
         {
-            device.InstanceApi.DestroySurfaceKhr(device.Instance, surface, null);
+            device.InstanceApi.DestroySurfaceKhr(device.Instance, _surface, null);
             throw;
         }
+    }
+
+    /// <summary>Creates the window's surface on <paramref name="device"/>'s instance and checks the graphics queue can present to it.</summary>
+    private static VkSurfaceKHR CreateSupportedSurface(VulkanDevice device, Func<VulkanDevice, VkSurfaceKHR> createSurface)
+    {
+        VkSurfaceKHR surface = createSurface(device);
+        uint supported = 0;
+        // SAFETY: surface and physical device are live; supported is a stack out-parameter.
+        VkResult result = device.InstanceApi.GetPhysicalDeviceSurfaceSupportKhr(device.PhysicalDevice, device.QueueFamily, surface, &supported);
+        if (result != VkResult.Success || supported == 0)
+        {
+            device.InstanceApi.DestroySurfaceKhr(device.Instance, surface, null);
+            result.Check("vkGetPhysicalDeviceSurfaceSupportKHR");
+            throw new VulkanException(VkResult.ErrorFeatureNotPresent, "the graphics queue cannot present to this surface");
+        }
+        return surface;
     }
 
     /// <summary>Creates a presenter for an Xlib window (<c>Display*</c>, <c>Window</c>).</summary>
@@ -61,11 +144,14 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         {
             throw new VulkanException(VkResult.ErrorExtensionNotPresent, "VK_KHR_xlib_surface/VK_KHR_swapchain");
         }
-        var info = new VkXlibSurfaceCreateInfoKhr { SType = VkStructureType.XlibSurfaceCreateInfoKhr, Dpy = display, Window = window };
-        VkSurfaceKHR surface;
-        // SAFETY: the display connection and window must outlive the presenter (the window owns it).
-        device.InstanceApi.CreateXlibSurfaceKhr(device.Instance, &info, null, &surface).Check("vkCreateXlibSurfaceKHR");
-        return new VulkanSurfacePresenter(device, surface);
+        return new VulkanSurfacePresenter(device, d =>
+        {
+            var info = new VkXlibSurfaceCreateInfoKhr { SType = VkStructureType.XlibSurfaceCreateInfoKhr, Dpy = display, Window = window };
+            VkSurfaceKHR surface;
+            // SAFETY: the display connection and window must outlive the presenter (the window owns it).
+            d.InstanceApi.CreateXlibSurfaceKhr(d.Instance, &info, null, &surface).Check("vkCreateXlibSurfaceKHR");
+            return surface;
+        });
     }
 
     /// <summary>Creates a presenter for a Wayland surface (<c>wl_display*</c>, <c>wl_surface*</c>).</summary>
@@ -75,14 +161,27 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         {
             throw new VulkanException(VkResult.ErrorExtensionNotPresent, "VK_KHR_wayland_surface/VK_KHR_swapchain");
         }
-        var info = new VkWaylandSurfaceCreateInfoKhr { SType = VkStructureType.WaylandSurfaceCreateInfoKhr, Display = display, Surface = surface };
-        VkSurfaceKHR handle;
-        // SAFETY: as for CreateXlib; the wl_surface must outlive the presenter.
-        device.InstanceApi.CreateWaylandSurfaceKhr(device.Instance, &info, null, &handle).Check("vkCreateWaylandSurfaceKHR");
-        return new VulkanSurfacePresenter(device, handle);
+        return new VulkanSurfacePresenter(device, d =>
+        {
+            var info = new VkWaylandSurfaceCreateInfoKhr { SType = VkStructureType.WaylandSurfaceCreateInfoKhr, Display = display, Surface = surface };
+            VkSurfaceKHR handle;
+            // SAFETY: as for CreateXlib; the wl_surface must outlive the presenter.
+            d.InstanceApi.CreateWaylandSurfaceKhr(d.Instance, &info, null, &handle).Check("vkCreateWaylandSurfaceKHR");
+            return handle;
+        });
     }
 
-    public VulkanAtlas Atlas { get; } = null!;
+    /// <summary>The device the presenter currently draws with (replaced after a device loss).</summary>
+    public VulkanDevice Device => _device;
+
+    /// <summary>Times the device was lost and recreated in place.</summary>
+    public int DeviceRecoveries { get; private set; }
+
+    /// <summary>Tests: makes the next <see cref="Draw"/> fail as if the device were lost.</summary>
+    internal void SimulateDeviceLoss() => _simulateLoss = true;
+
+    /// <summary>The sprite atlas; replaced by a new one (new texture ids, empty) when the device is recreated.</summary>
+    public VulkanAtlas Atlas { get; private set; }
 
     /// <summary>Background the surface is cleared to (premultiplied 0xAARRGGBB).</summary>
     public uint ClearColor { get; set; } = 0xFFFFFFFF;
@@ -93,16 +192,102 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
     /// <summary>The swapchain image format.</summary>
     public VkFormat Format => _format;
 
+    /// <summary>The format the scene is drawn with (a UNORM view of an sRGB-only swapchain).</summary>
+    public VkFormat ViewFormat { get; private set; }
+
+    /// <summary>Tests: hides surface formats, e.g. to simulate a surface that offers only sRGB formats.</summary>
+    internal Func<VkSurfaceFormatKhr, bool>? SurfaceFormatFilter { get; set; }
+
     /// <summary>Number of times the swapchain was (re)created; for tests and diagnostics.</summary>
     public int SwapchainGeneration { get; private set; }
 
     /// <summary>
     /// Renders <paramref name="scene"/> for a window of <paramref name="width"/>×<paramref name="height"/>
-    /// device pixels and presents it. Throws <see cref="VulkanDeviceLostException"/> if the device is lost.
+    /// device pixels and presents it. When the device is lost, recreates it (and the surface,
+    /// swapchain, pipelines and atlas) in place and returns <see cref="PresentOutcome.DeviceRecovered"/>;
+    /// throws <see cref="VulkanDeviceLostException"/> only if no replacement device can be created.
     /// </summary>
     public PresentOutcome Draw(Scene scene, uint width, uint height)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        try
+        {
+            if (_simulateLoss)
+            {
+                _simulateLoss = false;
+                throw new VulkanDeviceLostException("simulated device loss");
+            }
+            return DrawFrame(scene, width, height);
+        }
+        catch (VulkanDeviceLostException e)
+        {
+            Recover(e);
+            return PresentOutcome.DeviceRecovered;
+        }
+    }
+
+    /// <summary>
+    /// Releases everything made on the lost device (destroying objects of a lost device is allowed;
+    /// waits report the loss and are ignored), then moves to a replacement device, as GPUI's wgpu
+    /// renderer does in <c>recover</c>: a fresh surface on its instance, an empty atlas, and a
+    /// swapchain rebuilt on the next frame.
+    /// </summary>
+    private void Recover(VulkanDeviceLostException cause)
+    {
+        VulkanDevice lost = _device;
+        ReleaseDeviceResources();
+        VulkanDevice next = VulkanDevice.Replace(lost, out bool owned, out string? error)
+            ?? throw new VulkanDeviceLostException($"{cause.Message}; no replacement device: {error}");
+        if (_ownsDevice)
+        {
+            lost.Dispose();
+        }
+        _device = next;
+        _ownsDevice = owned;
+        _surface = CreateSupportedSurface(next, _createSurface);
+        Atlas = new VulkanAtlas(next);
+        _stale = true;
+        DeviceRecoveries++;
+    }
+
+    private void ReleaseDeviceResources()
+    {
+        static void Try(Action release)
+        {
+            try
+            {
+                release();
+            }
+            catch (VulkanException)
+            {
+                // The device is gone; the object is released with it.
+            }
+        }
+        // A real loss makes the wait fail at once; otherwise (e.g. a simulated loss) let in-flight frames finish.
+        Try(_device.WaitIdle);
+        Try(DestroySwapchainResources);
+        if (!_swapchain.IsNull)
+        {
+            VkSwapchainKHR swapchain = _swapchain;
+            _swapchain = default;
+            // SAFETY: nothing of the lost device runs any more; its swapchain is destroyed before the surface.
+            Try(() => _device.Api.DestroySwapchainKhr(_device.Device, swapchain, null));
+        }
+        SceneRenderer? scene = _scene;
+        _scene = null;
+        if (scene is not null)
+        {
+            Try(scene.Dispose);
+        }
+        Try(Atlas.Dispose);
+        VkSurfaceKHR surface = _surface;
+        _surface = default;
+        Try(() => _device.InstanceApi.DestroySurfaceKhr(_device.Instance, surface, null));
+        _extent = default;
+    }
+
+    private PresentOutcome DrawFrame(Scene scene, uint width, uint height)
+    {
         if (_stale || _extent.Width != width || _extent.Height != height || _scene is null)
         {
             if (!Recreate(width, height))
@@ -185,15 +370,16 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
             return true;
         }
 
-        VkSurfaceFormatKhr surfaceFormat = ChooseFormat();
+        SurfaceFormats formats = ChooseFormats();
+        VkSurfaceFormatKhr surfaceFormat = formats.Texture;
         _device.WaitIdle();
         DestroySwapchainResources();
-        if (_scene is not null && _scene.Pipelines.Format != surfaceFormat.Format)
+        if (_scene is not null && _scene.Pipelines.Format != formats.View)
         {
             _scene.Dispose();
             _scene = null;
         }
-        _scene ??= new SceneRenderer(_device, Atlas, surfaceFormat.Format, VkImageLayout.PresentSrcKhr);
+        _scene ??= new SceneRenderer(_device, Atlas, formats.View, VkImageLayout.PresentSrcKhr);
 
         uint imageCount = caps.MinImageCount + 1;
         if (caps.MaxImageCount > 0)
@@ -222,6 +408,14 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
             Clipped = 1,
             OldSwapchain = old,
         };
+        // An sRGB-only surface is drawn through UNORM views of its images (VK_KHR_swapchain_mutable_format).
+        VkFormat* viewFormats = stackalloc VkFormat[2] { formats.Texture.Format, formats.View };
+        var formatList = new VkImageFormatListCreateInfo { SType = VkStructureType.ImageFormatListCreateInfo, ViewFormatCount = 2, PViewFormats = viewFormats };
+        if (formats.NeedsMutableFormat)
+        {
+            info.Flags = VkConst.SwapchainCreateMutableFormat;
+            info.PNext = &formatList;
+        }
         VkSwapchainKHR swapchain;
         VkDeviceApi api = _device.Api;
         api.CreateSwapchainKhr(_device.Device, &info, null, &swapchain).Check("vkCreateSwapchainKHR");
@@ -233,6 +427,7 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         _swapchain = swapchain;
         _extent = extent;
         _format = surfaceFormat.Format;
+        ViewFormat = formats.View;
 
         uint count = 0;
         api.GetSwapchainImagesKhr(_device.Device, swapchain, &count, null).Check("vkGetSwapchainImagesKHR");
@@ -246,7 +441,7 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         _renderFinished = new VkSemaphore[count];
         for (int i = 0; i < count; i++)
         {
-            _views[i] = GpuImage.CreateView(_device, _images[i], surfaceFormat.Format);
+            _views[i] = GpuImage.CreateView(_device, _images[i], formats.View);
             VkImageView view = _views[i];
             var fbInfo = new VkFramebufferCreateInfo
             {
@@ -271,7 +466,7 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         return true;
     }
 
-    private VkSurfaceFormatKhr ChooseFormat()
+    private SurfaceFormats ChooseFormats()
     {
         VkInstanceApi vki = _device.InstanceApi;
         uint count = 0;
@@ -282,22 +477,18 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         {
             vki.GetPhysicalDeviceSurfaceFormatsKhr(_device.PhysicalDevice, _surface, &count, p).Check("vkGetPhysicalDeviceSurfaceFormatsKHR");
         }
-        // GPUI blends in sRGB-encoded space (like the software renderer), so prefer UNORM formats.
-        foreach (VkFormat wanted in (ReadOnlySpan<VkFormat>)[VkFormat.B8G8R8A8Unorm, VkFormat.R8G8B8A8Unorm])
+        Span<VkSurfaceFormatKhr> available = formats.AsSpan(0, (int)count);
+        if (SurfaceFormatFilter is { } filter)
         {
-            for (int i = 0; i < count; i++)
-            {
-                if (formats[i].Format == wanted)
-                {
-                    return formats[i];
-                }
-            }
+            available = formats.Where(f => filter(f)).ToArray();
         }
-        if (count == 1 && formats[0].Format == VkFormat.Undefined)
+        SurfaceFormats chosen = SurfaceFormats.Choose(available, _device.SupportsMutableSwapchainFormat)
+            ?? throw new VulkanException(VkResult.ErrorFormatNotSupported, "the surface reports no formats");
+        if (chosen.EncodesTwice)
         {
-            return new VkSurfaceFormatKhr { Format = VkFormat.B8G8R8A8Unorm, ColorSpace = VkColorSpaceKhr.SrgbNonlinear };
+            _device.ValidationMessages.Enqueue($"surface offers only sRGB formats and VK_KHR_swapchain_mutable_format is unavailable: colors will be too light ({chosen.View})");
         }
-        return formats[0];
+        return chosen;
     }
 
     private void DestroySwapchainResources()
@@ -339,5 +530,9 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         _scene?.Dispose();
         Atlas.Dispose();
         _device.InstanceApi.DestroySurfaceKhr(_device.Instance, _surface, null);
+        if (_ownsDevice)
+        {
+            _device.Dispose();
+        }
     }
 }

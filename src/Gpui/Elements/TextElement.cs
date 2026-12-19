@@ -18,9 +18,28 @@ public sealed class TextElement : Element, IMeasurable
         return element;
     }
 
+    private ElementId? _id;
+
+    public override ElementId? Id => _id;
+
+    /// <summary>
+    /// Gives the text an id: then it keeps state across frames and appears in the accessibility tree
+    /// as a label (gpui's <c>text!</c>, which ids each text by its source location).
+    /// </summary>
+    public TextElement WithId(ElementId id)
+    {
+        _id = id;
+        return this;
+    }
+
+    public override Role? A11yRole => _id is null ? null : Gpui.Role.Label;
+
+    protected internal override void WriteA11yInfo(A11yNode node, Window window) => node.Value = Text;
+
     protected override void Reset()
     {
         base.Reset();
+        _id = null;
         Text = string.Empty;
         _style = null;
         _lines = null;

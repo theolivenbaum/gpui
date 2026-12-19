@@ -206,6 +206,29 @@ public sealed class TestWindow(WindowParams options) : IPlatformWindow
         OnDraw?.Invoke(scene, this);
     }
 
+    /// <summary>What the window passed to <see cref="A11yInit"/>.</summary>
+    public A11yCallbacks? A11yCallbacks { get; private set; }
+
+    /// <summary>Every accessibility tree update the window sent, copied.</summary>
+    public List<TestA11yUpdate> A11yUpdates { get; } = [];
+
+    public void A11yInit(A11yCallbacks callbacks) => A11yCallbacks = callbacks;
+
+    public void A11yTreeUpdate(A11yTreeUpdate update) =>
+        A11yUpdates.Add(new TestA11yUpdate([.. update.Nodes.Select(n => n.Clone())], [.. update.Removed], update.Focus, update.FocusChanged, update.IsFullTree));
+
+    /// <summary>Connects assistive technology, as a screen reader starting would; returns the initial tree.</summary>
+    public TestA11yUpdate SimulateA11yActivation()
+    {
+        A11yTreeUpdate initial = (A11yCallbacks ?? throw new InvalidOperationException("The window has no accessibility adapter.")).Activation();
+        return new TestA11yUpdate([.. initial.Nodes], [.. initial.Removed], initial.Focus, initial.FocusChanged, initial.IsFullTree);
+    }
+
+    public void SimulateA11yDeactivation() => A11yCallbacks!.Deactivation();
+
+    /// <summary>Requests an action, as assistive technology would (it runs on the foreground executor).</summary>
+    public void SimulateA11yAction(A11yActionRequest request) => A11yCallbacks!.Action(request);
+
     /// <summary>The text input handler GPUI registered, as IME would see it.</summary>
     public IPlatformInputHandler? InputHandler { get; private set; }
 
@@ -332,4 +355,10 @@ public sealed class TestTextSystem : IPlatformTextSystem
         }
         return n;
     }
+}
+
+/// <summary>A copy of one accessibility tree update a <see cref="TestWindow"/> received.</summary>
+public sealed record TestA11yUpdate(IReadOnlyList<A11yNode> Nodes, IReadOnlyList<A11yNodeId> Removed, A11yNodeId Focus, bool FocusChanged, bool IsFullTree)
+{
+    public A11yNode? Node(A11yNodeId id) => Nodes.FirstOrDefault(n => n.Id == id);
 }

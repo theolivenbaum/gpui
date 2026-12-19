@@ -30,6 +30,7 @@ internal enum InstanceBinding : uint
     PolySprites = 4,
     Paths = 5,
     PathEdges = 6,
+    PathBands = 7,
 }
 
 /// <summary>
@@ -40,7 +41,7 @@ internal enum InstanceBinding : uint
 /// </summary>
 internal sealed unsafe class ScenePipelines : IDisposable
 {
-    public const int InstanceBindingCount = 7;
+    public const int InstanceBindingCount = 8;
 
     private readonly VulkanDevice _device;
 

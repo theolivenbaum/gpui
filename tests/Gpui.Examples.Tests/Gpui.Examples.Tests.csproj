@@ -18,6 +18,7 @@
     <ProjectReference Include="../../examples/Popover/Popover.csproj" />
     <ProjectReference Include="../../examples/Anchor/Anchor.csproj" />
     <ProjectReference Include="../../examples/TabStop/TabStop.csproj" />
+    <ProjectReference Include="../../examples/Accessibility/Accessibility.csproj" />
     <ProjectReference Include="../../examples/Pattern/Pattern.csproj" />
     <ProjectReference Include="../../examples/DragDrop/DragDrop.csproj" />
     <ProjectReference Include="../../examples/ListExample/ListExample.csproj" />
