@@ -1,8 +1,11 @@
 # Benchmarks: C# port vs. original Rust GPUI
 
-Both sides run the **same workloads with the same harness**: 500 ms warm-up, then the median of
+Both sides run the **same workloads with the same harness**: at least 500 ms of warm-up, then the median of
 25 timed batches of ~80 ms each. `run.sh` runs each side 3 times, interleaved, and
-`Compare.cs` reports the median of the per-run medians.
+`Compare.cs` reports the median of the per-run medians. The C# side runs each benchmark in its own process (as
+BenchmarkDotNet does; `SHARED_PROCESS=1` runs them all in one) and keeps warming up until the JIT has compiled
+nothing for 250 ms: tiered PGO otherwise times a benchmark on code compiled for whatever ran before it in the
+process, or before tiering has finished (see "Layout: style copies and the harness" below).
 
 - **Rust:** `rust/` builds the original GPUI from `.references/gpui` (Cargo.lock copied from there),
   `--release` with thin LTO. It calls GPUI's own APIs: `taffy` 0.16.1 (GPUI's layout engine),
@@ -17,27 +20,28 @@ binaries print layout results instead, to check they compute the same thing.
 ## Results
 
 Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3. Lower is better;
-**C# / Rust < 1 means the port is faster.** Full run (`RUNS=3 ./run.sh`) after the layout and glyph
-rasterization round below, with another job loading the container: both sides ran slower than in the previous
-round (Rust `nested_wrap` 7.45 ms instead of 7.17 ms), and the multi-threaded and Vulkan port-only rows, which
-compete for the same cores, read up to 2× their unloaded values (2.53 ms, 474.8 µs and 2.71 ms before).
+**C# / Rust < 1 means the port is faster.** Full run (`RUNS=3 ./run.sh`) after the style-copy and harness round
+below, on a quiet container. `frame/labels_200` regressed with the Linux gaps work merged in this round (subpixel text and
+the rest; ⬜ not investigated here): 4268d03 reads ~830 µs and that branch's tip ~1.2 ms, both in one process.
+The other frame and text rows improved mostly through the harness change (one process per benchmark, warm-up
+until the JIT settles).
 
 | Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
 |---|---:|---:|---:|---:|
-| `frame/boxes_1000` | 1.30 ms | 1.16 ms | 0.89× | 480 B |
-| `frame/labels_200` | 852.0 µs | 860.9 µs | 1.01× | 9.6 KB |
-| `frame/labels_200_cached` | 296.4 µs | 325.5 µs | 1.10× | 1.2 KB |
-| `layout/flex_grid_100x10` | 617.3 µs | 717.8 µs | 1.16× | 0 B |
-| `layout/nested_wrap_d5_b4` | 7.45 ms | 9.55 ms | 1.28× | 3 B |
-| `port_only/software_render_labels_1280x800` | — | 988.7 µs | — | 0 B |
-| `port_only/software_render_labels_1280x800_parallel` | — | 527.2 µs | — | 120 B |
-| `port_only/software_render_paths_1280x800` | — | 9.09 ms | — | 0 B |
-| `port_only/software_render_paths_1280x800_parallel` | — | 5.02 ms | — | 120 B |
-| `port_only/vulkan_render_labels_1280x800` | — | 5.05 ms | — | 0 B |
-| `port_only/vulkan_render_paths_1280x800` | — | 29.42 ms | — | 0 B |
-| `text/layout_line_code_ligatures` | 59.6 µs | 46.9 µs | 0.79× | 6.0 KB |
-| `text/layout_line_latin_80` | 28.5 µs | 29.2 µs | 1.03× | 7.2 KB |
-| `text/rasterize_glyph_16px_2x` | 6.7 µs | 7.0 µs | 1.06× | 472 B |
+| `frame/boxes_1000` | 1.29 ms | 870.0 µs | 0.68× | 312 B |
+| `frame/labels_200` | 865.6 µs | 1.24 ms | 1.43× | 9.1 KB |
+| `frame/labels_200_cached` | 307.5 µs | 266.8 µs | 0.87× | 1.3 KB |
+| `layout/flex_grid_100x10` | 621.2 µs | 554.8 µs | 0.89× | 0 B |
+| `layout/nested_wrap_d5_b4` | 7.22 ms | 7.13 ms | 0.99× | 0 B |
+| `port_only/software_render_labels_1280x800` | — | 956.5 µs | — | 0 B |
+| `port_only/software_render_labels_1280x800_parallel` | — | 488.2 µs | — | 120 B |
+| `port_only/software_render_paths_1280x800` | — | 9.15 ms | — | 0 B |
+| `port_only/software_render_paths_1280x800_parallel` | — | 2.63 ms | — | 120 B |
+| `port_only/vulkan_render_labels_1280x800` | — | 2.77 ms | — | 0 B |
+| `port_only/vulkan_render_paths_1280x800` | — | 26.40 ms | — | 0 B |
+| `text/layout_line_code_ligatures` | 59.6 µs | 44.2 µs | 0.74× | 6.0 KB |
+| `text/layout_line_latin_80` | 28.0 µs | 24.2 µs | 0.86× | 7.2 KB |
+| `text/rasterize_glyph_16px_2x` | 6.6 µs | 7.1 µs | 1.08× | 472 B |
 
 ### What each benchmark measures
 
@@ -57,6 +61,39 @@ compete for the same cores, read up to 2× their unloaded values (2.53 ms, 474.8
 | `port_only/software_render_paths_1280x800` | C# only: a path-heavy frame, a filled 2,000-point area chart across the frame plus 300 even-odd icon rings (24-gons, two contours), CPU-rasterized |
 | `port_only/software_render_paths_1280x800_parallel` | C# only: the same path frame with parallel bands |
 | `port_only/vulkan_render_paths_1280x800` | C# only: the same path frame on the Vulkan renderer (lavapipe here), including readback |
+
+## Layout: style copies and the harness
+
+Interleaved runs of the commit before this round (4268d03) and after it, 4 runs each, median of medians; layouts
+unchanged (layout fixtures, incremental-layout fuzz, `GPUI_BENCH_CHECK=1` digests equal to Rust's):
+
+| Benchmark | Before | After | Rust | |
+|---|---:|---:|---:|---|
+| `layout/flex_grid_100x10`, own process | 718 µs | 535 µs | 621 µs | 1.16× → 0.86× Rust |
+| `layout/nested_wrap_d5_b4`, own process | 7.26 ms | 7.16 ms | 7.22 ms | 1.01× → 0.99× Rust |
+| `layout/nested_wrap_d5_b4`, after `flex_grid` in one process | 9.13 ms | 9.00 ms | 7.22 ms | 1.26× → 1.25× Rust |
+
+- **Style copies.** A quarter of `flex_grid` was building the tree, nearly all of it in
+  `Buffer.BulkMoveWithWriteBarrier`: the JIT copies structs holding four or more object references through the bulk
+  write-barrier helper, even into stack locals, and `LayoutStyle` held four (the grid template and auto track
+  lists), so `var style = LayoutStyle.Default; ...` and storing the style in its node each cost ~170 ns instead of
+  ~25 ns (a micro-benchmark of the same shapes: 3 references 27 ns, 4 references 170 ns). The two auto track lists
+  now share one field (null, the rows' array, or a holder once columns are set), so GPUI's styles and a grid rebuilt
+  every frame with only auto rows still allocate nothing. Building the `flex_grid` tree went from 230 to 70 µs,
+  the `nested_wrap` tree from 306 to 107 µs.
+- **Harness.** Most of `nested_wrap`'s 1.28× was the order of the benchmarks: in one process it ran after
+  `flex_grid`, and tiered PGO had already compiled the flexbox code with the grid's profile (no wrapping, definite
+  sizes), 9.1 ms against 7.3 ms in a process of its own. `run.sh` now gives each C# benchmark its own process, and
+  the C# harness warms up until the JIT has compiled nothing for 250 ms, since in a fresh process tiering went on
+  past the 500 ms warm-up (`frame/boxes_1000` read 1.17 ms instead of 0.88 ms). The shared-process number is what
+  an application whose layouts look like `flex_grid` would see on a `nested_wrap`-like tree; it is left as is.
+- **Tried and dropped:** a NaN-sentinel `OptionF32` (one float, NaN = none) instead of `float?` throughout
+  `Gpui.Layout` (all tests and digests pass with it, and a debug build that throws on any read of a
+  default-constructed value found no use of one): no faster on `nested_wrap` and ~4% slower on `flex_grid`.
+  `Size<float?>` travels in two integer registers and is unpacked with shifts, while `Size<OptionF32>` travels in
+  one SSE register that RyuJIT assembles through two 4-byte stores and an 8-byte reload, a store-forwarding stall
+  at every non-inlined call. `TieredPGO=0`, `TieredCompilation=0` (both ~30% slower) and a larger inlining budget
+  (no change) were measured too.
 
 ## Layout and glyph rasterization
 

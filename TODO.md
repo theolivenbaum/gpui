@@ -952,10 +952,14 @@ Last updated: 2026-12-19 (Linux container session).
   `labels_200_cached` 1.04×. After the layout/rasterization round (store-forwarding stalls and copies in the
   flexbox code, HarfBuzz.Net 0.1.0-preview.5): `layout/flex_grid` 1.83× → 1.16× and `nested_wrap` 1.86× → 1.28×
   (both compute bit-identical layouts to Rust's, checked with `GPUI_BENCH_CHECK=1` digests), glyph rasterization
-  1.38× → 1.06×. ⬜ Layout: what is left is spread over the flexbox passes (RyuJIT spills of nullable-float state);
-  next candidates are reusing style-derived flex item data across the many uncached calls a container gets
-  (15,601 uncached layouts for 1,365 nodes per `nested_wrap` iteration), and fewer `float?` locals in
-  `DetermineFlexBaseSize`.
+  1.38× → 1.06×. Style-copy and harness round: `LayoutStyle` holds three object references instead of four (the JIT
+  copies structs with four or more through the bulk write-barrier helper), `flex_grid` 1.16× → 0.86×; `run.sh`
+  runs each C# benchmark in its own process and warms up until the JIT settles, `nested_wrap` 0.99× in its own
+  process. ⬜ Layout: `nested_wrap` after `flex_grid` in one process is still 1.25× (tiered PGO compiles the shared
+  flexbox code for the grid's profile); the remaining per-call cost is spread over the flexbox passes. Candidates:
+  reusing style-derived flex item data across a container's many uncached layouts (15,601 for 1,365 nodes per
+  `nested_wrap` iteration). A NaN-sentinel `OptionF32` instead of `float?` was tried and was no faster (README).
+  ⬜ `frame/labels_200` regressed 0.98× → 1.43× with the Linux gaps work (subpixel text); not yet investigated.
 - ⏸ Benchmarks in CI (disabled with the workflow): the `benchmarks` job of `dotnet.yml.disabled` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits
