@@ -22,7 +22,8 @@ public enum X11Selection : byte
 /// <remarks>
 /// Also answers MULTIPLE requests, and on exit hands CLIPBOARD to a clipboard manager
 /// (CLIPBOARD_MANAGER / SAVE_TARGETS) so the contents outlive the app, like the Rust backend's
-/// arboard-derived code. Not done: image formats.
+/// arboard-derived code. Images (Rust's <c>ClipboardEntry::Image</c>) are offered under their MIME type
+/// and read in preference to text when the owner advertises a format GPUI decodes.
 /// </remarks>
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class X11Clipboard : IDisposable
@@ -104,16 +105,79 @@ internal sealed unsafe class X11Clipboard : IDisposable
         {
             return null;
         }
+        // Images first (as Rust does), among the formats the owner advertises.
+        switch (ReadTarget(selection, Atoms.Targets, out byte[]? targetBytes, out nuint targetsType))
+        {
+            case ReadResult.TimedOut:
+                return null;
+            case ReadResult.Success when targetsType == Xlib.XA_ATOM && targetBytes is not null:
+                if (ReadImage(selection, ParseAtoms(targetBytes)) is { } image)
+                {
+                    return ClipboardItem.FromImage(image);
+                }
+                break;
+            default:
+                break;
+        }
         foreach (nuint target in (ReadOnlySpan<nuint>)[Atoms.Utf8String, Xlib.XA_STRING])
         {
-            switch (ReadTarget(selection, target, out string? text))
+            switch (ReadTarget(selection, target, out byte[]? data, out nuint type))
             {
                 case ReadResult.Success:
-                    return text is null ? null : new ClipboardItem(text);
+                    return data is null ? null : new ClipboardItem(type == Xlib.XA_STRING ? Encoding.Latin1.GetString(data) : Encoding.UTF8.GetString(data));
                 case ReadResult.Refused:
                     continue;
                 case ReadResult.TimedOut:
                     return null;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Image MIME types GPUI decodes, in the order reads prefer them (plus the image/jpg alias Rust accepts).</summary>
+    internal static readonly (string Mime, ImageFormat Format)[] ImageMimeTypes =
+    [
+        ("image/png", ImageFormat.Png), ("image/jpeg", ImageFormat.Jpeg), ("image/webp", ImageFormat.WebP),
+        ("image/gif", ImageFormat.Gif), ("image/bmp", ImageFormat.Bmp), ("image/svg+xml", ImageFormat.Svg),
+        ("image/jpg", ImageFormat.Jpeg),
+    ];
+
+    /// <summary>The MIME type an image is offered under.</summary>
+    internal static string MimeType(ImageFormat format) => format switch
+    {
+        ImageFormat.Png => "image/png",
+        ImageFormat.Jpeg => "image/jpeg",
+        ImageFormat.Gif => "image/gif",
+        ImageFormat.Bmp => "image/bmp",
+        ImageFormat.WebP => "image/webp",
+        ImageFormat.Svg => "image/svg+xml",
+    };
+
+    private static nuint[] ParseAtoms(byte[] bytes)
+    {
+        // Format-32 properties come back from Xlib as longs.
+        var atoms = new nuint[bytes.Length / sizeof(nuint)];
+        MemoryMarshal.Cast<byte, nuint>(bytes.AsSpan(0, atoms.Length * sizeof(nuint))).CopyTo(atoms);
+        return atoms;
+    }
+
+    private Image? ReadImage(nuint selection, nuint[] targets)
+    {
+        foreach ((string mime, ImageFormat format) in ImageMimeTypes)
+        {
+            nuint atom = _platform.Atom(mime);
+            if (Array.IndexOf(targets, atom) < 0)
+            {
+                continue;
+            }
+            switch (ReadTarget(selection, atom, out byte[]? data, out _))
+            {
+                case ReadResult.Success when data is { Length: > 0 }:
+                    return new Image(format, data);
+                case ReadResult.TimedOut:
+                    return null;
+                default:
+                    continue;
             }
         }
         return null;
@@ -126,9 +190,10 @@ internal sealed unsafe class X11Clipboard : IDisposable
         TimedOut,
     }
 
-    private ReadResult ReadTarget(nuint selection, nuint target, out string? text)
+    private ReadResult ReadTarget(nuint selection, nuint target, out byte[]? result, out nuint type)
     {
-        text = null;
+        result = null;
+        type = 0;
         nint display = _platform.Display;
         nuint property = Atoms.GpuiSelection;
         nuint window = Window;
@@ -143,7 +208,7 @@ internal sealed unsafe class X11Clipboard : IDisposable
         {
             return ReadResult.Refused;
         }
-        byte[]? data = _platform.GetProperty(window, notify.NotifyProperty, Xlib.AnyPropertyType, true, out nuint type, out _);
+        byte[]? data = _platform.GetProperty(window, notify.NotifyProperty, Xlib.AnyPropertyType, true, out type, out _);
         if (data is null)
         {
             return ReadResult.Refused;
@@ -181,7 +246,7 @@ internal sealed unsafe class X11Clipboard : IDisposable
             data = buffer.ToArray();
         }
         LastReadUsedIncr = incr;
-        text = type == Xlib.XA_STRING ? Encoding.Latin1.GetString(data) : Encoding.UTF8.GetString(data);
+        result = data;
         return ReadResult.Success;
     }
 
@@ -242,10 +307,21 @@ internal sealed unsafe class X11Clipboard : IDisposable
     private bool Convert(ClipboardItem item, nuint requestor, nuint target, nuint property)
     {
         bool ok = false;
+        // Text is offered when there is some, or when there's nothing else (as Rust's set).
+        bool hasText = item.Text.Length > 0 || item.Image is null;
+        nuint imageAtom = item.Image is { } offered ? _platform.Atom(MimeType(offered.Format)) : 0;
         if (target == Atoms.Targets)
         {
-            _platform.SetProperty32(requestor, property, Xlib.XA_ATOM,
-                [Atoms.Targets, Atoms.Multiple, Atoms.SaveTargets, Atoms.Timestamp, Atoms.Utf8String, Atoms.TextPlainUtf8, Xlib.XA_STRING, Atoms.Text, Atoms.TextPlain]);
+            List<nuint> targets = [Atoms.Targets, Atoms.Multiple, Atoms.SaveTargets, Atoms.Timestamp];
+            if (imageAtom != 0)
+            {
+                targets.Add(imageAtom);
+            }
+            if (hasText)
+            {
+                targets.AddRange([Atoms.Utf8String, Atoms.TextPlainUtf8, Xlib.XA_STRING, Atoms.Text, Atoms.TextPlain]);
+            }
+            _platform.SetProperty32(requestor, property, Xlib.XA_ATOM, [.. targets]);
             return true;
         }
         if (target == Atoms.Timestamp)
@@ -259,7 +335,15 @@ internal sealed unsafe class X11Clipboard : IDisposable
             _platform.SetProperty32(requestor, property, _platform.Atom("NULL"), []);
             return true;
         }
-        if (target == Atoms.Utf8String || target == Atoms.TextPlainUtf8 || target == Atoms.Text)
+        if (imageAtom != 0 && target == imageAtom)
+        {
+            ok = SendData(requestor, property, imageAtom, item.Image!.Bytes);
+        }
+        else if (!hasText)
+        {
+            ok = false;
+        }
+        else if (target == Atoms.Utf8String || target == Atoms.TextPlainUtf8 || target == Atoms.Text)
         {
             nuint type = target == Atoms.Text ? Atoms.Utf8String : target;
             ok = SendData(requestor, property, type, Encoding.UTF8.GetBytes(item.Text));

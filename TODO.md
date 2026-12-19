@@ -260,7 +260,9 @@ Last updated: 2026-12-19 (Linux container session).
     INCR both directions (1 MB / 6 MB), SelectionClear, unresponsive owner, events during a read.
     ✅ MULTIPLE (ATOM_PAIR list, unconvertible targets replaced with None) and the clipboard-manager handover on exit
     (ConvertSelection CLIPBOARD_MANAGER→SAVE_TARGETS, serve its requests until it reports back, 100 ms like Rust),
-    both E2E (`ClipboardProtocolTests`, with an in-test clipboard manager). ⬜ images.
+    both E2E (`ClipboardProtocolTests`, with an in-test clipboard manager). ✅ Images (`ClipboardItem.Image`): offered under
+    their MIME type (TARGETS lists text only when there is some), read before text when TARGETS advertises png/jpeg/webp/
+    gif/bmp/svg (as Rust); E2E both directions with xclip, binary-exact.
   - ✅ EWMH: Zoom/ToggleFullscreen via _NET_WM_STATE (property edit before mapping), WindowBounds with restore bounds,
     Minimize (WM_CHANGE_STATE), Activate (_NET_ACTIVE_WINDOW, XSetInputFocus without a WM), _NET_WM_NAME/WM_NAME, WM_CLASS
     from AppId, _NET_WM_PID, WM_NORMAL_HINTS (min size in device px, fixed size when not resizable), window types

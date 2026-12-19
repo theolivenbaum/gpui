@@ -58,6 +58,65 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
         Assert.Equal("héllo from GPUI ✓", app.Invoke(a => a.ReadFromClipboard())?.Text);
     }
 
+    /// <summary>PNG-signed bytes with NULs and high bytes: the clipboard moves them untouched.</summary>
+    private static byte[] ImageBytes(int length)
+    {
+        byte[] bytes = new byte[length];
+        new Random(7).NextBytes(bytes);
+        "\x89PNG\r\n\x1a\n"u8.ToArray().CopyTo(bytes, 0);
+        bytes[9] = 0;
+        return bytes;
+    }
+
+    [Fact]
+    public void AppClipboardImagesAreReadableByOtherClients()
+    {
+        using X11TestApp app = StartApp();
+        byte[] png = ImageBytes(5000);
+        app.Invoke(a => a.WriteToClipboard(ClipboardItem.FromImage(new Image(ImageFormat.Png, png))));
+        string targets = Server.RunTool("xclip", "-selection", "clipboard", "-o", "-t", "TARGETS");
+        Assert.Contains("image/png", targets, StringComparison.Ordinal);
+        // An image-only item offers no text.
+        Assert.DoesNotContain("UTF8_STRING", targets, StringComparison.Ordinal);
+        string file = Path.GetTempFileName();
+        try
+        {
+            Server.RunTool("sh", "-c", "xclip -selection clipboard -o -t image/png > \"$0\"", file);
+            Assert.Equal(png, File.ReadAllBytes(file));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+        Assert.Equal(png, app.Invoke(a => a.ReadFromClipboard())?.Image?.Bytes);
+    }
+
+    [Fact]
+    public void OtherClientsClipboardImagesAreReadByTheApp()
+    {
+        using X11TestApp app = StartApp();
+        // Large binary data, as real screenshots are.
+        byte[] png = ImageBytes(400_000);
+        string file = Path.GetTempFileName();
+        File.WriteAllBytes(file, png);
+        using var x = new XClient(Server.Display!);
+        nuint before = x.SelectionOwner("CLIPBOARD");
+        Process xclip = Process.Start(Server.Tool("xclip", "-selection", "clipboard", "-t", "image/png", "-i", "-quiet", file))!;
+        try
+        {
+            X11TestApp.Poll(() => x.SelectionOwner("CLIPBOARD") is var owner && owner != 0 && owner != before, "xclip owns the clipboard");
+            ClipboardItem? item = app.Invoke(a => a.ReadFromClipboard());
+            Assert.NotNull(item?.Image);
+            Assert.Equal(ImageFormat.Png, item.Image.Format);
+            Assert.Equal(png, item.Image.Bytes);
+        }
+        finally
+        {
+            Stop(xclip);
+            File.Delete(file);
+        }
+    }
+
     [Fact]
     public void OtherClientsClipboardIsReadableByTheApp()
     {
