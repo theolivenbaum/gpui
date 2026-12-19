@@ -78,5 +78,6 @@
     <Project Path="examples/ToggleHeadless/ToggleHeadless.csproj" />
     <Project Path="examples/NativeView/NativeView.csproj" />
     <Project Path="examples/NativeViewAppKitField/NativeViewAppKitField.csproj" />
+    <Project Path="examples/Inspector/Inspector.csproj" />
   </Folder>
 </Solution>
