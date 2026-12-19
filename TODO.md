@@ -289,6 +289,9 @@ Last updated: 2026-12-19 (Linux container session).
   `tests/Gpui.Tests/WrappedBidiTextTests.cs`. Rust GPUI has no paragraph-direction option (it wraps at
   visual positions, "a workaround for the lack of complete UAX #9 support"), so the paragraph
   direction stays first-strong (`LineLayout.ParagraphDirection`) and alignment stays left/center/right.
+- ✅ Font fallback as in Rust's text systems: a font's `Fallbacks` families are tried in order before the
+  collection-wide fallback (they were ignored), and fallback faces don't change the line's ascent/descent.
+  The chain is remembered per primary face (the last chain requested for a face wins). Tests: `TextRenderingTests`.
 - ✅ Pre/post context across font runs and fallback runs (`TextShaper.Shape(text, offset, length, …)`,
   `hb_buffer_add_utf16`'s context): Arabic joining survives a font change inside a word.
 - ✅ Color glyphs: COLRv0/v1 + CPAL, sbix and CBDT painted by HarfBuzz.Net (`Font.PaintGlyph`,
@@ -536,8 +539,9 @@ Last updated: 2026-12-19 (Linux container session).
   platform with the bundled fonts, software-rendered and compared with `References/*.png` (±2 per channel);
   `GPUI_UPDATE_VISUAL_REFERENCES=1` rewrites them. Each scene is also Vulkan-rendered (lavapipe) and compared with
   the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
-  invariants (only "render twice → identical"), the comparison site. Known differences the references record:
-  CJK as `.notdef` (no Noto CJK), no SVG `<text>`, no font-feature toggling, completions popover detail text wrapping in `kitchen_sink`.
+  invariants (only "render twice → identical"), the comparison site. Fonts as in Rust, including `GpuiVisualTofu`
+  and Noto Sans CJK SC (gitignored download, `fetch-cjk-font.sh`, run by CI; `text_scripts` skips without it).
+  Known differences the references record: no SVG `<text>`, no font-feature toggling.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`

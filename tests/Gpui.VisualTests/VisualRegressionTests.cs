@@ -12,6 +12,7 @@ public sealed class VisualRegressionTests(ITestOutputHelper output)
     public void SoftwareRenderMatchesTheReference(string scene, float scale, Backdrop backdrop)
     {
         SceneSpec spec = Catalog.Find(scene);
+        Assert.SkipWhen(spec.NeedsCjkFont && !SceneRenderer.HasCjkFont, SceneRenderer.MissingCjkFont);
         var renderer = new SoftwareRenderer { ClearColor = 0xFFFFFFFF };
         List<RenderedImage> images = SceneRenderer.Render(spec, new Variant(scale, backdrop), renderer.Atlas, renderer.Draw);
         var failures = new List<string>();

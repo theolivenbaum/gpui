@@ -17,7 +17,11 @@ GPUI_VISUAL_OUTPUT=dir ...       # where failures write <stem>.actual.png and <s
 After updating, look at the changed PNGs (each scene's description in `Scenes/` says what correct
 output looks like) before committing them. References cover 1x and 1.5x of each scene's variants.
 
-Differences from Rust: no Noto CJK font (16 MB download) and no tofu font (HarfBuzz.Net's fallback
-would prefer it over the Noto fonts), so uncovered characters draw as `.notdef` boxes; SVG `<text>`
-isn't rendered; the cached-view cell is a plain view; `paint_quad` clamps radii; there is no
-`MiterClip` join and no font-feature toggling; the scrolled content-mask cell offsets its rows.
+Fonts are Rust's: the bundled IBM Plex Sans, Lilex, Noto Arabic/Hebrew/Devanagari, the test fonts,
+`GpuiVisualTofu` (ending every fallback list) and Noto Sans CJK SC, a 16 MB download kept out of git
+(`bash .references/gpui/crates/gpui_visual_tests/fonts/fetch-cjk-font.sh`, which CI runs). Without it,
+scenes with CJK text (`text_scripts`) are skipped.
+
+Differences from Rust: SVG `<text>` isn't rendered; the cached-view cell is a plain view; `paint_quad`
+clamps radii; there is no `MiterClip` join and no font-feature toggling; the scrolled content-mask cell
+offsets its rows; glyphs are rasterized by HarfBuzz.Net instead of swash, so text edges differ slightly.

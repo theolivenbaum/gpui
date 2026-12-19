@@ -16,6 +16,9 @@
     <None Include="../../.references/gpui/assets/fonts/lilex/*.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../.references/gpui/crates/gpui/test_fonts/GpuiTestColor.ttf;../../.references/gpui/crates/gpui/test_fonts/GpuiTestFallback-*.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../.references/gpui/crates/gpui_visual_tests/fonts/noto/*.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Noto Sans CJK SC is a 16 MB download (fonts/fetch-cjk-font.sh); scenes with CJK text skip without it. -->
+    <None Include="../../.references/gpui/crates/gpui_visual_tests/fonts/noto/*.otf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.references/gpui/crates/gpui_visual_tests/fonts/GpuiVisualTofu.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../.references/gpui/crates/gpui/examples/image/arrow_circle.svg;../../.references/gpui/crates/gpui/examples/image/color.svg;../../.references/gpui/crates/gpui/examples/image/app-icon.png" LinkBase="Assets" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

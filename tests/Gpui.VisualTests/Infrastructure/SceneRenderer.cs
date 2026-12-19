@@ -19,21 +19,26 @@ public static class SceneRenderer
     /// <summary>The monospace font family scenes use.</summary>
     public const string MonoFont = "Lilex";
 
-    /// <summary>Rust's font that draws every character as a crossed box (not registered here, see <see cref="BundledTextSystem"/>).</summary>
+    /// <summary>The font that draws every character as a crossed box; it ends every fallback list, as in Rust.</summary>
     public const string TofuFont = "GpuiVisualTofu";
 
-    /// <summary>
-    /// The fallback families of all text in scenes. Rust also bundles Noto Sans CJK SC, a 16 MB
-    /// download this port doesn't fetch, so CJK text draws as .notdef boxes here.
-    /// </summary>
-    public static readonly string[] FallbackFonts = ["Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Devanagari"];
+    /// <summary>The CJK font Rust's scenes use, downloaded by <c>fonts/fetch-cjk-font.sh</c> (16 MB, gitignored).</summary>
+    public const string CjkFont = "Noto Sans CJK SC";
+
+    /// <summary>The fallback families of all text in scenes, in Rust's order (<c>FALLBACK_FONTS</c>).</summary>
+    public static readonly string[] FallbackFonts = ["Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Devanagari", CjkFont, TofuFont];
+
+    private static readonly string s_fontDirectory = Path.Combine(System.AppContext.BaseDirectory, "Fonts");
+
+    /// <summary>Whether the CJK font was downloaded; scenes with CJK text (<see cref="SceneSpec.NeedsCjkFont"/>) skip without it.</summary>
+    public static bool HasCjkFont { get; } = File.Exists(Path.Combine(s_fontDirectory, "NotoSansCJKsc-Regular.otf"));
+
+    /// <summary>Why a scene with CJK text is skipped.</summary>
+    public const string MissingCjkFont = "needs Noto Sans CJK SC: run `bash .references/gpui/crates/gpui_visual_tests/fonts/fetch-cjk-font.sh`";
 
     private static readonly Lazy<ReadOnlyMemory<byte>[]> s_fonts = new(() =>
-        // Rust ends every fallback list with GpuiVisualTofu. HarfBuzz.Net's per-character fallback
-        // picks that font, which covers everything, over the Noto fonts whatever the order, so it
-        // isn't registered: uncovered characters draw as the primary font's .notdef box instead.
-        [.. Directory.GetFiles(Path.Combine(System.AppContext.BaseDirectory, "Fonts"), "*.ttf")
-            .Where(path => !Path.GetFileName(path).StartsWith(TofuFont, StringComparison.Ordinal))
+        [.. Directory.GetFiles(s_fontDirectory)
+            .Where(path => path.EndsWith(".ttf", StringComparison.Ordinal) || path.EndsWith(".otf", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal)
             .Select(path => (ReadOnlyMemory<byte>)File.ReadAllBytes(path))]);
 

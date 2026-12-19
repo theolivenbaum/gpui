@@ -20,6 +20,9 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     private readonly List<FontFace> _faces = [];
     private readonly Dictionary<FontFace, FontId> _ids = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<(FontId, int), FontId?> _fallbacks = [];
+    // The font's fallback families, tried in order before the collection-wide fallback (Rust's
+    // `user_fallback_chain`). Keyed by the primary face, so the last chain requested for it wins.
+    private readonly Dictionary<FontId, string[]> _fallbackChains = [];
     private readonly Dictionary<(FontFace, float, Gpui.FontStyle), FontFace> _instances = [];
     private readonly Dictionary<(FontId, uint), bool> _colorGlyphs = [];
 
@@ -106,7 +109,24 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             {
                 throw new InvalidOperationException("No fonts are available. Install fonts or call TextSystem.AddFonts.");
             }
-            return IdFor(Instance(face, font.Weight.Value, font.Style));
+            FontId id = IdFor(Instance(face, font.Weight.Value, font.Style));
+            RecordFallbackChain(id, font.Fallbacks);
+            return id;
+        }
+    }
+
+    private void RecordFallbackChain(FontId id, IReadOnlyList<string>? fallbacks)
+    {
+        string[] chain = fallbacks is null ? [] : [.. fallbacks];
+        if (_fallbackChains.TryGetValue(id, out string[]? previous) && previous.AsSpan().SequenceEqual(chain))
+        {
+            return;
+        }
+        _fallbackChains[id] = chain;
+        // Fallbacks already chosen for this font may change.
+        foreach ((FontId, int) key in _fallbacks.Keys.Where(key => key.Item1 == id).ToArray())
+        {
+            _fallbacks.Remove(key);
         }
     }
 
@@ -521,7 +541,8 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             return false;
         }
-        UpdateExtents(face, fontSize.Value, ref ascent, ref descent);
+        // Like Rust's text systems, the line's ascent and descent come from the requested fonts only:
+        // a fallback face with taller metrics (Noto Sans CJK) doesn't push the baseline down.
         if (pieceFont != fallbackId)
         {
             ClosePiece(pieces, segmentIndex, pieceFont, ref pieceStart, glyphs.Count);
@@ -600,6 +621,19 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             }
             FontFace face = _faces[(int)primary.Value];
             FontFace? fallback = emoji ? ColorEmojiFace(codepoint) : null;
+            if (fallback is null && _fallbackChains.TryGetValue(primary, out string[]? chain))
+            {
+                // The font's own fallback families first, in order, at the primary face's weight and style.
+                foreach (string family in chain)
+                {
+                    FontFace? candidate = _collection.MatchFace(new FontQuery(family, face.Weight, face.Style, FontStretch.Normal));
+                    if (candidate is not null && !ReferenceEquals(candidate, face) && candidate.HasGlyph(codepoint))
+                    {
+                        fallback = candidate;
+                        break;
+                    }
+                }
+            }
             fallback ??= _collection.FindFallback(codepoint, face.Weight, face.Style, [face]);
             FontId? id = fallback is null ? null : IdFor(fallback);
             _fallbacks[(primary, key)] = id;

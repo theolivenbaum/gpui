@@ -107,6 +107,11 @@ public sealed record SceneSpec(string Name, string Description, Size<Pixels> Siz
 
     public SceneSpec WithVariants(Variants variants) => this with { Variants = variants };
 
+    /// <summary>Whether the scene draws CJK text with <see cref="SceneRenderer.CjkFont"/>, so it skips when that font isn't downloaded.</summary>
+    public bool NeedsCjkFont { get; init; }
+
+    public SceneSpec WithCjkText() => this with { NeedsCjkFont = true };
+
     public override string ToString() => Name;
 
     public static SceneSpec Create(string name, string description, float width, float height, Func<Palette, Window, App, AnyView> build) =>
