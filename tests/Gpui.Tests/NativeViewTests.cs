@@ -233,4 +233,56 @@ public class NativeViewTests
         Assert.Equal(200f * window.Window.ScaleFactor, painted.Bounds.Origin.X.Value);
         Assert.Equal(painted.Id, window.Window.HitTestNativeView(new Point<Pixels>(210, 10)));
     }
+
+    private sealed class Composer : IRender<Composer>, IEntityInputHandler<Composer>
+    {
+        public required NativeView View;
+        public readonly FocusHandle Focus = new();
+        public int Unmarks;
+
+        public IIntoElement Render(Window window, Context<Composer> cx) =>
+            Div().SizeFull().Flex()
+                .Child(Div().Size(Px(100)).TrackFocus(Focus)
+                    .Child(new Canvas((bounds, w, app) => w.HandleInput(Focus, new ElementInputHandler<Composer>(cx.Entity, bounds))).Size(Px(10))))
+                .Child(Div().Size(Px(100)).Child(View));
+
+        public string? TextForRange(Range range, out Range? adjustedRange, Window window, Context<Composer> cx)
+        {
+            adjustedRange = null;
+            return "";
+        }
+
+        public Utf16Selection? SelectedTextRange(bool ignoreDisabledInput, Window window, Context<Composer> cx) => new(new Range(0, 0), false);
+        public Range? MarkedTextRange(Window window, Context<Composer> cx) => new Range(0, 1);
+        public void UnmarkText(Window window, Context<Composer> cx) => Unmarks++;
+        public void ReplaceTextInRange(Range? range, string text, Window window, Context<Composer> cx) { }
+        public void ReplaceAndMarkTextInRange(Range? range, string newText, Range? newSelectedRange, Window window, Context<Composer> cx) { }
+        public Bounds<Pixels>? BoundsForRange(Range rangeUtf16, Bounds<Pixels> elementBounds, Window window, Context<Composer> cx) => elementBounds;
+        public int? CharacterIndexForPoint(Point<Pixels> point, Window window, Context<Composer> cx) => 0;
+    }
+
+    // Port of native_view.rs `focusing_a_native_view_ends_a_composition`: the view holding the composition moves
+    // focus to a native view from inside its own update, so the composition ends once that update is over.
+    [Fact]
+    public void FocusingANativeViewEndsAComposition()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((w, app) =>
+        {
+            Assert.True(NativeView.TryCreate(0x1234, w, app, out NativeView? view));
+            return app.New(() => new Composer { View = view! });
+        }, new Size<Pixels>(400, 300));
+        cx.Update(app => window.RootView.Update(app, (c, _) => window.Window.Focus(c.Focus)));
+        window.DrawIfDirty();
+        Assert.NotNull(window.PlatformWindow.InputHandler);
+
+        cx.Update(app => window.RootView.Update(app, (c, _) => window.Window.Focus(c.View.FocusHandle)));
+        cx.RunUntilParked();
+        Assert.Equal(1, cx.Update(app => window.RootView.Read(app).Unmarks));
+
+        // Focusing an ordinary handle ends nothing.
+        cx.Update(app => window.RootView.Update(app, (c, _) => window.Window.Focus(c.Focus)));
+        cx.RunUntilParked();
+        Assert.Equal(1, cx.Update(app => window.RootView.Read(app).Unmarks));
+    }
 }

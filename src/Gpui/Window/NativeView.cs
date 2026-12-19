@@ -168,6 +168,31 @@ public sealed partial class Window
         Scene.NativeViews.Add(new PaintNativeView(state.Id, hitbox.Id, bounds, ScaledContentMask(), state.Background));
     }
 
+    /// <summary>
+    /// Ends an unfinished composition in the window's own content when keyboard input is about to move to a native view
+    /// (Rust's <c>end_composition_before_focusing_native_view</c>). Deferred: focus often moves from inside an update of
+    /// the very entity that holds the composition.
+    /// </summary>
+    private void EndCompositionBeforeFocusingNativeView(FocusId focus)
+    {
+        bool native = false;
+        foreach (NativeView.State view in LiveNativeViews())
+        {
+            native |= view.FocusHandle.Id == focus;
+        }
+        if (!native)
+        {
+            return;
+        }
+        _app.DeferCore(app =>
+        {
+            if (!_disposed && _platformInputHandler is { } handler)
+            {
+                handler.UnmarkText(this, app);
+            }
+        });
+    }
+
     /// <summary>Tells the platform which native view, if any, the focused handle belongs to (Rust's <c>sync_native_view_focus</c>).</summary>
     internal void SyncNativeViewFocus()
     {

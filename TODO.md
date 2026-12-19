@@ -911,7 +911,9 @@ Last updated: 2026-12-19 (Linux container session).
   composite" (Linux and Windows, as in Rust); the test window attaches them (`NativeViewTests`). ✅ A reused cached view
   replays its native views' paint records (`PaintIndex.NativeViews`; Rust replays them as scene primitives), and the
   scene keeps only each view's first paint when it finishes (`keep_first_painted_native_views`;
-  `AReusedCachedViewKeepsItsNativeView`, mutation-checked). ⬜ Ending IME composition before focusing a native view.
+  `AReusedCachedViewKeepsItsNativeView`, mutation-checked). ✅ Focusing a native view ends the window content's IME
+  composition, deferred until the current update ends (Rust's `end_composition_before_focusing_native_view`;
+  `FocusingANativeViewEndsAComposition`, port of `focusing_a_native_view_ends_a_composition`; failed before the fix).
 - Linux windowing modes: ✅ `LinuxPlatform` (`src/Gpui.Platform/LinuxPlatform.cs`, `Application.Linux(WindowingModes)`,
   `WithWindowing`, `WithQuitMode`), Rust's `LinuxPlatform`/`DisplayConnection`: one main-thread queue, and a headless,
   X11 or Wayland connection whose loop runs in turn; `App.RequestWindowing`/`GraphicalEnvironment`/`CompositorName`

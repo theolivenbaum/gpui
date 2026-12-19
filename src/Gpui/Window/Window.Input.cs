@@ -294,6 +294,7 @@ public sealed partial class Window
         {
             return;
         }
+        EndCompositionBeforeFocusingNativeView(handle.Id);
         _focusedId = handle.Id;
         _focusedHandle = new WeakReference<FocusHandle>(handle);
         FocusGeneration++;
