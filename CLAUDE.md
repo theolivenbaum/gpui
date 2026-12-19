@@ -71,7 +71,9 @@ Wayland check used in this container (Weston is installed; `--debug` enables `we
 `mkdir -m 700 -p /tmp/xdg && XDG_RUNTIME_DIR=/tmp/xdg weston --backend=headless-backend.so --renderer=pixman --socket=wl-test --idle-time=0 --debug &`
 then `XDG_RUNTIME_DIR=/tmp/xdg WAYLAND_DISPLAY=wl-test examples/HelloWorld/bin/Debug/net11.0/HelloWorld`.
 `GPUI_PLATFORM=wayland|x11|headless` forces a Linux backend. `tests/Gpui.Platform.Wayland.Tests` starts its
-own Weston per test class (headless, and the X11 backend inside Xvfb for a seat driven by xdotool/wl-clipboard).
+own Weston per test class (headless, and the X11 backend inside Xvfb for a seat driven by xdotool/wl-clipboard), and a
+headless Sway (`apt-get install sway`; those tests skip without it) for protocols Weston 13 lacks (primary selection,
+xdg-activation, text-input-v3, xdg-decoration, fractional scale, cursor shape).
 
 To run a built app host directly (e.g. under `xvfb-run`), also export `DOTNET_ROOT=/root/.dotnet`.
 X11 check used in this container:

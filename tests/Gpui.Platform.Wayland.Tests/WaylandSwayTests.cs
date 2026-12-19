@@ -1,0 +1,258 @@
+using System.Runtime.Versioning;
+using static Gpui.Platform.Wayland.Tests.WaylandTestSupport;
+
+namespace Gpui.Platform.Wayland.Tests;
+
+/// <summary>
+/// Protocols Weston 13 doesn't have, against a real wlroots compositor (headless Sway): primary
+/// selection, xdg-activation, text-input-v3 (with a test input method on input-method-v2),
+/// xdg-decoration and cursor-shape-v1. <see cref="SeatClient"/> provides the keyboard, pointer and
+/// input method.
+/// </summary>
+[SupportedOSPlatform("linux")]
+public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixture>
+{
+    private const uint KeyA = 30, KeyE = 18, KeyApostrophe = 40;
+
+    private static void Require(string tool)
+    {
+        if (CompositorFixture.FindOnPath(tool) is null)
+        {
+            Assert.Skip($"{tool} is not installed.");
+        }
+    }
+
+    private WaylandWindow PresentedWindow(WaylandPlatform platform, WindowOptions? options = null)
+    {
+        WaylandWindow window = OpenRawWindow(platform, options: options);
+        var scene = new Scene();
+        scene.Finish();
+        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.Callbacks.Input = _ => new DispatchEventResult(true, false);
+        window.RequestFrame();
+        RunUntil(platform, () => window.CommittedFrames > 0, describe: sway.ReadLog);
+        return window;
+    }
+
+    /// <summary>Runs <paramref name="work"/> on the seat client while the platform keeps dispatching.</summary>
+    private static void OnSeat(WaylandPlatform platform, Action work) =>
+        RunUntilCompleted(platform, () => Task.Run(() =>
+        {
+            work();
+            return true;
+        }));
+
+    private static SeatClient Seat(SwayFixture sway, WaylandPlatform platform)
+    {
+        SeatClient? seat = null;
+        OnSeat(platform, () => seat = new SeatClient(sway));
+        return seat!;
+    }
+
+    [Fact]
+    public void BindsTheProtocolsWestonLacks()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        Assert.NotEqual(0, platform.Seat);
+        Assert.NotEqual(0, platform.PrimarySelectionDeviceManager);
+        Assert.NotEqual(0, platform.PrimarySelectionDevice);
+        Assert.NotEqual(0, platform.Activation);
+        Assert.NotEqual(0, platform.TextInputManager);
+        Assert.NotEqual(0, platform.CursorShapeManager);
+        Assert.NotEqual(0, platform.DecorationManager);
+        Assert.NotEqual(0, platform.FractionalScaleManager);
+        Assert.NotEqual(0, platform.Viewporter);
+    }
+
+    [Fact]
+    public void PrimarySelectionWriteIsReadableByOtherClients()
+    {
+        Require("wl-paste");
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        OnSeat(platform, () => seat.AddKeyboard());
+        WaylandWindow window = PresentedWindow(platform);
+        RunUntil(platform, () => window.IsActive, describe: sway.ReadLog);
+        // set_selection needs the serial of a recent press.
+        OnSeat(platform, () => seat.Tap(KeyA));
+        RunUntil(platform, () => platform.SelectionSerial != 0);
+
+        const string primary = "primary from GPUI ✓", clipboard = "clipboard from GPUI";
+        platform.WriteToPrimary(new ClipboardItem(primary));
+        platform.WriteToClipboard(new ClipboardItem(clipboard));
+        Assert.True(platform.Clipboard.OwnsPrimary);
+        Assert.Equal(primary, platform.ReadFromPrimary()?.Text);
+
+        var (exit, output) = RunUntilCompleted(platform, () => sway.RunToolAsync("wl-paste", ["--primary", "--no-newline"]));
+        Assert.True(exit == 0, output);
+        Assert.Equal(primary, output);
+        (exit, output) = RunUntilCompleted(platform, () => sway.RunToolAsync("wl-paste", ["--no-newline"]));
+        Assert.Equal(clipboard, output);
+    }
+
+    [Fact]
+    public void PrimarySelectionReadsOtherClientsSelection()
+    {
+        Require("wl-copy");
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        OnSeat(platform, () => seat.AddKeyboard());
+        WaylandWindow window = PresentedWindow(platform);
+        RunUntil(platform, () => window.IsActive, describe: sway.ReadLog);
+
+        const string text = "selected by wl-copy — ünïcode";
+        var (exit, _) = RunUntilCompleted(platform, () => sway.RunToolAsync("sh", ["-c", "wl-copy --primary \"$0\" >/dev/null 2>&1 </dev/null", text]));
+        Assert.Equal(0, exit);
+        RunUntil(platform, () => !platform.Clipboard.OwnsPrimary && platform.Clipboard.PrimaryMimeTypes.Count > 0, describe: sway.ReadLog);
+        Assert.Contains("text/plain;charset=utf-8", platform.Clipboard.PrimaryMimeTypes);
+        Assert.Equal(text, platform.ReadFromPrimary()?.Text);
+    }
+
+    [Fact]
+    public void ActivateTakesFocusWithATokenFromTheLatestPress()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        OnSeat(platform, () => seat.AddKeyboard());
+        WaylandWindow first = PresentedWindow(platform, new WindowOptions { AppId = "dev.gpui.test" });
+        WaylandWindow second = PresentedWindow(platform);
+        // Sway focuses the newest window.
+        RunUntil(platform, () => second.IsActive && !first.IsActive, describe: sway.ReadLog);
+        OnSeat(platform, () => seat.Tap(KeyA));
+        RunUntil(platform, () => platform.ActivationContext is not null);
+
+        first.Activate();
+        Assert.Equal(1, first.PendingActivationTokens);
+        RunUntil(platform, () => first.IsActive && !second.IsActive, describe: sway.ReadLog);
+        Assert.Equal(0, first.PendingActivationTokens);
+        Assert.Equal(1, first.ActivationRequests);
+    }
+
+    [Fact]
+    public void ImeComposesIntoTheInputHandlerAndTracksTheCaret()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        OnSeat(platform, () =>
+        {
+            seat.AddKeyboard();
+            seat.AddInputMethod();
+        });
+        WaylandWindow window = PresentedWindow(platform);
+        var handler = new RecordingInputHandler();
+        window.SetInputHandler(handler);
+        RunUntil(platform, () => platform.ImeEnabled, describe: () => $"text input {platform.TextInputProxy}, entered {platform.TextInputSurface}\n{sway.ReadLog()}");
+        Assert.Equal(handler.CaretBounds, platform.LastImeRectangle);
+        OnSeat(platform, () => Assert.True(seat.WaitFor(s => s.Active), "the input method was not activated"));
+
+        // Pre-edit: "かな" with the cursor after it (byte offsets 6..6 → UTF-16 2..2).
+        OnSeat(platform, () => seat.Preedit("かな", 6, 6));
+        RunUntil(platform, () => handler.Calls.Count > 0);
+        Assert.Equal("mark \"かな\" sel 2..2", handler.Calls[0]);
+        Assert.Equal("かな", handler.Text);
+
+        // The caret moved: the next frame sends a new cursor rectangle.
+        handler.CaretBounds = new Bounds<Pixels>(new Point<Pixels>(70, 20), new Size<Pixels>(2, 16));
+        window.RequestFrame();
+        RunUntil(platform, () => platform.LastImeRectangle == handler.CaretBounds);
+
+        // Commit replaces the marked text.
+        OnSeat(platform, () => seat.CommitString("仮名"));
+        RunUntil(platform, () => handler.Text == "仮名", describe: () => string.Join("; ", handler.Calls));
+        Assert.Contains("replace none \"仮名\"", handler.Calls);
+        Assert.Null(handler.Marked);
+
+        // One ASCII character arrives as a key press, so bindings see it; unhandled, it is typed.
+        OnSeat(platform, () => seat.CommitString("x"));
+        RunUntil(platform, () => handler.Text == "仮名x", describe: () => string.Join("; ", handler.Calls));
+
+        // No input handler: the text input is disabled and the input method deactivated.
+        window.SetInputHandler(null);
+        Assert.False(platform.ImeEnabled);
+        OnSeat(platform, () => Assert.True(seat.WaitFor(s => !s.Active), "the input method stayed active"));
+    }
+
+    [Fact]
+    public void DeadKeysComposeThroughTheInputHandler()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        OnSeat(platform, () => seat.AddKeyboard("us", "intl"));
+        WaylandWindow window = PresentedWindow(platform);
+        var handler = new RecordingInputHandler();
+        window.SetInputHandler(handler);
+        RunUntil(platform, () => window.IsActive && platform.Keyboard.HasKeymap);
+        if (!platform.Keyboard.HasCompose)
+        {
+            Assert.Skip("No Compose table for this locale.");
+        }
+        Assert.Equal("English (US, intl., with dead keys)", platform.KeyboardLayout.Name);
+
+        OnSeat(platform, () => seat.Tap(KeyApostrophe, KeyE));
+        RunUntil(platform, () => handler.Text == "é", describe: () => string.Join("; ", handler.Calls));
+        Assert.Equal(["mark \"´\" sel none", "replace none \"é\""], handler.Calls);
+    }
+
+    [Fact]
+    public void ServerSideDecorationsAreNegotiated()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        // Sway draws borders on tiled windows whatever the client asks; floating ones get their choice.
+        WaylandWindow window = PresentedWindow(platform, new WindowOptions { WindowDecorations = WindowDecorations.Server, AppId = "floating" });
+        RunUntil(platform, () => window.ServerSideDecorations, describe: sway.ReadLog);
+        Assert.Equal(Decorations.Server, window.Decorations);
+
+        window.RequestDecorations(WindowDecorations.Client);
+        RunUntil(platform, () => !window.ServerSideDecorations, describe: sway.ReadLog);
+        Assert.Equal(WindowDecorations.Client, window.Decorations.Kind);
+    }
+
+    [Fact]
+    public void CursorShapesGoThroughTheCursorShapeProtocol()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        WaylandWindow window = PresentedWindow(platform);
+        OnSeat(platform, () => seat.AddPointer(100, 100, SwayFixture.OutputWidth, SwayFixture.OutputHeight));
+        RunUntil(platform, () => platform.HasPointer && platform.CursorShapeDevice != 0, describe: sway.ReadLog);
+        // Headless Sway doesn't route the virtual pointer's motion to clients, so enter by hand: the
+        // compositor ignores set_shape from an unfocused client but rejects unknown shapes with a
+        // protocol error, which checks every mapped value.
+        platform.OnPointerEnter(0, window.Surface, 10, 10);
+        foreach (CursorStyle style in Enum.GetValues<CursorStyle>().Where(s => s != CursorStyle.None))
+        {
+            window.SetCursorStyle(style);
+            Assert.Equal(WaylandPlatform.CursorShape(style), platform.LastCursorShape);
+        }
+        platform.Roundtrip();
+        Assert.Equal(9u, WaylandPlatform.CursorShape(CursorStyle.IBeam));
+        Assert.Equal(4u, WaylandPlatform.CursorShape(CursorStyle.PointingHand));
+    }
+}
+
+/// <summary>wp_fractional_scale_v1 + wp_viewporter on a real compositor (Weston 13 has no fractional scaling).</summary>
+[SupportedOSPlatform("linux")]
+public sealed class WaylandFractionalScaleTests(FractionalSway sway) : IClassFixture<FractionalSway>
+{
+    [Fact]
+    public void FractionalScaleDrawsDevicePixelBuffersThroughTheViewport()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        WaylandWindow window = OpenRawWindow(platform);
+        var scene = new Scene();
+        scene.Finish();
+        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        float? reportedScale = null;
+        window.Callbacks.Resize = (_, scale) => reportedScale = scale;
+        window.RequestFrame();
+        RunUntil(platform, () => window.ScaleFactor == 1.5f && window.LastCommittedBuffer is not null, describe: sway.ReadLog);
+        platform.ProcessPendingEvents();
+        Assert.Equal(1.5f, reportedScale);
+        window.RequestFrame();
+        int expectedWidth = (int)MathF.Round(window.ContentSize.Width.Value * 1.5f);
+        RunUntil(platform, () => window.LastCommittedBuffer?.Width == expectedWidth, describe: () => $"{window.LastCommittedBuffer?.Width} for {window.ContentSize}");
+        // The output is 640 device pixels wide at 1.5: the tiled window is that wide in logical pixels / 1.5.
+        Assert.InRange(window.ContentSize.Width.Value, SwayFixture.OutputWidth / 1.5f - 1, SwayFixture.OutputWidth / 1.5f);
+        platform.Roundtrip();
+    }
+}
