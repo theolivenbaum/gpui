@@ -1,4 +1,7 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace Gpui.Imaging;
 
@@ -60,6 +63,9 @@ internal sealed class Vp8Decoder
     private readonly byte[] _leftBorderY = new byte[17], _leftBorderU = new byte[9], _leftBorderV = new byte[9];
 
     private Vp8Decoder(ReadOnlyMemory<byte> data) => _data = data;
+
+    /// <summary>A decoder with the normal loop filter and no frame, for testing <see cref="EdgeFilter"/>.</summary>
+    internal static Vp8Decoder ForFilterTests() => new(default);
 
     public int Width => _width;
 
@@ -937,72 +943,185 @@ internal sealed class Vp8Decoder
         int mbEdge = ((level + 2) * 2) + interior;
         int subEdge = (level * 2) + interior;
         bool inner = mb.LumaMode == BPred || (!mb.CoeffsSkipped && mb.NonZeroDct);
-        // Across vertical edges (step 1 along a row), then across horizontal edges (step = stride).
+        int lumaTop = mby * 16 * lumaWidth, lumaLeft = mbx * 16;
+        int chromaTop = mby * 8 * chromaWidth, chromaLeft = mbx * 8;
+        // Across vertical edges (step 1 along a row; the 16 or 8 pixels along the edge are a row apart), then across
+        // horizontal edges (step = stride; the pixels along the edge are adjacent).
         if (mbx > 0)
         {
-            for (int y = 0; y < 16; y++)
-            {
-                EdgeFilter(_y, ((((mby * 16) + y) * lumaWidth) + (mbx * 16)), 1, mbEdge, interior, hev, macroblockEdge: true);
-            }
+            FilterEdge(_y, lumaTop + lumaLeft, 1, lumaWidth, 16, mbEdge, interior, hev, macroblockEdge: true);
             if (!_simpleFilter)
             {
-                for (int y = 0; y < 8; y++)
-                {
-                    EdgeFilter(_u, ((((mby * 8) + y) * chromaWidth) + (mbx * 8)), 1, mbEdge, interior, hev, macroblockEdge: true);
-                    EdgeFilter(_v, ((((mby * 8) + y) * chromaWidth) + (mbx * 8)), 1, mbEdge, interior, hev, macroblockEdge: true);
-                }
+                FilterEdge(_u, chromaTop + chromaLeft, 1, chromaWidth, 8, mbEdge, interior, hev, macroblockEdge: true);
+                FilterEdge(_v, chromaTop + chromaLeft, 1, chromaWidth, 8, mbEdge, interior, hev, macroblockEdge: true);
             }
         }
         if (inner)
         {
             for (int x = 4; x < 16; x += 4)
             {
-                for (int y = 0; y < 16; y++)
-                {
-                    EdgeFilter(_y, ((((mby * 16) + y) * lumaWidth) + (mbx * 16) + x), 1, subEdge, interior, hev, macroblockEdge: false);
-                }
+                FilterEdge(_y, lumaTop + lumaLeft + x, 1, lumaWidth, 16, subEdge, interior, hev, macroblockEdge: false);
             }
             if (!_simpleFilter)
             {
-                for (int y = 0; y < 8; y++)
-                {
-                    EdgeFilter(_u, ((((mby * 8) + y) * chromaWidth) + (mbx * 8) + 4), 1, subEdge, interior, hev, macroblockEdge: false);
-                    EdgeFilter(_v, ((((mby * 8) + y) * chromaWidth) + (mbx * 8) + 4), 1, subEdge, interior, hev, macroblockEdge: false);
-                }
+                FilterEdge(_u, chromaTop + chromaLeft + 4, 1, chromaWidth, 8, subEdge, interior, hev, macroblockEdge: false);
+                FilterEdge(_v, chromaTop + chromaLeft + 4, 1, chromaWidth, 8, subEdge, interior, hev, macroblockEdge: false);
             }
         }
         if (mby > 0)
         {
-            for (int x = 0; x < 16; x++)
-            {
-                EdgeFilter(_y, (mby * 16 * lumaWidth) + (mbx * 16) + x, lumaWidth, mbEdge, interior, hev, macroblockEdge: true);
-            }
+            FilterEdge(_y, lumaTop + lumaLeft, lumaWidth, 1, 16, mbEdge, interior, hev, macroblockEdge: true);
             if (!_simpleFilter)
             {
-                for (int x = 0; x < 8; x++)
-                {
-                    EdgeFilter(_u, (mby * 8 * chromaWidth) + (mbx * 8) + x, chromaWidth, mbEdge, interior, hev, macroblockEdge: true);
-                    EdgeFilter(_v, (mby * 8 * chromaWidth) + (mbx * 8) + x, chromaWidth, mbEdge, interior, hev, macroblockEdge: true);
-                }
+                FilterEdge(_u, chromaTop + chromaLeft, chromaWidth, 1, 8, mbEdge, interior, hev, macroblockEdge: true);
+                FilterEdge(_v, chromaTop + chromaLeft, chromaWidth, 1, 8, mbEdge, interior, hev, macroblockEdge: true);
             }
         }
         if (inner)
         {
             for (int y = 4; y < 16; y += 4)
             {
-                for (int x = 0; x < 16; x++)
-                {
-                    EdgeFilter(_y, ((((mby * 16) + y) * lumaWidth) + (mbx * 16) + x), lumaWidth, subEdge, interior, hev, macroblockEdge: false);
-                }
+                FilterEdge(_y, lumaTop + (y * lumaWidth) + lumaLeft, lumaWidth, 1, 16, subEdge, interior, hev, macroblockEdge: false);
             }
             if (!_simpleFilter)
             {
-                for (int x = 0; x < 8; x++)
-                {
-                    EdgeFilter(_u, ((((mby * 8) + 4) * chromaWidth) + (mbx * 8) + x), chromaWidth, subEdge, interior, hev, macroblockEdge: false);
-                    EdgeFilter(_v, ((((mby * 8) + 4) * chromaWidth) + (mbx * 8) + x), chromaWidth, subEdge, interior, hev, macroblockEdge: false);
-                }
+                FilterEdge(_u, chromaTop + (4 * chromaWidth) + chromaLeft, chromaWidth, 1, 8, subEdge, interior, hev, macroblockEdge: false);
+                FilterEdge(_v, chromaTop + (4 * chromaWidth) + chromaLeft, chromaWidth, 1, 8, subEdge, interior, hev, macroblockEdge: false);
             }
+        }
+    }
+
+    /// <summary>
+    /// Filters <paramref name="count"/> pixels along one edge: pixel <c>i</c>'s <c>q0</c> is
+    /// <c>q0 + i * along</c>, and <paramref name="step"/> walks across the edge. The normal filter runs 8 pixels at a
+    /// time where SIMD is available.
+    /// </summary>
+    private void FilterEdge(byte[] px, int q0, int step, int along, int count, int edgeLimit, int interior, int hevThreshold, bool macroblockEdge)
+    {
+        if (!_simpleFilter && Vector128.IsHardwareAccelerated)
+        {
+            for (int i = 0; i < count; i += 8)
+            {
+                EdgeFilter8(px, q0 + (i * along), step, along, edgeLimit, interior, hevThreshold, macroblockEdge);
+            }
+            return;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            EdgeFilter(px, q0 + (i * along), step, edgeLimit, interior, hevThreshold, macroblockEdge);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="EdgeFilter"/> (the normal filter) for 8 pixels along an edge at once, in 16-bit lanes: every branch of
+    /// the scalar filter becomes a lane mask, so each lane computes exactly what the scalar filter would.
+    /// </summary>
+    internal static void EdgeFilter8(byte[] px, int q0, int step, int along, int edgeLimit, int interior, int hevThreshold, bool macroblockEdge)
+    {
+        Vector128<short> p3 = LoadLanes(px, q0 - (4 * step), along), p2 = LoadLanes(px, q0 - (3 * step), along);
+        Vector128<short> p1 = LoadLanes(px, q0 - (2 * step), along), p0 = LoadLanes(px, q0 - step, along);
+        Vector128<short> q0v = LoadLanes(px, q0, along), q1 = LoadLanes(px, q0 + step, along);
+        Vector128<short> q2 = LoadLanes(px, q0 + (2 * step), along), q3 = LoadLanes(px, q0 + (3 * step), along);
+
+        var limit = Vector128.Create((short)interior);
+        Vector128<short> simpleOk = Vector128.LessThanOrEqual(
+            (Vector128.Abs(p0 - q0v) * 2) + Vector128.ShiftRightArithmetic(Vector128.Abs(p1 - q1), 1), Vector128.Create((short)edgeLimit));
+        Vector128<short> filter = simpleOk
+            & Vector128.LessThanOrEqual(Vector128.Abs(p3 - p2), limit)
+            & Vector128.LessThanOrEqual(Vector128.Abs(p2 - p1), limit)
+            & Vector128.LessThanOrEqual(Vector128.Abs(p1 - p0), limit)
+            & Vector128.LessThanOrEqual(Vector128.Abs(q3 - q2), limit)
+            & Vector128.LessThanOrEqual(Vector128.Abs(q2 - q1), limit)
+            & Vector128.LessThanOrEqual(Vector128.Abs(q1 - q0v), limit);
+        if (filter == Vector128<short>.Zero)
+        {
+            return;
+        }
+        var threshold = Vector128.Create((short)hevThreshold);
+        Vector128<short> hev = Vector128.GreaterThan(Vector128.Abs(p1 - p0), threshold) | Vector128.GreaterThan(Vector128.Abs(q1 - q0v), threshold);
+
+        // Signed values (U2S).
+        var bias = Vector128.Create((short)128);
+        Vector128<short> sp2 = p2 - bias, sp1 = p1 - bias, sp0 = p0 - bias, sq0 = q0v - bias, sq1 = q1 - bias, sq2 = q2 - bias;
+
+        // CommonAdjust, with the outer taps where `outerMask` is set.
+        Vector128<short> CommonAdjust(Vector128<short> outerMask, out Vector128<short> newP0, out Vector128<short> newQ0)
+        {
+            Vector128<short> outer = Clamp128(sp1 - sq1) & outerMask;
+            Vector128<short> a = Clamp128(outer + ((sq0 - sp0) * 3));
+            Vector128<short> b = Vector128.ShiftRightArithmetic(Clamp128(a + Vector128.Create((short)3)), 3);
+            a = Vector128.ShiftRightArithmetic(Clamp128(a + Vector128.Create((short)4)), 3);
+            newQ0 = S2U(sq0 - a);
+            newP0 = S2U(sp0 + b);
+            return a;
+        }
+
+        Vector128<short> outP2 = p2, outP1 = p1, outP0, outQ0, outQ1 = q1, outQ2 = q2;
+        if (macroblockEdge)
+        {
+            // hev: the common adjustment with outer taps; otherwise the wide filter over p2..q2.
+            CommonAdjust(Vector128<short>.AllBitsSet, out Vector128<short> hevP0, out Vector128<short> hevQ0);
+            Vector128<short> w = Clamp128(Clamp128(sp1 - sq1) + ((sq0 - sp0) * 3));
+            Vector128<short> a = Clamp128(Vector128.ShiftRightArithmetic((w * 27) + Vector128.Create((short)63), 7));
+            Vector128<short> wideQ0 = S2U(sq0 - a), wideP0 = S2U(sp0 + a);
+            a = Clamp128(Vector128.ShiftRightArithmetic((w * 18) + Vector128.Create((short)63), 7));
+            Vector128<short> wideQ1 = S2U(sq1 - a), wideP1 = S2U(sp1 + a);
+            a = Clamp128(Vector128.ShiftRightArithmetic((w * 9) + Vector128.Create((short)63), 7));
+            Vector128<short> wideQ2 = S2U(sq2 - a), wideP2 = S2U(sp2 + a);
+            outP0 = Vector128.ConditionalSelect(hev, hevP0, wideP0);
+            outQ0 = Vector128.ConditionalSelect(hev, hevQ0, wideQ0);
+            outP1 = Vector128.ConditionalSelect(hev, p1, wideP1);
+            outQ1 = Vector128.ConditionalSelect(hev, q1, wideQ1);
+            outP2 = Vector128.ConditionalSelect(hev, p2, wideP2);
+            outQ2 = Vector128.ConditionalSelect(hev, q2, wideQ2);
+        }
+        else
+        {
+            Vector128<short> a = CommonAdjust(hev, out outP0, out outQ0);
+            a = Vector128.ShiftRightArithmetic(a + Vector128<short>.One, 1);
+            outQ1 = Vector128.ConditionalSelect(hev, q1, S2U(sq1 - a));
+            outP1 = Vector128.ConditionalSelect(hev, p1, S2U(sp1 + a));
+        }
+        if (macroblockEdge)
+        {
+            StoreLanes(px, q0 - (3 * step), along, Vector128.ConditionalSelect(filter, outP2, p2));
+            StoreLanes(px, q0 + (2 * step), along, Vector128.ConditionalSelect(filter, outQ2, q2));
+        }
+        StoreLanes(px, q0 - (2 * step), along, Vector128.ConditionalSelect(filter, outP1, p1));
+        StoreLanes(px, q0 - step, along, Vector128.ConditionalSelect(filter, outP0, p0));
+        StoreLanes(px, q0, along, Vector128.ConditionalSelect(filter, outQ0, q0v));
+        StoreLanes(px, q0 + step, along, Vector128.ConditionalSelect(filter, outQ1, q1));
+
+        static Vector128<short> Clamp128(Vector128<short> v) => Vector128.Min(Vector128.Max(v, Vector128.Create((short)-128)), Vector128.Create((short)127));
+
+        static Vector128<short> S2U(Vector128<short> v) => Clamp128(v) + Vector128.Create((short)128);
+    }
+
+    /// <summary>8 pixels <paramref name="along"/> apart, widened to 16 bits.</summary>
+    private static Vector128<short> LoadLanes(byte[] px, int index, int along)
+    {
+        if (along == 1)
+        {
+            ulong bytes = BinaryPrimitives.ReadUInt64LittleEndian(px.AsSpan(index, 8));
+            return Vector128.WidenLower(Vector128.CreateScalarUnsafe(bytes).AsByte()).AsInt16();
+        }
+        ReadOnlySpan<byte> span = px.AsSpan(index, (7 * along) + 1);
+        return Vector128.Create(span[0], span[along], span[2 * along], span[3 * along], span[4 * along], span[5 * along], span[6 * along], (short)span[7 * along]);
+    }
+
+    /// <summary>Writes 8 lanes holding 0..255 back as pixels <paramref name="along"/> apart.</summary>
+    private static void StoreLanes(byte[] px, int index, int along, Vector128<short> value)
+    {
+        Vector128<byte> bytes = Vector128.Narrow(value.AsUInt16(), value.AsUInt16());
+        if (along == 1)
+        {
+            BinaryPrimitives.WriteUInt64LittleEndian(px.AsSpan(index, 8), bytes.AsUInt64().ToScalar());
+            return;
+        }
+        Span<byte> span = px.AsSpan(index, (7 * along) + 1);
+        for (int i = 0; i < 8; i++)
+        {
+            span[i * along] = bytes.GetElement(i);
         }
     }
 
@@ -1013,7 +1132,7 @@ internal sealed class Vp8Decoder
     private static byte S2U(int v) => (byte)(Clamp128(v) + 128);
 
     /// <summary>Filters across the edge before pixel <paramref name="q0"/>; <paramref name="step"/> walks across it.</summary>
-    private void EdgeFilter(byte[] px, int q0, int step, int edgeLimit, int interior, int hevThreshold, bool macroblockEdge)
+    internal void EdgeFilter(byte[] px, int q0, int step, int edgeLimit, int interior, int hevThreshold, bool macroblockEdge)
     {
         int p0i = q0 - step, p1i = q0 - (2 * step), q1i = q0 + step;
         bool simpleOk = (Math.Abs(px[p0i] - px[q0]) * 2) + (Math.Abs(px[p1i] - px[q1i]) / 2) <= edgeLimit;
@@ -1086,7 +1205,7 @@ internal sealed class Vp8Decoder
 
     private static byte Clip(int v) => (byte)Math.Clamp(v >> 6, 0, 255);
 
-    private static void SetPixel(Span<byte> rgba, int y, int u, int v)
+    internal static void SetPixel(Span<byte> rgba, int y, int u, int v)
     {
         int yy = MulHi(y, 19077);
         rgba[0] = Clip(yy + MulHi(v, 26149) - 14234);
@@ -1095,9 +1214,6 @@ internal sealed class Vp8Decoder
         rgba[3] = 255;
     }
 
-    private static int Fancy(int main, int secondary1, int secondary2, int tertiary) =>
-        ((9 * main) + (3 * secondary1) + (3 * secondary2) + tertiary + 8) / 16;
-
     /// <summary>YUV 4:2:0 to RGBA with libwebp-style bilinear ("fancy") chroma upsampling.</summary>
     private byte[] ToRgba()
     {
@@ -1105,6 +1221,8 @@ internal sealed class Vp8Decoder
         byte[] rgba = new byte[width * height * 4];
         int lumaStride = _mbWidth * 16, chromaStride = _mbWidth * 8;
         int chromaHeight = (height + 1) / 2;
+        // Each row's chroma, upsampled to one value per pixel (reused for every row).
+        int[] rowU = new int[width], rowV = new int[width];
         for (int y = 0; y < height; y++)
         {
             // Each luma row sits between chroma rows: the nearer one (weight 3) and the farther (weight 1).
@@ -1121,35 +1239,73 @@ internal sealed class Vp8Decoder
             }
             Span<byte> outRow = rgba.AsSpan(y * width * 4, width * 4);
             ReadOnlySpan<byte> yRow = _y.AsSpan(y * lumaStride, width);
-            ReadOnlySpan<byte> u1 = _u.AsSpan(near * chromaStride), u2 = _u.AsSpan(far * chromaStride);
-            ReadOnlySpan<byte> v1 = _v.AsSpan(near * chromaStride), v2 = _v.AsSpan(far * chromaStride);
-            FillRow(outRow, yRow, u1, u2, v1, v2, width);
+            UpsampleRow(rowU, _u.AsSpan(near * chromaStride), _u.AsSpan(far * chromaStride), width);
+            UpsampleRow(rowV, _v.AsSpan(near * chromaStride), _v.AsSpan(far * chromaStride), width);
+            FillRow(outRow, yRow, rowU, rowV);
         }
         return rgba;
     }
 
-    private static void FillRow(Span<byte> output, ReadOnlySpan<byte> y, ReadOnlySpan<byte> u1, ReadOnlySpan<byte> u2, ReadOnlySpan<byte> v1, ReadOnlySpan<byte> v2, int width)
+    /// <summary>
+    /// One row's chroma at every pixel: libwebp's fancy upsampling weighs the nearer chroma sample 9, the two next 3 and
+    /// the diagonal 1 (<c>(9a + 3b + 3c + d + 8) / 16</c>). With <c>r = 3·near + far</c> per chroma column, a pixel is
+    /// <c>(3·r[main] + r[other] + 8) >> 4</c>; the first and last pixels have one column.
+    /// </summary>
+    private static void UpsampleRow(Span<int> output, ReadOnlySpan<byte> near, ReadOnlySpan<byte> far, int width)
     {
-        SetPixel(output, y[0], Fancy(u1[0], u1[0], u2[0], u2[0]), Fancy(v1[0], v1[0], v2[0], v2[0]));
         int chromaWidth = (width + 1) / 2;
+        int previous = (3 * near[0]) + far[0];
+        output[0] = ((4 * previous) + 8) >> 4;
         // Pixels 1,2 / 3,4 / ... sit between chroma columns c and c + 1.
         int x = 1;
-        for (int c = 0; c + 1 < chromaWidth && x + 1 < width + 1; c++)
+        for (int c = 0; c + 1 < chromaWidth; c++)
         {
-            if (x < width)
-            {
-                SetPixel(output.Slice(x * 4), y[x], Fancy(u1[c], u1[c + 1], u2[c], u2[c + 1]), Fancy(v1[c], v1[c + 1], v2[c], v2[c + 1]));
-            }
+            int next = (3 * near[c + 1]) + far[c + 1];
+            output[x] = ((3 * previous) + next + 8) >> 4;
             if (x + 1 < width)
             {
-                SetPixel(output.Slice((x + 1) * 4), y[x + 1], Fancy(u1[c + 1], u1[c], u2[c + 1], u2[c]), Fancy(v1[c + 1], v1[c], v2[c + 1], v2[c]));
+                output[x + 1] = ((3 * next) + previous + 8) >> 4;
             }
+            previous = next;
             x += 2;
         }
         if (x < width)
         {
-            int c = chromaWidth - 1;
-            SetPixel(output.Slice(x * 4), y[x], Fancy(u1[c], u1[c], u2[c], u2[c]), Fancy(v1[c], v1[c], v2[c], v2[c]));
+            output[x] = ((4 * previous) + 8) >> 4;
+        }
+    }
+
+    /// <summary>BT.601 YUV to RGBA with libwebp's 14-bit fixed point (<c>VP8YUVToR/G/B</c>), 8 pixels at a time where SIMD is available.</summary>
+    internal static void FillRow(Span<byte> output, ReadOnlySpan<byte> y, ReadOnlySpan<int> u, ReadOnlySpan<int> v)
+    {
+        int width = y.Length;
+        int x = 0;
+        if (Vector256.IsHardwareAccelerated && width >= 8)
+        {
+            Span<int> pixels = MemoryMarshal.Cast<byte, int>(output);
+            ref byte yRef = ref MemoryMarshal.GetReference(y);
+            var max = Vector256.Create(255 << 6);
+            var alpha = Vector256.Create(unchecked((int)0xFF000000));
+            for (; x + 8 <= width; x += 8)
+            {
+                Vector128<byte> luma = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<ulong>(ref Unsafe.Add(ref yRef, x))).AsByte();
+                (Vector128<uint> lumaLow, Vector128<uint> lumaHigh) = Vector128.Widen(Vector128.WidenLower(luma));
+                Vector256<int> yy = Vector256.ShiftRightArithmetic(Vector256.Create(lumaLow, lumaHigh).AsInt32() * 19077, 8);
+                Vector256<int> cu = Vector256.Create(u.Slice(x, 8));
+                Vector256<int> cv = Vector256.Create(v.Slice(x, 8));
+                Vector256<int> r = yy + Vector256.ShiftRightArithmetic(cv * 26149, 8) - Vector256.Create(14234);
+                Vector256<int> g = yy - Vector256.ShiftRightArithmetic(cu * 6419, 8) - Vector256.ShiftRightArithmetic(cv * 13320, 8) + Vector256.Create(8708);
+                Vector256<int> b = yy + Vector256.ShiftRightArithmetic(cu * 33050, 8) - Vector256.Create(17685);
+                // Clip(v) = clamp(v >> 6, 0, 255), the same as clamping before the shift.
+                r = Vector256.ShiftRightArithmetic(Vector256.Min(Vector256.Max(r, Vector256<int>.Zero), max), 6);
+                g = Vector256.ShiftRightArithmetic(Vector256.Min(Vector256.Max(g, Vector256<int>.Zero), max), 6);
+                b = Vector256.ShiftRightArithmetic(Vector256.Min(Vector256.Max(b, Vector256<int>.Zero), max), 6);
+                (r | Vector256.ShiftLeft(g, 8) | Vector256.ShiftLeft(b, 16) | alpha).CopyTo(pixels.Slice(x, 8));
+            }
+        }
+        for (; x < width; x++)
+        {
+            SetPixel(output.Slice(x * 4), y[x], u[x], v[x]);
         }
     }
 

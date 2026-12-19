@@ -1130,7 +1130,13 @@ Last updated: 2026-12-19 (Linux container session).
   intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),
   animation (`ANIM`/`ANMF`, offsets, blend/no-blend, dispose to transparent). Fixtures from Pillow/libwebp
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
-  every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
+  every alpha filter and frame blending. ✅ VP8 SIMD: the normal loop filter runs 8 pixels along an edge at once in
+  16-bit lanes (every scalar branch a lane mask; vertical edges gather/scatter their rows), and YUV → RGBA converts
+  8 pixels at a time after a scalar fancy-upsampling pass per row (`r = 3·near + far` per chroma column). Bit-identical
+  to the scalar code (`VectorizedLoopFilterMatchesTheScalarOne`, `VectorizedColorConversionMatchesTheScalarOne`,
+  mutation-checked; the libwebp fixtures still match). A 1920×1080 q80 lossy image decodes in 34 ms instead of 48 ms,
+  a noisier 1280×800 q60 one in 25 ms instead of 35 ms (medians of 15×5 decodes, 3 processes each, interleaved).
+  Left scalar: the boolean decoder, IDCT and prediction (the simple loop filter too).
 - ✅ Imaging: APNG (`PngDecoder.DecodeAnimation`, the `image` crate's `ApngDecoder` over png 0.18: fcTL/fdAT sequence
   and bounds checks, blend source/over in straight RGBA8 with `Rgba::blend`'s float truncation, dispose
   none/background/previous, delays, `num_plays` as the loop count, frames until the first error; 16-bit APNGs are

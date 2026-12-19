@@ -326,4 +326,70 @@ public class WebPSyntheticTests
         Assert.Equal(opaque.Pixels.AsSpan(outside * 4, 4).ToArray(), third.Pixels.AsSpan(outside * 4, 4).ToArray());
         Assert.Equal([10, 20, 30], image.Frames.Select(f => (int)f.Delay.TotalMilliseconds));
     }
+
+    // The vectorized YUV → RGBA rows match the scalar conversion everywhere, clamping included (every Y with extreme and
+    // random chroma; widths that leave a scalar tail).
+    [Fact]
+    public void VectorizedColorConversionMatchesTheScalarOne()
+    {
+        var random = new Random(7);
+        foreach (int width in new[] { 1, 7, 8, 9, 31, 256 })
+        {
+            byte[] y = new byte[width];
+            int[] u = new int[width], v = new int[width];
+            for (int trial = 0; trial < 64; trial++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    y[x] = (byte)((trial * 4) + x);
+                    u[x] = (trial & 3) switch { 0 => 0, 1 => 255, _ => random.Next(256) };
+                    v[x] = (trial & 3) switch { 0 => 255, 1 => 0, _ => random.Next(256) };
+                }
+                byte[] vector = new byte[width * 4], scalar = new byte[width * 4];
+                Vp8Decoder.FillRow(vector, y, u, v);
+                for (int x = 0; x < width; x++)
+                {
+                    Vp8Decoder.SetPixel(scalar.AsSpan(x * 4), y[x], u[x], v[x]);
+                }
+                Assert.Equal(scalar, vector);
+            }
+        }
+    }
+
+    // The 8-lane loop filter changes exactly the pixels the scalar one does, across both edge directions, macroblock
+    // and inner edges, every threshold regime (flat areas that filter, hev lanes, lanes over the interior limit).
+    [Fact]
+    public void VectorizedLoopFilterMatchesTheScalarOne()
+    {
+        var decoder = Vp8Decoder.ForFilterTests();
+        var random = new Random(11);
+        const int stride = 24;
+        for (int trial = 0; trial < 4000; trial++)
+        {
+            byte[] image = new byte[stride * stride];
+            int smooth = trial % 4;
+            int baseline = random.Next(256);
+            for (int i = 0; i < image.Length; i++)
+            {
+                // Mostly smooth content (so the filter runs), with jumps and noise of varying size.
+                int noise = smooth switch { 0 => random.Next(3), 1 => random.Next(12), 2 => random.Next(40), _ => random.Next(256) };
+                image[i] = (byte)Math.Clamp(baseline + noise - (noise / 2) + ((i % stride) >= 12 ? (trial % 7) * 9 : 0), 0, 255);
+            }
+            bool macroblock = (trial & 1) == 0;
+            bool vertical = (trial & 2) == 0;
+            int level = random.Next(64);
+            int interior = Math.Max(1, random.Next(level + 1));
+            int edgeLimit = macroblock ? ((level + 2) * 2) + interior : (level * 2) + interior;
+            int hev = level >= 40 ? 2 : level >= 15 ? 1 : 0;
+            int step = vertical ? 1 : stride, along = vertical ? stride : 1;
+            int q0 = (8 * stride) + 8;
+            byte[] scalar = (byte[])image.Clone(), vector = (byte[])image.Clone();
+            for (int i = 0; i < 8; i++)
+            {
+                decoder.EdgeFilter(scalar, q0 + (i * along), step, edgeLimit, interior, hev, macroblock);
+            }
+            Vp8Decoder.EdgeFilter8(vector, q0, step, along, edgeLimit, interior, hev, macroblock);
+            Assert.Equal(scalar, vector);
+        }
+    }
 }
