@@ -112,6 +112,13 @@ internal sealed unsafe partial class SeatClient : IDisposable
         Wl.wl_display_roundtrip(_display);
     }
 
+    /// <summary>Sends the keyboard's modifier and layout-group state (zwp_virtual_keyboard_v1.modifiers).</summary>
+    public void SetModifiers(uint depressed, uint latched, uint locked, uint group)
+    {
+        Proxy.Send(_keyboard, 2, WlArgument.UInt(depressed), WlArgument.UInt(latched), WlArgument.UInt(locked), WlArgument.UInt(group));
+        Wl.wl_display_roundtrip(_display);
+    }
+
     /// <summary>Presses and releases evdev keys in order (a full tap each).</summary>
     public void Tap(params uint[] keys)
     {

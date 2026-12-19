@@ -208,6 +208,30 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
     }
 
     [Fact]
+    public void KeyboardLayoutSwitchesNotifyGpui()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        int notified = 0;
+        platform.OnKeyboardLayoutChange(() => notified++);
+        OnSeat(platform, () => seat.AddKeyboard("us,de"));
+        WaylandWindow window = PresentedWindow(platform);
+        RunUntil(platform, () => window.IsActive && platform.Keyboard.HasKeymap, describe: sway.ReadLog);
+        Assert.Contains("English", platform.KeyboardLayout.Name, StringComparison.Ordinal);
+        // The first keymap only makes the layout known.
+        Assert.Equal(0, notified);
+        // Locking the second group switches to German.
+        OnSeat(platform, () => seat.SetModifiers(0, 0, 0, 1));
+        RunUntil(platform, () => notified == 1, describe: () => platform.KeyboardLayout.Name);
+        Assert.Contains("German", platform.KeyboardLayout.Name, StringComparison.Ordinal);
+        // Modifiers alone don't count.
+        OnSeat(platform, () => seat.SetModifiers(1, 0, 0, 1));
+        platform.Roundtrip();
+        platform.ProcessPendingEvents();
+        Assert.Equal(1, notified);
+    }
+
+    [Fact]
     public void ToplevelsAreExportedForPortalDialogs()
     {
         using WaylandPlatform platform = Connect(sway);

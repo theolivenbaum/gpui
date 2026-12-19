@@ -354,13 +354,14 @@ Last updated: 2026-12-19 (Linux container session).
   ✅ Damage tracking: the software path compares the new frame with the committed buffer (vectorized row compare) and
   sends `damage_buffer` for the changed bounding box; identical frames attach nothing (a bare commit keeps frame pacing).
   E2E: the damaged rectangle and a Weston screenshot after a partial repaint.
+  ✅ Keyboard layout change callback (keymap or locked group changes the layout name → `OnKeyboardLayoutChange` after
+  dispatch; Sway E2E with a two-layout virtual keyboard).
   ✅ `SetInputRegion` (wl_region, committed at once; Weston seat E2E: clicks outside pass through), `PlaySystemBell`
   (xdg_system_bell_v1.ring; 🧪 neither Weston 13 nor Sway 1.9 has it), xdg-foreign v2 (each toplevel exported; the focused
   window's `wayland:<handle>` is the portal dialogs' and OpenURI's parent; Sway E2E), pinch gestures
   (zwp_pointer_gestures_v1 → `PinchEvent` deltas; Sway E2E for the binding, decoding fed by hand — a virtual pointer can't pinch).
   ⬜ popups/layer-shell (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch (GPUI has
-  no touch events on Linux), cursor animation, text-input surrounding text/delete_surrounding_text, keyboard layout change
-  callback, changing the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog.
+  no touch events on Linux), cursor animation, text-input surrounding text/delete_surrounding_text, changing the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog.
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
   dialogs get the focused window's xdg-foreign handle as parent).

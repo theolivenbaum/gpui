@@ -601,6 +601,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     /// <summary>Delivers what listeners recorded to GPUI's window callbacks.</summary>
     internal void ProcessPendingEvents()
     {
+        if (_keyboardLayoutChangePending)
+        {
+            _keyboardLayoutChangePending = false;
+            KeyboardLayoutChanges++;
+            _keyboardLayoutChanged?.Invoke();
+        }
         foreach (WaylandWindow window in _windows.Values)
         {
             window.UpdateScale();
@@ -1402,13 +1408,24 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         }
     }
 
-    /// <summary>Rust's <c>handle_keyboard_layout_change</c>, without a GPUI callback to call yet.</summary>
+    private Action? _keyboardLayoutChanged;
+    private bool _keyboardLayoutChangePending;
+
+    public void OnKeyboardLayoutChange(Action callback) => _keyboardLayoutChanged = callback;
+
+    /// <summary>Times GPUI was told the layout changed (tests).</summary>
+    internal int KeyboardLayoutChanges { get; private set; }
+
+    /// <summary>Rust's <c>handle_keyboard_layout_change</c>: GPUI hears about it after dispatch returns.</summary>
     private void UpdateKeyboardLayout()
     {
         string name = _keyboard.HasKeymap ? _keyboard.LayoutName : KeyboardLayout.Unknown.Name;
         if (name != _keyboardLayout.Name)
         {
+            bool first = _keyboardLayout == KeyboardLayout.Unknown;
             _keyboardLayout = name == KeyboardLayout.Unknown.Name ? KeyboardLayout.Unknown : new KeyboardLayout(name, name);
+            // The first keymap isn't a change: the layout was just unknown until the seat sent it.
+            _keyboardLayoutChangePending |= !first;
         }
     }
 
