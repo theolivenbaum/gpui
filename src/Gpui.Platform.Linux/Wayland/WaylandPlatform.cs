@@ -205,6 +205,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     /// <summary>xdg_system_bell_v1, when the compositor has it (Rust's <c>play_system_bell</c>).</summary>
     internal nint SystemBell { get; private set; }
 
+    /// <summary>xdg_wm_dialog_v1, when the compositor has it: dialogs are marked modal (Rust's <c>globals.dialog</c>).</summary>
+    internal nint WmDialog { get; private set; }
+
+    /// <summary>The window with keyboard focus, which new dialogs and floating windows are parented to (as in Rust).</summary>
+    internal WaylandWindow? KeyboardFocusedWindow => _keyboardWindow is { IsDisposed: false } window ? window : null;
+
     /// <summary>zxdg_exporter_v2: handles for our toplevels that other clients (the portal) can parent dialogs to.</summary>
     internal nint XdgExporter { get; private set; }
 
@@ -729,11 +735,11 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 case PendingEventKind.CloseRequested:
                     if (window.Callbacks.ShouldClose?.Invoke() ?? true)
                     {
-                        window.Callbacks.Close?.Invoke();
+                        window.Close();
                     }
                     break;
                 case PendingEventKind.Closed:
-                    window.Callbacks.Close?.Invoke();
+                    window.Close();
                     break;
                 case PendingEventKind.VisibilityChanged:
                     window.Callbacks.VisibilityChange?.Invoke(window.Visibility);
@@ -867,6 +873,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 break;
             case "xdg_system_bell_v1":
                 SystemBell = Bind(name, Protocol.SystemBell, version, Protocol.SystemBellVersion);
+                break;
+            case "xdg_wm_dialog_v1":
+                WmDialog = Bind(name, Protocol.WmDialog, version, Protocol.WmDialogVersion);
                 break;
             case "zxdg_exporter_v2":
                 XdgExporter = Bind(name, Protocol.XdgExporter, version, Protocol.XdgExporterVersion);
@@ -1249,7 +1258,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             return;
         }
-        CursorStyle style = window.CursorStyle;
+        // A window blocked by a dialog shows the default cursor (Rust's pointer motion over a blocked window).
+        CursorStyle style = window.IsBlocked ? CursorStyle.Arrow : window.CursorStyle;
         if (style == CursorStyle.None)
         {
             Proxy.Send(_pointer, Op.PointerSetCursor, WlArgument.UInt(_pointerEnterSerial), WlArgument.Ptr(0), WlArgument.Int(0), WlArgument.Int(0));
@@ -2082,6 +2092,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         Proxy.Destroy(BackgroundEffectManager, Op.BackgroundEffectManagerDestroy);
         Proxy.Destroy(SystemBell, Op.SystemBellDestroy);
         Proxy.Destroy(XdgExporter, Op.XdgExporterDestroy);
+        Proxy.Destroy(WmDialog, Op.WmDialogDestroy);
         if (PointerGestures != 0)
         {
             Wl.wl_proxy_destroy(PointerGestures);

@@ -144,6 +144,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
             {
                 Proxy.SendString(_toplevel, Op.XdgToplevelSetAppId, appId);
             }
+            AdoptParent(options.Options.Kind);
             if (!_resizable)
             {
                 SetSizeLimits(_size, _size);
@@ -241,12 +242,89 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
         }
         Proxy.Destroy(positioner, Op.XdgPositionerDestroy);
         Proxy.AddListener(_popup, Listeners.XdgPopup, _self);
+        // Non-blocking: the parent keeps its input so it can dismiss the popup on clicks in its own window.
+        _parent = parent;
+        parent._children[this] = false;
         // A grab must reference a press, or the compositor declines it and dismisses the popup at once.
         if (popup.Grab && _platform.LatestPressSerial is var serial and not 0 && _platform.Seat != 0)
         {
             Proxy.Send(_popup, Op.XdgPopupGrab, WlArgument.Ptr(_platform.Seat), WlArgument.UInt(serial));
             PopupGrabbed = true;
         }
+    }
+
+    // ---- parents and children (Rust's `parent`/`children`) -----------------------------------
+
+    private WaylandWindow? _parent;
+    private readonly Dictionary<WaylandWindow, bool> _children = [];
+    private nint _dialog;
+    private bool _closed;
+
+    /// <summary>The xdg_dialog_v1 marking this dialog modal, when the compositor has xdg-dialog (tests).</summary>
+    internal nint DialogHandle => _dialog;
+
+    /// <summary>The toplevel this one was made transient for (tests).</summary>
+    internal WaylandWindow? Parent => _parent;
+
+    /// <summary>
+    /// Rust's toplevel branch: a window belongs to the window that had keyboard focus; floating windows and dialogs are
+    /// made transient for it (<c>xdg_toplevel.set_parent</c>), and a dialog is marked modal through xdg-dialog when the
+    /// compositor has it and blocks its parent's input until it goes away.
+    /// </summary>
+    private void AdoptParent(WindowKind kind)
+    {
+        WaylandWindow? parent = _platform.KeyboardFocusedWindow;
+        _parent = parent;
+        if (kind is WindowKind.Floating or WindowKind.Dialog && parent is { _toplevel: not 0 })
+        {
+            Proxy.Send(_toplevel, Op.XdgToplevelSetParent, WlArgument.Ptr(parent._toplevel));
+        }
+        if (kind == WindowKind.Dialog)
+        {
+            if (_platform.WmDialog != 0)
+            {
+                _dialog = Proxy.Create(_platform.WmDialog, Op.WmDialogGetXdgDialog, Protocol.Dialog, WlArgument.NewId, WlArgument.Ptr(_toplevel));
+                Proxy.Send(_dialog, Op.DialogSetModal);
+            }
+            if (parent is not null)
+            {
+                parent._children[this] = true;
+            }
+        }
+    }
+
+    /// <summary>A dialog of this window is open: its input is dropped (Rust's <c>is_blocked</c>).</summary>
+    internal bool IsBlocked
+    {
+        get
+        {
+            foreach (bool blocking in _children.Values)
+            {
+                if (blocking)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /// <summary>Rust's <c>close</c>: the window's children close with it, then its close callback runs once.</summary>
+    internal void Close()
+    {
+        if (_closed)
+        {
+            return;
+        }
+        _closed = true;
+        foreach (WaylandWindow child in _children.Keys.ToArray())
+        {
+            if (!child.IsDisposed)
+            {
+                child.Close();
+            }
+        }
+        Callbacks.Close?.Invoke();
     }
 
     /// <summary>The parent's window geometry, which popup anchor rects are relative to (Rust's <c>window_geometry</c>).</summary>
@@ -994,6 +1072,10 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
     /// <summary>Dispatches input and, for unhandled key presses, types the key's character (Rust's handle_input).</summary>
     internal void HandleInput(PlatformInput input)
     {
+        if (IsBlocked)
+        {
+            return;
+        }
         DispatchEventResult? result = Callbacks.Input?.Invoke(input);
         if (result is { Propagate: false })
         {
@@ -1010,7 +1092,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
     /// <summary>Applies input method or Compose output to the input handler (Rust's ImeInput::dispatch).</summary>
     internal void HandleIme(ImeInput ime)
     {
-        if (_inputHandler is not { } handler)
+        if (IsBlocked || _inputHandler is not { } handler)
         {
             return;
         }
@@ -1602,6 +1684,16 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
         _disposed = true;
         A11y?.Dispose();
         _platform.ForgetWindow(this);
+        if (_parent is { } parent && parent._children.Remove(this) && !parent.IsDisposed)
+        {
+            // An unblocked parent shows its own cursor again.
+            _platform.ApplyCursor(parent);
+        }
+        foreach (WaylandWindow child in _children.Keys)
+        {
+            child._parent = null;
+        }
+        _children.Clear();
         _vulkan?.Dispose();
         _vulkan = null;
         foreach (nint token in _activationTokens)
@@ -1622,6 +1714,9 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
         Proxy.Destroy(_decoration, Op.ToplevelDecorationDestroy);
         Proxy.Destroy(_viewport, Op.ViewportDestroy);
         Proxy.Destroy(_fractional, Op.FractionalScaleDestroy);
+        // The dialog goes before its toplevel, so the compositor can unapply its effects explicitly (as Rust).
+        Proxy.Destroy(_dialog, Op.DialogDestroy);
+        _dialog = 0;
         Proxy.Destroy(_toplevel, Op.XdgToplevelDestroy);
         Proxy.Destroy(_popup, Op.XdgPopupDestroy);
         _popup = 0;

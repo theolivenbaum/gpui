@@ -774,9 +774,16 @@ Last updated: 2026-12-19 (Linux container session).
   ✅ Layer shell (`WindowKind.LayerShell` + `WindowOptions.LayerShell`, `Window.SetExclusiveZone/SetExclusiveEdge`, on
   `zwlr_layer_shell_v1` v5: anchor, margin, exclusive zone/edge, keyboard interactivity, Rust's configured-size rule;
   `LayerShellNotSupportedException` without the protocol; tested on headless Sway in `WaylandLayerShellTests`, X11 opens
-  such windows as normal ones as Rust's does). ⬜ Layer-surface popups (`get_popup`, for `AnchoredPopup`).
-  ⬜ popups (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch (GPUI has
-  no touch events on Linux), cursor animation, changing the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog.
+  such windows as normal ones as Rust's does). ✅ Popups
+  (`AnchoredPopup` on xdg_popup, layer-surface parents via `get_popup`; see Popups above).
+  ✅ Parents and dialogs (Rust's `parent`/`children`): dialogs and floating windows belong to the keyboard-focused
+  window and are made transient for it (`xdg_toplevel.set_parent`); a dialog is marked modal with xdg-dialog-v1 when the
+  compositor has it (🧪: Weston 13 and Sway 1.9 don't), blocks its parent's input and IME (the parent shows the
+  default cursor) until it goes away; popups are non-blocking children; closing a window closes its children first
+  (`WaylandDialogTests` on Weston's seat, mutation-checked; `set_parent` seen in `WAYLAND_DEBUG`).
+  ✅ Background appearance changes after creation (`SetBackgroundAppearance`, below). n/a: touch (GPUI has no touch
+  events on Linux), cursor animation (Rust shows a themed cursor's first frame only), window icons (Rust has none on
+  Wayland).
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
   dialogs get the focused window's xdg-foreign handle as parent).
