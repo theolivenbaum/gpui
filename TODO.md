@@ -545,8 +545,7 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Variable font instances: `FontId(Font)` maps weight to the wght axis and italic/oblique to ital
   (or slnt) of a matched variable face (`FontFace.WithVariations`, cached per weight and style):
   shaping, advances, glyf outlines (gvar, ported in HarfBuzz.Net) and raster bounds follow the instance.
-  GPUI's `Font` has no width, so wdth is not set. CFF2 outlines are drawn at their default location (HarfBuzz.Net
-  varies them only when hinting). Unlike Rust, which gives swash wght coordinates only, italic/oblique also set
+  GPUI's `Font` has no width, so wdth is not set. Hinted CFF2 instances are varied (blend) like swash's. Unlike Rust, which gives swash wght coordinates only, italic/oblique also set
   ital/slnt; the hinter uses the instance's own coordinates, so outlines and hinting agree.
 - ✅ Text: a glyph the font has in a cluster with a missing one (a base before its missing mark) goes to the
   fallback with it, as cosmic-text replaces whole clusters, and the fallback is looked up for the first character
