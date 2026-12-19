@@ -125,6 +125,10 @@ Last updated: 2026-12-19 (Linux container session).
   underlines at baseline + 0.618 × descent, origin/width/stroke snapped, the current wave shader (`fs_underline`:
   amplitude 0.8 × wave thickness); strikethroughs are snapped underline primitives (`paint_strikethrough`).
   Tests: `OriginalParityTests`, `RendererTests.WavyUnderlinesFollowTheOriginalsWave`.
+  ✅ Text overflow like Rust: `TextOverflow` truncation at the end, start and middle (`TextEllipsisMiddle`) with
+  `truncate_line`'s per-character widths, `line_clamp` + ellipsis (`truncate_wrapped_line`, end truncation cuts the
+  last row from the unclamped wrapping), `line_clamp` alone keeps the rest of the text on the last row; tabs advance
+  to stops every 4 space advances (cosmic-text). Measured text widths are no longer ceiled (device snapping does it).
   ✅ `ScrollHandle` + `Div.TrackScroll` (offset set from outside, clamped at prepaint, `Bounds`/`MaxOffset` reported;
   the rest of GPUI's `ScrollHandle` — child bounds, `scroll_to_item`, logical top — isn't ported). A cached view
   shown twice in one frame without distinguishing ids repaints its first occurrence when the second paints, as
@@ -568,8 +572,7 @@ Last updated: 2026-12-19 (Linux container session).
   ActiveStateBug (tests in `AnimationExampleTests`). Known differences: SvgAnimation's render counter climbs in timed
   mode too (no retained-scene sprite animation); Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
   `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
-  changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
-  implemented by `TextElement` yet); Text's emoji/CJK fall back to tofu without system fonts.
+  changes (no observer yet); Text's emoji/CJK fall back to tofu without system fonts.
   ✅ Also ported (tests in `WindowingExampleTests`): OnWindowCloseQuit (`App.OnWindowClosed`), OwnershipPost (also
   opens a window showing the counts, so the screenshot harness has a frame; the check runs after the launch update
   because the port's launch callback is itself an update), MoveEntityBetweenWindows (`SpawnIn`/`SubscribeIn`/

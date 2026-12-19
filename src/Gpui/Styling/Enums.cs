@@ -142,12 +142,15 @@ public readonly record struct TextOverflow(string Ellipsis, TextOverflowSide Sid
     public static TextOverflow Truncate(string ellipsis = "…") => new(ellipsis, TextOverflowSide.End);
 
     public static TextOverflow TruncateStart(string ellipsis = "…") => new(ellipsis, TextOverflowSide.Start);
+
+    public static TextOverflow TruncateMiddle(string ellipsis = "…") => new(ellipsis, TextOverflowSide.Middle);
 }
 
 public enum TextOverflowSide : byte
 {
     End,
     Start,
+    Middle,
 }
 
 public readonly record struct UnderlineStyle(Pixels Thickness, Hsla? Color, bool Wavy);

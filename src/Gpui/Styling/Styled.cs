@@ -194,6 +194,7 @@ public static partial class StyledExtensions
     public static T WhitespaceNowrap<T>(this T s) where T : IStyled { s.Style.TextMut.WhiteSpace = WhiteSpace.Nowrap; return s; }
     public static T TextEllipsis<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = Gpui.TextOverflow.Truncate(); return s; }
     public static T TextEllipsisStart<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = Gpui.TextOverflow.TruncateStart(); return s; }
+    public static T TextEllipsisMiddle<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = Gpui.TextOverflow.TruncateMiddle(); return s; }
     public static T Truncate<T>(this T s) where T : IStyled => s.OverflowHidden().WhitespaceNowrap().TextEllipsis();
     public static T TextLeft<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = Gpui.TextAlign.Left; return s; }
     public static T TextCenter<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = Gpui.TextAlign.Center; return s; }

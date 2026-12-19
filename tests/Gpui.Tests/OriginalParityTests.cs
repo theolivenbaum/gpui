@@ -166,4 +166,49 @@ public class OriginalParityTests
         window.Refresh();
         Assert.Equal(new Point<Pixels>(0, -72), handle.Offset);
     }
+
+    // Rust truncates overflowing text with its ellipsis (`truncate_line`). The test text system
+    // advances 9.6 px per character at 16 px: in 60 px, "abcde" and "…" fit.
+    [Theory]
+    [InlineData(TextOverflowSide.End, 6)]
+    [InlineData(TextOverflowSide.Start, 6)]
+    [InlineData(TextOverflowSide.Middle, 5)] // "abc…l": two thirds of the budget in front
+    public void OverflowingTextIsTruncatedWithAnEllipsis(TextOverflowSide side, int glyphs)
+    {
+        var cx = new TestAppContext(0);
+        var overflow = new TextOverflow("…", side);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() =>
+            Div().W(Px(60)).OverflowHidden().WhitespaceNowrap().TextOverflow(overflow).Child("abcdefghijkl"))));
+        Assert.Equal(glyphs, window.Scene.MonochromeSprites.Count);
+    }
+
+    // Rust's `line_clamp` keeps the rest of the text on the last allowed row (it overflows
+    // horizontally) instead of painting more rows.
+    [Fact]
+    public void LineClampPaintsOnlyTheAllowedRows()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() =>
+            Div().W(Px(60)).LineClamp(2).Child("aaa bbb ccc ddd eee"))));
+        MonochromeSprite[] sprites = window.Scene.MonochromeSprites.AsSpan().ToArray();
+        Assert.Equal(15, sprites.Length);
+        float[] rows = [.. sprites.Select(s => s.Bounds.Origin.Y.Value).Distinct()];
+        Assert.Equal(2, rows.Length);
+    }
+
+    // cosmic-text (GPUI's Linux shaper) shapes a tab as a space and widens it to the next stop,
+    // every 4 space advances.
+    [Fact]
+    public void TabsAdvanceToTheNextTabStop()
+    {
+        var cx = new TestAppContext(0);
+        LineLayout layout = cx.Update(app =>
+        {
+            TextSystem system = app.TextSystem;
+            return system.LayoutLine("a\tbb\tc", Px(10), [new FontRun(7, system.ResolveFont(TextStyle.Default.Font))]);
+        });
+        float[] xs = [.. layout.Runs.SelectMany(r => r.Glyphs).Select(g => MathF.Round(g.Position.X.Value, 2))];
+        // 6 px per character: stops every 24 px.
+        Assert.Equal([0f, 6f, 24f, 30f, 36f, 48f], xs);
+    }
 }

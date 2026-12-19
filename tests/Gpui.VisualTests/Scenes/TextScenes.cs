@@ -191,7 +191,7 @@ public static class TextScenes
 
     public static SceneSpec TextWrap() => SceneSpec.Elements(
         "text_wrap",
-        "Text in 180 px boxes. Cards: a paragraph wrapping at word boundaries; a word longer than the box, which must break inside the word; truncation with an ellipsis at the end, at the start and in the middle (the port has no middle truncation, so that card clips); two lines clamped with an ellipsis; a line that doesn't wrap and is clipped; tab stops in Lilex; a selection highlight across a line break; and right and center alignment.",
+        "Text in 180 px boxes. Cards: a paragraph wrapping at word boundaries; a word longer than the box, which must break inside the word; truncation with an ellipsis at the end, at the start and in the middle; two lines clamped with an ellipsis; a line that doesn't wrap and is clipped; tab stops in Lilex; a selection highlight across a line break; and right and center alignment.",
         860, 472,
         (palette, _) => (_, _) =>
         {
@@ -205,7 +205,7 @@ public static class TextScenes
                 Card("long word", Div().Child("Supercalifragilisticexpialidocious_and_even_longer")),
                 Card("ellipsis end", Div().Truncate().Child(paragraph)),
                 Card("ellipsis start", Div().WhitespaceNowrap().OverflowHidden().TextEllipsisStart().Child(paragraph)),
-                Card("ellipsis middle", Div().WhitespaceNowrap().OverflowHidden().Child(paragraph)),
+                Card("ellipsis middle", Div().WhitespaceNowrap().OverflowHidden().TextEllipsisMiddle().Child(paragraph)),
                 Card("clamp 2 lines", Div().LineClamp(2).TextEllipsis().Child(paragraph)),
                 Card("nowrap, clipped", Div().WhitespaceNowrap().OverflowHidden().Child(paragraph)),
                 Card("tab stops", Div().FontFamily(MonoFont).Child("a\tbb\tccc\nddd\te\tf\n\tindented")),

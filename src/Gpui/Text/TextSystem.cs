@@ -106,10 +106,73 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             cache.CurrentLineKeys.Add(key);
             return layout;
         }
-        layout = Platform.LayoutLine(text, fontSize, runs);
+        layout = text.Contains('\t') ? LayoutLineWithTabs(text, fontSize, runs) : Platform.LayoutLine(text, fontSize, runs);
         cache.CurrentFrame.Add(key, layout);
         cache.CurrentLineKeys.Add(key);
         return layout;
+    }
+
+    /// <summary>The number of spaces between tab stops (the tab width GPUI passes to cosmic-text).</summary>
+    public const int TabWidth = 4;
+
+    /// <summary>
+    /// Shapes tabs as spaces and widens each to the next tab stop, every <see cref="TabWidth"/>
+    /// space advances from the line's start, as cosmic-text (GPUI's Linux shaper) does.
+    /// </summary>
+    private LineLayout LayoutLineWithTabs(string text, Pixels fontSize, ReadOnlySpan<FontRun> runs)
+    {
+        LineLayout spaced = Platform.LayoutLine(text.Replace('\t', ' '), fontSize, runs);
+        var runsOut = new ShapedRun[spaced.Runs.Length];
+        float shift = 0;
+        for (int r = 0; r < spaced.Runs.Length; r++)
+        {
+            ShapedRun run = spaced.Runs[r];
+            var glyphs = new ShapedGlyph[run.Glyphs.Length];
+            for (int g = 0; g < glyphs.Length; g++)
+            {
+                ShapedGlyph glyph = run.Glyphs[g];
+                float x = glyph.Position.X.Value + shift;
+                glyphs[g] = glyph with { Position = glyph.Position with { X = new Pixels(x) } };
+                if (glyph.Index < text.Length && text[glyph.Index] == '\t')
+                {
+                    float advance = NextGlyphX(spaced, r, g) - glyph.Position.X.Value;
+                    float tabAdvance = TabWidth * advance;
+                    if (tabAdvance > 0)
+                    {
+                        float stop = (MathF.Floor(x / tabAdvance) + 1) * tabAdvance;
+                        shift += stop - x - advance;
+                    }
+                }
+            }
+            runsOut[r] = new ShapedRun(run.FontId, glyphs, run.Direction, run.BidiLevel);
+        }
+        return new LineLayout
+        {
+            FontSize = spaced.FontSize,
+            Width = new Pixels(spaced.Width.Value + shift),
+            Ascent = spaced.Ascent,
+            Descent = spaced.Descent,
+            Runs = runsOut,
+            Length = spaced.Length,
+            Start = spaced.Start,
+            ParagraphDirection = spaced.ParagraphDirection,
+        };
+    }
+
+    private static float NextGlyphX(LineLayout layout, int run, int glyph)
+    {
+        if (glyph + 1 < layout.Runs[run].Glyphs.Length)
+        {
+            return layout.Runs[run].Glyphs[glyph + 1].Position.X.Value;
+        }
+        for (int r = run + 1; r < layout.Runs.Length; r++)
+        {
+            if (layout.Runs[r].Glyphs.Length > 0)
+            {
+                return layout.Runs[r].Glyphs[0].Position.X.Value;
+            }
+        }
+        return layout.Width.Value;
     }
 
     /// <summary>Called once per frame: layouts not used during the last frame are dropped.</summary>
@@ -263,6 +326,11 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     private WrappedLine[] ShapeTextUncached(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp)
     {
         var lines = new List<WrappedLine>();
+        if (lineClamp == 0)
+        {
+            return [];
+        }
+        int? remaining = lineClamp;
         int lineStart = 0;
         var fontRuns = new List<FontRun>(runs.Length);
         var decorationRuns = new List<DecorationRun>(runs.Length);
@@ -274,8 +342,15 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             SliceRuns(runs, lineStart, lineEnd, fontRuns, decorationRuns);
             LineLayout layout = LayoutLine(lineText, fontSize, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(fontRuns));
             int[] wraps = wrapWidth is { } width ? ComputeWraps(lineText, layout, width) : [];
+            if (remaining is { } rows && wraps.Length >= rows)
+            {
+                // Like Rust's `layout_wrapped_line` with a row limit: the last allowed row keeps the
+                // rest of the line and overflows horizontally.
+                wraps = wraps[..(rows - 1)];
+            }
             lines.Add(new WrappedLine(lineText, layout, wraps, [.. decorationRuns]));
-            if (lineClamp is { } clamp && lines.Sum(l => l.WrapCount + 1) >= clamp)
+            remaining -= wraps.Length + 1;
+            if (remaining == 0)
             {
                 break;
             }
