@@ -14,8 +14,25 @@ public sealed class ShapedLine(string text, LineLayout layout, DecorationRun[] d
     public int Length => Layout.Length;
 
     /// <summary>Paints the line with its top-left at <paramref name="origin"/>, centered in <paramref name="lineHeight"/>.</summary>
-    public void Paint(Point<Pixels> origin, Pixels lineHeight, Window window) =>
-        TextPainter.PaintRange(window, Layout, Decorations, origin, lineHeight, 0, Layout.Length);
+    /// <remarks>
+    /// As Rust's <c>paint_background</c> then <c>paint</c>: run backgrounds (if any) in one layer, then
+    /// glyphs and decorations in another, so the line is one bounds-tree entry per pass.
+    /// </remarks>
+    public void Paint(Point<Pixels> origin, Pixels lineHeight, Window window)
+    {
+        foreach (TextPaintPass pass in TextPainter.Passes(Decorations))
+        {
+            window.BeginPaintLayer();
+            try
+            {
+                TextPainter.PaintRange(window, Layout, Decorations, origin, lineHeight, 0, Layout.Length, pass);
+            }
+            finally
+            {
+                window.EndPaintLayer();
+            }
+        }
+    }
 }
 
 /// <summary>Selects a caret position at a soft wrap (Rust's <c>WrapAffinity</c>).</summary>
@@ -99,12 +116,24 @@ public sealed class WrappedLine(string text, LineLayout layout, int[] wrapIndice
 
     public void Paint(Point<Pixels> origin, Pixels lineHeight, TextAlign align, Pixels? alignWidth, Window window)
     {
+        // Rust's `paint_line_background` and `paint_line`: each pass paints every row in one layer.
         LineLayout[] rows = Rows;
-        for (int i = 0; i < rows.Length; i++)
+        foreach (TextPaintPass pass in TextPainter.Passes(Decorations))
         {
-            LineLayout row = rows[i];
-            var rowOrigin = new Point<Pixels>(origin.X + AlignOffset(row, align, alignWidth), origin.Y + (lineHeight * i));
-            TextPainter.PaintRange(window, row, Decorations, rowOrigin, lineHeight, row.Start, row.Length);
+            window.BeginPaintLayer();
+            try
+            {
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    LineLayout row = rows[i];
+                    var rowOrigin = new Point<Pixels>(origin.X + AlignOffset(row, align, alignWidth), origin.Y + (lineHeight * i));
+                    TextPainter.PaintRange(window, row, Decorations, rowOrigin, lineHeight, row.Start, row.Length, pass);
+                }
+            }
+            finally
+            {
+                window.EndPaintLayer();
+            }
         }
     }
 
@@ -313,8 +342,37 @@ internal static class BidiRows
     }
 }
 
+/// <summary>What one painting pass over a line paints (Rust's <c>paint_background</c> / <c>paint</c>).</summary>
+internal enum TextPaintPass : byte
+{
+    /// <summary>Run backgrounds.</summary>
+    Background,
+
+    /// <summary>Glyphs, underlines and strikethroughs.</summary>
+    Foreground,
+}
+
 internal static class TextPainter
 {
+    private static readonly TextPaintPass[] s_foregroundOnly = [TextPaintPass.Foreground];
+    private static readonly TextPaintPass[] s_bothPasses = [TextPaintPass.Background, TextPaintPass.Foreground];
+
+    /// <summary>
+    /// The passes a line needs: Rust skips the background pass (and its layer) without run
+    /// backgrounds (<c>has_background</c>).
+    /// </summary>
+    internal static TextPaintPass[] Passes(DecorationRun[] decorations)
+    {
+        foreach (DecorationRun run in decorations)
+        {
+            if (run.BackgroundColor is not null)
+            {
+                return s_bothPasses;
+            }
+        }
+        return s_foregroundOnly;
+    }
+
     /// <summary>Finds the decoration run of a UTF-16 offset; glyphs may come in any order.</summary>
     internal struct DecorationCursor(DecorationRun[] decorations)
     {
@@ -417,7 +475,7 @@ internal static class TextPainter
         return width;
     }
 
-    private struct DecorationPainter(Window window, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, Pixels baseline, LineLayout layout)
+    private struct DecorationPainter(Window window, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, Pixels baseline, LineLayout layout, TextPaintPass pass)
         : IDecorationSpanVisitor
     {
         public void Span(int decoration, Pixels x0, Pixels x1)
@@ -425,9 +483,13 @@ internal static class TextPainter
             DecorationRun run = decorations[decoration];
             x0 += origin.X;
             x1 += origin.X;
-            if (run.BackgroundColor is { } background)
+            if (pass == TextPaintPass.Background)
             {
-                window.PaintQuad(PaintQuad.Fill(new Bounds<Pixels>(new(x0, origin.Y), new(x1 - x0, lineHeight)), background));
+                if (run.BackgroundColor is { } background)
+                {
+                    window.PaintQuad(PaintQuad.Fill(new Bounds<Pixels>(new(x0, origin.Y), new(x1 - x0, lineHeight)), background));
+                }
+                return;
             }
             if (run.Underline is { } underline)
             {
@@ -447,14 +509,18 @@ internal static class TextPainter
     /// Paints glyphs whose cluster index is in [start, end). <paramref name="origin"/> is where x = 0
     /// of the layout is painted.
     /// </summary>
-    public static void PaintRange(Window window, LineLayout layout, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, int start, int end)
+    public static void PaintRange(Window window, LineLayout layout, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, int start, int end, TextPaintPass pass)
     {
         Pixels padding = (lineHeight - layout.Ascent - layout.Descent) / 2f;
         Pixels baseline = origin.Y + padding + layout.Ascent;
 
-        // Backgrounds and decorations per visual span of a decoration run.
-        var painter = new DecorationPainter(window, decorations, origin, lineHeight, baseline, layout);
+        // Backgrounds, or underlines and strikethroughs, per visual span of a decoration run.
+        var painter = new DecorationPainter(window, decorations, origin, lineHeight, baseline, layout, pass);
         ForEachDecorationSpan(layout, decorations, start, end, ref painter);
+        if (pass == TextPaintPass.Background)
+        {
+            return;
+        }
 
         var cursor = new DecorationCursor(decorations);
         foreach (ShapedRun run in layout.Runs)

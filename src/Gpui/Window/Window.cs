@@ -1,4 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Gpui.Util.Collections;
 using Gpui.Util.Pooling;
 
@@ -940,22 +942,23 @@ public sealed partial class Window : IDisposable
         byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
         byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false);
-        (Bounds<DevicePixels> rasterBounds, AtlasTile? tile) = ResolveGlyph(glyph);
-        if (tile is not { } t)
+        // The cache entry is read in place and the sprite built where it is inserted from: copying
+        // these structs through locals made the JIT spill them in pieces and stall store forwarding
+        // on every glyph.
+        ref readonly GlyphCacheEntry entry = ref ResolveGlyph(glyph);
+        if (!entry.HasTile)
         {
             return;
         }
-        var bounds = new Bounds<ScaledPixels>(
-            new(new(MathF.Truncate(qx) + rasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + rasterBounds.Origin.Y.Value)),
-            new(new(t.Bounds.Size.Width.Value), new(t.Bounds.Size.Height.Value)));
-        Scene.Insert(new MonochromeSprite
-        {
-            Tile = t,
-            Bounds = bounds,
-            ContentMask = ScaledContentMask(),
-            Color = color.Opacity(ElementOpacity),
-            Transformation = TransformationMatrix.Unit,
-        });
+        MonochromeSprite sprite = default;
+        sprite.Tile = entry.Tile;
+        sprite.Bounds = new Bounds<ScaledPixels>(
+            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
+        sprite.ContentMask = ScaledContentMask();
+        sprite.Color = color.Opacity(ElementOpacity);
+        sprite.Transformation = TransformationMatrix.Unit;
+        Scene.Insert(sprite);
     }
 
     /// <summary>Paints a color (emoji) glyph whose baseline origin is <paramref name="origin"/>.</summary>
@@ -1007,21 +1010,28 @@ public sealed partial class Window : IDisposable
 
     // Per-window glyph cache, as in Rust: one lookup resolves both raster bounds and atlas tile.
     // TODO(port): invalidate when the atlas evicts tiles (none of the atlases evict yet).
-    private readonly Dictionary<RenderGlyphParams, (Bounds<DevicePixels> RasterBounds, AtlasTile? Tile)> _glyphCache = [];
+    private readonly Dictionary<RenderGlyphParams, GlyphCacheEntry> _glyphCache = [];
     private IPlatformAtlas? _glyphCacheAtlas;
 
-    private (Bounds<DevicePixels> RasterBounds, AtlasTile? Tile) ResolveGlyph(in RenderGlyphParams glyph)
+    /// <summary>A glyph's raster bounds and atlas tile; glyphs with empty raster bounds have no tile.</summary>
+    private readonly record struct GlyphCacheEntry(Bounds<DevicePixels> RasterBounds, AtlasTile Tile, bool HasTile);
+
+    /// <summary>The cache entry for <paramref name="glyph"/>, valid until the next glyph is resolved.</summary>
+    private ref readonly GlyphCacheEntry ResolveGlyph(in RenderGlyphParams glyph)
     {
-        if (_glyphCache.TryGetValue(glyph, out var cached))
+        ref GlyphCacheEntry cached = ref CollectionsMarshal.GetValueRefOrNullRef(_glyphCache, glyph);
+        if (!Unsafe.IsNullRef(ref cached))
         {
-            return cached;
+            return ref cached;
         }
         Bounds<DevicePixels> rasterBounds = _app.TextSystemCore.GlyphRasterBounds(glyph);
         AtlasTile? tile = rasterBounds.Size.Width.Value <= 0 || rasterBounds.Size.Height.Value <= 0
             ? null
             : PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForGlyph(glyph), _rasterizeGlyph ??= CreateGlyphRasterizer());
-        _glyphCache[glyph] = (rasterBounds, tile);
-        return (rasterBounds, tile);
+        // Rasterizing may not touch this cache, but look the slot up only once it is done anyway.
+        ref GlyphCacheEntry added = ref CollectionsMarshal.GetValueRefOrAddDefault(_glyphCache, glyph, out _);
+        added = new GlyphCacheEntry(rasterBounds, tile ?? default, tile.HasValue);
+        return ref added;
     }
 
     private Func<AtlasKey, RasterizedTile?> CreateGlyphRasterizer()

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Gpui.Util.Pooling;
 
 namespace Gpui;
@@ -238,7 +239,7 @@ public sealed class Scene
     /// or stages it in <paramref name="staging"/> while a layer is open (GPUI's
     /// <c>try_insert_primitive</c>).
     /// </summary>
-    private void InsertPrimitive<T>(in T primitive, PrimitiveKind kind, Bounds<ScaledPixels> clippedBounds, PooledList<T> list, PooledList<T> staging)
+    private void InsertPrimitive<T>(in T primitive, PrimitiveKind kind, in Bounds<ScaledPixels> clippedBounds, PooledList<T> list, PooledList<T> staging)
         where T : struct, IOrderedPrimitive
     {
         if (_layerStack.Count > 0)
@@ -285,40 +286,80 @@ public sealed class Scene
     /// The primitive's bounds after its transformation, clipped to its content mask, or
     /// <c>false</c> when nothing of it is visible.
     /// </summary>
-    private static bool TryClip(Bounds<ScaledPixels> bounds, TransformationMatrix transformation, ContentMask<ScaledPixels> mask, out Bounds<ScaledPixels> clipped)
+    /// <remarks>
+    /// Takes its arguments by reference and spells out <see cref="Bounds{T}.Intersect"/> on floats
+    /// for the untransformed case: copying the primitives' fields through the generic geometry made
+    /// the JIT spill and reload them, which stalled store forwarding on every primitive.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryClip(in Bounds<ScaledPixels> bounds, in TransformationMatrix transformation, in ContentMask<ScaledPixels> mask, out Bounds<ScaledPixels> clipped)
     {
-        clipped = transformation.TransformBounds(bounds).Intersect(mask.Bounds);
-        return !clipped.IsEmpty;
+        if (!IsUnit(transformation))
+        {
+            clipped = transformation.TransformBounds(bounds).Intersect(mask.Bounds);
+            return !clipped.IsEmpty;
+        }
+        return TryClipUntransformed(bounds, mask, out clipped);
     }
 
-    public void Insert(Shadow shadow)
+    /// <summary><see cref="TransformationMatrix.IsUnit"/>, compared field by field (identical for these constants).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsUnit(in TransformationMatrix t) =>
+        t.M00 == 1f && t.M01 == 0f && t.M10 == 0f && t.M11 == 1f && t.Tx == 0f && t.Ty == 0f;
+
+    /// <summary>
+    /// <c>bounds.Intersect(mask.Bounds)</c> and <c>!IsEmpty</c>, with the same comparisons in the same
+    /// order (so NaN and signed zeros come out the same).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryClipUntransformed(in Bounds<ScaledPixels> bounds, in ContentMask<ScaledPixels> mask, out Bounds<ScaledPixels> clipped)
     {
-        if (TryClip(shadow.Bounds, TransformationMatrix.Unit, shadow.ContentMask, out Bounds<ScaledPixels> clipped))
+        Bounds<ScaledPixels> m = mask.Bounds;
+        float x = bounds.Origin.X.Value, y = bounds.Origin.Y.Value;
+        float mx = m.Origin.X.Value, my = m.Origin.Y.Value;
+        float right = x + bounds.Size.Width.Value, bottom = y + bounds.Size.Height.Value;
+        float maskRight = mx + m.Size.Width.Value, maskBottom = my + m.Size.Height.Value;
+        // Origin.Max(other.Origin)
+        float left = x > mx ? x : mx;
+        float top = y > my ? y : my;
+        // BottomRight.Min(other.BottomRight).Max(upperLeft)
+        float lowerX = right < maskRight ? right : maskRight;
+        float lowerY = bottom < maskBottom ? bottom : maskBottom;
+        lowerX = lowerX > left ? lowerX : left;
+        lowerY = lowerY > top ? lowerY : top;
+        float width = lowerX - left, height = lowerY - top;
+        clipped = new(new(new(left), new(top)), new(new(width), new(height)));
+        return !(width <= 0f || height <= 0f);
+    }
+
+    public void Insert(in Shadow shadow)
+    {
+        if (TryClipUntransformed(shadow.Bounds, shadow.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opShadows, shadow, PaintOperationKind.Shadow);
             InsertPrimitive(shadow, PrimitiveKind.Shadow, clipped, Shadows, _layerShadows);
         }
     }
 
-    public void Insert(Quad quad)
+    public void Insert(in Quad quad)
     {
-        if (TryClip(quad.Bounds, TransformationMatrix.Unit, quad.ContentMask, out Bounds<ScaledPixels> clipped))
+        if (TryClipUntransformed(quad.Bounds, quad.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opQuads, quad, PaintOperationKind.Quad);
             InsertPrimitive(quad, PrimitiveKind.Quad, clipped, Quads, _layerQuads);
         }
     }
 
-    public void Insert(Underline underline)
+    public void Insert(in Underline underline)
     {
-        if (TryClip(underline.Bounds, TransformationMatrix.Unit, underline.ContentMask, out Bounds<ScaledPixels> clipped))
+        if (TryClipUntransformed(underline.Bounds, underline.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opUnderlines, underline, PaintOperationKind.Underline);
             InsertPrimitive(underline, PrimitiveKind.Underline, clipped, Underlines, _layerUnderlines);
         }
     }
 
-    public void Insert(MonochromeSprite sprite)
+    public void Insert(in MonochromeSprite sprite)
     {
         if (TryClip(sprite.Bounds, sprite.Transformation, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
@@ -327,7 +368,7 @@ public sealed class Scene
         }
     }
 
-    public void Insert(SubpixelSprite sprite)
+    public void Insert(in SubpixelSprite sprite)
     {
         if (TryClip(sprite.Bounds, sprite.Transformation, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
@@ -336,9 +377,9 @@ public sealed class Scene
         }
     }
 
-    public void Insert(PolychromeSprite sprite)
+    public void Insert(in PolychromeSprite sprite)
     {
-        if (TryClip(sprite.Bounds, TransformationMatrix.Unit, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
+        if (TryClipUntransformed(sprite.Bounds, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opPolychromeSprites, sprite, PaintOperationKind.PolychromeSprite);
             InsertPrimitive(sprite, PrimitiveKind.PolychromeSprite, clipped, PolychromeSprites, _layerPolychromeSprites);
@@ -360,7 +401,7 @@ public sealed class Scene
             max = Vector2.Max(max, v);
         }
         var bounds = Bounds<ScaledPixels>.FromCorners(new(new(min.X), new(min.Y)), new(new(max.X), new(max.Y)));
-        if (!TryClip(bounds, TransformationMatrix.Unit, contentMask, out Bounds<ScaledPixels> clipped))
+        if (!TryClipUntransformed(bounds, contentMask, out Bounds<ScaledPixels> clipped))
         {
             return;
         }

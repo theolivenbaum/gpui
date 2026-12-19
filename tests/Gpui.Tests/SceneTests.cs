@@ -3,6 +3,29 @@ namespace Gpui.Tests;
 /// <summary>Draw orders, layers and batching of <see cref="Scene"/> (GPUI's <c>scene.rs</c> tests and more).</summary>
 public class SceneTests
 {
+    [Fact]
+    public void UntransformedClipMatchesBoundsIntersect()
+    {
+        // The scene's clip spells out Bounds.Intersect on floats; it must agree bit for bit,
+        // including NaN, infinities, signed zeros and negative sizes.
+        float[] values = [float.NaN, float.NegativeInfinity, -5f, -1f, -0f, 0f, 0.5f, 1f, 3f, float.PositiveInfinity];
+        var rng = new Random(7);
+        float V() => values[rng.Next(values.Length)];
+        for (int i = 0; i < 50_000; i++)
+        {
+            var bounds = new Bounds<ScaledPixels>(new(new(V()), new(V())), new(new(V()), new(V())));
+            var mask = new ContentMask<ScaledPixels>(new(new(new(V()), new(V())), new(new(V()), new(V()))));
+            Bounds<ScaledPixels> expected = bounds.Intersect(mask.Bounds);
+            bool visible = Scene.TryClipUntransformed(bounds, mask, out Bounds<ScaledPixels> clipped);
+            Assert.Equal(!expected.IsEmpty, visible);
+            Assert.Equal(Bits(expected), Bits(clipped));
+        }
+
+        static (int, int, int, int) Bits(Bounds<ScaledPixels> b) => (
+            BitConverter.SingleToInt32Bits(b.Origin.X.Value), BitConverter.SingleToInt32Bits(b.Origin.Y.Value),
+            BitConverter.SingleToInt32Bits(b.Size.Width.Value), BitConverter.SingleToInt32Bits(b.Size.Height.Value));
+    }
+
     private static Bounds<ScaledPixels> Square(float x, float y = 0) => new(new(new(x), new(y)), new(new(10), new(10)));
 
     private static Quad QuadAt(float x, float y = 0) => new() { Bounds = Square(x, y), ContentMask = new(Square(x, y)), Background = Hsla.Black };

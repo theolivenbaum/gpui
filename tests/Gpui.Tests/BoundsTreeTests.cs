@@ -610,6 +610,27 @@ public class BoundsTreeTests
     }
 
     [Fact]
+    public void VectorSubtreeChoiceMatchesScalarOnTiesAndInfinities()
+    {
+        // Few distinct coordinates make equal enlargements and half perimeters common, so the
+        // tie-breaking order matters; infinities produce NaN enlargements.
+        float[] coordinates = [-2f, -1f, -0f, 0f, 1f, 2f, 3f, float.PositiveInfinity, float.NegativeInfinity, float.NaN];
+        var rng = new Random(31);
+        int Coordinate() => EncodeScaledPixels(coordinates[rng.Next(rng.Next(4) == 0 ? coordinates.Length : 7)]);
+        for (int iteration = 0; iteration < 20_000; iteration++)
+        {
+            BoundsLanes lanes = default;
+            for (int slot = 0; slot < PageCapacity; slot++)
+            {
+                lanes.Set(slot, new NodeBounds(Coordinate(), Coordinate(), Coordinate(), Coordinate()));
+            }
+            var query = new NodeBounds(Coordinate(), Coordinate(), Coordinate(), Coordinate());
+            int len = rng.Next(1, PageCapacity + 1);
+            Assert.Equal(ChooseSubtreeScalar(ref lanes, len, query), ChooseSubtreeVector256(ref lanes, len, query));
+        }
+    }
+
+    [Fact]
     public void VectorLaneScansMatchScalar()
     {
         var rng = new Random(30);

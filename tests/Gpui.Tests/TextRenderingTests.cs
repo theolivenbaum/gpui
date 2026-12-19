@@ -60,6 +60,54 @@ public class TextRenderingTests
             Div().Size(Px(200)).Bg(White()).TextColor(Black()).TextSize(Px(20)).FontFamily("IBM Plex Sans").Child("Hello");
     }
 
+    private sealed class LineOverStackedQuads : IRender<LineOverStackedQuads>
+    {
+        public IIntoElement Render(Window window, Context<LineOverStackedQuads> cx)
+        {
+            Div root = Div().Relative().Size(Px(300)).Bg(White()).TextColor(Black()).TextSize(Px(20)).FontFamily("IBM Plex Sans");
+            // Three glyphs stacked under the start of the line only.
+            for (int i = 0; i < 3; i++)
+            {
+                root.Child(Div().Absolute().Top(Px(0)).Left(Px(0)).Child("W"));
+            }
+            return root.Child(Div().Absolute().Top(Px(0)).Left(Px(0)).Child("Hello world, hello"));
+        }
+    }
+
+    [Fact]
+    public void LinesPaintInALayerSoTheirGlyphsShareOneDrawOrder()
+    {
+        // Rust's `paint_line` paints a line inside `paint_layer`: the whole line is one bounds-tree
+        // entry, so every glyph is drawn at one order above everything under any part of the line
+        // (here the stacked glyphs under its first letters), not per glyph.
+        var cx = new TestAppContext(0, PlexOnly());
+        var renderer = new SoftwareRenderer();
+        var window = cx.OpenWindow((_, app) => app.New(() => new LineOverStackedQuads()), new Size<Pixels>(300, 60));
+        window.PlatformWindow.SpriteAtlas = renderer.Atlas;
+        window.Window.Refresh();
+        window.Window.Draw();
+
+        Scene scene = window.Scene;
+        Assert.True(scene.MonochromeSprites.Count > 10);
+        uint top = 0;
+        foreach (MonochromeSprite sprite in scene.MonochromeSprites.AsSpan())
+        {
+            top = Math.Max(top, sprite.Order.Value);
+        }
+        // The "W"s are three layers drawn above each other, and the line above them.
+        Assert.Equal(4u, top);
+        int rightOfTheStack = 0;
+        foreach (MonochromeSprite sprite in scene.MonochromeSprites.AsSpan())
+        {
+            if (sprite.Bounds.Origin.X.Value > 60)
+            {
+                rightOfTheStack++;
+                Assert.Equal(top, sprite.Order.Value);
+            }
+        }
+        Assert.True(rightOfTheStack > 5);
+    }
+
     [Fact]
     public void ShapesAndPaintsGlyphsWithRealFont()
     {

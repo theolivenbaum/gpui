@@ -222,17 +222,25 @@ public sealed partial class Window
     /// </summary>
     public void PaintLayer(Action paint)
     {
-        AssertPhase(DrawPhase.Paint, nameof(PaintLayer));
-        Scene.PushLayer();
+        BeginPaintLayer();
         try
         {
             paint();
         }
         finally
         {
-            Scene.PopLayer();
+            EndPaintLayer();
         }
     }
+
+    /// <summary><see cref="PaintLayer(Action)"/> without a closure, for hot paths; pair with <see cref="EndPaintLayer"/>.</summary>
+    internal void BeginPaintLayer()
+    {
+        AssertPhase(DrawPhase.Paint, nameof(PaintLayer));
+        Scene.PushLayer();
+    }
+
+    internal void EndPaintLayer() => Scene.PopLayer();
 
     /// <summary>Like <see cref="PaintLayer(Action)"/>, returning what <paramref name="paint"/> returns.</summary>
     public TResult PaintLayer<TResult>(Func<TResult> paint)

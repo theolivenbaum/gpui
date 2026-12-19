@@ -149,7 +149,7 @@ internal sealed class BoundsTree
     /// intersecting bounds there has a kind of at most <paramref name="maxSharedKind"/>, since
     /// those are drawn first.
     /// </remarks>
-    public uint Insert(Bounds<ScaledPixels> bounds, PrimitiveKind kind, PrimitiveKind maxSharedKind)
+    public uint Insert(in Bounds<ScaledPixels> bounds, PrimitiveKind kind, PrimitiveKind maxSharedKind)
     {
         NodeBounds newBounds = NodeBounds.FromBounds(bounds);
         bool found = FindMaxKey(newBounds, out Key maxKey, out WinnerLocation winner);
@@ -433,7 +433,8 @@ internal sealed class BoundsTree
     /// </summary>
     internal record struct NodeBounds(int MinX, int MinY, int MaxX, int MaxY)
     {
-        public static NodeBounds FromBounds(Bounds<ScaledPixels> bounds)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static NodeBounds FromBounds(in Bounds<ScaledPixels> bounds)
         {
             float maxX = bounds.Origin.X.Value + bounds.Size.Width.Value;
             float maxY = bounds.Origin.Y.Value + bounds.Size.Height.Value;

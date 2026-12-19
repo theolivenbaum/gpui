@@ -133,6 +133,17 @@ Last updated: 2026-12-19 (Linux container session).
   per-renderer opt-out, although only GPU batching gains from it). The batch iterator compares `(order, kind)` like Rust. All Rust tests ported
   (`BoundsTreeTests`, `SceneTests`). Not ported: native-view layer splitting and `PaintOperation` replay
   (`FlatLayer`), since the port has neither native views nor recorded paint operations yet.
+  ✅ Text lines paint inside layers as Rust's `paint_line`/`paint_line_background` do (`paint_layer`): run
+  backgrounds (only when a run has one, `has_background`) in one layer, then glyphs, underlines and
+  strikethroughs of every row in another, so a line is one bounds-tree entry instead of one per glyph (the port
+  had dropped the layers; draw orders now match Rust, pixels don't change). Hot path: `Scene` clips and inserts
+  primitives by reference with the untransformed clip spelled out on floats (`TryClipUntransformed`, bit-identical
+  to `Bounds.Intersect`), and `Window.PaintGlyph` reads the glyph cache entry in place
+  (`CollectionsMarshal.GetValueRefOrNullRef`): copying those structs through locals stalled store forwarding on
+  every primitive. Tests: `TextRenderingTests.LinesPaintInALayerSoTheirGlyphsShareOneDrawOrder`,
+  `SceneTests.UntransformedClipMatchesBoundsIntersect`, `BoundsTreeTests.VectorSubtreeChoiceMatchesScalarOnTiesAndInfinities`
+  (mutation-checked). Tried and dropped: a branch-free or vectorized `PickSubtree` (both slower than the
+  well-predicted scalar scan).
 - ⬜ Quad splitting (`insert_quad` interior/strip split) — only a GPU optimization; software renderer doesn't need it.
 - ✅ **Cached views** (`AnyView.Cached(style)` / `Entity<T>.Cached(style)`, `Window.Caching.cs`): port of the
   classic GPUI design (`reuse_prepaint`/`reuse_paint` over `PrepaintIndex`/`PaintIndex` ranges of append-only frame
