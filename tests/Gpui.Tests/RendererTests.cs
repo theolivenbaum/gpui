@@ -49,6 +49,26 @@ public class RendererTests
         Assert.Equal(0xFFFFFFFFu, fb.GetPixel(49, 20)); // past its right edge
     }
 
+    // The original samples images through a linear sampler (no mipmaps), clamped to the tile's outer
+    // texel centers: magnified images blend between texels instead of showing hard blocks.
+    [Fact]
+    public void MagnifiedImagesAreSampledBilinearly()
+    {
+        var renderer = new SoftwareRenderer { ClearColor = 0xFFFFFFFF };
+        AtlasTile tile = renderer.Atlas.GetOrInsertWith(AtlasKey.ForImage(1, 0), _ =>
+            new RasterizedTile(new(new(2), new(1)), [0, 0, 0, 255, 255, 255, 255, 255]))!.Value;
+        var scene = new Scene();
+        scene.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(0, 0, 8, 1), ContentMask = Mask(), Opacity = 1 });
+        scene.Finish();
+        var fb = new Framebuffer();
+        fb.Resize(8, 1);
+        renderer.Draw(scene, fb);
+        Assert.Equal(0xFF000000u, fb.GetPixel(0, 0)); // clamped to the first texel center
+        Assert.Equal(0xFF606060u, fb.GetPixel(3, 0)); // 37.5% of the way to white
+        Assert.Equal(0xFF9F9F9Fu, fb.GetPixel(4, 0)); // 62.5%
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(7, 0)); // clamped to the last texel center
+    }
+
     [Fact]
     public void SolidQuadFillsExactPixels()
     {

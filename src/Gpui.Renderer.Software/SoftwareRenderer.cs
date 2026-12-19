@@ -796,15 +796,27 @@ public sealed class SoftwareRenderer
         int tw = sprite.Tile.Bounds.Size.Width.Value;
         int th = sprite.Tile.Bounds.Size.Height.Value;
         bool rounded = sprite.CornerRadii != default;
+        int tx = sprite.Tile.Bounds.Origin.X.Value, ty = sprite.Tile.Bounds.Origin.Y.Value;
+        int stride = texture.Size;
+        float bx = sprite.Bounds.Origin.X.Value, by = sprite.Bounds.Origin.Y.Value;
+        float sx = tw / bw, sy = th / bh;
         for (int y = y0; y < y1; y++)
         {
             Span<uint> row = target.Row(y);
-            // Nearest-neighbor sampling scaled from bounds to tile.
-            int sy = Math.Clamp((int)((y + 0.5f - sprite.Bounds.Origin.Y.Value) * th / bh), 0, th - 1);
+            // Bilinear sampling at the pixel center, clamped to the tile's outermost texel centers, like
+            // the original's linear atlas sampler (`fs_poly_sprite`). No mipmaps: minified images alias.
+            float fv = Math.Clamp(((y + 0.5f - by) * sy) - 0.5f, 0, th - 1);
+            int v0 = (int)fv;
+            int v1 = Math.Min(v0 + 1, th - 1);
+            float av = fv - v0;
+            int r0 = ((ty + v0) * stride) + tx, r1 = ((ty + v1) * stride) + tx;
             for (int x = x0; x < x1; x++)
             {
-                int sx = Math.Clamp((int)((x + 0.5f - sprite.Bounds.Origin.X.Value) * tw / bw), 0, tw - 1);
-                uint src = pixels[((sprite.Tile.Bounds.Origin.Y.Value + sy) * texture.Size) + sprite.Tile.Bounds.Origin.X.Value + sx];
+                float fu = Math.Clamp(((x + 0.5f - bx) * sx) - 0.5f, 0, tw - 1);
+                int u0 = (int)fu;
+                int u1 = Math.Min(u0 + 1, tw - 1);
+                float au = fu - u0;
+                uint src = Bilinear(pixels[r0 + u0], pixels[r0 + u1], pixels[r1 + u0], pixels[r1 + u1], au, av);
                 float factor = sprite.Opacity * MaskCoverage(sprite.ContentMask, x, y);
                 if (rounded)
                 {
@@ -823,6 +835,25 @@ public sealed class SoftwareRenderer
                 row[x] = Blend.Over(src, row[x]);
             }
         }
+    }
+
+    /// <summary>Interpolates four premultiplied BGRA texels, rounding each channel to the nearest level.</summary>
+    private static uint Bilinear(uint c00, uint c10, uint c01, uint c11, float au, float av)
+    {
+        if (au == 0 && av == 0)
+        {
+            return c00;
+        }
+        uint result = 0;
+        for (int shift = 0; shift < 32; shift += 8)
+        {
+            float a = (c00 >> shift) & 0xFF, b = (c10 >> shift) & 0xFF, c = (c01 >> shift) & 0xFF, d = (c11 >> shift) & 0xFF;
+            float top = a + ((b - a) * au);
+            float bottom = c + ((d - c) * au);
+            uint value = (uint)Math.Clamp((int)MathF.Round(top + ((bottom - top) * av)), 0, 255);
+            result |= value << shift;
+        }
+        return result;
     }
 
     private static uint Scale(uint premultiplied, float factor)

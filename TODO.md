@@ -311,6 +311,8 @@ Last updated: 2026-12-19 (Linux container session).
   underlines (straight/wavy), monochrome/polychrome sprites, paths (signed-area accumulation), SIMD row blending, PNG output.
 - ✅ Software: monochrome sprites scale (box filter) when the tile size differs from the bounds (2× SVG masks).
 - ✅ Software: monochrome sprite transformations (inverse-mapped pixel centers, bilinear tile sampling, like the Vulkan shader).
+- ✅ Software + Vulkan: polychrome sprites (images) sample bilinearly at pixel centers, clamped to the tile's outer texel
+  centers, like the original's linear atlas sampler (`fs_poly_sprite`); they sampled nearest-neighbor. No mipmaps, as in Rust.
 - ✅ Software: the frame is drawn in horizontal bands (`BandHeight`, default 32 rows; primitives counting-sorted into
   the bands they touch, paint order kept). With a `BackgroundExecutor` (`new SoftwareRenderer(atlas, executor)`), bands are
   shared between the caller and up to `MaxParallelism − 1` workers dispatched on it; the caller claims bands too and
