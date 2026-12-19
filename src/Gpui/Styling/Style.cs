@@ -47,7 +47,10 @@ public struct Style
     public GridLocation? GridLocation;
     public bool Debug;
 
-    public static Style Default => new()
+    /// <summary>GPUI's default style. Built once: callers get a copy, and the initializer was a visible share of a frame.</summary>
+    public static Style Default => s_default;
+
+    private static readonly Style s_default = new()
     {
         Display = Display.Block,
         Visibility = Visibility.Visible,

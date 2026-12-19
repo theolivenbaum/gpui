@@ -140,7 +140,7 @@ public partial class Div : Element, IStyled
         _focusHandle = null;
         _keyContext = null;
         _occlude = false;
-        _style = default;
+        // _style is rebuilt in full by RequestLayout (ComputeStyle); zeroing the large struct here was measurable.
         _hitbox = null;
         _state = null;
         ResetInteractions();
@@ -331,7 +331,7 @@ public partial class Div : Element, IStyled
         EnsureTabIndexFocusHandle(id, window);
         ApplyInspectorStyle(window);
         _state = id is { } gid && (IsInteractive || IsScrollable) ? window.ElementState<InteractiveState>(gid) : null;
-        _style = ComputeStyle(window);
+        ComputeStyle(window, ref _style);
         RefineLayoutStyle(id, ref _style, window, cx);
 
         _childLayouts.Clear();
@@ -360,9 +360,11 @@ public partial class Div : Element, IStyled
         return window.RequestLayout(_style, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_childLayouts));
     }
 
-    private Style ComputeStyle(Window window)
+    // Writes into the element's style field: Style is a large struct, and copying it out was a visible share of
+    // a frame of many divs.
+    private void ComputeStyle(Window window, ref Style style)
     {
-        Style style = Gpui.Style.Default;
+        style = Gpui.Style.Default;
         style.Refine(Style);
         if (_focusHandle is not null)
         {
@@ -387,7 +389,6 @@ public partial class Div : Element, IStyled
         {
             style.Refine(_activeStyle);
         }
-        return style;
     }
 
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
@@ -574,7 +575,7 @@ public partial class Div : Element, IStyled
         if (HasPaintTimeStyles)
         {
             // Group hover/active and drag-over depend on this frame's hit test, like GPUI's paint-time style.
-            _style = ComputeStyle(window);
+            ComputeStyle(window, ref _style);
             RefinePaintTimeStyle(ref _style, window, cx);
         }
         if (_tabGroup)

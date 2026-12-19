@@ -16,12 +16,14 @@ var filter = args.Length > 0 ? args[0] : null;
 
 void Bench(string name, Action body)
 {
-    if (filter is not null && !name.Contains(filter, StringComparison.Ordinal))
+    // A filter ending in '$' must match the whole name.
+    if (filter is not null && !(filter.EndsWith('$') ? name == filter[..^1] : name.Contains(filter, StringComparison.Ordinal)))
     {
         return;
     }
     TimeSpan warmup = TimeSpan.FromMilliseconds(500);
-    const int samples = 25;
+    // GPUI_BENCH_SAMPLES lengthens runs, e.g. for a profiler.
+    int samples = int.TryParse(Environment.GetEnvironmentVariable("GPUI_BENCH_SAMPLES"), out int n) && n > 0 ? n : 25;
     TimeSpan sampleTime = TimeSpan.FromMilliseconds(80);
     long start = Stopwatch.GetTimestamp();
     long warmIterations = 0;
