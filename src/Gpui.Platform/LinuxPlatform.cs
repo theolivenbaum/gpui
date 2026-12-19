@@ -350,9 +350,10 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
 
     public void Activate(bool ignoringOtherApps) => Current.Activate(ignoringOtherApps);
 
-    public IReadOnlyList<IPlatformDisplay> Displays => Current.Displays;
+    // The app snapshots the displays when it is created, before the first connection.
+    public IReadOnlyList<IPlatformDisplay> Displays => _connection?.Displays ?? [];
 
-    public IPlatformDisplay? PrimaryDisplay => Current.PrimaryDisplay;
+    public IPlatformDisplay? PrimaryDisplay => _connection?.PrimaryDisplay;
 
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options) =>
         _pending is not null
