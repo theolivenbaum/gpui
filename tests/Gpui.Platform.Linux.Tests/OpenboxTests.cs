@@ -153,6 +153,6 @@ public sealed class OpenboxTests(OpenboxFixture fixture) : IClassFixture<Openbox
         var window = app.OpenWindow(() => new FillView(0x335577), At(10, 10, 200, 150) with { WindowDecorations = WindowDecorations.Client });
         Assert.Equal(Decorations.Server, app.Invoke(a => window.Window(a).WindowDecorations));
         using var x = new XClient(server.Display!);
-        X11TestApp.Poll(() => x.CardinalProperty(window.XWindow, "_NET_FRAME_EXTENTS").Any(v => v != 0), "openbox decorates the window");
+        X11TestApp.Poll(() => x.CardinalProperty(window.XWindow, "_NET_FRAME_EXTENTS").Any(v => v != 0), "openbox decorates the window", TimeSpan.FromSeconds(30));
     }
 }

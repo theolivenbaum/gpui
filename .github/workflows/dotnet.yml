@@ -48,13 +48,15 @@ jobs:
           sudo apt-get update
           # Xvfb + X11 libraries and tools for the X11 end-to-end tests, Weston, sway, wtype and
           # wl-clipboard for the Wayland tests (without sway those skip), lavapipe for the Vulkan renderer
-          # tests, Noto fonts for the bidi text tests.
+          # tests, Noto fonts for the bidi and color-emoji text tests, openbox and dbus for the X11
+          # window-manager and portal tests, ImageMagick and setxkbmap for screenshot and keymap checks.
           sudo apt-get install -y --no-install-recommends \
             xvfb xauth x11-xserver-utils xdotool xclip \
             libx11-6 libxext6 libxi6 libxcursor1 libxrandr2 libxkbcommon0 \
             weston sway wtype wl-clipboard libwayland-client0 libwayland-cursor0 \
             libvulkan1 mesa-vulkan-drivers \
-            fonts-noto-core
+            fonts-noto-core fonts-noto-color-emoji \
+            openbox dbus imagemagick x11-xkb-utils
 
       - name: Restore
         run: dotnet restore Gpui.slnx
