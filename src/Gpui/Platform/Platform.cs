@@ -106,8 +106,17 @@ public enum WindowAppearance : byte
     VibrantDark,
 }
 
-/// <summary>Clipboard contents. Only text is supported so far.</summary>
-public sealed record ClipboardItem(string Text);
+/// <summary>
+/// Clipboard contents: text, or an image (Rust's <c>ClipboardItem</c> with a <c>ClipboardEntry::Image</c>).
+/// An image-only item has empty <see cref="Text"/>.
+/// </summary>
+public sealed record ClipboardItem(string Text)
+{
+    /// <summary>An encoded image on the clipboard, if any.</summary>
+    public Image? Image { get; init; }
+
+    public static ClipboardItem FromImage(Image image) => new("") { Image = image };
+}
 
 /// <summary>Callbacks a platform window invokes. All are called on the main thread.</summary>
 public sealed class PlatformWindowCallbacks
@@ -216,6 +225,19 @@ public interface IPlatformWindow : IDisposable
     /// </summary>
     Task<int>? Prompt(PromptLevel level, string message, string? detail, IReadOnlyList<PromptButton> answers) => null;
 
+    /// <summary>
+    /// Limits where the window receives pointer input (Rust's <c>set_input_region</c>): null means the
+    /// whole window, an empty list none of it. Rectangles are in window coordinates.
+    /// </summary>
+    void SetInputRegion(IReadOnlyList<Bounds<Pixels>>? region)
+    {
+    }
+
+    /// <summary>Plays the desktop's alert sound for this window (Rust's <c>play_system_bell</c>).</summary>
+    void PlaySystemBell()
+    {
+    }
+
     /// <summary>Presents a finished scene.</summary>
     void Draw(Scene scene);
 
@@ -292,6 +314,37 @@ public interface IPlatform
 
     /// <summary>The active keyboard layout. Backends that can't query it report <see cref="KeyboardLayout.Unknown"/>.</summary>
     KeyboardLayout KeyboardLayout => KeyboardLayout.Unknown;
+
+    /// <summary>Called once at startup; the platform calls <paramref name="callback"/> on the main thread after the keyboard layout changes.</summary>
+    void OnKeyboardLayoutChange(Action callback)
+    {
+    }
+
+    /// <summary>Shows <paramref name="path"/> in the file manager (Rust's <c>reveal_path</c>).</summary>
+    void RevealPath(string path)
+    {
+    }
+
+    /// <summary>Opens <paramref name="path"/> with the desktop's default application (Rust's <c>open_with_system</c>).</summary>
+    void OpenWithSystem(string path)
+    {
+    }
+
+    /// <summary>The desktop's titlebar button layout, or null for the platform default (Rust's <c>button_layout</c>).</summary>
+    WindowButtonLayout? ButtonLayout => null;
+
+    /// <summary>The desktop's text scaling factor (GNOME's <c>text-scaling-factor</c>; 1 elsewhere).</summary>
+    float TextScaleFactor => 1f;
+
+    /// <summary>Called once at startup; the platform calls <paramref name="callback"/> on the main thread after <see cref="TextScaleFactor"/> changes.</summary>
+    void OnTextScaleFactorChange(Action callback)
+    {
+    }
+
+    /// <summary>Called once at startup; the platform calls <paramref name="callback"/> on the main thread after <see cref="ButtonLayout"/> changes.</summary>
+    void OnButtonLayoutChange(Action callback)
+    {
+    }
 }
 
 /// <summary>A keyboard layout (Rust's <c>PlatformKeyboardLayout</c>): a unique id and a display name.</summary>

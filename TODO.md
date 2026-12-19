@@ -133,8 +133,7 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Asset system: `IAssetSource` (filesystem, embedded resources, composite), `cx.SetAssetSource`, `AssetCache` global
   (`IAsset<TSource, TOutput>`, one shared load per source, waiting views notified on completion), `RetainAllImageCache`.
 - ✅ Added for the examples: `Div.OnMouseDownOut/OnMouseUpOut/WhenSome/Map/TabStop`, `App.ObserveKeystrokes`
-  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ✅ Wayland from the xkb keymap's effective group, X11 (XKB group name); ⬜ Windows/macOS,
-  layout-change notifications),
+  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ✅ Wayland from the xkb keymap's effective group, X11 (XKB group name); ⬜ Windows/macOS),
   `Window.LineHeight()`, `StyleRefinement : IStyled` (fluent `.Hover(s => s.Bg(...))`), `TextOverflow`/`TextDecoration*`
   helpers, `StyledText(...).WithHighlights(...)`, `ContainerQuery`, `Canvas<TState>(prepaint, paint)`,
   `ListState.MeasureAll/MaxOffsetForScrollbar/ScrollPxOffsetForScrollbar/ViewportBounds`,
@@ -142,7 +141,12 @@ Last updated: 2026-12-19 (Linux container session).
   (strokes via `Gpui.Svg`'s stroker), `TestWindowHandle.SimulateInput(string)`. Fixes: `Div` pushes its text style during
   prepaint too (custom elements shaping text there saw the parent's size); fill paths close their last contour implicitly; element pools are per thread (parallel test apps raced on the shared stacks); a key the window typed as text is reported as handled, so X11 (which types unhandled keys itself, as in Rust) no longer inserts it twice.
 - ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
-- ⬜ Gestures (pinch, touch, long press).
+- 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
+  back gesture.
+- ✅ Platform settings and shell hooks (`App.PlatformSettings.cs`): `App.OnKeyboardLayoutChange` (`IPlatform.OnKeyboardLayoutChange`),
+  `TextScaleFactor`/`OnTextScaleFactorChange`, `ButtonLayout`/`OnButtonLayoutChange` (`WindowButtonLayout.TryParse`, GNOME
+  syntax, ported tests), `RevealPath`/`OpenWithSystem`, `Window.SetInputRegion`/`PlaySystemBell`, `ClipboardItem.Image`.
+  Backends: see Platforms (Linux); ⬜ Windows/macOS.
 - ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.
 - ⬜ `SharedString`/`SharedUri` decision: currently plain `string`.
 - 🟡 `AppContext` name collides with `System.AppContext` (use `System.AppContext` explicitly in apps); consider renaming.

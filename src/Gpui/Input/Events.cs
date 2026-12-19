@@ -184,6 +184,12 @@ public sealed record MouseExitEvent(Point<Pixels> Position, MouseButton? Pressed
 
 public sealed record ScrollWheelEvent(Point<Pixels> Position, ScrollDelta Delta, Modifiers Modifiers, TouchPhase TouchPhase = TouchPhase.Moved) : MouseEvent(Position, Modifiers);
 
+/// <summary>
+/// A pinch-to-zoom gesture (Rust's <c>PinchEvent</c>): <see cref="Delta"/> is the zoom change of this step,
+/// positive to zoom in (0.1 is 10% larger).
+/// </summary>
+public sealed record PinchEvent(Point<Pixels> Position, float Delta, Modifiers Modifiers, TouchPhase Phase) : MouseEvent(Position, Modifiers);
+
 public sealed record FileDropEvent(Point<Pixels> Position, IReadOnlyList<string> Paths, FileDropPhase Phase) : PlatformInput;
 
 public enum FileDropPhase : byte

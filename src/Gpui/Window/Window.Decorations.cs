@@ -86,6 +86,15 @@ public sealed partial class Window
     /// <summary>Asks the window system to draw the user's attention to this window if it isn't active.</summary>
     public void RequestAttention() => PlatformWindow.RequestAttention();
 
+    /// <summary>
+    /// Limits where the window receives pointer input (Rust's <c>set_input_region</c>): null restores the
+    /// whole window, an empty list lets every click through to what is below.
+    /// </summary>
+    public void SetInputRegion(IReadOnlyList<Bounds<Pixels>>? region) => PlatformWindow.SetInputRegion(region);
+
+    /// <summary>Plays the desktop's alert sound (Rust's <c>play_system_bell</c>).</summary>
+    public void PlaySystemBell() => PlatformWindow.PlaySystemBell();
+
     /// <summary>Marks <paramref name="hitbox"/> as a window control. Called during paint.</summary>
     public void InsertWindowControlHitbox(WindowControlArea area, Hitbox hitbox) => _nextFrame.WindowControlHitboxes.Add((area, hitbox.Id));
 
