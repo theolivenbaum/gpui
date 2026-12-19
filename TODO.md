@@ -243,14 +243,22 @@ Last updated: 2026-12-19 (Linux container session).
     (max channel delta 0–1, tolerance ±3).
   - ✅ Presentation: `VulkanSurfacePresenter` (VK_KHR_xlib_surface, VK_KHR_wayland_surface; FIFO; swapchain
     recreation on resize / out-of-date). X11 windows use it with `GPUI_RENDERER=vulkan`
-    (`X11/X11VulkanPresenter.cs`), falling back to software if init fails or the device is lost. Smoke-tested under
+    (`X11/X11VulkanPresenter.cs`), falling back to software if init fails or no device can be recreated after a loss. Smoke-tested under
     Xvfb + lavapipe (pixels read back with XGetImage, resize recreates the swapchain).
   - ✅ Path edges are binned into row bands on the CPU (`PathBinning`: counting sort into a band table, binding 7);
     each pixel sums only the edges crossing its row. A band per row unless that would copy more than
     max(65,536, 8 × edges) edges, then taller power-of-two bands (≤ 64 rows). `port_only/vulkan_render_paths_1280x800`
     (2,000-point area chart + 300 icons) went from 477 ms to 25 ms on lavapipe. ⬜ Column tiles with a per-tile
     backdrop winding (as the WGSL path tiles) would make interior pixels O(1).
-  - ⬜ Device-loss recovery that recreates the device in place (today: the X11 window falls back to software).
+  - ✅ Device-loss recovery in place (as wgpu's `recover`): `VulkanSurfacePresenter.Draw` catches VK_ERROR_DEVICE_LOST,
+    releases everything made on the lost device, adopts a replacement (`VulkanDevice.Replace`: the shared device is
+    recreated once for every window; a private one is recreated with the same options), recreates the surface on its
+    instance and a new, empty atlas, and returns `PresentOutcome.DeviceRecovered`; X11/Wayland windows then request a
+    frame (they fall back to software only if no device can be created). Atlas texture ids are unique process-wide,
+    so scenes painted for the old atlas skip their sprites. Tested with a simulated loss under Xvfb
+    (`ALostDeviceIsRecreatedInPlace`); a real GPU reset is untested. The lost shared device is not destroyed (other
+    windows may still hold resources on it). ⬜ Cached views that replay pre-loss paint output keep stale tiles until
+    they re-render (same as the software fallback).
   - ✅ Wayland windows use it with `GPUI_RENDERER=vulkan` (`Wayland/WaylandVulkanPresenter.cs`; frame callback requested
     before the present so pacing still works), tested on headless Weston + lavapipe with screenshots. ⬜ Win32/Metal surfaces.
   - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer; surfaces (video) primitive.

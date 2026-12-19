@@ -10,6 +10,12 @@ public enum PresentOutcome
 
     /// <summary>The surface has no area (e.g. a minimized window) or the swapchain could not be rebuilt yet; nothing was drawn.</summary>
     Skipped,
+
+    /// <summary>
+    /// The device was lost and has been recreated in place, with a new <see cref="VulkanSurfacePresenter.Atlas"/>;
+    /// nothing was drawn. The caller must paint a new scene (its sprites must come from the new atlas) and draw again.
+    /// </summary>
+    DeviceRecovered,
 }
 
 /// <summary>
@@ -83,8 +89,10 @@ public readonly record struct SurfaceFormats(VkSurfaceFormatKhr Texture, VkForma
 /// </summary>
 public sealed unsafe class VulkanSurfacePresenter : IDisposable
 {
-    private readonly VulkanDevice _device;
-    private readonly VkSurfaceKHR _surface;
+    private readonly Func<VulkanDevice, VkSurfaceKHR> _createSurface;
+    private VulkanDevice _device;
+    private bool _ownsDevice;
+    private VkSurfaceKHR _surface;
     private SceneRenderer? _scene;
     private VkSwapchainKHR _swapchain;
     private VkExtent2D _extent;
@@ -95,27 +103,38 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
     private VkSemaphore[] _renderFinished = [];
     private bool _stale = true;
     private bool _disposed;
+    private bool _simulateLoss;
 
-    private VulkanSurfacePresenter(VulkanDevice device, VkSurfaceKHR surface)
+    private VulkanSurfacePresenter(VulkanDevice device, Func<VulkanDevice, VkSurfaceKHR> createSurface)
     {
         _device = device;
-        _surface = surface;
+        _createSurface = createSurface;
+        _surface = CreateSupportedSurface(device, createSurface);
         try
         {
-            uint supported = 0;
-            // SAFETY: surface and physical device are live; supported is a stack out-parameter.
-            device.InstanceApi.GetPhysicalDeviceSurfaceSupportKhr(device.PhysicalDevice, device.QueueFamily, surface, &supported).Check("vkGetPhysicalDeviceSurfaceSupportKHR");
-            if (supported == 0)
-            {
-                throw new VulkanException(VkResult.ErrorFeatureNotPresent, "the graphics queue cannot present to this surface");
-            }
             Atlas = new VulkanAtlas(device);
         }
         catch
         {
-            device.InstanceApi.DestroySurfaceKhr(device.Instance, surface, null);
+            device.InstanceApi.DestroySurfaceKhr(device.Instance, _surface, null);
             throw;
         }
+    }
+
+    /// <summary>Creates the window's surface on <paramref name="device"/>'s instance and checks the graphics queue can present to it.</summary>
+    private static VkSurfaceKHR CreateSupportedSurface(VulkanDevice device, Func<VulkanDevice, VkSurfaceKHR> createSurface)
+    {
+        VkSurfaceKHR surface = createSurface(device);
+        uint supported = 0;
+        // SAFETY: surface and physical device are live; supported is a stack out-parameter.
+        VkResult result = device.InstanceApi.GetPhysicalDeviceSurfaceSupportKhr(device.PhysicalDevice, device.QueueFamily, surface, &supported);
+        if (result != VkResult.Success || supported == 0)
+        {
+            device.InstanceApi.DestroySurfaceKhr(device.Instance, surface, null);
+            result.Check("vkGetPhysicalDeviceSurfaceSupportKHR");
+            throw new VulkanException(VkResult.ErrorFeatureNotPresent, "the graphics queue cannot present to this surface");
+        }
+        return surface;
     }
 
     /// <summary>Creates a presenter for an Xlib window (<c>Display*</c>, <c>Window</c>).</summary>
@@ -125,11 +144,14 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         {
             throw new VulkanException(VkResult.ErrorExtensionNotPresent, "VK_KHR_xlib_surface/VK_KHR_swapchain");
         }
-        var info = new VkXlibSurfaceCreateInfoKhr { SType = VkStructureType.XlibSurfaceCreateInfoKhr, Dpy = display, Window = window };
-        VkSurfaceKHR surface;
-        // SAFETY: the display connection and window must outlive the presenter (the window owns it).
-        device.InstanceApi.CreateXlibSurfaceKhr(device.Instance, &info, null, &surface).Check("vkCreateXlibSurfaceKHR");
-        return new VulkanSurfacePresenter(device, surface);
+        return new VulkanSurfacePresenter(device, d =>
+        {
+            var info = new VkXlibSurfaceCreateInfoKhr { SType = VkStructureType.XlibSurfaceCreateInfoKhr, Dpy = display, Window = window };
+            VkSurfaceKHR surface;
+            // SAFETY: the display connection and window must outlive the presenter (the window owns it).
+            d.InstanceApi.CreateXlibSurfaceKhr(d.Instance, &info, null, &surface).Check("vkCreateXlibSurfaceKHR");
+            return surface;
+        });
     }
 
     /// <summary>Creates a presenter for a Wayland surface (<c>wl_display*</c>, <c>wl_surface*</c>).</summary>
@@ -139,14 +161,27 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         {
             throw new VulkanException(VkResult.ErrorExtensionNotPresent, "VK_KHR_wayland_surface/VK_KHR_swapchain");
         }
-        var info = new VkWaylandSurfaceCreateInfoKhr { SType = VkStructureType.WaylandSurfaceCreateInfoKhr, Display = display, Surface = surface };
-        VkSurfaceKHR handle;
-        // SAFETY: as for CreateXlib; the wl_surface must outlive the presenter.
-        device.InstanceApi.CreateWaylandSurfaceKhr(device.Instance, &info, null, &handle).Check("vkCreateWaylandSurfaceKHR");
-        return new VulkanSurfacePresenter(device, handle);
+        return new VulkanSurfacePresenter(device, d =>
+        {
+            var info = new VkWaylandSurfaceCreateInfoKhr { SType = VkStructureType.WaylandSurfaceCreateInfoKhr, Display = display, Surface = surface };
+            VkSurfaceKHR handle;
+            // SAFETY: as for CreateXlib; the wl_surface must outlive the presenter.
+            d.InstanceApi.CreateWaylandSurfaceKhr(d.Instance, &info, null, &handle).Check("vkCreateWaylandSurfaceKHR");
+            return handle;
+        });
     }
 
-    public VulkanAtlas Atlas { get; } = null!;
+    /// <summary>The device the presenter currently draws with (replaced after a device loss).</summary>
+    public VulkanDevice Device => _device;
+
+    /// <summary>Times the device was lost and recreated in place.</summary>
+    public int DeviceRecoveries { get; private set; }
+
+    /// <summary>Tests: makes the next <see cref="Draw"/> fail as if the device were lost.</summary>
+    internal void SimulateDeviceLoss() => _simulateLoss = true;
+
+    /// <summary>The sprite atlas; replaced by a new one (new texture ids, empty) when the device is recreated.</summary>
+    public VulkanAtlas Atlas { get; private set; }
 
     /// <summary>Background the surface is cleared to (premultiplied 0xAARRGGBB).</summary>
     public uint ClearColor { get; set; } = 0xFFFFFFFF;
@@ -168,11 +203,91 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
 
     /// <summary>
     /// Renders <paramref name="scene"/> for a window of <paramref name="width"/>×<paramref name="height"/>
-    /// device pixels and presents it. Throws <see cref="VulkanDeviceLostException"/> if the device is lost.
+    /// device pixels and presents it. When the device is lost, recreates it (and the surface,
+    /// swapchain, pipelines and atlas) in place and returns <see cref="PresentOutcome.DeviceRecovered"/>;
+    /// throws <see cref="VulkanDeviceLostException"/> only if no replacement device can be created.
     /// </summary>
     public PresentOutcome Draw(Scene scene, uint width, uint height)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        try
+        {
+            if (_simulateLoss)
+            {
+                _simulateLoss = false;
+                throw new VulkanDeviceLostException("simulated device loss");
+            }
+            return DrawFrame(scene, width, height);
+        }
+        catch (VulkanDeviceLostException e)
+        {
+            Recover(e);
+            return PresentOutcome.DeviceRecovered;
+        }
+    }
+
+    /// <summary>
+    /// Releases everything made on the lost device (destroying objects of a lost device is allowed;
+    /// waits report the loss and are ignored), then moves to a replacement device, as GPUI's wgpu
+    /// renderer does in <c>recover</c>: a fresh surface on its instance, an empty atlas, and a
+    /// swapchain rebuilt on the next frame.
+    /// </summary>
+    private void Recover(VulkanDeviceLostException cause)
+    {
+        VulkanDevice lost = _device;
+        ReleaseDeviceResources();
+        VulkanDevice next = VulkanDevice.Replace(lost, out bool owned, out string? error)
+            ?? throw new VulkanDeviceLostException($"{cause.Message}; no replacement device: {error}");
+        if (_ownsDevice)
+        {
+            lost.Dispose();
+        }
+        _device = next;
+        _ownsDevice = owned;
+        _surface = CreateSupportedSurface(next, _createSurface);
+        Atlas = new VulkanAtlas(next);
+        _stale = true;
+        DeviceRecoveries++;
+    }
+
+    private void ReleaseDeviceResources()
+    {
+        static void Try(Action release)
+        {
+            try
+            {
+                release();
+            }
+            catch (VulkanException)
+            {
+                // The device is gone; the object is released with it.
+            }
+        }
+        // A real loss makes the wait fail at once; otherwise (e.g. a simulated loss) let in-flight frames finish.
+        Try(_device.WaitIdle);
+        Try(DestroySwapchainResources);
+        if (!_swapchain.IsNull)
+        {
+            VkSwapchainKHR swapchain = _swapchain;
+            _swapchain = default;
+            // SAFETY: nothing of the lost device runs any more; its swapchain is destroyed before the surface.
+            Try(() => _device.Api.DestroySwapchainKhr(_device.Device, swapchain, null));
+        }
+        SceneRenderer? scene = _scene;
+        _scene = null;
+        if (scene is not null)
+        {
+            Try(scene.Dispose);
+        }
+        Try(Atlas.Dispose);
+        VkSurfaceKHR surface = _surface;
+        _surface = default;
+        Try(() => _device.InstanceApi.DestroySurfaceKhr(_device.Instance, surface, null));
+        _extent = default;
+    }
+
+    private PresentOutcome DrawFrame(Scene scene, uint width, uint height)
+    {
         if (_stale || _extent.Width != width || _extent.Height != height || _scene is null)
         {
             if (!Recreate(width, height))
@@ -415,5 +530,9 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         _scene?.Dispose();
         Atlas.Dispose();
         _device.InstanceApi.DestroySurfaceKhr(_device.Instance, _surface, null);
+        if (_ownsDevice)
+        {
+            _device.Dispose();
+        }
     }
 }

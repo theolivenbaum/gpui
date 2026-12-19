@@ -641,8 +641,14 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
         if (_vulkan is { } vulkan)
         {
-            if (vulkan.TryDraw(scene, _deviceWidth, _deviceHeight))
+            if (vulkan.TryDraw(scene, _deviceWidth, _deviceHeight, out bool repaint))
             {
+                if (repaint)
+                {
+                    // The device was recreated with a new atlas: paint again with it.
+                    RequestFrame();
+                    return;
+                }
                 FrameCount++;
                 return;
             }

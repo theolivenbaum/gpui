@@ -228,6 +228,57 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
         vulkan.AssertNoValidationErrors();
     }
 
+    [Fact]
+    public void ALostDeviceIsRecreatedInPlace()
+    {
+        (VulkanDevice device, string displayName) = Require();
+        nint display = XOpenDisplay(displayName);
+        Assert.NotEqual(0, display);
+        try
+        {
+            nuint root = XRootWindow(display, XDefaultScreen(display));
+            nuint window = XCreateSimpleWindow(display, root, 0, 0, 64, 32, 0, 0, 0xFFFFFF);
+            XMapWindow(display, window);
+            XSync(display, 0);
+            using (var presenter = VulkanSurfacePresenter.CreateXlib(device, display, window))
+            {
+                // A sprite from the atlas (solid coverage) next to a quad.
+                Scene Paint(VulkanAtlas atlas, uint color)
+                {
+                    AtlasTile tile = atlas.GetOrInsertWith(AtlasKey.ForSvg(7, new(new(16), new(16))), _ => new RasterizedTile(new(new(16), new(16)), Enumerable.Repeat((byte)255, 256).ToArray()))!.Value;
+                    var scene = new Scene();
+                    scene.Insert(new Quad { Bounds = Rect(0, 0, 64, 32), ContentMask = Mask(64, 32), Background = Rgb(color) });
+                    scene.Insert(new MonochromeSprite { Tile = tile, Bounds = Rect(40, 8, 16, 16), ContentMask = Mask(64, 32), Color = Rgb(0x000000), Transformation = TransformationMatrix.Unit });
+                    scene.Finish();
+                    return scene;
+                }
+                Scene before = Paint(presenter.Atlas, 0x00ff00);
+                Assert.True(PresentUntil(() => presenter.Draw(before, 64, 32), () => ReadPixel(display, window, 10, 10), 0x00FF00), "first frame never appeared");
+                VulkanAtlas oldAtlas = presenter.Atlas;
+
+                presenter.SimulateDeviceLoss();
+                Assert.Equal(PresentOutcome.DeviceRecovered, presenter.Draw(before, 64, 32));
+                Assert.Equal(1, presenter.DeviceRecoveries);
+                Assert.NotSame(device, presenter.Device);
+                Assert.NotSame(oldAtlas, presenter.Atlas);
+
+                // The window paints again with the new atlas: both the quad and the sprite show.
+                Scene after = Paint(presenter.Atlas, 0xff00ff);
+                Assert.True(PresentUntil(() => presenter.Draw(after, 64, 32), () => ReadPixel(display, window, 10, 10), 0xFF00FF), "no frame after recovery");
+                Assert.Equal(0x000000u, ReadPixel(display, window, 48, 16));
+                // A scene still referring to the old atlas draws without its sprites, not with wrong ones.
+                Assert.True(PresentUntil(() => presenter.Draw(before, 64, 32), () => ReadPixel(display, window, 48, 16), 0x00FF00), "stale sprites were drawn");
+                Assert.Empty(presenter.Device.ValidationErrors);
+            }
+            XDestroyWindow(display, window);
+        }
+        finally
+        {
+            XCloseDisplay(display);
+        }
+        vulkan.AssertNoValidationErrors();
+    }
+
     private sealed class Hello : IRender<Hello>
     {
         public IIntoElement Render(Window window, Context<Hello> cx) => Div().Size(Px(120)).Bg(Rgb(0x00ff00));
