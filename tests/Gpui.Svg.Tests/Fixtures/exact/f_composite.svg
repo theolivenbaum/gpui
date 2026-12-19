@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120">
+  <defs>
+    <filter id="base" x="0" y="0" width="1" height="1">
+      <feFlood flood-color="#08f" flood-opacity="0.7" x="0" y="0" width="25" height="25" result="b"/>
+    </filter>
+  </defs>
+  <g id="ops">
+    <filter id="over" x="0" y="0" width="1" height="1"><feFlood flood-color="#08f" flood-opacity="0.7" result="f"/><feOffset in="f" dx="10" dy="10" result="f2"/><feComposite in="SourceGraphic" in2="f2" operator="over"/></filter>
+    <filter id="in" x="0" y="0" width="1" height="1"><feFlood flood-color="#08f" flood-opacity="0.7" result="f"/><feOffset in="f" dx="10" dy="10" result="f2"/><feComposite in="SourceGraphic" in2="f2" operator="in"/></filter>
+    <filter id="out" x="0" y="0" width="1" height="1"><feFlood flood-color="#08f" flood-opacity="0.7" result="f"/><feOffset in="f" dx="10" dy="10" result="f2"/><feComposite in="SourceGraphic" in2="f2" operator="out"/></filter>
+    <filter id="atop" x="0" y="0" width="1" height="1"><feFlood flood-color="#08f" flood-opacity="0.7" result="f"/><feOffset in="f" dx="10" dy="10" result="f2"/><feComposite in="SourceGraphic" in2="f2" operator="atop"/></filter>
+    <filter id="xor" x="0" y="0" width="1" height="1"><feFlood flood-color="#08f" flood-opacity="0.7" result="f"/><feOffset in="f" dx="10" dy="10" result="f2"/><feComposite in="SourceGraphic" in2="f2" operator="xor"/></filter>
+    <filter id="lighter" x="0" y="0" width="1" height="1"><feFlood flood-color="#08f" flood-opacity="0.7" result="f"/><feOffset in="f" dx="10" dy="10" result="f2"/><feComposite in="SourceGraphic" in2="f2" operator="lighter"/></filter>
+    <filter id="arith" x="0" y="0" width="1" height="1"><feFlood flood-color="#08f" flood-opacity="0.7" result="f"/><feOffset in="f" dx="10" dy="10" result="f2"/><feComposite in="SourceGraphic" in2="f2" operator="arithmetic" k1="0.5" k2="0.6" k3="0.4" k4="0.05"/></filter>
+    <filter id="arith2" x="0" y="0" width="1" height="1"><feFlood flood-color="#08f" flood-opacity="0.7" result="f"/><feOffset in="f" dx="10" dy="10" result="f2"/><feComposite in="SourceGraphic" in2="f2" operator="arithmetic" k1="-1" k2="2" k3="-0.5"/></filter>
+  </g>
+  <rect x="5" y="5" width="30" height="30" fill="#e03" fill-opacity="0.8" filter="url(#over)"/>
+  <rect x="45" y="5" width="30" height="30" fill="#e03" fill-opacity="0.8" filter="url(#in)"/>
+  <rect x="85" y="5" width="30" height="30" fill="#e03" fill-opacity="0.8" filter="url(#out)"/>
+  <rect x="125" y="5" width="30" height="30" fill="#e03" fill-opacity="0.8" filter="url(#atop)"/>
+  <rect x="5" y="60" width="30" height="30" fill="#e03" fill-opacity="0.8" filter="url(#xor)"/>
+  <rect x="45" y="60" width="30" height="30" fill="#e03" fill-opacity="0.8" filter="url(#lighter)"/>
+  <rect x="85" y="60" width="30" height="30" fill="#e03" fill-opacity="0.8" filter="url(#arith)"/>
+  <rect x="125" y="60" width="30" height="30" fill="#e03" fill-opacity="0.8" filter="url(#arith2)"/>
+</svg>

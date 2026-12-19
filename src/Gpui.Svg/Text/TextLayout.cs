@@ -43,8 +43,8 @@ internal sealed class ResolvedFont
 /// <c>text/flatten.rs</c>): text chunks from absolute positions, spans from styled content,
 /// HarfBuzz shaping of each chunk with per-span fonts and fallback fonts, bidi runs, glyph
 /// clusters, <c>dx</c>/<c>dy</c>/<c>rotate</c>, <c>text-anchor</c>, letter and word spacing,
-/// baselines and decorations. Not ported: <c>textPath</c> (its characters are skipped),
-/// vertical writing modes (laid out horizontally), <c>textLength</c>, color/bitmap glyphs.
+/// baselines and decorations, <c>textPath</c> (kurbo's arc lengths) and <c>textLength</c>/<c>lengthAdjust</c>.
+/// Not ported: vertical writing modes (laid out horizontally), color/bitmap glyphs.
 /// </summary>
 internal sealed class TextLayout
 {
@@ -78,14 +78,20 @@ internal sealed class TextLayout
         public required List<int> BaselineShiftKinds; // 0 number, 1 sub, 2 super
         public float LetterSpacing;
         public float WordSpacing;
+        public float? TextLength;
+        public bool SpacingAndGlyphs;
 
         public bool Contains(int index) => index >= Start && index < End;
     }
+
+    /// <summary>A <c>textPath</c>'s path (in the text's user space) and start offset along it.</summary>
+    private sealed record TextFlowPath(SvgPath Path, float StartOffset);
 
     private sealed class Chunk
     {
         public float? X, Y;
         public required string Anchor;
+        public TextFlowPath? Path;
         public List<Span> Spans { get; } = [];
         public StringBuilder Text { get; } = new();
     }
@@ -108,6 +114,8 @@ internal sealed class TextLayout
         public float Width;
         public float Advance;
         public bool HasRelativeShift;
+        public float TextLengthSpacing;
+        public bool Visible = true;
         public SvgTransform Transform = SvgTransform.Identity;
         public List<(SvgTransform GlyphTs, ResolvedFont Font, GlyphId Id, float FontSize)> Glyphs = [];
     }
@@ -143,7 +151,7 @@ internal sealed class TextLayout
         foreach (Chunk chunk in chunks)
         {
             string chunkText = chunk.Text.ToString();
-            float x = chunk.X ?? lastX, y = chunk.Y ?? lastY;
+            (float x, float y) = chunk.Path is null ? (chunk.X ?? lastX, chunk.Y ?? lastY) : (0f, 0f);
             List<Cluster> clusters = ProcessChunk(chunk, chunkText);
             if (clusters.Count == 0)
             {
@@ -152,7 +160,10 @@ internal sealed class TextLayout
             }
             ApplyLetterSpacing(chunk, clusters);
             ApplyWordSpacing(chunk, clusters);
-            (float endX, float endY) = ResolvePositionsHorizontal(chunk, chunkText, charOffset, positions, rotate, clusters);
+            ApplyLengthAdjust(chunk, clusters);
+            (float endX, float endY) = chunk.Path is { } flowPath
+                ? ResolvePositionsPath(chunk, chunkText, charOffset, positions, rotate, flowPath, clusters, TextScale(textNode))
+                : ResolvePositionsHorizontal(chunk, chunkText, charOffset, positions, rotate, clusters);
             foreach (Span span in chunk.Spans)
             {
                 if (Resolve(span.Font) is not { } font)
@@ -160,7 +171,10 @@ internal sealed class TextLayout
                     continue;
                 }
                 List<(float Width, SvgTransform Transform)> decorationSpans = CollectDecorationSpans(span, clusters);
-                SvgTransform spanTs = SvgTransform.Translate(x, y).Then(SvgTransform.Translate(0, ResolveBaseline(span, font)));
+                // On a path, the baseline shifts each cluster instead (they can be rotated).
+                SvgTransform spanTs = chunk.Path is null
+                    ? SvgTransform.Translate(x, y).Then(SvgTransform.Translate(0, ResolveBaseline(span, font)))
+                    : SvgTransform.Translate(x, y);
                 SvgPath? underline = null, overline = null, lineThrough = null;
                 if (span.Underline is { } u && decorationSpans.Count > 0)
                 {
@@ -177,7 +191,7 @@ internal sealed class TextLayout
                 var glyphs = new SvgPath();
                 foreach (Cluster cluster in clusters)
                 {
-                    if (!span.Contains(cluster.Index))
+                    if (!cluster.Visible || !span.Contains(cluster.Index))
                     {
                         continue;
                     }
@@ -282,6 +296,7 @@ internal sealed class TextLayout
         int charsCount = 0;
         bool splitChunk = false;
         int chunkLength = 0;
+        TextFlowPath? textFlow = null;
         void Walk(SvgNode parent)
         {
             foreach (SvgNode child in parent.Children)
@@ -290,12 +305,22 @@ internal sealed class TextLayout
                 {
                     if (child.Name == "textPath")
                     {
-                        // Not supported: skipped like an invalid text path, as usvg does for those.
-                        charsCount += CountChars(child);
+                        // A text path is only valid as a direct child of `text`; invalid ones and their content are skipped.
+                        if (parent.Name != "text" || ResolveTextFlow(child) is not { } flow)
+                        {
+                            charsCount += CountChars(child);
+                            continue;
+                        }
+                        textFlow = flow;
                         splitChunk = true;
-                        continue;
                     }
                     Walk(child);
+                    textFlow = null;
+                    // The next character after a text path starts a new chunk too.
+                    if (child.Name == "textPath")
+                    {
+                        splitChunk = true;
+                    }
                     continue;
                 }
                 string content = child.Text;
@@ -323,7 +348,7 @@ internal sealed class TextLayout
                     if (newChunk)
                     {
                         chunkLength = 0;
-                        var chunk = new Chunk { X = p.X, Y = p.Y, Anchor = parent.FindProp("text-anchor") ?? "start" };
+                        var chunk = new Chunk { X = p.X, Y = p.Y, Anchor = parent.FindProp("text-anchor") ?? "start", Path = textFlow };
                         Span s = Clone(template);
                         s.Start = 0;
                         s.End = len;
@@ -372,6 +397,8 @@ internal sealed class TextLayout
         BaselineShiftKinds = s.BaselineShiftKinds,
         LetterSpacing = s.LetterSpacing,
         WordSpacing = s.WordSpacing,
+        TextLength = s.TextLength,
+        SpacingAndGlyphs = s.SpacingAndGlyphs,
     };
 
     private static bool IsVisibleElement(SvgNode node)
@@ -415,6 +442,10 @@ internal sealed class TextLayout
             BaselineShiftKinds = kinds,
             LetterSpacing = ResolveLength(parent, "letter-spacing", fontSize),
             WordSpacing = ResolveLength(parent, "word-spacing", fontSize),
+            // Negative lengths are ignored.
+            TextLength = parent.Attr("textLength") is { } tl && TryParseLength(tl, fontSize, _viewport.W, out float length) && length >= 0 ? length : null,
+            // Not inherited: the element's own attribute or its parent's (usvg's find_attribute).
+            SpacingAndGlyphs = (parent.Attr("lengthAdjust") ?? parent.Parent?.Attr("lengthAdjust")) == "spacingAndGlyphs",
         };
     }
 
@@ -645,11 +676,6 @@ internal sealed class TextLayout
                 Push(node.Attr("y"), chars, fontSize, _viewport.H, (ref Position p, float v) => p.Y = v);
                 Push(node.Attr("dx"), chars, fontSize, _viewport.W, (ref Position p, float v) => p.Dx = v);
                 Push(node.Attr("dy"), chars, fontSize, _viewport.H, (ref Position p, float v) => p.Dy = v);
-            }
-            if (node.Name == "textPath")
-            {
-                offset += CountChars(node);
-                return;
             }
             foreach (SvgNode child in node.Children)
             {
@@ -1142,7 +1168,7 @@ internal sealed class TextLayout
         for (int i = 0; i < n; i++)
         {
             float start = advance + shifts[i].X;
-            float end = start + clusters[i].Advance;
+            float end = start + clusters[i].Advance - clusters[i].TextLengthSpacing;
             left = MathF.Min(left, MathF.Min(start, end));
             right = MathF.Max(right, MathF.Max(start, end));
             advance += clusters[i].Advance;
@@ -1167,6 +1193,337 @@ internal sealed class TextLayout
             x += cluster.Advance;
         }
         return (x + shifts[last].X, shifts[last].Y);
+    }
+
+    /// <summary>usvg's <c>apply_length_adjust</c>: <c>textLength</c> by spacing or by scaling the glyphs.</summary>
+    private static void ApplyLengthAdjust(Chunk chunk, List<Cluster> clusters)
+    {
+        bool horizontal = chunk.Path is null;
+        foreach (Span span in chunk.Spans)
+        {
+            if (span.TextLength is not { } target)
+            {
+                continue;
+            }
+            var indexes = new SortedSet<int>();
+            for (int i = 0; i < clusters.Count; i++)
+            {
+                if (span.Contains(clusters[i].Index))
+                {
+                    indexes.Add(i);
+                }
+            }
+            if (indexes.Count == 0)
+            {
+                continue;
+            }
+            // The original widths: letter and word spacing are discarded.
+            float width = 0;
+            foreach (int i in indexes)
+            {
+                width += clusters[i].Width;
+            }
+            if (!span.SpacingAndGlyphs)
+            {
+                float factor = indexes.Count > 1 ? (target - width) / (indexes.Count - 1) : 0;
+                foreach (int i in indexes)
+                {
+                    clusters[i].Advance = clusters[i].Width + factor;
+                    clusters[i].TextLengthSpacing = factor;
+                }
+            }
+            else
+            {
+                float factor = target / width;
+                if (factor < 0.001f)
+                {
+                    continue; // Prevents scaling to nothing.
+                }
+                foreach (int i in indexes)
+                {
+                    clusters[i].Transform = clusters[i].Transform.Then(SvgTransform.Scale(factor, 1));
+                    if (!horizontal)
+                    {
+                        clusters[i].Advance *= factor;
+                        clusters[i].Width *= factor;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>The scale of the text element's user space on the canvas, which sets the arc length accuracy.</summary>
+    private float TextScale(SvgNode textNode)
+    {
+        SvgTransform t = SvgTransform.Identity;
+        for (SvgNode? n = textNode; n is not null; n = n.Parent)
+        {
+            if (n.Parent is not null && n.Attr("transform") is { } transform)
+            {
+                t = TransformParser.Parse(transform).Then(t);
+            }
+        }
+        if (_doc.ViewBox is { } vb)
+        {
+            t = SvgTransform.Scale(_doc.Width / vb.W, _doc.Height / vb.H).Then(t);
+        }
+        float sx = MathF.Sqrt((t.A * t.A) + (t.C * t.C)), sy = MathF.Sqrt((t.B * t.B) + (t.D * t.D));
+        return MathF.Sqrt(sx * sy);
+    }
+
+    /// <summary>usvg's <c>resolve_text_flow</c>: the path of a <c>textPath</c> and its start offset; null when invalid.</summary>
+    private TextFlowPath? ResolveTextFlow(SvgNode node)
+    {
+        SvgPath? path = null;
+        float? authorLength = null;
+        // `path` takes precedence over `href`, unless it yields no path data.
+        if (node.Attr("path") is { } data && PathDataParser.Parse(data) is { IsEmpty: false } inline && inline.VerbCount >= 2)
+        {
+            path = inline;
+        }
+        else if (node.Attr("href") is { } href && href.StartsWith('#') && _doc.Ids.TryGetValue(href[1..], out SvgNode? linked)
+            && Shapes.Build(linked, _viewport) is { IsEmpty: false } shape && linked.Id is { Length: > 0 })
+        {
+            path = shape;
+            if (linked.Attr("transform") is { } transform)
+            {
+                path = Transformed(shape, TransformParser.Parse(transform));
+            }
+            if (linked.Attr("pathLength") is { } pl && float.TryParse(pl, NumberStyles.Float, CultureInfo.InvariantCulture, out float length)
+                && float.IsFinite(length) && length >= 0)
+            {
+                authorLength = length;
+            }
+        }
+        if (path is null)
+        {
+            return null;
+        }
+        float startOffset;
+        string? offsetText = node.Attr("startOffset")?.Trim();
+        if (offsetText is not null && offsetText.EndsWith('%') && float.TryParse(offsetText[..^1], NumberStyles.Float, CultureInfo.InvariantCulture, out float percent))
+        {
+            // A percentage of the whole path.
+            startOffset = (float)(PathLength(path) * (percent / 100.0));
+        }
+        else
+        {
+            float offset = offsetText is not null && TryParseLength(offsetText, ResolveFontSize(node), _viewport.W, out float o) ? o : 0;
+            startOffset = authorLength switch
+            {
+                { } a when a > 0 => (float)(offset * PathLength(path) / a),
+                // A zero pathLength makes any non-zero offset infinite.
+                { } when offset != 0 => MathF.CopySign(float.MaxValue, offset),
+                _ => offset,
+            };
+        }
+        return new TextFlowPath(path, startOffset);
+    }
+
+    private static SvgPath Transformed(SvgPath path, SvgTransform t)
+    {
+        var result = new SvgPath();
+        int pi = 0;
+        foreach (PathVerb verb in path.Verbs)
+        {
+            switch (verb)
+            {
+                case PathVerb.MoveTo:
+                    result.MoveTo(t.Apply(path.Points[pi++]));
+                    break;
+                case PathVerb.LineTo:
+                    result.LineTo(t.Apply(path.Points[pi++]));
+                    break;
+                case PathVerb.QuadTo:
+                    result.QuadTo(t.Apply(path.Points[pi]), t.Apply(path.Points[pi + 1]));
+                    pi += 2;
+                    break;
+                case PathVerb.CubicTo:
+                    result.CubicTo(t.Apply(path.Points[pi]), t.Apply(path.Points[pi + 1]), t.Apply(path.Points[pi + 2]));
+                    pi += 3;
+                    break;
+                case PathVerb.Close:
+                    result.Close();
+                    break;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>The path's segments as kurbo cubics (lines and closes as straight cubics, quadratics raised).</summary>
+    private static List<CubicBez> Curves(SvgPath path)
+    {
+        var curves = new List<CubicBez>();
+        int pi = 0;
+        double mx = 0, my = 0, px = 0, py = 0;
+        foreach (PathVerb verb in path.Verbs)
+        {
+            switch (verb)
+            {
+                case PathVerb.MoveTo:
+                    mx = px = path.Points[pi].X;
+                    my = py = path.Points[pi].Y;
+                    pi++;
+                    curves.Add(default); // a marker for MoveTo; skipped
+                    continue;
+                case PathVerb.LineTo:
+                    curves.Add(CubicBez.FromLine(px, py, path.Points[pi].X, path.Points[pi].Y));
+                    pi++;
+                    break;
+                case PathVerb.QuadTo:
+                    curves.Add(CubicBez.FromQuad(px, py, path.Points[pi].X, path.Points[pi].Y, path.Points[pi + 1].X, path.Points[pi + 1].Y));
+                    pi += 2;
+                    break;
+                case PathVerb.CubicTo:
+                    curves.Add(new CubicBez(px, py, path.Points[pi].X, path.Points[pi].Y, path.Points[pi + 1].X, path.Points[pi + 1].Y, path.Points[pi + 2].X, path.Points[pi + 2].Y));
+                    pi += 3;
+                    break;
+                case PathVerb.Close:
+                    curves.Add(CubicBez.FromLine(px, py, (float)mx, (float)my));
+                    break;
+            }
+            // usvg keeps the end point in f32.
+            px = (float)curves[^1].X3;
+            py = (float)curves[^1].Y3;
+        }
+        return curves;
+    }
+
+    private static bool IsMoveMarker(CubicBez c) => c == default;
+
+    private static double PathLength(SvgPath path)
+    {
+        double length = 0;
+        foreach (CubicBez c in Curves(path))
+        {
+            if (!IsMoveMarker(c))
+            {
+                length += c.Arclen(0.5);
+            }
+        }
+        return length;
+    }
+
+    /// <summary>usvg's <c>resolve_clusters_positions_path</c>.</summary>
+    private (float X, float Y) ResolvePositionsPath(Chunk chunk, string text, int offset, Position[] positions, float[] rotate, TextFlowPath flow,
+        List<Cluster> clusters, float textScale)
+    {
+        int n = clusters.Count;
+        int[] logical = [.. Enumerable.Range(0, n).OrderBy(i => clusters[i].Index)];
+        var shifts = new (float X, float Y)[n];
+        float sx = 0, sy = 0;
+        foreach (int i in logical)
+        {
+            int cp = offset + CodepointIndex(text, clusters[i].Index);
+            if (cp < positions.Length)
+            {
+                sx += positions[cp].Dx ?? 0;
+                sy += positions[cp].Dy ?? 0;
+            }
+            shifts[i] = (sx, sy);
+        }
+        // The chunk's x is an additional offset along the path.
+        float length = 0;
+        foreach (Cluster c in clusters)
+        {
+            length += c.Advance;
+        }
+        float anchor = chunk.Anchor switch
+        {
+            "middle" => -length / 2,
+            "end" => -length,
+            _ => 0,
+        };
+        float startOffset = (chunk.X ?? 0) + flow.StartOffset + anchor;
+        (float X, float Y, float Angle)?[] normals = CollectNormals(clusters, shifts, flow.Path, startOffset, textScale);
+        float lastX = 0, lastY = 0;
+        for (int i = 0; i < n; i++)
+        {
+            Cluster cluster = clusters[i];
+            if (normals[i] is not { } normal)
+            {
+                cluster.Visible = false; // Outside the path.
+                continue;
+            }
+            // Decorations break at every cluster on a path.
+            cluster.HasRelativeShift = true;
+            SvgTransform original = cluster.Transform;
+            // Clusters are rotated around their x-midpoint on the baseline.
+            float halfWidth = cluster.Width / 2;
+            SvgTransform t = SvgTransform.Translate(normal.X - halfWidth, normal.Y)
+                .Then(SvgTransform.Translate(halfWidth, 0)).Then(SvgTransform.Rotate(normal.Angle)).Then(SvgTransform.Translate(-halfWidth, 0));
+            int cp = offset + CodepointIndex(text, cluster.Index);
+            float baselineShift = chunk.Spans.Find(s => s.Contains(cluster.Index)) is { } span && Resolve(span.Font) is { } font
+                ? -ResolveBaseline(span, font)
+                : 0;
+            // Only dy: dx was applied with the offset along the path.
+            float dy = shifts[i].Y;
+            if (MathF.Abs(dy) > 4 * float.Epsilon || MathF.Abs(baselineShift) > 4 * float.Epsilon)
+            {
+                t = t.Then(SvgTransform.Translate(0, dy - baselineShift));
+            }
+            if (cp < rotate.Length && MathF.Abs(rotate[cp]) > 4 * float.Epsilon)
+            {
+                t = t.Then(SvgTransform.Rotate(rotate[cp]));
+            }
+            // A lengthAdjust scale applies after the positioning on the path.
+            cluster.Transform = t.Then(original);
+            lastX = normal.X + cluster.Advance;
+            lastY = normal.Y;
+        }
+        return (lastX, lastY);
+    }
+
+    private static (float X, float Y, float Angle)?[] CollectNormals(List<Cluster> clusters, (float X, float Y)[] shifts, SvgPath path, float offset, float textScale)
+    {
+        int n = clusters.Count;
+        var normals = new List<(float X, float Y, float Angle)?>(n);
+        var offsets = new double[n];
+        float advance = offset;
+        for (int i = 0; i < n; i++)
+        {
+            float halfWidth = clusters[i].Width / 2;
+            float o = advance + shifts[i].X + halfWidth;
+            if (o < 0)
+            {
+                normals.Add(null); // Before the start of the path.
+            }
+            offsets[i] = o;
+            advance += clusters[i].Advance;
+        }
+        // Accuracy depends on the scale: tiny paths scaled up need more.
+        double accuracy = 0.5f / MathF.Max(textScale, 1);
+        double length = 0;
+        foreach (CubicBez curve in Curves(path))
+        {
+            if (IsMoveMarker(curve))
+            {
+                continue;
+            }
+            double curveLength = curve.Arclen(accuracy);
+            for (int k = normals.Count; k < n; k++)
+            {
+                double o = offsets[k];
+                if (o >= length && o <= length + curveLength)
+                {
+                    double t = Math.Clamp(curve.InvArclen(o - length, accuracy), 0, 1);
+                    (double x, double y) = curve.Eval(t);
+                    (double dx, double dy) = curve.Deriv(t);
+                    double angle = (Math.Atan2(dx, -dy) * (180 / Math.PI)) - 90;
+                    normals.Add(((float)x, (float)y, (float)angle));
+                    if (normals.Count == n)
+                    {
+                        break;
+                    }
+                }
+            }
+            length += curveLength;
+        }
+        while (normals.Count < n)
+        {
+            normals.Add(null); // Past the end of the path.
+        }
+        return [.. normals];
     }
 
     // ---- Baselines and decorations -------------------------------------------------------------------

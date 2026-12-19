@@ -56,7 +56,7 @@ Last updated: 2026-12-19 (Linux container session).
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
-| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net) | 🟡 filters/patterns ⬜ |
+| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net; filters via a port of `filtra`) | 🟡 |
 | `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
@@ -202,7 +202,8 @@ Last updated: 2026-12-19 (Linux container session).
   `ImageLoading.SvgRasterForPaint`/`SvgPaintRasterSize`: ≤ 4096² pixels and the atlas' side limit, 2× supersampled
   up to 256², clipped sprites cropped texel for texel, rasters dropped with the image; SVGs embedding raster images
   keep their bitmap), as Rust's `rasterize_for_paint`. Difference: rasterized synchronously during paint. Tests:
-  `SvgImageRasterTests`. ⬜ APNG.
+  `SvgImageRasterTests`. PNGs (APNGs too) show their default image, as Rust GPUI decodes PNG as a still
+  image; `PngDecoder.DecodeAnimation` is there for callers that want the frames.
 - ✅ Animations (`Elements/Animation.cs`, `Elements/Spring.cs`): `WithSpring` (`SpringAnimation.New(config).To(...)`,
   analytic `SpringConfig.Step/StepRamp/SettleTime/SampledEasing`, `SpringPlayback` running/paused/stopped/completed/
   cancelled, `AnimationPhase` interpolation incl. shortest-hue `Hsla`), `Animation.RepeatSynced()` (phase from
@@ -775,7 +776,12 @@ Last updated: 2026-12-19 (Linux container session).
   match as its first fallbacks, system UI font last) via new `IPlatformTextSystem.FindFontId`/`FontData`/
   `FallbackFont`/`GenericFontFamily`. `sprites` 1.11% → 0.17%. Fixtures `text_*.svg` match resvg 0.51 renders
   (`Fixtures/gen_resvg.sh`, with the repository's fonts); `SvgTextTests` port Rust's font tests. Not ported:
-  `textPath` (skipped), vertical writing modes, `textLength`/`lengthAdjust`, color/bitmap glyphs in SVG text.
+  vertical writing modes, color/bitmap glyphs in SVG text.
+  ✅ SVG `textPath` (usvg's text flow: `href` to any shape with its transform, SVG 2 `path`, `startOffset` with
+  percentages and `pathLength`, anchors, `dx`/`dy`/`rotate` and baselines per cluster, clusters past either end
+  hidden, decorations broken per glyph; arc lengths with a port of kurbo 0.13's Gauss-Legendre quadrature and ITP
+  inverse, `CubicArclen.cs`) and `textLength`/`lengthAdjust` (spacing and glyph scaling). Fixture `text_path.svg`
+  matches resvg; `TextPathTests`.
   ✅ SVG `<image>` (`ImageElement.cs`, usvg's placement: intrinsic/one-sided sizes, `preserveAspectRatio` with the
   slice clip): data URLs by MIME type (or sniffed for text/plain), raster images decoded with Gpui.Imaging and
   sampled with tiny-skia's bicubic filter (nearest for `optimizeSpeed`/`pixelated`), nested SVGs drawn unclipped
@@ -783,6 +789,43 @@ Last updated: 2026-12-19 (Linux container session).
   none by default (Rust's `parse_svg`); SVG files loaded from paths get `SvgFileImages` (Rust's `load_svg`: next to
   the document, ≤ 64 files, ≤ 128 MiB). `SvgDocument.ContainsRasterImage` keeps such SVG images as bitmaps.
   Fixture `image.svg` matches resvg; tests in `SvgImageRasterTests`.
+  ✅ SVG filters (`Gpui.Svg/Filters`): resvg 0.51 renders filters with the `filtra` 0.1.1 crates, ported here
+  (graph types, planner, every kernel, scalar with the original's 16-bit integer and fused float arithmetic): all
+  primitives (`feGaussianBlur` — filtra's decimated Gaussian; resvg no longer has the box-blur approximation —,
+  `feOffset`, `feFlood`, `feMerge`, `feColorMatrix`, `feComponentTransfer`, `feComposite` incl. arithmetic,
+  `feBlend` all 16 modes, `feMorphology`, `feTile`, `feImage` (elements, placed at the subregion's corner as resvg
+  does, and data/file images), `feDropShadow`, `feTurbulence` incl. stitching, `feDisplacementMap`,
+  `feConvolveMatrix`, diffuse/specular lighting with distant/point/spot lights), CSS filter functions, filter region
+  and `filterUnits`/`primitiveUnits`, subregions, `href` inheritance, `color-interpolation-filters` (filtra's exact
+  conversion tables), usvg's invalid-reference rules, and resvg's layer (content rendered without rotation/skew,
+  clipped to the region and ≤ 5× the canvas, drawn back through the rest). Solid paints round their alpha to 8 bits
+  as resvg does. Fixtures `Fixtures/exact/f_*.svg` (pixel-aligned shapes, rendered at 1x by `gen_resvg.sh`) match
+  resvg byte for byte (`ExactRenderTests`; one fixture ±1 from group-opacity rounding). Differences: the oracle binary
+  uses filtra 0.1.0, which differs from GPUI's 0.1.1 only in `feConvolveMatrix`'s bias (0.1.1, ported, scales it
+  by alpha); BackgroundImage/FillPaint inputs act as SourceGraphic and `kernelUnitLength`/blur `edgeMode` are
+  ignored, as in filtra.
+  ✅ SVG patterns (`SvgRenderer.Patterns.cs`): usvg's conversion (`patternUnits`/`patternContentUnits`, `viewBox` +
+  `preserveAspectRatio`, `patternTransform`, `href` inheritance of attributes and children, the fallback for invalid
+  patterns and shapes without a bounding box, self-references) and resvg's tile pixmap (size rounded from the
+  scale of the transform, nothing painted when it rounds to 0) sampled with tiny-skia's repeating bicubic filter,
+  nearest when the pattern is only translated (now also for images, as tiny-skia does). Nested patterns, strokes.
+  Fixtures `exact/p_*.svg` match resvg byte for byte; `patterns.svg` at 3x.
+  ✅ SVG markers (`SvgRenderer.Markers.cs`, usvg's marker.rs): `marker-start`/`-mid`/`-end` (inherited, and the CSS
+  `marker` shorthand) on every basic shape, `orient` (`auto`, `auto-start-reverse`, angles with units) with usvg's
+  vertex-angle rules (closed subpaths, zero-length segments, quadratics raised to cubics), `markerUnits`, `refX`/`refY`,
+  `viewBox` (its scale only, as usvg) + `preserveAspectRatio`, the `overflow` clip, `context-fill`/`context-stroke`
+  in marker content, self-reference guard; and `paint-order` (svgtypes' parsing) for fill, stroke and markers.
+  Fixtures `exact/m_*.svg` match resvg within ±1 (layer compositing rounding); `markers.svg` at 3x. Differences:
+  arcs are split into cubics differently from kurbo, so mid markers on arcs can differ; `context-fill` outside
+  markers (on `use`) isn't supported.
+  ✅ SVG CSS (`Css.cs`, a port of simplecss 0.2.2 as usvg uses it): type/universal/class/id/attribute selectors
+  (`=`, `~=`, `|=`, presence), `:first-child` (`:link`/`:hover`/`:focus`/… and `:lang()` parse but never match;
+  unsupported pseudo-classes drop their selector), descendant/child/adjacent-sibling combinators, stable
+  specificity order across all `<style>` sheets (only `text/css` or untyped ones), `!important` with usvg's rule
+  (a later declaration never replaces an important one), the `style` attribute parsed up to its first error,
+  only presentation properties (incl. CSS `transform`), the `marker` shorthand; at-rules (`@media`, `@import`,
+  `@font-face`, …) are skipped whole, as usvg does. Fixtures `exact/c_*.svg` match resvg byte for byte.
+  Difference: foreign (non-SVG) elements aren't in the tree, so they don't count as siblings for `:first-child`/`+`.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
@@ -859,6 +902,16 @@ Last updated: 2026-12-19 (Linux container session).
   animation (`ANIM`/`ANMF`, offsets, blend/no-blend, dispose to transparent). Fixtures from Pillow/libwebp
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
   every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
-- ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
-  CMYK JPEG ICC handling. SVG: filters, patterns, markers,
-  `@media`/attribute/pseudo-class selectors.
+- ✅ Imaging: APNG (`PngDecoder.DecodeAnimation`, the `image` crate's `ApngDecoder` over png 0.18: fcTL/fdAT sequence
+  and bounds checks, blend source/over in straight RGBA8 with `Rgba::blend`'s float truncation, dispose
+  none/background/previous, delays, `num_plays` as the loop count, frames until the first error; 16-bit APNGs are
+  an error as there). PNG chunk CRCs are checked like png (critical chunks fail, bad ancillary chunks are
+  skipped); 16-bit samples go to 8 bits as `(v + 128) / 257`. Matched to a Rust oracle
+  (`tests/Gpui.Imaging.Tests/tools/imgoracle`, image 0.25.10): GIF and PNG fixtures are exact. Tests: `ApngTests`,
+  `JpegProcessesMatchZuneJpeg`.
+  Not done, because image 0.25.10 doesn't either (matched, not exceeded): PNG `gAMA`/`cHRM`/`sRGB`/`iCCP` are
+  ignored (pixels are presumed sRGB); JPEG ICC profiles (CMYK included) are not applied; zune-jpeg 0.5 decodes
+  only 8-bit SOF0/SOF1/SOF2, so 12-bit, arithmetic-coded (SOF9–11), lossless (SOF3) and hierarchical JPEGs are
+  errors here too.
+  ⬜ JPEG pixels are within ±4 of libjpeg (Pillow fixtures, float IDCT) and of zune-jpeg, not bit-exact with
+  zune-jpeg; porting zune-jpeg's integer IDCT, color conversion and upsampler would make them exact.

@@ -8,7 +8,9 @@ namespace Gpui.Imaging;
 
 /// <summary>
 /// PNG decoder: every color type and bit depth, Adam7 interlacing, PLTE/tRNS transparency.
-/// 16-bit samples are reduced to their high byte. Ancillary chunks other than tRNS are ignored.
+/// 16-bit samples are rounded to 8 bits as the <c>image</c> crate's <c>into_rgba8</c> does
+/// (<c>round(c · 255 / 65535)</c>). Ancillary chunks other than tRNS (and APNG's) are ignored,
+/// gamma and ICC profiles included, as GPUI's decoding through <c>image</c> ignores them.
 /// </summary>
 public static class PngDecoder
 {
@@ -48,92 +50,447 @@ public static class PngDecoder
         (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
     ];
 
-    public static ImageFrame Decode(ReadOnlySpan<byte> data, ImageDecodeLimits limits)
+    /// <summary>An APNG frame control (<c>fcTL</c>).</summary>
+    private readonly record struct FrameControl(int Width, int Height, int X, int Y, ushort DelayNum, ushort DelayDen, byte Dispose, byte Blend);
+
+    /// <summary>Compressed image data with the frame control that precedes it.</summary>
+    private sealed class FrameData(FrameControl? control)
+    {
+        public FrameControl? Control { get; } = control;
+
+        public ArrayBufferWriter<byte> Data { get; } = new();
+    }
+
+    /// <summary>The chunks of a PNG as the png crate (0.18) reads them.</summary>
+    private sealed class PngFile
+    {
+        public Header Header;
+        public byte[]? Palette; // RGBA entries
+        public int PaletteCount;
+        public byte[] Trns = [];
+        public (uint Frames, uint Plays)? AnimationControl;
+        public FrameData? DefaultImage;
+        public List<FrameData> Frames { get; } = [];
+
+        /// <summary>The error that stopped reading after the default image, if any.</summary>
+        public ImageFormatException? Error;
+    }
+
+    private static uint s_crcReady;
+    private static readonly uint[] s_crcTable = new uint[256];
+
+    private static uint Crc32(ReadOnlySpan<byte> type, ReadOnlySpan<byte> body)
+    {
+        if (Volatile.Read(ref s_crcReady) == 0)
+        {
+            for (uint n = 0; n < 256; n++)
+            {
+                uint c = n;
+                for (int k = 0; k < 8; k++)
+                {
+                    c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+                }
+                s_crcTable[n] = c;
+            }
+            Volatile.Write(ref s_crcReady, 1);
+        }
+        uint crc = 0xFFFFFFFFu;
+        foreach (byte b in type)
+        {
+            crc = s_crcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        }
+        foreach (byte b in body)
+        {
+            crc = s_crcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        }
+        return crc ^ 0xFFFFFFFFu;
+    }
+
+    /// <summary>
+    /// Reads the chunks as the png crate does: CRCs checked (a bad critical chunk is an error, a bad
+    /// ancillary one is skipped), data chunk sequences, and APNG's <c>acTL</c>/<c>fcTL</c>/<c>fdAT</c>
+    /// with their sequence numbers and bounds. With <paramref name="all"/> false, reading stops after
+    /// the default image, as a still-image decode does; otherwise errors after it are kept in
+    /// <see cref="PngFile.Error"/>.
+    /// </summary>
+    private static PngFile Parse(ReadOnlySpan<byte> data, ImageDecodeLimits limits, bool all)
     {
         if (!data.StartsWith(Signature))
         {
             throw new ImageFormatException("Not a PNG file.");
         }
+        var file = new PngFile();
+        bool haveHeader = false, haveIdat = false, readyForIdat = true, readyForFdat = false;
+        uint? sequence = null;
+        FrameControl? frameControl = null;
+        string previousType = "";
         int pos = 8;
-        Header? header = null;
-        byte[]? palette = null; // RGBA entries
-        int paletteCount = 0;
-        ReadOnlySpan<byte> trns = default;
-        var idat = new ArrayBufferWriter<byte>(data.Length);
-        bool sawIend = false;
-        while (pos + 8 <= data.Length)
+        while (true)
         {
+            if (pos + 8 > data.Length)
+            {
+                if (file.DefaultImage is null)
+                {
+                    throw new ImageFormatException("PNG has no image data.");
+                }
+                break; // Tolerate a missing IEND once the data is complete.
+            }
             uint length = BinaryPrimitives.ReadUInt32BigEndian(data[pos..]);
             ReadOnlySpan<byte> type = data.Slice(pos + 4, 4);
+            string name = System.Text.Encoding.ASCII.GetString(type);
             if (length > int.MaxValue || pos + 12L + length > data.Length)
             {
                 throw new ImageFormatException("Truncated PNG chunk.");
             }
             ReadOnlySpan<byte> body = data.Slice(pos + 8, (int)length);
+            uint crc = BinaryPrimitives.ReadUInt32BigEndian(data[(pos + 8 + (int)length)..]);
             pos += 12 + (int)length;
-            if (type.SequenceEqual("IHDR"u8))
+            bool critical = (type[0] & 0x20) == 0;
+            // A data chunk sequence ends with the first chunk of another type.
+            if (previousType is "IDAT" or "fdAT" && name != previousType)
             {
-                header = ParseHeader(body, limits);
-            }
-            else if (header is null)
-            {
-                throw new ImageFormatException("PNG chunk before IHDR.");
-            }
-            else if (type.SequenceEqual("PLTE"u8))
-            {
-                if (body.Length % 3 != 0 || body.Length / 3 > 256 || body.Length == 0)
+                readyForIdat = false;
+                readyForFdat = false;
+                if (!all && previousType == "IDAT")
                 {
-                    throw new ImageFormatException("Invalid PNG palette.");
-                }
-                paletteCount = body.Length / 3;
-                palette = new byte[256 * 4];
-                for (int i = 0; i < paletteCount; i++)
-                {
-                    palette[(i * 4) + 0] = body[(i * 3) + 0];
-                    palette[(i * 4) + 1] = body[(i * 3) + 1];
-                    palette[(i * 4) + 2] = body[(i * 3) + 2];
-                    palette[(i * 4) + 3] = 255;
+                    break; // A still image is read up to the end of its data.
                 }
             }
-            else if (type.SequenceEqual("tRNS"u8))
+            previousType = name;
+            if (Crc32(type, body) != crc)
             {
-                trns = body;
+                if (critical)
+                {
+                    throw new ImageFormatException($"CRC mismatch in PNG chunk '{name}'.");
+                }
+                if (name != "fdAT")
+                {
+                    continue; // A corrupt ancillary chunk is skipped.
+                }
             }
-            else if (type.SequenceEqual("IDAT"u8))
+            try
             {
-                idat.Write(body);
+                if (name == "IHDR")
+                {
+                    if (haveHeader)
+                    {
+                        throw new ImageFormatException("Duplicate IHDR.");
+                    }
+                    file.Header = ParseHeader(body, limits);
+                    haveHeader = true;
+                    continue;
+                }
+                if (!haveHeader)
+                {
+                    throw new ImageFormatException("PNG chunk before IHDR.");
+                }
+                switch (name)
+                {
+                    case "PLTE":
+                        if (file.Palette is not null || body.Length % 3 != 0 || body.Length / 3 > 256 || body.Length == 0)
+                        {
+                            throw new ImageFormatException("Invalid PNG palette.");
+                        }
+                        file.PaletteCount = body.Length / 3;
+                        file.Palette = new byte[256 * 4];
+                        for (int i = 0; i < file.PaletteCount; i++)
+                        {
+                            file.Palette[(i * 4) + 0] = body[(i * 3) + 0];
+                            file.Palette[(i * 4) + 1] = body[(i * 3) + 1];
+                            file.Palette[(i * 4) + 2] = body[(i * 3) + 2];
+                            file.Palette[(i * 4) + 3] = 255;
+                        }
+                        break;
+                    case "tRNS":
+                        if (!haveIdat)
+                        {
+                            file.Trns = body.ToArray();
+                        }
+                        break;
+                    case "IDAT":
+                        if (!readyForIdat)
+                        {
+                            throw new ImageFormatException("A PNG IDAT sequence restarts.");
+                        }
+                        haveIdat = true;
+                        file.DefaultImage ??= new FrameData(frameControl);
+                        file.DefaultImage.Data.Write(body);
+                        break;
+                    case "acTL":
+                        // Malformed or misplaced acTL chunks are ignored (benign ancillary errors).
+                        if (!haveIdat && file.AnimationControl is null && body.Length == 8)
+                        {
+                            uint frames = BinaryPrimitives.ReadUInt32BigEndian(body), plays = BinaryPrimitives.ReadUInt32BigEndian(body[4..]);
+                            if (frames != 0 && frames <= 0x7FFFFFFF && plays <= 0x7FFFFFFF)
+                            {
+                                file.AnimationControl = (frames, plays);
+                            }
+                        }
+                        break;
+                    case "fcTL":
+                    {
+                        if (body.Length != 26)
+                        {
+                            throw new ImageFormatException("Invalid fcTL length.");
+                        }
+                        uint number = BinaryPrimitives.ReadUInt32BigEndian(body);
+                        if (number != (sequence is { } s ? s + 1 : 0))
+                        {
+                            throw new ImageFormatException("APNG chunks are out of order.");
+                        }
+                        sequence = number;
+                        readyForFdat = haveIdat;
+                        uint w = BinaryPrimitives.ReadUInt32BigEndian(body[4..]), h = BinaryPrimitives.ReadUInt32BigEndian(body[8..]);
+                        uint x = BinaryPrimitives.ReadUInt32BigEndian(body[12..]), y = BinaryPrimitives.ReadUInt32BigEndian(body[16..]);
+                        byte dispose = body[24], blend = body[25];
+                        if (dispose > 2 || blend > 1)
+                        {
+                            throw new ImageFormatException("Invalid APNG dispose or blend operation.");
+                        }
+                        uint iw = (uint)file.Header.Width, ih = (uint)file.Header.Height;
+                        if (w == 0 || h == 0 || x > iw || w > iw - x || y > ih || h > ih - y)
+                        {
+                            throw new ImageFormatException("APNG frame outside the image.");
+                        }
+                        // The default image's frame control must cover the whole image.
+                        if (!haveIdat && (x != 0 || y != 0 || w != iw || h != ih))
+                        {
+                            throw new ImageFormatException("APNG default image frame doesn't cover the image.");
+                        }
+                        var control = new FrameControl((int)w, (int)h, (int)x, (int)y,
+                            BinaryPrimitives.ReadUInt16BigEndian(body[20..]), BinaryPrimitives.ReadUInt16BigEndian(body[22..]), dispose, blend);
+                        frameControl = control;
+                        if (haveIdat)
+                        {
+                            file.Frames.Add(new FrameData(control));
+                        }
+                        break;
+                    }
+                    case "fdAT":
+                    {
+                        if (!readyForFdat)
+                        {
+                            throw new ImageFormatException("An fdAT sequence without fcTL.");
+                        }
+                        if (body.Length < 4)
+                        {
+                            throw new ImageFormatException("fdAT chunk shorter than four bytes.");
+                        }
+                        uint number = BinaryPrimitives.ReadUInt32BigEndian(body);
+                        if (sequence is not { } s || number != s + 1)
+                        {
+                            throw new ImageFormatException("APNG chunks are out of order.");
+                        }
+                        sequence = number;
+                        file.Frames[^1].Data.Write(body[4..]);
+                        break;
+                    }
+                    case "IEND":
+                        if (file.DefaultImage is null)
+                        {
+                            throw new ImageFormatException("PNG has no image data.");
+                        }
+                        return file;
+                    default:
+                        if (critical)
+                        {
+                            throw new ImageFormatException($"Unknown critical PNG chunk '{name}'.");
+                        }
+                        break;
+                }
             }
-            else if (type.SequenceEqual("IEND"u8))
+            catch (ImageFormatException e) when (all && file.DefaultImage is not null && !readyForIdat)
             {
-                sawIend = true;
+                file.Error = e; // Past the default image: the frames read so far stay valid.
+                return file;
+            }
+        }
+        return file;
+    }
+
+    /// <summary>Decodes the image (for an APNG, its default image, as GPUI's still-image decoding does).</summary>
+    public static ImageFrame Decode(ReadOnlySpan<byte> data, ImageDecodeLimits limits)
+    {
+        PngFile file = Parse(data, limits, all: false);
+        Header h = file.Header;
+        byte[] pixels = DecodeImage(file, h, file.DefaultImage!, straight: false);
+        return new ImageFrame(h.Width, h.Height, pixels, TimeSpan.Zero);
+    }
+
+    /// <summary>
+    /// The frames of an APNG as the <c>image</c> crate's <c>ApngDecoder</c> composes them: each frame is
+    /// the canvas after blending (source or over, in straight RGBA8) and disposing (none, background,
+    /// previous) the frame regions, with its delay; a default image outside the animation is skipped.
+    /// A PNG without <c>acTL</c> has no frames. Frames decode until the first error (16-bit images are
+    /// an error, as in <c>image</c>); the loop count is 0 (forever) or <c>num_plays</c>.
+    /// </summary>
+    public static DecodedImage DecodeAnimation(ReadOnlySpan<byte> data, ImageDecodeLimits limits)
+    {
+        PngFile file = Parse(data, limits, all: true);
+        Header h = file.Header;
+        var frames = new List<ImageFrame>();
+        if (file.AnimationControl is not { } actl)
+        {
+            return new DecodedImage(ImageFormat.Png, frames);
+        }
+        // The frames of the animation: the default image when an fcTL precedes it, then the fdAT frames.
+        var sources = new List<FrameData>();
+        if (file.DefaultImage!.Control is not null)
+        {
+            sources.Add(file.DefaultImage);
+        }
+        sources.AddRange(file.Frames);
+        int canvasBytes = h.Width * h.Height * 4;
+        byte[] current = new byte[canvasBytes], previous = new byte[canvasBytes];
+        byte dispose = 1; // background
+        (int X, int Y, int W, int H)? disposeRegion = null;
+        long total = 0;
+        ImageFormatException? error = file.Error;
+        for (int index = 0; index < actl.Frames; index++)
+        {
+            if (h.BitDepth == 16)
+            {
+                error ??= new ImageFormatException("16-bit APNG frames are not supported.");
                 break;
             }
-            else if ((type[0] & 0x20) == 0)
+            if (index >= sources.Count)
             {
-                throw new ImageFormatException($"Unknown critical PNG chunk '{System.Text.Encoding.ASCII.GetString(type)}'.");
+                error ??= new ImageFormatException("APNG image data is missing.");
+                break;
             }
+            switch (dispose)
+            {
+                case 0:
+                    current.CopyTo(previous, 0);
+                    break;
+                case 1:
+                    current.CopyTo(previous, 0);
+                    if (disposeRegion is { } r)
+                    {
+                        for (int y = r.Y; y < r.Y + r.H; y++)
+                        {
+                            Array.Clear(current, ((y * h.Width) + r.X) * 4, r.W * 4);
+                        }
+                    }
+                    else
+                    {
+                        Array.Clear(current); // The first frame is always a background frame.
+                    }
+                    break;
+                case 2:
+                {
+                    (int x0, int y0, int w0, int h0) = disposeRegion!.Value;
+                    for (int y = y0; y < y0 + h0; y++)
+                    {
+                        Array.Copy(previous, ((y * h.Width) + x0) * 4, current, ((y * h.Width) + x0) * 4, w0 * 4);
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+            FrameData source = sources[index];
+            FrameControl fc = source.Control!.Value;
+            byte[] rgba;
+            try
+            {
+                rgba = DecodeImage(file, h with { Width = fc.Width, Height = fc.Height }, source, straight: true);
+            }
+            catch (ImageFormatException e)
+            {
+                error ??= e;
+                break;
+            }
+            dispose = fc.Dispose;
+            disposeRegion = (fc.X, fc.Y, fc.Width, fc.Height);
+            for (int y = 0; y < fc.Height; y++)
+            {
+                for (int x = 0; x < fc.Width; x++)
+                {
+                    int s = ((y * fc.Width) + x) * 4, d = (((fc.Y + y) * h.Width) + fc.X + x) * 4;
+                    if (fc.Blend == 0)
+                    {
+                        current[d] = rgba[s];
+                        current[d + 1] = rgba[s + 1];
+                        current[d + 2] = rgba[s + 2];
+                        current[d + 3] = rgba[s + 3];
+                    }
+                    else
+                    {
+                        BlendOver(current.AsSpan(d, 4), rgba.AsSpan(s, 4));
+                    }
+                }
+            }
+            total += canvasBytes;
+            if (total > limits.MaxFrameBytes)
+            {
+                throw new ImageFormatException("APNG frames exceed the decode limit.");
+            }
+            byte[] bgra = new byte[canvasBytes];
+            PixelOps.RgbaToBgraPremultiplied(current, bgra);
+            // Delays are a fraction of seconds; a zero denominator means 100.
+            uint numerator = fc.DelayNum * 1000u, denominator = fc.DelayDen == 0 ? 100u : fc.DelayDen;
+            long ticks = (numerator / denominator * TimeSpan.TicksPerMillisecond) + ((long)(numerator % denominator) * 1_000_000 / denominator / 100);
+            frames.Add(new ImageFrame(h.Width, h.Height, bgra, TimeSpan.FromTicks(ticks)));
         }
-        if (header is not { } h)
+        if (frames.Count == 0 && error is not null)
         {
-            throw new ImageFormatException("PNG has no IHDR.");
+            throw error;
         }
-        _ = sawIend; // Tolerate a missing IEND, as browsers do, when the data is complete.
-        if (idat.WrittenCount == 0)
+        return new DecodedImage(ImageFormat.Png, frames, (int)actl.Plays);
+    }
+
+    /// <summary><c>image</c>'s straight-alpha <c>Rgba::blend</c> in f32, truncating.</summary>
+    private static void BlendOver(Span<byte> bg, ReadOnlySpan<byte> fg)
+    {
+        if (fg[3] == 0)
         {
-            throw new ImageFormatException("PNG has no image data.");
+            return;
         }
+        if (fg[3] == 255)
+        {
+            fg.CopyTo(bg);
+            return;
+        }
+        const float Max = 255f;
+        float bgR = bg[0] / Max, bgG = bg[1] / Max, bgB = bg[2] / Max, bgA = bg[3] / Max;
+        float fgR = fg[0] / Max, fgG = fg[1] / Max, fgB = fg[2] / Max, fgA = fg[3] / Max;
+        float alpha = bgA + fgA - (bgA * fgA);
+        if (alpha == 0)
+        {
+            return;
+        }
+        float r = ((fgR * fgA) + ((bgR * bgA) * (1 - fgA))) / alpha;
+        float g = ((fgG * fgA) + ((bgG * bgA) * (1 - fgA))) / alpha;
+        float b = ((fgB * fgA) + ((bgB * bgA) * (1 - fgA))) / alpha;
+        static byte Cast(float v) => (byte)Math.Clamp(v, 0, 255); // NumCast: truncation
+        bg[0] = Cast(Max * r);
+        bg[1] = Cast(Max * g);
+        bg[2] = Cast(Max * b);
+        bg[3] = Cast(Max * alpha);
+    }
+
+    /// <summary>Inflates and unfilters one image (the default image or an APNG subframe of <paramref name="h"/>'s size).</summary>
+    private static byte[] DecodeImage(PngFile file, Header h, FrameData frame, bool straight)
+    {
+        byte[]? palette = file.Palette;
+        ReadOnlySpan<byte> trns = file.Trns;
         if (h.ColorType == ColorType.Palette)
         {
             if (palette is null)
             {
                 throw new ImageFormatException("Palette PNG without PLTE.");
             }
-            for (int i = 0; i < Math.Min(trns.Length, paletteCount); i++)
+            palette = (byte[])palette.Clone();
+            for (int i = 0; i < Math.Min(trns.Length, file.PaletteCount); i++)
             {
                 palette[(i * 4) + 3] = trns[i];
             }
         }
-
+        if (frame.Data.WrittenCount == 0)
+        {
+            throw new ImageFormatException("PNG has no image data.");
+        }
         long expected = 0;
         if (h.Interlaced)
         {
@@ -158,7 +515,7 @@ public static class PngDecoder
         byte[] raw = ArrayPool<byte>.Shared.Rent((int)expected);
         try
         {
-            Inflate(idat.WrittenMemory, raw.AsSpan(0, (int)expected));
+            Inflate(frame.Data.WrittenMemory, raw.AsSpan(0, (int)expected));
             var pixels = new byte[h.Width * h.Height * 4];
             Span<uint> output = MemoryMarshal.Cast<byte, uint>(pixels);
             if (h.Interlaced)
@@ -173,15 +530,15 @@ public static class PngDecoder
                         continue;
                     }
                     int size = ph * (1 + (int)h.RowBytes(pw));
-                    DecodePass(h, raw.AsSpan(offset, size), pw, ph, palette, trns, output, x0, y0, dx, dy);
+                    DecodePass(h, raw.AsSpan(offset, size), pw, ph, palette, trns, output, x0, y0, dx, dy, straight);
                     offset += size;
                 }
             }
             else
             {
-                DecodePass(h, raw.AsSpan(0, (int)expected), h.Width, h.Height, palette, trns, output, 0, 0, 1, 1);
+                DecodePass(h, raw.AsSpan(0, (int)expected), h.Width, h.Height, palette, trns, output, 0, 0, 1, 1, straight);
             }
-            return new ImageFrame(h.Width, h.Height, pixels, TimeSpan.Zero);
+            return pixels;
         }
         finally
         {
@@ -245,7 +602,7 @@ public static class PngDecoder
 
     private static void DecodePass(
         in Header h, Span<byte> raw, int width, int height, byte[]? palette, ReadOnlySpan<byte> trns,
-        Span<uint> output, int x0, int y0, int dx, int dy)
+        Span<uint> output, int x0, int y0, int dx, int dy, bool straight)
     {
         int rowBytes = (int)h.RowBytes(width);
         int bpp = h.FilterStride;
@@ -261,7 +618,14 @@ public static class PngDecoder
                 Span<byte> row = raw.Slice(start + 1, rowBytes);
                 Unfilter(filter, row, y == 0 ? zero.AsSpan(0, rowBytes) : previous, bpp);
                 previous = row;
-                ConvertRow(h, row, width, palette, trns, output, ((y0 + (y * dy)) * h.Width) + x0, dx);
+                if (straight)
+                {
+                    ConvertRowStraight(h, row, width, palette, trns, output, ((y0 + (y * dy)) * h.Width) + x0, dx);
+                }
+                else
+                {
+                    ConvertRow(h, row, width, palette, trns, output, ((y0 + (y * dy)) * h.Width) + x0, dx);
+                }
             }
         }
         finally
@@ -337,11 +701,65 @@ public static class PngDecoder
     private static int Sample(ReadOnlySpan<byte> row, int index, int depth) => depth switch
     {
         8 => row[index],
-        16 => row[index * 2],
+        16 => To8(Sample16(row, index)),
         _ => (row[(index * depth) >> 3] >> (8 - depth - ((index * depth) & 7))) & ((1 << depth) - 1),
     };
 
     private static int Sample16(ReadOnlySpan<byte> row, int index) => (row[index * 2] << 8) | row[(index * 2) + 1];
+
+    /// <summary>image's <c>FromPrimitive&lt;u16&gt; for u8</c>: <c>round(c · 255 / 65535)</c>.</summary>
+    internal static int To8(int c16) => (c16 + 128) / 257;
+
+    /// <summary>One row as straight RGBA8 (the png crate's EXPAND output, then <c>into_rgba8</c>), for APNG composition.</summary>
+    private static void ConvertRowStraight(
+        in Header h, ReadOnlySpan<byte> row, int width, byte[]? palette, ReadOnlySpan<byte> trns,
+        Span<uint> output, int outStart, int dx)
+    {
+        int depth = h.BitDepth;
+        static uint Pack(int r, int g, int b, int a) => (uint)r | ((uint)g << 8) | ((uint)b << 16) | ((uint)a << 24);
+        for (int x = 0; x < width; x++)
+        {
+            uint pixel;
+            switch (h.ColorType)
+            {
+                case ColorType.Gray:
+                {
+                    int raw = depth == 16 ? Sample16(row, x) : Sample(row, x, depth);
+                    int key = trns.Length >= 2 ? (trns[0] << 8) | trns[1] : -1;
+                    int g = depth == 16 ? To8(raw) : raw * 255 / ((1 << depth) - 1);
+                    pixel = Pack(g, g, g, raw == key ? 0 : 255);
+                    break;
+                }
+                case ColorType.Rgb:
+                {
+                    int r = Sample(row, x * 3, depth), g = Sample(row, (x * 3) + 1, depth), b = Sample(row, (x * 3) + 2, depth);
+                    bool transparent = trns.Length >= 6 && (depth == 16
+                        ? Sample16(row, x * 3) == ((trns[0] << 8) | trns[1]) && Sample16(row, (x * 3) + 1) == ((trns[2] << 8) | trns[3]) && Sample16(row, (x * 3) + 2) == ((trns[4] << 8) | trns[5])
+                        : r == ((trns[0] << 8) | trns[1]) && g == ((trns[2] << 8) | trns[3]) && b == ((trns[4] << 8) | trns[5]));
+                    pixel = Pack(r, g, b, transparent ? 0 : 255);
+                    break;
+                }
+                case ColorType.Palette:
+                {
+                    int o = Sample(row, x, depth) * 4;
+                    pixel = Pack(palette![o], palette[o + 1], palette[o + 2], palette[o + 3]);
+                    break;
+                }
+                case ColorType.GrayAlpha:
+                {
+                    int g = Sample(row, x * 2, depth);
+                    pixel = Pack(g, g, g, Sample(row, (x * 2) + 1, depth));
+                    break;
+                }
+                case ColorType.Rgba:
+                    pixel = Pack(Sample(row, x * 4, depth), Sample(row, (x * 4) + 1, depth), Sample(row, (x * 4) + 2, depth), Sample(row, (x * 4) + 3, depth));
+                    break;
+                default:
+                    throw new ImageFormatException("Invalid PNG color type.");
+            }
+            output[outStart + (x * dx)] = pixel;
+        }
+    }
 
     private static void ConvertRow(
         in Header h, ReadOnlySpan<byte> row, int width, byte[]? palette, ReadOnlySpan<byte> trns,
@@ -357,7 +775,7 @@ public static class PngDecoder
                 for (int x = 0; x < width; x++)
                 {
                     int raw = depth == 16 ? Sample16(row, x) : Sample(row, x, depth);
-                    int g = depth == 16 ? raw >> 8 : raw * 255 / max;
+                    int g = depth == 16 ? To8(raw) : raw * 255 / max;
                     output[outStart + (x * dx)] = raw == key ? 0 : 0xFF000000u | ((uint)g * 0x010101u);
                 }
                 break;
@@ -381,7 +799,7 @@ public static class PngDecoder
                     {
                         int r16 = Sample16(row, x * 3), g16 = Sample16(row, (x * 3) + 1), b16 = Sample16(row, (x * 3) + 2);
                         transparent = r16 == kr && g16 == kg && b16 == kb;
-                        (r, g, b) = (r16 >> 8, g16 >> 8, b16 >> 8);
+                        (r, g, b) = (To8(r16), To8(g16), To8(b16));
                     }
                     else
                     {

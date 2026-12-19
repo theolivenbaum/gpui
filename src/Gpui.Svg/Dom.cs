@@ -212,7 +212,8 @@ internal static class SvgParser
                             }
                             break;
                         }
-                        if (current is { Name: "style" })
+                        // Only CSS style sheets: no type, an empty one or text/css.
+                        if (current is { Name: "style" } && (current.Attr("type") is not { Length: > 0 } type || type.Equals("text/css", StringComparison.OrdinalIgnoreCase)))
                         {
                             styleSheets.Add(current.Text);
                         }
@@ -256,13 +257,31 @@ internal static class SvgParser
         {
             Css.ParseSheet(sheet, rules);
         }
-        // Stable sort: specificity, then source order.
-        rules = [.. rules.Select((r, i) => (r, i)).OrderBy(p => p.r.Specificity).ThenBy(p => p.i).Select(p => p.r)];
-        Cascade(root, rules);
+        Cascade(root, Css.Sort(rules));
         TextWhitespace.Process(root);
         return root;
     }
 
+    /// <summary>The properties a style sheet or <c>style</c> attribute may set (usvg's <c>is_presentation</c>).</summary>
+    internal static readonly HashSet<string> CssProperties =
+    [
+        "alignment-baseline", "baseline-shift", "background-color", "clip-path", "clip-rule", "color", "color-interpolation",
+        "color-interpolation-filters", "color-rendering", "direction", "display", "dominant-baseline", "fill", "fill-opacity",
+        "fill-rule", "filter", "flood-color", "flood-opacity", "font-family", "font-kerning", "font-optical-sizing", "font-size",
+        "font-size-adjust", "font-stretch", "font-style", "font-variant", "font-weight", "font-variation-settings",
+        "glyph-orientation-horizontal", "glyph-orientation-vertical", "image-rendering", "isolation", "letter-spacing",
+        "lighting-color", "marker-end", "marker-mid", "marker-start", "mask", "mask-type", "mix-blend-mode", "opacity", "overflow",
+        "paint-order", "shape-rendering", "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
+        "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width", "text-anchor",
+        "text-decoration", "text-overflow", "text-rendering", "transform", "transform-origin", "unicode-bidi", "vector-effect",
+        "visibility", "white-space", "word-spacing", "writing-mode", "kerning",
+    ];
+
+    /// <summary>
+    /// usvg's cascade: presentation attributes, then the style sheet rules in specificity order, then
+    /// the <c>style</c> attribute; a later declaration replaces an earlier one unless that one is
+    /// <c>!important</c>.
+    /// </summary>
     private static void Cascade(SvgNode node, List<CssRule> rules)
     {
         foreach ((string key, string value) in node.Attributes)
@@ -272,21 +291,41 @@ internal static class SvgParser
                 node.Properties[key] = value.Trim();
             }
         }
-        List<KeyValuePair<string, string>>? important = null;
+        HashSet<string>? important = null;
+        void Insert(CssDeclaration d)
+        {
+            if (d.Name == "marker")
+            {
+                // The shorthand sets all three markers (usvg's write_declaration).
+                Insert(d with { Name = "marker-start" });
+                Insert(d with { Name = "marker-mid" });
+                Insert(d with { Name = "marker-end" });
+                return;
+            }
+            if (!CssProperties.Contains(d.Name) || important?.Contains(d.Name) == true)
+            {
+                return;
+            }
+            if (d.Name == "transform")
+            {
+                node.Attributes["transform"] = d.Value; // Read as an attribute by the renderer.
+            }
+            else
+            {
+                node.Properties[d.Name] = d.Value;
+            }
+            if (d.Important)
+            {
+                (important ??= []).Add(d.Name);
+            }
+        }
         foreach (CssRule rule in rules)
         {
             if (rule.Selector.Matches(node))
             {
                 foreach (CssDeclaration d in rule.Declarations)
                 {
-                    if (d.Important)
-                    {
-                        (important ??= []).Add(new(d.Name, d.Value));
-                    }
-                    else
-                    {
-                        node.Properties[d.Name] = d.Value;
-                    }
+                    Insert(d);
                 }
             }
         }
@@ -294,14 +333,7 @@ internal static class SvgParser
         {
             foreach (CssDeclaration d in Css.ParseDeclarations(style))
             {
-                node.Properties[d.Name] = d.Value;
-            }
-        }
-        if (important is not null)
-        {
-            foreach ((string key, string value) in important)
-            {
-                node.Properties[key] = value;
+                Insert(d);
             }
         }
         foreach (SvgNode child in node.Children)
@@ -311,229 +343,5 @@ internal static class SvgParser
                 Cascade(child, rules);
             }
         }
-    }
-}
-
-internal readonly record struct CssDeclaration(string Name, string Value, bool Important);
-
-internal sealed record CssRule(CssSelector Selector, int Specificity, List<CssDeclaration> Declarations);
-
-/// <summary>A compound selector part: optional tag, ids and classes.</summary>
-internal sealed record CssCompound(string? Tag, string[] Ids, string[] Classes, bool Unsupported)
-{
-    public bool Matches(SvgNode node) =>
-        !Unsupported
-        && (Tag is null || Tag == node.Name)
-        && Ids.All(id => node.Id == id)
-        && Classes.All(node.HasClass);
-}
-
-internal enum CssCombinator : byte
-{
-    Descendant,
-    Child,
-}
-
-/// <summary>A selector: compounds joined by descendant/child combinators, matched right to left.</summary>
-internal sealed record CssSelector(CssCompound[] Parts, CssCombinator[] Combinators)
-{
-    public bool Matches(SvgNode node) => Match(node, Parts.Length - 1);
-
-    private bool Match(SvgNode? node, int index)
-    {
-        if (node is null || !Parts[index].Matches(node))
-        {
-            return false;
-        }
-        if (index == 0)
-        {
-            return true;
-        }
-        switch (Combinators[index - 1])
-        {
-            case CssCombinator.Child:
-                return Match(node.Parent, index - 1);
-            case CssCombinator.Descendant:
-                for (SvgNode? a = node.Parent; a is not null; a = a.Parent)
-                {
-                    if (Match(a, index - 1))
-                    {
-                        return true;
-                    }
-                }
-                return false;
-        }
-        return false;
-    }
-}
-
-internal static class Css
-{
-    public static void ParseSheet(string text, List<CssRule> rules)
-    {
-        text = StripComments(text);
-        int pos = 0;
-        while (pos < text.Length)
-        {
-            int open = text.IndexOf('{', pos);
-            if (open < 0)
-            {
-                break;
-            }
-            string prelude = text[pos..open].Trim();
-            // Find the matching close brace (nested blocks belong to at-rules).
-            int depth = 1, close = open + 1;
-            for (; close < text.Length && depth > 0; close++)
-            {
-                if (text[close] == '{')
-                {
-                    depth++;
-                }
-                else if (text[close] == '}')
-                {
-                    depth--;
-                }
-            }
-            string body = text[(open + 1)..Math.Max(open + 1, close - 1)];
-            pos = close;
-            if (prelude.StartsWith('@'))
-            {
-                continue; // @media, @font-face, ... aren't applied.
-            }
-            List<CssDeclaration> declarations = ParseDeclarations(body);
-            foreach (string selectorText in prelude.Split(','))
-            {
-                if (ParseSelector(selectorText.Trim(), out CssSelector? selector, out int specificity))
-                {
-                    rules.Add(new CssRule(selector, specificity, declarations));
-                }
-            }
-        }
-    }
-
-    private static string StripComments(string text)
-    {
-        int start;
-        while ((start = text.IndexOf("/*", StringComparison.Ordinal)) >= 0)
-        {
-            int end = text.IndexOf("*/", start + 2, StringComparison.Ordinal);
-            text = end < 0 ? text[..start] : text[..start] + text[(end + 2)..];
-        }
-        return text;
-    }
-
-    public static List<CssDeclaration> ParseDeclarations(string text)
-    {
-        var result = new List<CssDeclaration>();
-        foreach (string part in StripComments(text).Split(';'))
-        {
-            int colon = part.IndexOf(':');
-            if (colon <= 0)
-            {
-                continue;
-            }
-            string name = part[..colon].Trim().ToLowerInvariant();
-            string value = part[(colon + 1)..].Trim();
-            bool important = false;
-            int bang = value.IndexOf("!important", StringComparison.OrdinalIgnoreCase);
-            if (bang >= 0)
-            {
-                important = true;
-                value = value[..bang].Trim();
-            }
-            if (name.Length > 0 && value.Length > 0)
-            {
-                result.Add(new CssDeclaration(name, value, important));
-            }
-        }
-        return result;
-    }
-
-    private static bool ParseSelector(string text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CssSelector? selector, out int specificity)
-    {
-        selector = null;
-        specificity = 0;
-        if (text.Length == 0)
-        {
-            return false;
-        }
-        var parts = new List<CssCompound>();
-        var combinators = new List<CssCombinator>();
-        CssCombinator pending = CssCombinator.Descendant;
-        foreach (string token in text.Replace(">", " > ", StringComparison.Ordinal).Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (token == ">")
-            {
-                pending = CssCombinator.Child;
-                continue;
-            }
-            if (parts.Count > 0)
-            {
-                combinators.Add(pending);
-            }
-            pending = CssCombinator.Descendant;
-            parts.Add(ParseCompound(token, ref specificity));
-        }
-        if (parts.Count == 0 || combinators.Count != parts.Count - 1)
-        {
-            return false;
-        }
-        selector = new CssSelector([.. parts], [.. combinators]);
-        return true;
-    }
-
-    private static CssCompound ParseCompound(string token, ref int specificity)
-    {
-        string? tag = null;
-        var ids = new List<string>();
-        var classes = new List<string>();
-        bool unsupported = false;
-        int i = 0;
-        int Ident(int start)
-        {
-            int e = start;
-            while (e < token.Length && (char.IsAsciiLetterOrDigit(token[e]) || token[e] is '-' or '_'))
-            {
-                e++;
-            }
-            return e;
-        }
-        if (i < token.Length && token[i] == '*')
-        {
-            i++;
-        }
-        else if (i < token.Length && char.IsAsciiLetter(token[i]))
-        {
-            int e = Ident(i);
-            tag = token[i..e];
-            specificity += 1;
-            i = e;
-        }
-        while (i < token.Length)
-        {
-            char c = token[i];
-            if (c is '.' or '#')
-            {
-                int e = Ident(i + 1);
-                string name = token[(i + 1)..e];
-                if (c == '.')
-                {
-                    classes.Add(name);
-                    specificity += 1 << 8;
-                }
-                else
-                {
-                    ids.Add(name);
-                    specificity += 1 << 16;
-                }
-                i = Math.Max(e, i + 1);
-            }
-            else
-            {
-                unsupported = true; // pseudo-classes, attribute selectors, ...
-                break;
-            }
-        }
-        return new CssCompound(tag, [.. ids], [.. classes], unsupported);
     }
 }
