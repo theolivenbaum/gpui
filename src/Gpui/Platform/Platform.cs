@@ -39,6 +39,14 @@ public enum WindowKind : byte
     PopUp,
     Floating,
     Dialog,
+
+    /// <summary>
+    /// A Wayland layer-shell surface (Rust's <c>WindowKind::LayerShell</c>), for docks, notifications, wallpapers;
+    /// set <see cref="WindowOptions.LayerShell"/>. Wayland only: compositors without <c>zwlr_layer_shell_v1</c>
+    /// fail with <see cref="Gpui.LayerShell.LayerShellNotSupportedException"/>; X11 and the other backends open a
+    /// normal window, as Rust's X11 backend does.
+    /// </summary>
+    LayerShell,
 }
 
 public enum WindowBoundsKind : byte
@@ -80,6 +88,9 @@ public sealed record WindowOptions
     public bool Focus { get; init; } = true;
     public bool Show { get; init; } = true;
     public WindowKind Kind { get; init; } = WindowKind.Normal;
+
+    /// <summary>The layer-shell options of a <see cref="WindowKind.LayerShell"/> window (defaults when null).</summary>
+    public Gpui.LayerShell.LayerShellOptions? LayerShell { get; init; }
     /// <summary>
     /// Whether the user can move the window (Rust's <c>is_movable</c>): on macOS <c>NSWindow.isMovable</c>, on Windows
     /// the caption hit test, <c>SC_MOVE</c> and <see cref="IPlatformWindow.StartWindowMove"/>. Programmatic moves still
@@ -253,6 +264,16 @@ public interface IPlatformWindow : IDisposable
 
     /// <summary>Plays the desktop's alert sound for this window (Rust's <c>play_system_bell</c>).</summary>
     void PlaySystemBell()
+    {
+    }
+
+    /// <summary>Changes a layer-shell surface's exclusive zone (Rust's <c>set_exclusive_zone</c>; Wayland layer-shell windows only).</summary>
+    void SetExclusiveZone(Pixels zone)
+    {
+    }
+
+    /// <summary>Changes which anchored edge a layer-shell surface's exclusive zone applies to (Rust's <c>set_exclusive_edge</c>).</summary>
+    void SetExclusiveEdge(Gpui.LayerShell.Anchor edge)
     {
     }
 

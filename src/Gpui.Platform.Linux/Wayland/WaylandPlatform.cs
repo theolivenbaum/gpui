@@ -16,6 +16,9 @@ internal enum PendingEventKind : byte
     CloseRequested,
     Ime,
     AppearanceChanged,
+
+    /// <summary>The compositor closed the surface (a layer surface's <c>closed</c>): it closes without asking.</summary>
+    Closed,
 }
 
 /// <summary>Work recorded by a protocol listener, delivered to GPUI once dispatch has returned.</summary>
@@ -195,6 +198,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     internal nint XdgExporter { get; private set; }
 
     internal nint PointerGestures { get; private set; }
+
+    /// <summary>zwlr_layer_shell_v1, for <see cref="WindowKind.LayerShell"/> windows (wlroots compositors, KDE, …).</summary>
+    internal nint LayerShell { get; private set; }
 
     private nint _pinchGesture;
 
@@ -663,6 +669,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                         window.Callbacks.Close?.Invoke();
                     }
                     break;
+                case PendingEventKind.Closed:
+                    window.Callbacks.Close?.Invoke();
+                    break;
             }
         }
     }
@@ -788,6 +797,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 break;
             case "zxdg_exporter_v2":
                 XdgExporter = Bind(name, Protocol.XdgExporter, version, Protocol.XdgExporterVersion);
+                break;
+            case "zwlr_layer_shell_v1":
+                LayerShell = Bind(name, Protocol.LayerShell, version, Protocol.LayerShellVersion);
                 break;
             case "zwp_pointer_gestures_v1":
                 PointerGestures = Bind(name, Protocol.PointerGestures, version, Protocol.PointerGesturesVersion);

@@ -477,7 +477,11 @@ Last updated: 2026-12-19 (Linux container session).
   (xdg_system_bell_v1.ring; 🧪 neither Weston 13 nor Sway 1.9 has it), xdg-foreign v2 (each toplevel exported; the focused
   window's `wayland:<handle>` is the portal dialogs' and OpenURI's parent; Sway E2E), pinch gestures
   (zwp_pointer_gestures_v1 → `PinchEvent` deltas; Sway E2E for the binding, decoding fed by hand — a virtual pointer can't pinch).
-  ⬜ popups/layer-shell (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch (GPUI has
+  ✅ Layer shell (`WindowKind.LayerShell` + `WindowOptions.LayerShell`, `Window.SetExclusiveZone/SetExclusiveEdge`, on
+  `zwlr_layer_shell_v1` v5: anchor, margin, exclusive zone/edge, keyboard interactivity, Rust's configured-size rule;
+  `LayerShellNotSupportedException` without the protocol; tested on headless Sway in `WaylandLayerShellTests`, X11 opens
+  such windows as normal ones as Rust's does). ⬜ Layer-surface popups (`get_popup`, for `AnchoredPopup`).
+  ⬜ popups (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch (GPUI has
   no touch events on Linux), cursor animation, changing the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog.
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
@@ -572,7 +576,8 @@ Last updated: 2026-12-19 (Linux container session).
   to `org.freedesktop.Notifications` as notify-rust does — `default` + `gpui-action-N` actions, first
   `ActionInvoked`/`NotificationClosed` wins, tags don't replace and dismiss is a no-op, as in Rust; tested against a
   fake daemon on a private bus (`NotificationTests`, also through an X11 app), round trip verified on X11).
-  ⬜ Skipped: a11y, native_view, native_view_appkit_field, layer_shell, toggle_headless (switching platforms at runtime), testing,
+  LayerShell (a clock on a transparent layer surface; verified on headless Sway with grim, see `WaylandLayerShellTests`).
+  ⬜ Skipped: a11y, native_view, native_view_appkit_field, toggle_headless (switching platforms at runtime), testing,
   view_example (an editor/text-area demo; candidates for a later pass).
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all

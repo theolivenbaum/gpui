@@ -77,12 +77,16 @@ internal static unsafe class Protocol
     public static readonly WlInterface* PointerGestures = Alloc();
     public static readonly WlInterface* PointerGesturePinch = Alloc();
 
+    // wlr-layer-shell-unstable-v1.
+    public static readonly WlInterface* LayerShell = Alloc();
+    public static readonly WlInterface* LayerSurface = Alloc();
+
     /// <summary>Highest versions the tables describe; we bind <c>min(advertised, this)</c>.</summary>
     public const uint CompositorVersion = 6, ShmVersion = 1, SeatVersion = 5, OutputVersion = 4,
         DataDeviceManagerVersion = 3, XdgWmBaseVersion = 5, DecorationManagerVersion = 1, ViewporterVersion = 1,
         FractionalScaleManagerVersion = 1, PrimarySelectionDeviceManagerVersion = 1, ActivationVersion = 1,
         TextInputManagerVersion = 1, CursorShapeManagerVersion = 1, KdeBlurManagerVersion = 1, BackgroundEffectManagerVersion = 1,
-        SystemBellVersion = 1, XdgExporterVersion = 1, PointerGesturesVersion = 1;
+        SystemBellVersion = 1, XdgExporterVersion = 1, PointerGesturesVersion = 1, LayerShellVersion = 5;
 
     static Protocol()
     {
@@ -250,6 +254,16 @@ internal static unsafe class Protocol
         Define(PointerGesturePinch, "zwp_pointer_gesture_pinch_v1", 1,
             [M("destroy", "")],
             [M("begin", "uuou", n, n, Surface, n), M("update", "uffff"), M("end", "uui")]);
+
+        Define(LayerShell, "zwlr_layer_shell_v1", 5,
+            [M("get_layer_surface", "no?ous", LayerSurface, Surface, Output, n, n), M("destroy", "3")], []);
+        Define(LayerSurface, "zwlr_layer_surface_v1", 5,
+            [
+                M("set_size", "uu"), M("set_anchor", "u"), M("set_exclusive_zone", "i"), M("set_margin", "iiii"),
+                M("set_keyboard_interactivity", "u"), M("get_popup", "o", XdgPopup), M("ack_configure", "u"), M("destroy", ""),
+                M("set_layer", "2u"), M("set_exclusive_edge", "5u"),
+            ],
+            [M("configure", "uuu"), M("closed", "")]);
     }
 
     /// <summary>
@@ -397,6 +411,9 @@ internal static class Op
     public const uint XdgExportedDestroy = 0;
     public const uint PointerGesturesGetPinchGesture = 1;
     public const uint PointerGesturePinchDestroy = 0;
+    public const uint LayerShellGetLayerSurface = 0;
+    public const uint LayerSurfaceSetSize = 0, LayerSurfaceSetAnchor = 1, LayerSurfaceSetExclusiveZone = 2, LayerSurfaceSetMargin = 3,
+        LayerSurfaceSetKeyboardInteractivity = 4, LayerSurfaceAckConfigure = 6, LayerSurfaceDestroy = 7, LayerSurfaceSetExclusiveEdge = 9;
     public const uint CompositorCreateRegion = 1;
     public const uint DataSourceSetActions = 2;
     public const uint DataDeviceStartDrag = 0;

@@ -58,6 +58,9 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     private nint _backgroundEffect;
     private Size<Pixels> _blurSize;
     private readonly List<nint> _activationTokens = [];
+    private nint _layerSurface;
+    private readonly Gpui.LayerShell.Anchor _layerAnchor;
+    private (uint Width, uint Height) _layerRequestedSize;
 
     public WaylandWindow(WaylandPlatform platform, WindowParams options)
     {
@@ -80,48 +83,91 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             _viewport = Proxy.Create(platform.Viewporter, Op.ViewporterGetViewport, Protocol.Viewport, WlArgument.NewId, WlArgument.Ptr(_surface));
         }
 
-        _xdgSurface = Proxy.Create(platform.WmBase, Op.XdgWmBaseGetXdgSurface, Protocol.XdgSurface, WlArgument.NewId, WlArgument.Ptr(_surface));
-        Proxy.AddListener(_xdgSurface, Listeners.XdgSurface, _self);
-        _toplevel = Proxy.Create(_xdgSurface, Op.XdgSurfaceGetToplevel, Protocol.XdgToplevel, WlArgument.NewId);
-        Proxy.AddListener(_toplevel, Listeners.XdgToplevel, _self);
+        if (options.Options.Kind == WindowKind.LayerShell)
+        {
+            // A layer surface instead of an xdg toplevel (Rust's WaylandSurfaceState::LayerShell).
+            Gpui.LayerShell.LayerShellOptions layer = options.Options.LayerShell ?? new Gpui.LayerShell.LayerShellOptions();
+            if (platform.LayerShell == 0)
+            {
+                Proxy.Destroy(_viewport, Op.ViewportDestroy);
+                Proxy.Destroy(_fractional, Op.FractionalScaleDestroy);
+                Proxy.Destroy(_surface, Op.SurfaceDestroy);
+                _viewport = _fractional = _surface = 0;
+                _self.Free();
+                throw new Gpui.LayerShell.LayerShellNotSupportedException();
+            }
+            _layerAnchor = layer.Anchor;
+            byte[] ns = System.Text.Encoding.UTF8.GetBytes(layer.Namespace + "\0");
+            fixed (byte* nsPtr = ns)
+            {
+                // SAFETY: nsPtr is a NUL-terminated string alive for the call; libwayland copies it.
+                _layerSurface = Proxy.Create(platform.LayerShell, Op.LayerShellGetLayerSurface, Protocol.LayerSurface,
+                    WlArgument.NewId, WlArgument.Ptr(_surface), WlArgument.Ptr(0), WlArgument.UInt(WaylandLayer(layer.Layer)), WlArgument.Ptr((nint)nsPtr));
+            }
+            Proxy.AddListener(_layerSurface, Listeners.LayerSurface, _self);
+            Proxy.Send(_layerSurface, Op.LayerSurfaceSetAnchor, WlArgument.UInt((uint)layer.Anchor));
+            Proxy.Send(_layerSurface, Op.LayerSurfaceSetKeyboardInteractivity, WlArgument.UInt(WaylandKeyboardInteractivity(layer.KeyboardInteractivity)));
+            if (layer.Margin is { } margin)
+            {
+                Proxy.Send(_layerSurface, Op.LayerSurfaceSetMargin, WlArgument.Int((int)margin.Top.Value), WlArgument.Int((int)margin.Right.Value),
+                    WlArgument.Int((int)margin.Bottom.Value), WlArgument.Int((int)margin.Left.Value));
+            }
+            if (layer.ExclusiveZone is { } zone)
+            {
+                Proxy.Send(_layerSurface, Op.LayerSurfaceSetExclusiveZone, WlArgument.Int((int)zone.Value));
+            }
+            if (layer.ExclusiveEdge is { } edge)
+            {
+                ApplyExclusiveEdge(edge);
+            }
+            // The requested size may be zero on an axis left to the compositor; the drawable size is at least 1.
+            RequestLayerSize(options.Bounds.Size);
+        }
+        else
+        {
+            _xdgSurface = Proxy.Create(platform.WmBase, Op.XdgWmBaseGetXdgSurface, Protocol.XdgSurface, WlArgument.NewId, WlArgument.Ptr(_surface));
+            Proxy.AddListener(_xdgSurface, Listeners.XdgSurface, _self);
+            _toplevel = Proxy.Create(_xdgSurface, Op.XdgSurfaceGetToplevel, Protocol.XdgToplevel, WlArgument.NewId);
+            Proxy.AddListener(_toplevel, Listeners.XdgToplevel, _self);
 
-        if (options.Options.Titlebar?.Title is { } title)
-        {
-            SetTitle(title);
-        }
-        if (options.Options.AppId is { } appId)
-        {
-            Proxy.SendString(_toplevel, Op.XdgToplevelSetAppId, appId);
-        }
-        if (!_resizable)
-        {
-            SetSizeLimits(_size, _size);
-        }
-        else if (options.Options.WindowMinSize is { } minSize)
-        {
-            SetSizeLimits(minSize, null);
-        }
+            if (options.Options.Titlebar?.Title is { } title)
+            {
+                SetTitle(title);
+            }
+            if (options.Options.AppId is { } appId)
+            {
+                Proxy.SendString(_toplevel, Op.XdgToplevelSetAppId, appId);
+            }
+            if (!_resizable)
+            {
+                SetSizeLimits(_size, _size);
+            }
+            else if (options.Options.WindowMinSize is { } minSize)
+            {
+                SetSizeLimits(minSize, null);
+            }
 
-        if (platform.DecorationManager != 0)
-        {
-            _decoration = Proxy.Create(platform.DecorationManager, Op.DecorationManagerGetToplevelDecoration, Protocol.ToplevelDecoration,
-                WlArgument.NewId, WlArgument.Ptr(_toplevel));
-            Proxy.AddListener(_decoration, Listeners.ToplevelDecoration, _self);
-            uint mode = options.Options.WindowDecorations == WindowDecorations.Client ? 1u : 2u;
-            Proxy.Send(_decoration, Op.ToplevelDecorationSetMode, WlArgument.UInt(mode));
-        }
+            if (platform.DecorationManager != 0)
+            {
+                _decoration = Proxy.Create(platform.DecorationManager, Op.DecorationManagerGetToplevelDecoration, Protocol.ToplevelDecoration,
+                    WlArgument.NewId, WlArgument.Ptr(_toplevel));
+                Proxy.AddListener(_decoration, Listeners.ToplevelDecoration, _self);
+                uint mode = options.Options.WindowDecorations == WindowDecorations.Client ? 1u : 2u;
+                Proxy.Send(_decoration, Op.ToplevelDecorationSetMode, WlArgument.UInt(mode));
+            }
 
-        if (options.Options.WindowBounds is { Kind: WindowBoundsKind.Maximized })
-        {
-            Proxy.Send(_toplevel, Op.XdgToplevelSetMaximized);
-        }
-        else if (options.Options.WindowBounds is { Kind: WindowBoundsKind.Fullscreen })
-        {
-            Proxy.Send(_toplevel, Op.XdgToplevelSetFullscreen, WlArgument.Ptr(0));
+            if (options.Options.WindowBounds is { Kind: WindowBoundsKind.Maximized })
+            {
+                Proxy.Send(_toplevel, Op.XdgToplevelSetMaximized);
+            }
+            else if (options.Options.WindowBounds is { Kind: WindowBoundsKind.Fullscreen })
+            {
+                Proxy.Send(_toplevel, Op.XdgToplevelSetFullscreen, WlArgument.Ptr(0));
+            }
         }
 
         UpdateBlur();
-        if (platform.XdgExporter != 0)
+        if (platform.XdgExporter != 0 && _toplevel != 0)
         {
             // xdg-foreign: a handle the portal can make its dialogs transient for.
             _exported = Proxy.Create(platform.XdgExporter, Op.XdgExporterExportToplevel, Protocol.XdgExported, WlArgument.NewId, WlArgument.Ptr(_surface));
@@ -272,7 +318,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             return;
         }
         var geometry = InsetByTiling(_size, Inset, _tiling);
-        if (geometry != WindowGeometry)
+        if (geometry != WindowGeometry && _xdgSurface != 0)
         {
             WindowGeometry = geometry;
             Proxy.Send(_xdgSurface, Op.XdgSurfaceSetWindowGeometry, WlArgument.Int(geometry.X), WlArgument.Int(geometry.Y),
@@ -495,7 +541,13 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
     }
 
-    public void Minimize() => Proxy.Send(_toplevel, Op.XdgToplevelSetMinimized);
+    public void Minimize()
+    {
+        if (_toplevel != 0)
+        {
+            Proxy.Send(_toplevel, Op.XdgToplevelSetMinimized);
+        }
+    }
 
     private Tiling _tiling;
     private Tiling _pendingTiling;
@@ -507,7 +559,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public void StartWindowMove()
     {
-        if (_platform.Seat != 0)
+        if (_platform.Seat != 0 && _toplevel != 0)
         {
             Proxy.Send(_toplevel, Op.XdgToplevelMove, WlArgument.Ptr(_platform.Seat), WlArgument.UInt(_platform.LastInputSerial));
             _platform.Flush();
@@ -516,7 +568,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public void StartWindowResize(ResizeEdge edge)
     {
-        if (_platform.Seat == 0)
+        if (_platform.Seat == 0 || _toplevel == 0)
         {
             return;
         }
@@ -538,7 +590,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public void ShowWindowMenu(Point<Pixels> position)
     {
-        if (_platform.Seat != 0)
+        if (_platform.Seat != 0 && _toplevel != 0)
         {
             Proxy.Send(_toplevel, Op.XdgToplevelShowWindowMenu, WlArgument.Ptr(_platform.Seat), WlArgument.UInt(_platform.LastInputSerial),
                 WlArgument.Int((int)position.X.Value), WlArgument.Int((int)position.Y.Value));
@@ -548,10 +600,20 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public void TitlebarDoubleClick() => Zoom();
 
-    public void Zoom() => Proxy.Send(_toplevel, _maximized ? Op.XdgToplevelUnsetMaximized : Op.XdgToplevelSetMaximized);
+    public void Zoom()
+    {
+        if (_toplevel != 0)
+        {
+            Proxy.Send(_toplevel, _maximized ? Op.XdgToplevelUnsetMaximized : Op.XdgToplevelSetMaximized);
+        }
+    }
 
     public void ToggleFullscreen()
     {
+        if (_toplevel == 0)
+        {
+            return;
+        }
         if (_fullscreen)
         {
             Proxy.Send(_toplevel, Op.XdgToplevelUnsetFullscreen);
@@ -565,6 +627,14 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     /// <summary>Floating toplevels pick their own size; the next frame uses it.</summary>
     public void Resize(Size<Pixels> size)
     {
+        if (_layerSurface != 0)
+        {
+            // Layer surfaces wait for the compositor's configure before the drawable size changes.
+            RequestLayerSize(size);
+            Proxy.Send(_surface, Op.SurfaceCommit);
+            _platform.Flush();
+            return;
+        }
         if (_maximized || _fullscreen)
         {
             return;
@@ -584,6 +654,10 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     private void SetSizeLimits(Size<Pixels> min, Size<Pixels>? max)
     {
+        if (_toplevel == 0)
+        {
+            return;
+        }
         Proxy.Send(_toplevel, Op.XdgToplevelSetMinSize, WlArgument.Int((int)min.Width.Value), WlArgument.Int((int)min.Height.Value));
         if (max is { } m)
         {
@@ -976,6 +1050,105 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     internal void OnToplevelClose() => _platform.Enqueue(new PendingEvent(this, PendingEventKind.CloseRequested));
 
+    // ---- layer shell (Rust's WaylandLayerSurfaceState) ------------------------------------
+
+    /// <summary>The layer surface, for <see cref="WindowKind.LayerShell"/> windows (tests).</summary>
+    internal nint LayerSurfaceHandle => _layerSurface;
+
+    /// <summary>The last size requested with <c>set_size</c>, in surface units; zero on an axis left to the compositor.</summary>
+    internal (uint Width, uint Height) LayerRequestedSize => _layerRequestedSize;
+
+    private static uint WaylandLayer(Gpui.LayerShell.Layer layer) => layer switch
+    {
+        Gpui.LayerShell.Layer.Background => 0,
+        Gpui.LayerShell.Layer.Bottom => 1,
+        Gpui.LayerShell.Layer.Top => 2,
+        Gpui.LayerShell.Layer.Overlay => 3,
+    };
+
+    private static uint WaylandKeyboardInteractivity(Gpui.LayerShell.KeyboardInteractivity value) => value switch
+    {
+        Gpui.LayerShell.KeyboardInteractivity.None => 0,
+        Gpui.LayerShell.KeyboardInteractivity.Exclusive => 1,
+        Gpui.LayerShell.KeyboardInteractivity.OnDemand => 2,
+    };
+
+    private void RequestLayerSize(Size<Pixels> size)
+    {
+        _layerRequestedSize = ((uint)Math.Max(0, size.Width.Value), (uint)Math.Max(0, size.Height.Value));
+        Proxy.Send(_layerSurface, Op.LayerSurfaceSetSize, WlArgument.UInt(_layerRequestedSize.Width), WlArgument.UInt(_layerRequestedSize.Height));
+    }
+
+    /// <summary>
+    /// The size a configure gives the surface (Rust's <c>configured_size</c>): per axis, the requested size, else the
+    /// compositor's suggestion, else the current size.
+    /// </summary>
+    internal static Size<Pixels> LayerConfiguredSize((uint Width, uint Height) requested, uint width, uint height, Size<Pixels> current)
+    {
+        static Pixels Resolve(uint requested, uint suggested, Pixels current) => (requested, suggested) switch
+        {
+            (0, 0) => current,
+            (0, _) => new Pixels(suggested),
+            _ => new Pixels(requested),
+        };
+        return new Size<Pixels>(Resolve(requested.Width, width, current.Width), Resolve(requested.Height, height, current.Height));
+    }
+
+    /// <summary>
+    /// An exclusive edge must be a single edge the surface is anchored to, or the compositor raises a fatal protocol
+    /// error; anything else is ignored (with a warning, as in Rust). Returns whether it applied.
+    /// </summary>
+    private bool ApplyExclusiveEdge(Gpui.LayerShell.Anchor edge)
+    {
+        if (System.Numerics.BitOperations.PopCount((uint)edge) == 1 && (_layerAnchor & edge) == edge && Wl.wl_proxy_get_version(_layerSurface) >= 5)
+        {
+            Proxy.Send(_layerSurface, Op.LayerSurfaceSetExclusiveEdge, WlArgument.UInt((uint)edge));
+            return true;
+        }
+        Console.Error.WriteLine($"ignoring exclusive edge {edge}: must be a single edge of the surface anchor {_layerAnchor}");
+        return false;
+    }
+
+    public void SetExclusiveZone(Pixels zone)
+    {
+        if (_layerSurface != 0)
+        {
+            Proxy.Send(_layerSurface, Op.LayerSurfaceSetExclusiveZone, WlArgument.Int((int)zone.Value));
+            // Commit to apply it now rather than with the next frame.
+            Proxy.Send(_surface, Op.SurfaceCommit);
+            _platform.Flush();
+        }
+    }
+
+    public void SetExclusiveEdge(Gpui.LayerShell.Anchor edge)
+    {
+        if (_layerSurface != 0 && ApplyExclusiveEdge(edge))
+        {
+            Proxy.Send(_surface, Op.SurfaceCommit);
+            _platform.Flush();
+        }
+    }
+
+    internal void OnLayerSurfaceConfigure(uint serial, uint width, uint height)
+    {
+        Proxy.Send(_layerSurface, Op.LayerSurfaceAckConfigure, WlArgument.UInt(serial));
+        Size<Pixels> size = LayerConfiguredSize(_layerRequestedSize, width, height, _size);
+        size = new Size<Pixels>(Math.Max(1, size.Width.Value), Math.Max(1, size.Height.Value));
+        bool first = !Configured;
+        Configured = true;
+        _needsCommit = true;
+        if (first || size != _size)
+        {
+            _size = size;
+            _platform.Enqueue(new PendingEvent(this, PendingEventKind.Resize));
+            UpdateBlur();
+        }
+        UpdateGeometry();
+    }
+
+    /// <summary>Unlike an xdg toplevel's close, this isn't a request: the surface is gone.</summary>
+    internal void OnLayerSurfaceClosed() => _platform.Enqueue(new PendingEvent(this, PendingEventKind.Closed));
+
     /// <summary>The compositor chose a decoration mode; it applies with the next configure, which follows.</summary>
     internal void OnDecorationConfigure(uint mode)
     {
@@ -1076,8 +1249,9 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         Proxy.Destroy(_fractional, Op.FractionalScaleDestroy);
         Proxy.Destroy(_toplevel, Op.XdgToplevelDestroy);
         Proxy.Destroy(_xdgSurface, Op.XdgSurfaceDestroy);
+        Proxy.Destroy(_layerSurface, Op.LayerSurfaceDestroy);
         Proxy.Destroy(_surface, Op.SurfaceDestroy);
-        _decoration = _viewport = _fractional = _toplevel = _xdgSurface = _surface = 0;
+        _decoration = _viewport = _fractional = _toplevel = _xdgSurface = _layerSurface = _surface = 0;
         foreach (ShmBuffer buffer in _buffers)
         {
             buffer.Dispose();

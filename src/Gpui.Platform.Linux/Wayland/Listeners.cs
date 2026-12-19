@@ -186,6 +186,26 @@ internal static unsafe class Listeners
     {
     }
 
+    // ---- zwlr_layer_surface_v1 ------------------------------------------------------------
+
+    public static readonly nint* LayerSurface = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, uint, void>)&LayerSurfaceConfigure,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&LayerSurfaceClosed);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void LayerSurfaceConfigure(nint data, nint layerSurface, uint serial, uint width, uint height)
+    {
+        try { Target<WaylandWindow>(data).OnLayerSurfaceConfigure(serial, width, height); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void LayerSurfaceClosed(nint data, nint layerSurface)
+    {
+        try { Target<WaylandWindow>(data).OnLayerSurfaceClosed(); }
+        catch (Exception e) { Capture(e); }
+    }
+
     // ---- zxdg_toplevel_decoration_v1 / wp_fractional_scale_v1 ----------------------------
 
     public static readonly nint* ToplevelDecoration = Table(

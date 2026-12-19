@@ -72,5 +72,6 @@
     <Project Path="examples/ImageGallery/ImageGallery.csproj" />
     <Project Path="examples/ImageLoading/ImageLoading.csproj" />
     <Project Path="examples/SystemNotifications/SystemNotifications.csproj" />
+    <Project Path="examples/LayerShell/LayerShell.csproj" />
   </Folder>
 </Solution>

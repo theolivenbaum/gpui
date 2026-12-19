@@ -285,7 +285,8 @@ internal sealed unsafe class X11Window : IPlatformWindow
         X11Atoms atoms = _platform.Atoms;
         nuint type = kind switch
         {
-            WindowKind.Normal or WindowKind.Floating => atoms.NetWmWindowTypeNormal,
+            // X11 has no layer shell: like Rust's X11 backend, such windows open as normal ones.
+            WindowKind.Normal or WindowKind.Floating or WindowKind.LayerShell => atoms.NetWmWindowTypeNormal,
             WindowKind.PopUp => atoms.NetWmWindowTypeNotification,
             WindowKind.Dialog => atoms.NetWmWindowTypeDialog,
         };

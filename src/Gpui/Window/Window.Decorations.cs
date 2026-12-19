@@ -95,6 +95,18 @@ public sealed partial class Window
     /// <summary>Plays the desktop's alert sound (Rust's <c>play_system_bell</c>).</summary>
     public void PlaySystemBell() => PlatformWindow.PlaySystemBell();
 
+    /// <summary>
+    /// Asks the compositor to keep other surfaces out of <paramref name="zone"/> pixels along the anchored edge (Rust's
+    /// <c>set_exclusive_zone</c>). Wayland layer-shell windows only.
+    /// </summary>
+    public void SetExclusiveZone(Pixels zone) => PlatformWindow.SetExclusiveZone(zone);
+
+    /// <summary>
+    /// Sets which anchored edge the exclusive zone applies to, to disambiguate a corner-anchored surface (Rust's
+    /// <c>set_exclusive_edge</c>). An edge that isn't a single anchored edge is ignored. Wayland layer-shell windows only.
+    /// </summary>
+    public void SetExclusiveEdge(Gpui.LayerShell.Anchor edge) => PlatformWindow.SetExclusiveEdge(edge);
+
     /// <summary>Marks <paramref name="hitbox"/> as a window control. Called during paint.</summary>
     public void InsertWindowControlHitbox(WindowControlArea area, Hitbox hitbox) => _nextFrame.WindowControlHitboxes.Add((area, hitbox.Id));
 
