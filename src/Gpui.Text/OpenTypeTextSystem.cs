@@ -348,12 +348,76 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 ? new RasterizedTile(rasterBounds.Size, bgra)
                 : null;
         }
+        if (glyph.SubpixelRendering)
+        {
+            return RasterizeSubpixel(face, glyph, bounds, rasterBounds.Size);
+        }
         byte[] bytes = new byte[width * height];
         if (!GlyphRasterizer.Shared.Rasterize(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, SubpixelOffset(glyph), bounds, bytes, width))
         {
             return null;
         }
         return new RasterizedTile(rasterBounds.Size, bytes);
+    }
+
+    /// <summary>
+    /// How far each color channel's coverage is shifted for subpixel text, in pixels: zeno's
+    /// <c>Format::subpixel_bgra()</c> (+0.3, 0, −0.3) after GPUI swaps it to BGRA, so red samples the glyph 0.3 px
+    /// to its left and blue 0.3 px to its right, as on a horizontal RGB panel.
+    /// </summary>
+    internal const float SubpixelChannelOffset = 0.3f;
+
+    /// <summary>
+    /// Rasterizes the subpixel (LCD) mask the way GPUI's Linux text system does (swash's subpixel format over zeno):
+    /// the outline is rendered three times, shifted right by 0.3 px for red, unshifted for green and shifted left by
+    /// 0.3 px for blue, into the grayscale glyph's bounds. Pixels are B, G, R and an unused 0 byte, as Rust uploads them.
+    /// </summary>
+    private static RasterizedTile? RasterizeSubpixel(FontFace face, in RenderGlyphParams glyph, RasterBounds bounds, Size<DevicePixels> size)
+    {
+        int width = bounds.Width, height = bounds.Height, count = width * height;
+        var id = new OT.GlyphId((ushort)glyph.GlyphId.Value);
+        float pixelSize = glyph.FontSize.Value * glyph.ScaleFactor;
+        Vector2 offset = SubpixelOffset(glyph);
+        byte[] channels = System.Buffers.ArrayPool<byte>.Shared.Rent(count * 3);
+        try
+        {
+            Span<byte> red = channels.AsSpan(0, count), green = channels.AsSpan(count, count), blue = channels.AsSpan(count * 2, count);
+            GlyphRasterizer rasterizer = GlyphRasterizer.Shared;
+            if (!rasterizer.Rasterize(face, id, pixelSize, offset + new Vector2(SubpixelChannelOffset, 0), bounds, red, width)
+                || !rasterizer.Rasterize(face, id, pixelSize, offset, bounds, green, width)
+                || !rasterizer.Rasterize(face, id, pixelSize, offset - new Vector2(SubpixelChannelOffset, 0), bounds, blue, width))
+            {
+                return null;
+            }
+            byte[] bgra = new byte[count * 4];
+            for (int i = 0; i < count; i++)
+            {
+                bgra[i * 4] = blue[i];
+                bgra[(i * 4) + 1] = green[i];
+                bgra[(i * 4) + 2] = red[i];
+            }
+            return new RasterizedTile(size, bgra);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(channels);
+        }
+    }
+
+    private SystemTextRenderingMode _systemRenderingMode = SystemTextRenderingMode.Subpixel;
+
+    /// <summary>The desktop's antialiasing, subpixel until the platform reads it (Rust's <c>recommended_rendering_mode</c>).</summary>
+    public TextRenderingMode RecommendedRenderingMode(FontId fontId, Pixels fontSize) => _systemRenderingMode switch
+    {
+        SystemTextRenderingMode.Subpixel => TextRenderingMode.Subpixel,
+        SystemTextRenderingMode.Grayscale => TextRenderingMode.Grayscale,
+    };
+
+    public bool SetSystemRenderingMode(SystemTextRenderingMode mode)
+    {
+        bool changed = _systemRenderingMode != mode;
+        _systemRenderingMode = mode;
+        return changed;
     }
 
     /// <summary>

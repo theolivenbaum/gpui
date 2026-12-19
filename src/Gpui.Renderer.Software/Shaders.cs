@@ -47,6 +47,34 @@ internal static class Shaders
         }
     }
 
+    /// <summary>GPUI's default subpixel enhanced contrast (<c>GPUI_FONTS_SUBPIXEL_ENHANCED_CONTRAST</c>).</summary>
+    public const float SubpixelEnhancedContrast = 0.5f;
+
+    /// <summary>
+    /// Fills <paramref name="lut"/> (3 × 256 entries: red, green, blue) with GPUI's per-channel correction of subpixel
+    /// coverage for a color (<c>apply_contrast_and_gamma_correction3</c> in <c>fs_subpixel_sprite</c>): the contrast
+    /// comes from the color's brightness, the gamma correction from each channel's own value.
+    /// </summary>
+    public static void SubpixelCoverageCorrection(Span<byte> lut, float r, float g, float b)
+    {
+        float brightness = (0.30f * r) + (0.59f * g) + (0.11f * b);
+        float k = SubpixelEnhancedContrast * Saturate(4f * (0.75f - brightness));
+        Vector4 ratios = TextGammaRatios;
+        ReadOnlySpan<float> channels = [r, g, b];
+        for (int c = 0; c < 3; c++)
+        {
+            float value = channels[c];
+            for (int i = 0; i < 256; i++)
+            {
+                float a = i / 255f;
+                float contrasted = a * (k + 1f) / ((a * k) + 1f);
+                float correction = (((ratios.X * value) + ratios.Y) * contrasted) + ((ratios.Z * value) + ratios.W);
+                float corrected = contrasted + (contrasted * (1f - contrasted) * correction);
+                lut[(c * 256) + i] = (byte)Math.Clamp((int)MathF.Round(corrected * 255f), 0, 255);
+            }
+        }
+    }
+
     public static float PickCornerRadius(Vector2 centerToPoint, in Corners<ScaledPixels> radii) =>
         centerToPoint.X < 0
             ? (centerToPoint.Y < 0 ? radii.TopLeft.Value : radii.BottomLeft.Value)

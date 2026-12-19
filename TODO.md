@@ -300,7 +300,7 @@ Last updated: 2026-12-19 (Linux container session).
   Rust), `OnAppRestart` (also `Context.OnAppRestart`), `AppPath`, `Write/ReadCredentials`, `WriteCredentialsIfNotExists`
   (fails except on macOS/iOS, as in Rust), `DeleteCredentials`, `RegisterUrlScheme`, `OnOpenUrls`, `Read/WriteToPrimary`,
   `CursorHideMode` (typing hides the cursor via `IPlatform.HideCursorUntilMouseMoves`; `OnTypingAndAction` also when a binding
-  dispatches), `IsCursorVisible`, `TextRenderingMode` (stored; no renderer does subpixel text yet), `ShouldAutoHideScrollbars`,
+  dispatches), `IsCursorVisible`, `TextRenderingMode` (subpixel text: see Text), `ShouldAutoHideScrollbars`,
   `WindowStack`, `ActiveDisplay`, `FindDisplay`, `SetWindowAppearance`, `InterceptKeystrokes` (before listeners and bindings;
   stopping propagation skips dispatch and observers), `ClearKeyBindings` (and `BindKeys` now refreshes windows, as Rust),
   `ObserveReleaseIn`/`Context.OnReleaseIn`/`Context.ObserveReleaseIn` (skipped once the window closed); action registry
@@ -504,7 +504,26 @@ Last updated: 2026-12-19 (Linux container session).
 - ⬜ Text: a missing mark after a covered base reshapes only the mark's glyphs (the base stays from the
   primary font); fallback-run splitting is left-to-right only; color glyph extents (COLR) are not
   used for line metrics; SVG color glyphs.
-- ⬜ Hinting, LCD subpixel AA.
+- ✅ Subpixel (LCD) text, as GPUI's Linux path: `IPlatformWindow.IsSubpixelRenderingSupported` (+ an opaque background,
+  read once per frame: Rust's `can_use_subpixel_rendering`), `App.TextRenderingMode` / the text system's
+  `RecommendedRenderingMode` per font and size (`prepare_glyph_run`), `SubpixelSprite`s in `AtlasTextureKind.Subpixel`
+  tiles. `OpenTypeTextSystem` rasterizes B/G/R coverage like swash's `Format::subpixel_bgra()` over zeno (the outline
+  three times, shifted +0.3/0/−0.3 px, in the grayscale glyph's bounds; alpha byte 0) and follows
+  `SetSystemRenderingMode` (default subpixel, as `CosmicTextSystem`). Both renderers blend per channel as
+  `fs_subpixel_sprite` (per-channel contrast/gamma with subpixel enhanced contrast 0.5, `dst.c = color.c·a.c +
+  dst.c·(1−a.c)`, alpha untouched), with a BGR panel swapping red and blue (X11 `Xft.rgba`, Wayland the display's
+  `wl_output.subpixel`). Vulkan: a dual-source-blended pipeline when the device has `dualSrcBlend` (lavapipe has it;
+  without it windows draw grayscale, as Rust). The Linux windows support it with the software renderer too (Rust has
+  no software renderer; its GPU windows do). The desktop's GNOME `font-antialiasing`/`font-rgba-order` come from the
+  portal (see D-Bus). A mode change refreshes every view (cached ones would replay old glyphs; Rust only redraws).
+  Tests: `SubpixelTextTests` (window choice, cached views, masks vs. shifted rasterizations, software blending),
+  Vulkan `SubpixelGlyphsBlendPerChannelLikeSoftware` (RGB/BGR, pixel-exact vs. software), `X11PortalTests.Text
+  FollowsTheDesktopsAntialiasing` (Xvfb: grayscale ↔ subpixel with color fringes read back), Wayland
+  `TextIsDrawnWithSubpixelAntialiasing`, portal parsing ported from Rust; mutation-checked.
+- ⬜ Hinting: GPUI's Linux text system rasterizes with swash's `hint(true)`, i.e. skrifa's hinting in
+  `HintingMode::Smooth { lcd_subpixel: Horizontal }` (the TrueType interpreter for hinted glyf fonts, CFF hinting,
+  skrifa's autohinter for the rest). Not ported (a bytecode interpreter plus an autohinter is a project of its own,
+  and belongs in HarfBuzz.Net); it is most of the remaining glyph difference in `OriginalParityTests`.
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 
 ## Renderers
@@ -529,7 +548,7 @@ Last updated: 2026-12-19 (Linux container session).
   still construct `new SoftwareRenderer()` without the app's background executor, so they draw single-threaded.
 - ➖ Software/Vulkan polychrome sprite transformations: GPUI's `PolychromeSprite` has no transformation (only
   monochrome sprites do), so there is nothing to port.
-- ⬜ Subpixel (LCD) sprites in both renderers: blocked on LCD rasterization in `Gpui.Text` (glyphs are grayscale).
+- ✅ Subpixel (LCD) sprites in both renderers (see Text: dual-source blending on Vulkan, per-channel blending in software).
 - 🟡 **Vulkan** (`src/Gpui.Renderer.Vulkan`): hand-written P/Invoke over libvulkan (function pointers via
   `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`), device selection (discrete > integrated > virtual > CPU;
   `GPUI_VULKAN_DEVICE` picks by name), `GPUI_VULKAN_VALIDATION=1` turns on the Khronos layer + debug messenger.
@@ -572,7 +591,9 @@ Last updated: 2026-12-19 (Linux container session).
     pipeline + Depth32 buffer with per-quad depths); surfaces (video) primitive. Not done: on lavapipe the label
     frame (2.7 ms) is dominated by submit/readback and glyph sprites, so the gain can't be measured here; worth
     doing once a real GPU is available to measure overdraw.
-  - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer), until `Gpui.Text` rasterizes LCD coverage.
+  - ✅ Subpixel sprites: `subpixel_sprite.frag` (mono sprite vertex shader) with SRC1_COLOR/ONE_MINUS_SRC1_COLOR blending
+    and an RGB write mask, BGRA8 subpixel atlas textures, `dualSrcBlend` enabled when present
+    (`VulkanDevice.SupportsDualSourceBlending`), the BGR flag in the push constants.
   - ✅ sRGB swapchain formats (port of wgpu's `SurfaceFormats::choose`): 8-bit UNORM preferred, then any non-sRGB format;
     an sRGB-only surface is drawn through UNORM views with VK_KHR_swapchain_mutable_format (+ image_format_list), so
     sRGB-encoded shader output is not encoded twice (`SrgbOnlySurfacesDrawThroughAUnormView`, Xvfb + lavapipe).
@@ -651,7 +672,10 @@ Last updated: 2026-12-19 (Linux container session).
   `XDPEventSource`): color-scheme, GNOME cursor-theme/cursor-size (Wayland's themed-cursor fallback reloads; E2E on Weston
   with Adwaita), button-layout (`IPlatform.ButtonLayout`, both backends; X11 E2E against the fake portal; unparseable →
   Linux default) and text-scaling-factor (clamped to [0.5, 3]; Wayland only — X11 folds it into Xft.dpi, as Rust).
-  ⬜ font antialiasing/rgba (text rendering mode), GTK file filters.
+  ✅ Text rendering mode (Rust's `read_text_rendering_mode`): `font-antialiasing` and `font-rgba-order` read first,
+  both read again when either changes; `rgba` with an RGB (or unknown) order is subpixel, everything else grayscale →
+  `IPlatformTextSystem.SetSystemRenderingMode`, and every window redraws when it changed (X11 and Wayland).
+  n/a: GTK file filters (GPUI's `PathPromptOptions` has none, and its portal dialogs pass none).
   - ✅ Fixed: `Div` kept the pending mouse-down in a per-frame closure, so a frame drawn between mouse down and up lost
     the click. It now lives in element state (`ClickAcrossFramesTests`).
 - Linux Wayland: 🟡 `src/Gpui.Platform.Linux/Wayland/`, pure P/Invoke to libwayland-client (protocol tables built in

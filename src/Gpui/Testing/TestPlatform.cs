@@ -317,7 +317,8 @@ public sealed class TestTextSystem : IPlatformTextSystem
         {
             return null;
         }
-        byte[] bytes = new byte[w * h];
+        // Subpixel tiles have B, G, R and an unused byte per pixel; solid boxes cover all three channels.
+        byte[] bytes = new byte[w * h * (glyph.SubpixelRendering ? 4 : 1)];
         Array.Fill(bytes, (byte)255);
         return new RasterizedTile(rasterBounds.Size, bytes);
     }

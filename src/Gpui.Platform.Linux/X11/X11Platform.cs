@@ -223,8 +223,8 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     private async Task WatchAppearanceAsync()
     {
-        // Rust's X11 client follows the appearance and button layout; X11 handles cursors and text scale itself (Xft.dpi).
-        IDisposable? watch = await Portal.FollowSettingsAsync(_dispatcher, new DesktopSettingsHandlers(Appearance: SetAppearance, ButtonLayout: SetButtonLayout)).ConfigureAwait(false);
+        // Rust's X11 client follows the text rendering mode, appearance and button layout; X11 handles cursors and text scale itself (Xft.dpi).
+        IDisposable? watch = await Portal.FollowSettingsAsync(_dispatcher, new DesktopSettingsHandlers(Appearance: SetAppearance, ButtonLayout: SetButtonLayout, TextRenderingMode: SetTextRenderingMode)).ConfigureAwait(false);
         _dispatcher.DispatchOnMainThread(new Runnable(_ =>
         {
             if (_disposed)
@@ -256,6 +256,22 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
         _buttonLayout = parsed;
         _buttonLayoutChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Hands the desktop's antialiasing to the text system and redraws every window when it changed (Rust's
+    /// <c>XDPEvent::TextRenderingMode</c>).
+    /// </summary>
+    internal void SetTextRenderingMode(SystemTextRenderingMode mode)
+    {
+        if (_disposed || !TextSystem.SetSystemRenderingMode(mode))
+        {
+            return;
+        }
+        foreach (X11Window window in _windows.Values.ToArray())
+        {
+            window.Callbacks.TextRenderingChanged?.Invoke();
+        }
     }
 
     private void SetAppearance(WindowAppearance appearance)
@@ -641,7 +657,19 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         return RandRScaleFactor() ?? 1f;
     }
 
-    private float? XftDpi()
+    private float? XftDpi() =>
+        XResource("Xft.dpi") is { } value && float.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out float dpi) && dpi > 0 ? dpi : null;
+
+    /// <summary>
+    /// Whether the panel is BGR for subpixel text: the <c>Xft.rgba</c> resource is <c>bgr</c> (Rust reads it once, when the
+    /// client connects, and hands it to every window's renderer).
+    /// </summary>
+    internal bool SubpixelLayoutIsBgr => _subpixelLayoutIsBgr ??= XResource("Xft.rgba") == "bgr";
+
+    private bool? _subpixelLayoutIsBgr;
+
+    /// <summary>A value of the X resource database (<c>RESOURCE_MANAGER</c>), by its exact name; null when unset.</summary>
+    internal string? XResource(string name)
     {
         // SAFETY: Xlib owns the returned string; it may be null when no resources are set.
         nint resources = Xlib.XResourceManagerString(Display);
@@ -652,10 +680,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
         foreach (string line in text.Split('\n'))
         {
-            if (line.StartsWith("Xft.dpi:", StringComparison.Ordinal) &&
-                float.TryParse(line["Xft.dpi:".Length..].Trim(), System.Globalization.CultureInfo.InvariantCulture, out float dpi) && dpi > 0)
+            if (line.Length > name.Length && line.StartsWith(name, StringComparison.Ordinal) && line[name.Length] == ':')
             {
-                return dpi;
+                return line[(name.Length + 1)..].Trim();
             }
         }
         return null;

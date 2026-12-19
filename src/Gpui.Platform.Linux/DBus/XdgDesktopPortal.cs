@@ -385,9 +385,31 @@ public sealed partial class XdgDesktopPortal : IDisposable
     public static float? TextScaleFactor(double value) =>
         !double.IsFinite(value) || value <= 0 ? null : Math.Clamp((float)value, 0.5f, 3f);
 
+    public const string FontAntialiasingKey = "font-antialiasing";
+    public const string FontRgbaOrderKey = "font-rgba-order";
+
     /// <summary>
-    /// Follows the desktop settings GPUI reads from the portal (Rust's <c>XDPEventSource</c>): color-scheme,
-    /// GNOME's cursor-theme, cursor-size, button-layout and text-scaling-factor. Subscribes first so no
+    /// The rendering mode for GNOME's <c>font-antialiasing</c> and <c>font-rgba-order</c> (Rust's
+    /// <c>text_rendering_mode</c>): <c>rgba</c> with an RGB panel (the default without an order) is subpixel, other
+    /// panels and <c>none</c>/<c>grayscale</c> are grayscale (GPUI has no unantialiased mode, and its rasterizer
+    /// only makes horizontal RGB masks). Null when the antialiasing isn't a known value.
+    /// </summary>
+    public static SystemTextRenderingMode? TextRenderingMode(string? antialiasing, string? order) => antialiasing switch
+    {
+        "none" or "grayscale" => SystemTextRenderingMode.Grayscale,
+        "rgba" => order is "bgr" or "vrgb" or "vbgr" ? SystemTextRenderingMode.Grayscale : SystemTextRenderingMode.Subpixel,
+        _ => null,
+    };
+
+    private async Task<SystemTextRenderingMode?> ReadTextRenderingModeAsync() =>
+        TextRenderingMode(
+            await ReadSettingAsync(GnomeInterfaceNamespace, FontAntialiasingKey).ConfigureAwait(false) as string,
+            await ReadSettingAsync(GnomeInterfaceNamespace, FontRgbaOrderKey).ConfigureAwait(false) as string);
+
+    /// <summary>
+    /// Follows the desktop settings GPUI reads from the portal (Rust's <c>XDPEventSource</c>): the text rendering
+    /// mode (font-antialiasing and font-rgba-order, read first: windows paint text in the default mode until then),
+    /// color-scheme, GNOME's cursor-theme, cursor-size, button-layout and text-scaling-factor. Subscribes first so no
     /// change is missed, then reads each current value; callbacks run on <paramref name="dispatcher"/>'s
     /// main thread. Returns the subscription (null without a bus).
     /// </summary>
@@ -395,10 +417,21 @@ public sealed partial class XdgDesktopPortal : IDisposable
     {
         void Post(Action action) =>
             dispatcher.DispatchOnMainThread(new Gpui.Scheduler.Runnable(state => ((Action)state!)(), action), Gpui.Scheduler.Priority.High);
+        async Task FollowTextRenderingModeAsync()
+        {
+            if (handlers.TextRenderingMode is { } textRenderingMode && await ReadTextRenderingModeAsync().ConfigureAwait(false) is { } mode)
+            {
+                Post(() => textRenderingMode(mode));
+            }
+        }
         void Apply(string ns, string key, object value)
         {
             switch (ns, key, value)
             {
+                case (GnomeInterfaceNamespace, FontAntialiasingKey or FontRgbaOrderKey, _):
+                    // Either key changes the mode: read both again, as Rust does.
+                    _ = FollowTextRenderingModeAsync();
+                    break;
                 case (AppearanceNamespace, ColorSchemeKey, _) when ColorSchemeValue(value) is { } scheme:
                     if (handlers.Appearance is { } appearance)
                     {
@@ -453,6 +486,7 @@ public sealed partial class XdgDesktopPortal : IDisposable
         {
             return null;
         }
+        await FollowTextRenderingModeAsync().ConfigureAwait(false);
         foreach ((string ns, string key) in ((string, string)[])[
             (AppearanceNamespace, ColorSchemeKey), (GnomeInterfaceNamespace, "cursor-theme"), (GnomeInterfaceNamespace, "cursor-size"),
             (GnomeWmPreferencesNamespace, "button-layout"), (GnomeInterfaceNamespace, "text-scaling-factor")])
@@ -513,4 +547,5 @@ public sealed record DesktopSettingsHandlers(
     Action<string>? CursorTheme = null,
     Action<int>? CursorSize = null,
     Action<string>? ButtonLayout = null,
-    Action<float>? TextScaleFactor = null);
+    Action<float>? TextScaleFactor = null,
+    Action<SystemTextRenderingMode>? TextRenderingMode = null);

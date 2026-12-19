@@ -186,6 +186,12 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
     /// <summary>Background the surface is cleared to (premultiplied 0xAARRGGBB).</summary>
     public uint ClearColor { get; set; } = 0xFFFFFFFF;
 
+    /// <summary>Whether subpixel sprites draw as subpixel text: the device has dual-source blending (Rust's <c>supports_dual_source_blending</c>).</summary>
+    public bool SupportsSubpixelRendering => Device.SupportsDualSourceBlending;
+
+    /// <summary>Whether the panel's subpixels are blue-green-red (Rust's <c>set_subpixel_layout</c>).</summary>
+    public bool SubpixelLayoutIsBgr { get; set; }
+
     /// <summary>The swapchain's current size in pixels (zero before the first frame).</summary>
     public (uint Width, uint Height) Extent => (_extent.Width, _extent.Height);
 
@@ -321,6 +327,7 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
             _stale = true;
         }
 
+        _scene.SubpixelLayoutIsBgr = SubpixelLayoutIsBgr;
         _scene.Record(frame, scene, _framebuffers[index], _extent.Width, _extent.Height, ClearColor);
         VkSemaphore finished = _renderFinished[index];
         _scene.Submit(frame, frame.ImageAcquired, VkPipelineStageFlags.ColorAttachmentOutput, finished);

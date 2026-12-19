@@ -267,7 +267,7 @@ internal static unsafe class Listeners
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OutputGeometry(nint data, nint output, int x, int y, int physicalWidth, int physicalHeight, int subpixel, byte* make, byte* model, int transform)
     {
-        try { Target<WaylandOutput>(data).OnGeometry(x, y, transform); }
+        try { Target<WaylandOutput>(data).OnGeometry(x, y, subpixel, transform); }
         catch (Exception e) { Capture(e); }
     }
 

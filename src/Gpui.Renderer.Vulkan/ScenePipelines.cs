@@ -10,13 +10,15 @@ internal struct GpuGlobals
 {
     public float ViewportWidth;
     public float ViewportHeight;
-    private readonly float _pad0;
+    /// <summary>Nonzero when the panel is BGR: subpixel sprites swap their red and blue coverage (<c>globals.pad.x</c>).</summary>
+    public float SubpixelBgr;
     private readonly float _pad1;
 
-    public GpuGlobals(float width, float height)
+    public GpuGlobals(float width, float height, bool subpixelBgr = false)
     {
         ViewportWidth = width;
         ViewportHeight = height;
+        SubpixelBgr = subpixelBgr ? 1 : 0;
     }
 }
 
@@ -99,6 +101,12 @@ internal sealed unsafe class ScenePipelines : IDisposable
         MonoSprite = Create(Spirv.MonoSpriteVert, Spirv.MonoSpriteFrag);
         PolySprite = Create(Spirv.PolySpriteVert, Spirv.PolySpriteFrag);
         Path = Create(Spirv.PathVert, Spirv.PathFrag);
+        // Subpixel text blends each channel with its own coverage (GPUI's subpixel_sprites pipeline: SRC1 and
+        // ONE_MINUS_SRC1 for color, alpha left as is), which needs dualSrcBlend.
+        if (device.SupportsDualSourceBlending)
+        {
+            SubpixelSprite = Create(Spirv.MonoSpriteVert, Spirv.SubpixelSpriteFrag, subpixel: true);
+        }
     }
 
     public VkFormat Format { get; }
@@ -120,6 +128,9 @@ internal sealed unsafe class ScenePipelines : IDisposable
     public VkPipeline PolySprite { get; }
 
     public VkPipeline Path { get; }
+
+    /// <summary>The dual-source-blended subpixel sprite pipeline; null when the device lacks <c>dualSrcBlend</c>.</summary>
+    public VkPipeline? SubpixelSprite { get; }
 
     private VkRenderPass CreateRenderPass(VkFormat format, VkImageLayout finalLayout)
     {
@@ -205,7 +216,7 @@ internal sealed unsafe class ScenePipelines : IDisposable
         }
     }
 
-    private VkPipeline Create(ReadOnlySpan<byte> vertex, ReadOnlySpan<byte> fragment)
+    private VkPipeline Create(ReadOnlySpan<byte> vertex, ReadOnlySpan<byte> fragment, bool subpixel = false)
     {
         VkDeviceApi api = _device.Api;
         VkShaderModule vs = CreateModule(vertex);
@@ -246,13 +257,13 @@ internal sealed unsafe class ScenePipelines : IDisposable
             var blendAttachment = new VkPipelineColorBlendAttachmentState
             {
                 BlendEnable = 1,
-                SrcColorBlendFactor = VkConst.BlendFactorOne,
-                DstColorBlendFactor = VkConst.BlendFactorOneMinusSrcAlpha,
+                SrcColorBlendFactor = subpixel ? VkConst.BlendFactorSrc1Color : VkConst.BlendFactorOne,
+                DstColorBlendFactor = subpixel ? VkConst.BlendFactorOneMinusSrc1Color : VkConst.BlendFactorOneMinusSrcAlpha,
                 ColorBlendOp = VkConst.BlendOpAdd,
                 SrcAlphaBlendFactor = VkConst.BlendFactorOne,
                 DstAlphaBlendFactor = VkConst.BlendFactorOneMinusSrcAlpha,
                 AlphaBlendOp = VkConst.BlendOpAdd,
-                ColorWriteMask = VkConst.ColorComponentRgba,
+                ColorWriteMask = subpixel ? VkConst.ColorComponentRgb : VkConst.ColorComponentRgba,
             };
             var blend = new VkPipelineColorBlendStateCreateInfo
             {
@@ -303,6 +314,10 @@ internal sealed unsafe class ScenePipelines : IDisposable
         foreach (VkPipeline p in (ReadOnlySpan<VkPipeline>)[Quad, Shadow, Underline, MonoSprite, PolySprite, Path])
         {
             api.DestroyPipeline(_device.Device, p, null);
+        }
+        if (SubpixelSprite is { } subpixelSprite)
+        {
+            api.DestroyPipeline(_device.Device, subpixelSprite, null);
         }
         api.DestroyRenderPass(_device.Device, RenderPass, null);
         api.DestroyPipelineLayout(_device.Device, Layout, null);

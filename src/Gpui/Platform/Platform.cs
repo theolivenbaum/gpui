@@ -164,6 +164,12 @@ public sealed class PlatformWindowCallbacks
     public Action? Close;
     public Action? AppearanceChanged;
 
+    /// <summary>
+    /// The desktop's text antialiasing changed (Rust redraws every window on <c>set_system_rendering_mode</c>); the window
+    /// renders every view again, so cached views don't keep glyphs drawn in the old mode.
+    /// </summary>
+    public Action? TextRenderingChanged;
+
     /// <summary>The window became visible or hidden (Rust's <c>on_visibility_change</c>); read <see cref="IPlatformWindow.Visibility"/>.</summary>
     public Action<WindowVisibility>? VisibilityChange;
 

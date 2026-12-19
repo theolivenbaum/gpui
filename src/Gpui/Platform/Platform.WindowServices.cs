@@ -60,6 +60,12 @@ public partial interface IPlatformWindow
     /// <summary>The regions obscured by system UI and the keyboard (Rust's <c>insets</c>; zero on desktops).</summary>
     WindowInsets Insets => default;
 
+    /// <summary>
+    /// Whether the window's renderer can draw subpixel (LCD) text (Rust's <c>is_subpixel_rendering_supported</c>). GPUI
+    /// only uses it on opaque windows.
+    /// </summary>
+    bool IsSubpixelRenderingSupported => false;
+
     /// <summary>Whether the window can hand a drag to the platform (Rust's <c>can_start_external_drag</c>).</summary>
     bool CanStartExternalDrag => false;
 

@@ -47,6 +47,7 @@ public sealed partial class Window
             Refresh();
             NotifyObservers(_appearanceObservers);
         };
+        callbacks.TextRenderingChanged = Refresh;
         callbacks.HitTestWindowControl = () => WindowControlAreaAt(PlatformWindow.MousePosition);
         HookWindowServiceCallbacks();
     }

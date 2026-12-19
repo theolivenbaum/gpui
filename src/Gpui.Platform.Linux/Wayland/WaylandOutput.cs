@@ -11,6 +11,10 @@ internal sealed unsafe class WaylandOutput : IPlatformDisplay, IDisposable
     private (int X, int Y) _pendingOrigin;
     private (int Width, int Height) _pendingMode;
     private int _pendingScale = 1;
+    private int _pendingSubpixel;
+
+    /// <summary><c>wl_output.subpixel</c>'s horizontal BGR value.</summary>
+    public const int SubpixelHorizontalBgr = 3;
 
     public WaylandOutput(nint proxy, uint globalName)
     {
@@ -52,12 +56,17 @@ internal sealed unsafe class WaylandOutput : IPlatformDisplay, IDisposable
 
     public float ScaleFactor => Scale;
 
-    internal void OnGeometry(int x, int y, int transform)
+    /// <summary>The panel's subpixel layout (<c>wl_output.subpixel</c>: 0 unknown, 1 none, 2 RGB, 3 BGR, 4/5 vertical).</summary>
+    public int Subpixel { get; private set; }
+
+    internal void OnGeometry(int x, int y, int subpixel, int transform)
     {
         _pendingOrigin = (x, y);
+        _pendingSubpixel = subpixel;
         if (!Ready || Wl.wl_proxy_get_version(ProxyHandle) < 2)
         {
             Origin = _pendingOrigin;
+            Subpixel = subpixel;
         }
     }
 
@@ -81,6 +90,7 @@ internal sealed unsafe class WaylandOutput : IPlatformDisplay, IDisposable
         Origin = _pendingOrigin;
         Mode = _pendingMode;
         Scale = _pendingScale;
+        Subpixel = _pendingSubpixel;
         Ready = true;
     }
 

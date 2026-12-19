@@ -57,7 +57,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     public X11Window(X11Platform platform, WindowParams parameters)
     {
         _platform = platform;
-        _renderer = new SoftwareRenderer(executor: platform.RenderExecutor);
+        _renderer = new SoftwareRenderer(executor: platform.RenderExecutor) { SubpixelLayoutIsBgr = platform.SubpixelLayoutIsBgr };
         WindowOptions options = parameters.Options;
         _backgroundAppearance = options.WindowBackground;
         _bounds = parameters.Bounds;
@@ -191,6 +191,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
         _surface = new X11Surface(platform, XWindow, visual, depth);
         _vulkan = X11VulkanPresenter.TryCreate(display, XWindow);
+        _vulkan?.SetSubpixelLayout(platform.SubpixelLayoutIsBgr);
         if (options.Show)
         {
             Xlib.XMapWindow(display, XWindow);
@@ -310,6 +311,12 @@ internal sealed unsafe class X11Window : IPlatformWindow
     public bool IsHovered { get; private set; }
 
     public IPlatformAtlas SpriteAtlas => _vulkan?.Atlas ?? _renderer.Atlas;
+
+    /// <summary>
+    /// Subpixel text needs a renderer that can blend per channel: the software renderer always can, Vulkan with
+    /// dual-source blending (Rust: the GPU context's <c>supports_dual_source_blending</c>).
+    /// </summary>
+    public bool IsSubpixelRenderingSupported => _vulkan?.SupportsSubpixelRendering ?? true;
 
     // ---- Window management ---------------------------------------------------------------------
 

@@ -89,7 +89,8 @@ public sealed partial class App
 
     /// <summary>
     /// The text rendering mode (Rust's <c>text_rendering_mode</c>/<c>set_text_rendering_mode</c>). Subpixel text only
-    /// applies where the window's renderer supports it, which no renderer of the port does yet.
+    /// applies on opaque windows whose renderer supports it (<see cref="IPlatformWindow.IsSubpixelRenderingSupported"/>);
+    /// <see cref="TextRenderingMode.PlatformDefault"/> follows the text system (on Linux, the desktop's antialiasing).
     /// </summary>
     public TextRenderingMode TextRenderingMode { get; set; }
 

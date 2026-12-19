@@ -338,6 +338,28 @@ public interface IPlatformTextSystem
 
     /// <summary>The installed family for a CSS generic family (Rust's <c>generic_font_family</c>).</summary>
     string? GenericFontFamily(GenericFontFamily family) => null;
+
+    /// <summary>
+    /// The rendering mode <see cref="TextRenderingMode.PlatformDefault"/> resolves to for a font at a size (Rust's
+    /// <c>recommended_rendering_mode</c>); never <see cref="TextRenderingMode.PlatformDefault"/>. Grayscale by default.
+    /// </summary>
+    TextRenderingMode RecommendedRenderingMode(FontId fontId, Pixels fontSize) => TextRenderingMode.Grayscale;
+
+    /// <summary>
+    /// Records the desktop's preferred antialiasing, which <see cref="RecommendedRenderingMode"/> follows where the
+    /// text system honors it (Rust's <c>CosmicTextSystem::set_system_rendering_mode</c>). True if it changed.
+    /// </summary>
+    bool SetSystemRenderingMode(SystemTextRenderingMode mode) => false;
+}
+
+/// <summary>The desktop's preferred antialiasing (Rust's <c>SystemTextRenderingMode</c>), from its font settings.</summary>
+public enum SystemTextRenderingMode : byte
+{
+    /// <summary>Subpixel antialiasing for a horizontal RGB panel (the default, as in Rust).</summary>
+    Subpixel,
+
+    /// <summary>Grayscale antialiasing.</summary>
+    Grayscale,
 }
 
 /// <summary>A font file and the index of a face in it (Rust's <c>FontData</c>).</summary>

@@ -19,6 +19,11 @@ internal sealed class X11VulkanPresenter : IDisposable
 
     public IPlatformAtlas Atlas => _presenter.Atlas;
 
+    /// <summary>The device can draw subpixel text (dual-source blending).</summary>
+    public bool SupportsSubpixelRendering => _presenter.SupportsSubpixelRendering;
+
+    public void SetSubpixelLayout(bool isBgr) => _presenter.SubpixelLayoutIsBgr = isBgr;
+
     public static bool Requested => string.Equals(Environment.GetEnvironmentVariable("GPUI_RENDERER"), "vulkan", StringComparison.OrdinalIgnoreCase);
 
     public static X11VulkanPresenter? TryCreate(nint display, nuint window)

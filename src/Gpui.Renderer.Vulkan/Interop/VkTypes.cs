@@ -279,8 +279,11 @@ public static class VkConst
     public const uint BlendFactorZero = 0;
     public const uint BlendFactorOne = 1;
     public const uint BlendFactorOneMinusSrcAlpha = 7;
+    public const uint BlendFactorSrc1Color = 15;
+    public const uint BlendFactorOneMinusSrc1Color = 16;
     public const uint BlendOpAdd = 0;
     public const uint ColorComponentRgba = 0xF;
+    public const uint ColorComponentRgb = 0x7;
     public const uint DynamicStateViewport = 0;
     public const uint DynamicStateScissor = 1;
     public const uint SubpassContentsInline = 0;
@@ -456,6 +459,18 @@ public unsafe struct VkDeviceQueueCreateInfo
     public uint QueueFamilyIndex;
     public uint QueueCount;
     public float* PQueuePriorities;
+}
+
+/// <summary><c>VkPhysicalDeviceFeatures</c>: 55 VkBool32 fields in declaration order.</summary>
+[System.Runtime.CompilerServices.InlineArray(Count)]
+public struct VkPhysicalDeviceFeatures
+{
+    public const int Count = 55;
+
+    /// <summary>Index of <c>dualSrcBlend</c>.</summary>
+    public const int DualSrcBlend = 7;
+
+    private uint _element;
 }
 
 [StructLayout(LayoutKind.Sequential)]

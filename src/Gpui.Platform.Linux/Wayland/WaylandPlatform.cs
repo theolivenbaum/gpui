@@ -339,7 +339,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     private async Task WatchAppearanceAsync()
     {
         IDisposable? watch = await Portal.FollowSettingsAsync(_dispatcher, new Gpui.Platform.Linux.DBus.DesktopSettingsHandlers(
-            Appearance: SetAppearance, CursorTheme: SetCursorTheme, CursorSize: SetCursorSize, ButtonLayout: SetButtonLayout, TextScaleFactor: SetTextScaleFactor)).ConfigureAwait(false);
+            Appearance: SetAppearance, CursorTheme: SetCursorTheme, CursorSize: SetCursorSize, ButtonLayout: SetButtonLayout, TextScaleFactor: SetTextScaleFactor, TextRenderingMode: SetTextRenderingMode)).ConfigureAwait(false);
         _dispatcher.DispatchOnMainThread(new Runnable(_ =>
         {
             if (_disposed)
@@ -426,6 +426,22 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         if (_pointerWindow is { } window)
         {
             ApplyCursor(window);
+        }
+    }
+
+    /// <summary>
+    /// Hands the desktop's antialiasing to the text system and redraws every window when it changed (Rust's
+    /// <c>XDPEvent::TextRenderingMode</c>).
+    /// </summary>
+    internal void SetTextRenderingMode(SystemTextRenderingMode mode)
+    {
+        if (_disposed || !TextSystem.SetSystemRenderingMode(mode))
+        {
+            return;
+        }
+        foreach (WaylandWindow window in _windows.Values.ToArray())
+        {
+            window.Callbacks.TextRenderingChanged?.Invoke();
         }
     }
 

@@ -69,6 +69,46 @@ public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelp
         Assert.Equal(0, stats.Differing);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SubpixelGlyphsBlendPerChannelLikeSoftware(bool bgr)
+    {
+        // Dual-source blending (GPUI's subpixel_sprites pipeline) gives each channel its own coverage, as the software
+        // renderer computes it; lavapipe has dualSrcBlend.
+        Assert.SkipUnless(_compare.Renderer.SupportsSubpixelRendering, "the device lacks dualSrcBlend");
+        var cx = new TestAppContext(0, PlexOnly());
+        cx.Update(app => app.TextRenderingMode = TextRenderingMode.Subpixel);
+        var window = cx.OpenWindow((_, app) => app.New(() => new Labels()), new Size<Pixels>(240, 90));
+        window.PlatformWindow.IsSubpixelRenderingSupported = true;
+        DiffStats stats = _compare.AssertMatchesScene(nameof(SubpixelGlyphsBlendPerChannelLikeSoftware) + (bgr ? "Bgr" : "Rgb"), 240, 90, atlas =>
+        {
+            window.PlatformWindow.SpriteAtlas = atlas;
+            window.Window.Refresh();
+            window.Window.Draw();
+            Scene painted = window.Scene;
+            Assert.True(painted.SubpixelSprites.Count > 30, $"only {painted.SubpixelSprites.Count} subpixel glyphs");
+            Assert.Equal(0, painted.MonochromeSprites.Count);
+            return painted;
+        }, tolerance: 1, maxDifferingFraction: 0, subpixelBgr: bgr);
+        Assert.Equal(0, stats.Differing);
+
+        // The text has color fringes: some pixels' red and blue differ (grayscale text never does on black/white).
+        var software = new SoftwareRenderer { SubpixelLayoutIsBgr = bgr };
+        window.PlatformWindow.SpriteAtlas = software.Atlas;
+        window.Window.Refresh();
+        window.Window.Draw();
+        var colored = new Framebuffer();
+        colored.Resize(240, 90);
+        software.Draw(window.Scene, colored);
+        int fringes = 0;
+        foreach (uint pixel in colored.Pixels)
+        {
+            fringes += ((pixel >> 16) & 0xFF) != (pixel & 0xFF) ? 1 : 0;
+        }
+        Assert.True(fringes > 50, $"only {fringes} pixels with color fringes");
+    }
+
     [Fact]
     public void TransformedMonochromeSpritesSampleTheAtlas()
     {

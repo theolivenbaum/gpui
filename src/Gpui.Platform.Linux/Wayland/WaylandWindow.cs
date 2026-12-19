@@ -183,6 +183,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         if (platform.UseVulkan)
         {
             _vulkan = WaylandVulkanPresenter.TryCreate(platform.Display, _surface);
+            _vulkan?.SetSubpixelLayout(SubpixelLayoutIsBgr);
             if (_vulkan is not null && IsTransparent)
             {
                 _vulkan.ClearColor = 0;
@@ -1419,11 +1420,28 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             }
         }
         DisplayOutput = current?.ProxyHandle ?? 0;
+        UpdateSubpixelLayout(current);
         if (DisplayOutput != previous)
         {
             _platform.Enqueue(new PendingEvent(this, PendingEventKind.DisplayChanged));
         }
     }
+
+    /// <summary>Whether subpixel text is laid out for a BGR panel: the window's display reports horizontal BGR (Rust's <c>update_subpixel_layout</c>).</summary>
+    internal bool SubpixelLayoutIsBgr { get; private set; }
+
+    private void UpdateSubpixelLayout(WaylandOutput? display)
+    {
+        SubpixelLayoutIsBgr = display?.Subpixel == WaylandOutput.SubpixelHorizontalBgr;
+        _renderer.SubpixelLayoutIsBgr = SubpixelLayoutIsBgr;
+        _vulkan?.SetSubpixelLayout(SubpixelLayoutIsBgr);
+    }
+
+    /// <summary>
+    /// Subpixel text needs a renderer that can blend per channel: the software renderer always can, Vulkan with
+    /// dual-source blending (Rust: the GPU context's <c>supports_dual_source_blending</c>).
+    /// </summary>
+    public bool IsSubpixelRenderingSupported => _vulkan?.SupportsSubpixelRendering ?? true;
 
     internal void OnPreferredBufferScale(int scale)
     {

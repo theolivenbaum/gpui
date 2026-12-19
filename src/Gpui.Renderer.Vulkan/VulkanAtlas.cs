@@ -37,7 +37,7 @@ internal sealed class ShelfPacker(int size)
     }
 }
 
-/// <summary>One atlas texture: R8 coverage (monochrome, subpixel) or premultiplied BGRA8 (polychrome).</summary>
+/// <summary>One atlas texture: R8 coverage (monochrome), premultiplied BGRA8 (polychrome) or B, G, R coverage in BGRA8 (subpixel).</summary>
 internal sealed class VulkanAtlasTexture(AtlasTextureId id, GpuImage image, VkDescriptorSet set, int size) : IDisposable
 {
     public AtlasTextureId Id { get; } = id;
@@ -303,8 +303,8 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
         int height = raster.Size.Height.Value;
         int bytesPerPixel = kind switch
         {
-            AtlasTextureKind.Monochrome or AtlasTextureKind.Subpixel => 1,
-            AtlasTextureKind.Polychrome => 4,
+            AtlasTextureKind.Monochrome => 1,
+            AtlasTextureKind.Polychrome or AtlasTextureKind.Subpixel => 4,
         };
         if (raster.Bytes.Length < width * height * bytesPerPixel)
         {
@@ -349,8 +349,8 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
     {
         VkFormat format = kind switch
         {
-            AtlasTextureKind.Monochrome or AtlasTextureKind.Subpixel => VkFormat.R8Unorm,
-            AtlasTextureKind.Polychrome => VkFormat.B8G8R8A8Unorm,
+            AtlasTextureKind.Monochrome => VkFormat.R8Unorm,
+            AtlasTextureKind.Polychrome or AtlasTextureKind.Subpixel => VkFormat.B8G8R8A8Unorm,
         };
         var image = new GpuImage(_device, (uint)size, (uint)size, format, VkImageUsageFlags.Sampled | VkImageUsageFlags.TransferDst);
         VkDescriptorSet set;

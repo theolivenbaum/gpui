@@ -156,6 +156,9 @@ internal sealed unsafe class SceneRenderer : IDisposable
 
     public ScenePipelines Pipelines { get; }
 
+    /// <summary>Whether the panel is BGR (Rust's <c>set_subpixel_layout</c>).</summary>
+    public bool SubpixelLayoutIsBgr { get; set; }
+
     /// <summary>Waits for the next frame's previous submission and returns its resources.</summary>
     public FrameResources BeginFrame()
     {
@@ -203,7 +206,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
         var scissor = new VkRect2D { Extent = new VkExtent2D { Width = width, Height = height } };
         api.CmdSetViewport(cmd, 0, 1, &viewport);
         api.CmdSetScissor(cmd, 0, 1, &scissor);
-        var globals = new GpuGlobals(width, height);
+        var globals = new GpuGlobals(width, height, SubpixelLayoutIsBgr);
         api.CmdPushConstants(cmd, Pipelines.Layout, VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment, 0, (uint)sizeof(GpuGlobals), &globals);
         VkDescriptorSet instanceSet = frame.InstanceSet;
         api.CmdBindDescriptorSets(cmd, VkConst.PipelineBindPointGraphics, Pipelines.Layout, 0, 1, &instanceSet, 0, null);
@@ -219,7 +222,8 @@ internal sealed unsafe class SceneRenderer : IDisposable
                 PrimitiveKind.Quad => Pipelines.Quad,
                 PrimitiveKind.Path => Pipelines.Path,
                 PrimitiveKind.Underline => Pipelines.Underline,
-                PrimitiveKind.MonochromeSprite or PrimitiveKind.SubpixelSprite => Pipelines.MonoSprite,
+                PrimitiveKind.MonochromeSprite => Pipelines.MonoSprite,
+                PrimitiveKind.SubpixelSprite => Pipelines.SubpixelSprite ?? Pipelines.MonoSprite,
                 PrimitiveKind.PolychromeSprite => Pipelines.PolySprite,
             };
             uint first = (uint)batch.Start;

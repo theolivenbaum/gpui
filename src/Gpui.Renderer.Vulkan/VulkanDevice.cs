@@ -13,6 +13,9 @@ public sealed record VulkanDeviceOptions
 
     /// <summary>Prefer the first device whose name contains this text (<c>GPUI_VULKAN_DEVICE</c>).</summary>
     public string? PreferredDeviceName { get; init; } = Environment.GetEnvironmentVariable("GPUI_VULKAN_DEVICE");
+
+    /// <summary>Leaves <c>dualSrcBlend</c> off even where the device has it (tests: grayscale text on a GPU).</summary>
+    public bool DisableDualSourceBlending { get; init; }
 }
 
 /// <summary>
@@ -68,13 +71,19 @@ public sealed unsafe class VulkanDevice : IDisposable
 
     public bool ValidationEnabled { get; }
 
+    /// <summary>
+    /// The <c>dualSrcBlend</c> feature is enabled, which subpixel text needs (Rust's
+    /// <c>supports_dual_source_blending</c>); without it glyphs are drawn grayscale.
+    /// </summary>
+    public bool SupportsDualSourceBlending { get; }
+
     /// <summary>Validation warnings and errors reported by the debug messenger.</summary>
     public ConcurrentQueue<string> ValidationMessages { get; } = new();
 
     /// <summary>Validation errors only.</summary>
     public ConcurrentQueue<string> ValidationErrors { get; } = new();
 
-    private VulkanDevice(VkInstanceApi instanceApi, VkInstance instance, VkPhysicalDevice physical, uint family, HashSet<string> instanceExtensions, bool validation, VkPhysicalDeviceProperties* props, string[] deviceExtensions)
+    private VulkanDevice(VkInstanceApi instanceApi, VkInstance instance, VkPhysicalDevice physical, uint family, HashSet<string> instanceExtensions, bool validation, VkPhysicalDeviceProperties* props, string[] deviceExtensions, VulkanDeviceOptions options)
     {
         InstanceApi = instanceApi;
         Instance = instance;
@@ -118,9 +127,20 @@ public sealed unsafe class VulkanDevice : IDisposable
             QueueCount = 1,
             PQueuePriorities = &priority,
         };
+        VkPhysicalDeviceFeatures available = default;
+        // SAFETY: available is a correctly sized out-parameter on the stack.
+        instanceApi.GetPhysicalDeviceFeatures(physical, &available);
+        VkPhysicalDeviceFeatures enabled = default;
+        enabled[VkPhysicalDeviceFeatures.DualSrcBlend] = available[VkPhysicalDeviceFeatures.DualSrcBlend];
+        SupportsDualSourceBlending = enabled[VkPhysicalDeviceFeatures.DualSrcBlend] != 0 && !options.DisableDualSourceBlending;
+        if (!SupportsDualSourceBlending)
+        {
+            enabled[VkPhysicalDeviceFeatures.DualSrcBlend] = 0;
+        }
         using var names = new Utf8Array(deviceExtensions);
         var deviceInfo = new VkDeviceCreateInfo
         {
+            PEnabledFeatures = &enabled,
             SType = VkStructureType.DeviceCreateInfo,
             QueueCreateInfoCount = 1,
             PQueueCreateInfos = &queueInfo,
@@ -283,7 +303,7 @@ public sealed unsafe class VulkanDevice : IDisposable
                 // VK_KHR_swapchain_mutable_format depends on both (and on maintenance2, core in 1.1).
                 deviceExtensions.Remove("VK_KHR_swapchain_mutable_format");
             }
-            return new VulkanDevice(api, instance, physical, family, extensions, validation, &props, [.. deviceExtensions]) { Options = options };
+            return new VulkanDevice(api, instance, physical, family, extensions, validation, &props, [.. deviceExtensions], options) { Options = options };
         }
         catch
         {

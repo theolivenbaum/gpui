@@ -86,6 +86,7 @@ internal sealed unsafe class VkInstanceApi
     public delegate* unmanaged<VkInstance, void*, void> DestroyInstance;
     public delegate* unmanaged<VkInstance, uint*, VkPhysicalDevice*, VkResult> EnumeratePhysicalDevices;
     public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties*, void> GetPhysicalDeviceProperties;
+    public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceFeatures*, void> GetPhysicalDeviceFeatures;
     public delegate* unmanaged<VkPhysicalDevice, uint*, VkQueueFamilyProperties*, void> GetPhysicalDeviceQueueFamilyProperties;
     public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceMemoryProperties*, void> GetPhysicalDeviceMemoryProperties;
     public delegate* unmanaged<VkPhysicalDevice, byte*, uint*, VkExtensionProperties*, VkResult> EnumerateDeviceExtensionProperties;
@@ -116,6 +117,7 @@ internal sealed unsafe class VkInstanceApi
         DestroyInstance = (delegate* unmanaged<VkInstance, void*, void>)Require(i, "vkDestroyInstance");
         EnumeratePhysicalDevices = (delegate* unmanaged<VkInstance, uint*, VkPhysicalDevice*, VkResult>)Require(i, "vkEnumeratePhysicalDevices");
         GetPhysicalDeviceProperties = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties*, void>)Require(i, "vkGetPhysicalDeviceProperties");
+        GetPhysicalDeviceFeatures = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceFeatures*, void>)Require(i, "vkGetPhysicalDeviceFeatures");
         GetPhysicalDeviceQueueFamilyProperties = (delegate* unmanaged<VkPhysicalDevice, uint*, VkQueueFamilyProperties*, void>)Require(i, "vkGetPhysicalDeviceQueueFamilyProperties");
         GetPhysicalDeviceMemoryProperties = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceMemoryProperties*, void>)Require(i, "vkGetPhysicalDeviceMemoryProperties");
         EnumerateDeviceExtensionProperties = (delegate* unmanaged<VkPhysicalDevice, byte*, uint*, VkExtensionProperties*, VkResult>)Require(i, "vkEnumerateDeviceExtensionProperties");

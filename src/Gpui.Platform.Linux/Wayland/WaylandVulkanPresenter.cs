@@ -19,6 +19,11 @@ internal sealed class WaylandVulkanPresenter : IDisposable
 
     public IPlatformAtlas Atlas => _presenter.Atlas;
 
+    /// <summary>The device can draw subpixel text (dual-source blending).</summary>
+    public bool SupportsSubpixelRendering => _presenter.SupportsSubpixelRendering;
+
+    public void SetSubpixelLayout(bool isBgr) => _presenter.SubpixelLayoutIsBgr = isBgr;
+
     /// <summary>Background the swapchain is cleared to (premultiplied 0xAARRGGBB; 0 for transparent windows).</summary>
     public uint ClearColor
     {

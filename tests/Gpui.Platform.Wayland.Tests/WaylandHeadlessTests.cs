@@ -83,6 +83,42 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
         }
     }
 
+    private sealed class GlyphsView : IRender<GlyphsView>
+    {
+        public IIntoElement Render(Window window, Context<GlyphsView> cx) =>
+            Div().SizeFull().Bg(Rgb(0xffffff)).TextColor(Rgb(0x000000)).TextSize(Px(24)).Pt(Px(40)).Child("WWWW mmmm");
+    }
+
+    [Fact]
+    public void TextIsDrawnWithSubpixelAntialiasing()
+    {
+        // As Rust's Wayland windows with dual-source blending: the software renderer supports subpixel text, the text
+        // system's default is subpixel until the portal says otherwise, and the output's layout picks RGB or BGR.
+        using WaylandPlatform platform = Connect(weston);
+        var app = new App(platform);
+        RunUntil(platform,
+            () => platform.Windows.FirstOrDefault()?.CommittedFrames > 0,
+            () => app.Updating(() => app.OpenWindow(new WindowOptions(), (_, a) => a.New(() => new GlyphsView()))));
+        WaylandWindow window = Assert.Single(platform.Windows);
+        Assert.True(window.IsSubpixelRenderingSupported);
+        // Weston's headless output reports no BGR panel.
+        Assert.False(window.SubpixelLayoutIsBgr);
+        Scene scene = Assert.Single(app.Windows).RenderedScene;
+        Assert.True(scene.SubpixelSprites.Count > 5, $"{scene.SubpixelSprites.Count} subpixel glyphs");
+        Assert.Equal(0, scene.MonochromeSprites.Count);
+        ShmBuffer buffer = window.LastCommittedBuffer!;
+        int fringes = 0;
+        for (int y = 40; y < 80; y++)
+        {
+            for (int x = 0; x < 200; x++)
+            {
+                uint pixel = buffer.Pixels[(y * buffer.Width) + x];
+                fringes += ((pixel >> 16) & 0xFF) != (pixel & 0xFF) ? 1 : 0;
+            }
+        }
+        Assert.True(fringes > 20, $"only {fringes} pixels with color fringes");
+    }
+
     private sealed class SquareView : IRender<SquareView>
     {
         public uint Color = 0x0000ff;
