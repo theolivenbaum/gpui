@@ -8,15 +8,30 @@ layout(location = 0) flat in uint v_instance;
 layout(location = 1) in vec2 v_tile_uv;
 layout(location = 0) out vec4 out_color;
 
+// GPUI's contrast and gamma correction of glyph coverage (`apply_contrast_and_gamma_correction`,
+// gamma 1.8, grayscale enhanced contrast 1), on whole coverage levels like the software renderer's table.
+float corrected_coverage(float texel_coverage, vec3 color) {
+    const float NORM13 = 65536.0 / (255.0 * 255.0) * 4.0;
+    const float NORM24 = 256.0 / 255.0 * 4.0;
+    const vec4 ratios = vec4(0.1469 / 4.0 * NORM13, -0.8911 / 4.0 * NORM24, 1.4644 / 4.0 * NORM13, -0.3234 / 4.0 * NORM24);
+    float brightness = dot(color, vec3(0.30, 0.59, 0.11));
+    float k = saturate(4.0 * (0.75 - brightness));
+    float a = round(texel_coverage * 255.0) / 255.0;
+    float contrasted = a * (k + 1.0) / (a * k + 1.0);
+    float correction = (ratios.x * brightness + ratios.y) * contrasted + (ratios.z * brightness + ratios.w);
+    float corrected = contrasted + contrasted * (1.0 - contrasted) * correction;
+    return round(clamp(corrected, 0.0, 1.0) * 255.0) / 255.0;
+}
+
 void main() {
     MonoSprite sprite = mono_sprites[v_instance];
     vec2 pixel = floor(gl_FragCoord.xy);
     float coverage;
     if (sprite.translation.z != 0.0) {
         ivec2 texel = ivec2(sprite.tile.xy) + ivec2(pixel) - ivec2(floor(sprite.bounds.xy));
-        coverage = texelFetch(atlas, texel, 0).r;
+        coverage = corrected_coverage(texelFetch(atlas, texel, 0).r, sprite.color.rgb);
     } else {
-        coverage = texture(atlas, v_tile_uv).r * mask_coverage(sprite.clip, pixel);
+        coverage = corrected_coverage(texture(atlas, v_tile_uv).r, sprite.color.rgb) * mask_coverage(sprite.clip, pixel);
     }
     out_color = premultiplied(sprite.color, coverage);
 }

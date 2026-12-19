@@ -654,11 +654,38 @@ public sealed class SoftwareRenderer
         {
             return;
         }
+        byte[] lut = CoverageCorrection(color);
+        int width = x1 - x0;
+        byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(width);
+        Span<byte> corrected = rented.AsSpan(0, width);
         for (int y = y0; y < y1; y++)
         {
-            ReadOnlySpan<byte> coverage = alpha.AsSpan(((ty + y - oy) * texture.Size) + tx + (x0 - ox), x1 - x0);
-            Blend.OverRowWithCoverage(target.Row(y).Slice(x0, x1 - x0), coverage, color);
+            ReadOnlySpan<byte> coverage = alpha.AsSpan(((ty + y - oy) * texture.Size) + tx + (x0 - ox), width);
+            for (int i = 0; i < width; i++)
+            {
+                corrected[i] = lut[coverage[i]];
+            }
+            Blend.OverRowWithCoverage(target.Row(y).Slice(x0, width), corrected, color);
         }
+        System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+    }
+
+    [ThreadStatic] private static byte[]? t_correction;
+    [ThreadStatic] private static ColorF t_correctionColor;
+
+    /// <summary>
+    /// GPUI's contrast and gamma correction of monochrome sprite coverage for a color, as a lookup
+    /// table; the last table is kept per thread, since consecutive glyphs mostly share a color.
+    /// </summary>
+    private static byte[] CoverageCorrection(ColorF color)
+    {
+        if (t_correction is not { } lut || t_correctionColor != color)
+        {
+            lut = t_correction ??= new byte[256];
+            Shaders.TextCoverageCorrection(lut, color.R, color.G, color.B);
+            t_correctionColor = color;
+        }
+        return lut;
     }
 
     /// <summary>
@@ -689,6 +716,7 @@ public sealed class SoftwareRenderer
         float sx = tw / bw, sy = th / bh;
         int stride = texture.Size;
         ColorF color = ColorF.From(sprite.Color);
+        byte[] lut = CoverageCorrection(color);
         int width = x1 - x0;
         byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(width);
         Span<byte> coverage = rented.AsSpan(0, width);
@@ -717,7 +745,7 @@ public sealed class SoftwareRenderer
                     int r0 = ((ty + v0) * stride) + tx, r1 = ((ty + v1) * stride) + tx;
                     float top = alpha[r0 + u0] + ((alpha[r0 + u1] - alpha[r0 + u0]) * au);
                     float bottom = alpha[r1 + u0] + ((alpha[r1 + u1] - alpha[r1 + u0]) * au);
-                    float sample = (top + ((bottom - top) * av)) * MaskCoverage(sprite.ContentMask, x, y);
+                    float sample = lut[(int)Math.Clamp(MathF.Round(top + ((bottom - top) * av)), 0, 255)] * MaskCoverage(sprite.ContentMask, x, y);
                     coverage[x - x0] = (byte)Math.Clamp((int)MathF.Round(sample), 0, 255);
                     any = true;
                 }
@@ -749,6 +777,7 @@ public sealed class SoftwareRenderer
         int tw = sprite.Tile.Bounds.Size.Width.Value, th = sprite.Tile.Bounds.Size.Height.Value;
         float sx = tw / bw, sy = th / bh;
         int width = x1 - x0;
+        byte[] lut = CoverageCorrection(color);
         byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(width);
         Span<byte> coverage = rented.AsSpan(0, width);
         try
@@ -770,7 +799,7 @@ public sealed class SoftwareRenderer
                             sum += alpha[row + u];
                         }
                     }
-                    coverage[x - x0] = (byte)(sum / ((v1 - v0) * (u1 - u0)));
+                    coverage[x - x0] = lut[sum / ((v1 - v0) * (u1 - u0))];
                 }
                 Blend.OverRowWithCoverage(target.Row(y).Slice(x0, width), coverage, color);
             }

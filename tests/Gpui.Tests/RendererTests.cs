@@ -88,6 +88,26 @@ public class RendererTests
         Assert.Equal(0xFFFFFFFFu, fb.GetPixel(13, 4)); // the trough is above the middle there
     }
 
+    // The original corrects monochrome sprite coverage for contrast and gamma like DirectWrite
+    // (`apply_contrast_and_gamma_correction`, gamma 1.8): half coverage draws black at 118/255 and
+    // white at 178/255.
+    [Theory]
+    [InlineData(0x000000u, 0xFFFFFFFFu, 0xFF898989u)]
+    [InlineData(0xFFFFFFu, 0xFF000000u, 0xFFB2B2B2u)]
+    public void GlyphCoverageIsGammaCorrected(uint color, uint background, uint expected)
+    {
+        var renderer = new SoftwareRenderer { ClearColor = background };
+        AtlasTile tile = renderer.Atlas.GetOrInsertWith(AtlasKey.ForSvg(7, new(new(2), new(1))), _ =>
+            new RasterizedTile(new(new(2), new(1)), [128, 128]))!.Value;
+        var scene = new Scene();
+        scene.Insert(new MonochromeSprite { Tile = tile, Bounds = Rect(0, 0, 2, 1), ContentMask = Mask(), Color = Rgb(color), Transformation = TransformationMatrix.Unit });
+        scene.Finish();
+        var fb = new Framebuffer();
+        fb.Resize(2, 1);
+        renderer.Draw(scene, fb);
+        Assert.Equal(expected, fb.GetPixel(0, 0));
+    }
+
     [Fact]
     public void SolidQuadFillsExactPixels()
     {

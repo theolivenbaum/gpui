@@ -326,6 +326,10 @@ Last updated: 2026-12-19 (Linux container session).
   underlines (straight/wavy), monochrome/polychrome sprites, paths (signed-area accumulation), SIMD row blending, PNG output.
 - ✅ Software: monochrome sprites scale (box filter) when the tile size differs from the bounds (2× SVG masks).
 - ✅ Software: monochrome sprite transformations (inverse-mapped pixel centers, bilinear tile sampling, like the Vulkan shader).
+- ✅ Software + Vulkan: monochrome sprite coverage gets GPUI's contrast and gamma correction
+  (`apply_contrast_and_gamma_correction`, Windows Terminal's DirectWrite ratios for gamma 1.8, grayscale enhanced
+  contrast 1; a per-color 256-entry table in the software renderer). The `GPUI_FONTS_GAMMA`/`..._ENHANCED_CONTRAST`
+  overrides aren't read.
 - ✅ Software + Vulkan: polychrome sprites (images) sample bilinearly at pixel centers, clamped to the tile's outer texel
   centers, like the original's linear atlas sampler (`fs_poly_sprite`); they sampled nearest-neighbor. No mipmaps, as in Rust.
 - ✅ Software: the frame is drawn in horizontal bands (`BandHeight`, default 32 rows; primitives counting-sorted into
