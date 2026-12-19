@@ -13,7 +13,7 @@ public class DedicatedExecutorTests
     // ---- Test dispatcher: dedicated work is a fresh session on the deterministic loop. --------------------------
 
     [Fact]
-    public void SpawnDedicatedRoundTripsOnTheTestLoop()
+    public async Task SpawnDedicatedRoundTripsOnTheTestLoop()
     {
         // test_spawn_dedicated_basic_round_trip
         var dispatcher = new TestDispatcher(0);
@@ -25,22 +25,22 @@ public class DedicatedExecutorTests
             return Task.FromResult(42);
         });
         dispatcher.RunUntilParked();
-        Assert.Equal(42, task.Result);
+        Assert.Equal(42, await task);
         Assert.Equal(testThread, ranOn);
     }
 
     [Fact]
-    public void DedicatedBuilderRunsNamedWorkOnTheTestLoop()
+    public async Task DedicatedBuilderRunsNamedWorkOnTheTestLoop()
     {
         // test_dedicated_builder_runs_named_work_on_the_test_loop
         var dispatcher = new TestDispatcher(0);
         Task<int> task = new BackgroundExecutor(dispatcher).Dedicated().Name("named-dedicated").Spawn(_ => Task.FromResult(42));
         dispatcher.RunUntilParked();
-        Assert.Equal(42, task.Result);
+        Assert.Equal(42, await task);
     }
 
     [Fact]
-    public void TheDedicatedExecutorSpawnsOntoItsOwnSession()
+    public async Task TheDedicatedExecutorSpawnsOntoItsOwnSession()
     {
         // test_spawn_dedicated_inner_spawn_local
         var dispatcher = new TestDispatcher(0);
@@ -57,7 +57,7 @@ public class DedicatedExecutorTests
             return value;
         });
         dispatcher.RunUntilParked();
-        Assert.Equal(99, task.Result);
+        Assert.Equal(99, await task);
         Assert.NotEqual(SessionId.Default, inner!.Session);
     }
 
@@ -125,14 +125,14 @@ public class DedicatedExecutorTests
     }
 
     [Fact]
-    public void DedicatedExecutorSpawnsOnTheTestLoop()
+    public async Task DedicatedExecutorSpawnsOnTheTestLoop()
     {
         // test_dedicated_executor_spawn
         var dispatcher = new TestDispatcher(0);
         using DedicatedExecutor dedicated = new BackgroundExecutor(dispatcher).DedicatedExecutor();
         Task<int> task = dedicated.Spawn(() => Task.FromResult(42));
         dispatcher.RunUntilParked();
-        Assert.Equal(42, task.Result);
+        Assert.Equal(42, await task);
     }
 
     [Fact]

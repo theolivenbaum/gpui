@@ -28,7 +28,7 @@ public class HotReloadTests
 
     // Port of hot_reload.rs `refresh_renders_cached_views_without_recreating_state`, driven through the update handler.
     [Fact]
-    public void AnAppliedCodeUpdateRendersCachedViewsAgainWithoutRecreatingState()
+    public async Task AnAppliedCodeUpdateRendersCachedViewsAgainWithoutRecreatingState()
     {
         var cx = new TestAppContext(0);
         var window = cx.OpenWindow((_, app) => app.New(() => new Root { Child = app.New(() => new Child()) }));
@@ -39,7 +39,7 @@ public class HotReloadTests
         // The runtime's handler refreshes every live app (only this one here: other tests' apps run in parallel), from a
         // thread of its own; the refresh happens on the app's foreground executor.
         Assert.Contains(cx.App, HotReload.LiveApps());
-        Task.Run(() => HotReload.Refresh([cx.App])).Wait();
+        await Task.Run(() => HotReload.Refresh([cx.App]), TestContext.Current.CancellationToken);
         cx.RunUntilParked();
         window.DrawIfDirty();
 

@@ -350,8 +350,8 @@ public class AccessibilityTests
     [Fact]
     public void EphemeralIdsCountInBijectiveBase26()
     {
-        Assert.Equal(["a", "b", "z", "aa", "ab", "az", "ba", "zz", "aaa"],
-            new[] { 0, 1, 25, 26, 27, 51, 52, 701, 702 }.Select(Window.EphemeralId));
+        int[] ids = [0, 1, 25, 26, 27, 51, 52, 701, 702];
+        Assert.Equal(["a", "b", "z", "aa", "ab", "az", "ba", "zz", "aaa"], ids.Select(Window.EphemeralId));
     }
 
     private sealed class LeafView(string label) : IRender<LeafView>
