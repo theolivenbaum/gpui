@@ -113,7 +113,8 @@ public sealed class SvgDocument
     {
         foreach (SvgNode child in node.Children)
         {
-            if (child.Name == "image" && child.Attr("href") is { Length: > 0 } href && SvgImageContent.Load(href, Options) is { } content)
+            if (child.Name is "image" or "feImage" && child.Attr("href") is { Length: > 0 } href && !(child.Name == "feImage" && href.StartsWith('#'))
+                && SvgImageContent.Load(href, Options) is { } content)
             {
                 _images[child] = content;
                 ContainsRasterImage |= content.Bgra is not null || content.Nested?.ContainsRasterImage == true;
@@ -126,6 +127,9 @@ public sealed class SvgDocument
     }
 
     internal SvgImageContent? ImageContent(SvgNode node) => _images.GetValueOrDefault(node);
+
+    /// <summary>The image an <c>feImage</c> loads from a non-fragment <c>href</c> (loaded up front like <c>image</c> elements).</summary>
+    internal SvgImageContent? FeImageContent(SvgNode node) => _images.GetValueOrDefault(node);
 
     /// <summary>The text element laid out as paths (cached: layout doesn't depend on the raster size).</summary>
     internal LaidOutText? LaidOut(SvgNode text, (float W, float H) viewport)

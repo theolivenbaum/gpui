@@ -133,12 +133,18 @@ internal sealed class SvgImageContent
         {
             w = iw * (h / ih);
         }
-        if (!(w > 0) || !(h > 0))
+        return Place(content, x, y, w, h, node.Attr("preserveAspectRatio"));
+    }
+
+    /// <summary>Fits the content into the rect (x, y, w, h) per <paramref name="preserveAspectRatio"/>.</summary>
+    public static (Vector2 RectMin, Vector2 RectSize, SvgTransform ImageTransform, bool Slice)? Place(SvgImageContent content, float x, float y, float w, float h, string? preserveAspectRatio)
+    {
+        float iw = content.IntrinsicWidth, ih = content.IntrinsicHeight;
+        if (!(iw > 0) || !(ih > 0) || !(w > 0) || !(h > 0))
         {
             return null;
         }
-        string par = (node.Attr("preserveAspectRatio") ?? "xMidYMid meet").Trim();
-        if (par.StartsWith("defer", StringComparison.Ordinal))
+        string par = (preserveAspectRatio ?? "xMidYMid meet").Trim();        if (par.StartsWith("defer", StringComparison.Ordinal))
         {
             par = par[5..].Trim();
         }

@@ -180,7 +180,7 @@ internal sealed class Layer(int width, int height, int channels) : IDisposable
 }
 
 /// <summary>Walks the document tree and rasterizes it into layers.</summary>
-internal sealed class SvgRenderer : IDisposable
+internal sealed partial class SvgRenderer : IDisposable
 {
     private const float Tolerance = 0.03f;
     private const int MaxUseDepth = 24;
@@ -192,6 +192,9 @@ internal sealed class SvgRenderer : IDisposable
     private float _viewportDiagonal;
     private (float W, float H) _viewport;
 
+    /// <summary>The pixels a filter layer may cover, in this renderer's pixel space (resvg's <c>max_bbox</c>).</summary>
+    private readonly Filters.IntRect _maxBbox;
+
     public SvgRenderer(SvgDocument doc, int width, int height)
     {
         _doc = doc;
@@ -199,7 +202,21 @@ internal sealed class SvgRenderer : IDisposable
         _height = height;
         _raster.Reset(width, height);
         _coverage = ArrayPool<float>.Shared.Rent(width * height);
+        // Up to twice the canvas size beyond each edge.
+        _maxBbox = new Filters.IntRect(SatMul(width, -2), SatMul(height, -2), SatMul(width, 3), SatMul(height, 3));
     }
+
+    /// <summary>A renderer for a layer of the same document (filter content), sharing the parent's state.</summary>
+    private SvgRenderer(SvgRenderer parent, int width, int height, Filters.IntRect maxBbox)
+        : this(parent._doc, width, height)
+    {
+        _viewport = parent._viewport;
+        _viewportDiagonal = parent._viewportDiagonal;
+        _active = parent._active;
+        _maxBbox = maxBbox;
+    }
+
+    private static int SatMul(int a, int b) => (int)Math.Clamp((long)a * b, int.MinValue, int.MaxValue);
 
     public void Dispose()
     {
@@ -330,6 +347,15 @@ internal sealed class SvgRenderer : IDisposable
         if (node.Prop("clip-path") is { } clipRef && clipRef != "none" && clip is null)
         {
             return; // A reference to a missing clip path disables rendering, per spec.
+        }
+        if (!TryConvertFilters(node, out List<Filters.FilterGraph> filters))
+        {
+            return; // An invalid filter reference disables rendering, as in usvg.
+        }
+        if (filters.Count > 0)
+        {
+            RenderFiltered(node, ctm, state, target, useDepth, useSite, filters, opacity, clip, mask);
+            return;
         }
         bool isolate = opacity < 1 || clip is not null || mask is not null;
         if (!isolate)
@@ -496,6 +522,19 @@ internal sealed class SvgRenderer : IDisposable
         {
             return;
         }
+        DrawImageContent(content, ctm, place, node.FindProp("image-rendering") is not ("optimizeSpeed" or "pixelated" or "crisp-edges"), target,
+            clipNested: node.Prop("opacity") is not null || node.Prop("clip-path") is not null || node.Prop("mask") is not null || node.Prop("filter") is not null);
+    }
+
+    /// <summary>Draws placed image content: a raster sampled bicubically, or a nested document, clipped as usvg clips it.</summary>
+    private void DrawImageContent(SvgImageContent content, SvgTransform ctm, (Vector2 RectMin, Vector2 RectSize, SvgTransform ImageTransform, bool Slice) place,
+        bool smooth, Layer target, bool clipNested)
+    {
+        SvgTransform t = ctm.Then(place.ImageTransform);
+        if (!t.IsInvertible)
+        {
+            return;
+        }
         using var layer = new Layer(_width, _height, target.Channels);
         if (content.Nested is { } nested)
         {
@@ -503,14 +542,13 @@ internal sealed class SvgRenderer : IDisposable
             // Not clipped to its own viewport: resvg draws a nested document's overflow too, except
             // that a group layer (opacity, clip, mask, filter) is only as large as the image's box.
             renderer.RenderRootInto(layer, t);
-            if (node.Prop("opacity") is not null || node.Prop("clip-path") is not null || node.Prop("mask") is not null || node.Prop("filter") is not null)
+            if (clipNested)
             {
                 ClipToRect(layer, t, Vector2.Zero, new Vector2(nested.Width, nested.Height));
             }
         }
         else
         {
-            bool smooth = node.FindProp("image-rendering") is not ("optimizeSpeed" or "pixelated" or "crisp-edges");
             DrawRaster(layer, content, t, smooth);
             ClipToRect(layer, t, Vector2.Zero, new Vector2(content.Width, content.Height));
         }
@@ -741,7 +779,8 @@ internal sealed class SvgRenderer : IDisposable
         int w = _width;
         if (gradient is null)
         {
-            float a = color.A * opacity;
+            // resvg paints solid colors as RGBA8: the alpha (color alpha × opacity) is rounded to 8 bits.
+            float a = MathF.Floor((Math.Clamp(color.A * opacity, 0, 1) * 255) + 0.5f) / 255;
             if (a <= 0)
             {
                 return;

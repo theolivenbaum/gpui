@@ -56,7 +56,7 @@ Last updated: 2026-12-19 (Linux container session).
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
-| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net) | 🟡 filters/patterns ⬜ |
+| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net; filters via a port of `filtra`) | 🟡 patterns/markers ⬜ |
 | `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
@@ -764,6 +764,21 @@ Last updated: 2026-12-19 (Linux container session).
   none by default (Rust's `parse_svg`); SVG files loaded from paths get `SvgFileImages` (Rust's `load_svg`: next to
   the document, ≤ 64 files, ≤ 128 MiB). `SvgDocument.ContainsRasterImage` keeps such SVG images as bitmaps.
   Fixture `image.svg` matches resvg; tests in `SvgImageRasterTests`.
+  ✅ SVG filters (`Gpui.Svg/Filters`): resvg 0.51 renders filters with the `filtra` 0.1.1 crates, ported here
+  (graph types, planner, every kernel, scalar with the original's 16-bit integer and fused float arithmetic): all
+  primitives (`feGaussianBlur` — filtra's decimated Gaussian; resvg no longer has the box-blur approximation —,
+  `feOffset`, `feFlood`, `feMerge`, `feColorMatrix`, `feComponentTransfer`, `feComposite` incl. arithmetic,
+  `feBlend` all 16 modes, `feMorphology`, `feTile`, `feImage` (elements, placed at the subregion's corner as resvg
+  does, and data/file images), `feDropShadow`, `feTurbulence` incl. stitching, `feDisplacementMap`,
+  `feConvolveMatrix`, diffuse/specular lighting with distant/point/spot lights), CSS filter functions, filter region
+  and `filterUnits`/`primitiveUnits`, subregions, `href` inheritance, `color-interpolation-filters` (filtra's exact
+  conversion tables), usvg's invalid-reference rules, and resvg's layer (content rendered without rotation/skew,
+  clipped to the region and ≤ 5× the canvas, drawn back through the rest). Solid paints round their alpha to 8 bits
+  as resvg does. Fixtures `Fixtures/exact/f_*.svg` (pixel-aligned shapes, rendered at 1x by `gen_resvg.sh`) match
+  resvg byte for byte (`FilterTests`; one fixture ±1 from group-opacity rounding). Differences: the oracle binary
+  uses filtra 0.1.0, which differs from GPUI's 0.1.1 only in `feConvolveMatrix`'s bias (0.1.1, ported, scales it
+  by alpha); BackgroundImage/FillPaint inputs act as SourceGraphic and `kernelUnitLength`/blur `edgeMode` are
+  ignored, as in filtra.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
@@ -832,5 +847,5 @@ Last updated: 2026-12-19 (Linux container session).
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
   every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
 - ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
-  CMYK JPEG ICC handling. SVG: filters, patterns, markers,
+  CMYK JPEG ICC handling. SVG: patterns, markers,
   `@media`/attribute/pseudo-class selectors.
