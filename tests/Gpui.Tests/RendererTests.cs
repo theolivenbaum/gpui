@@ -20,6 +20,36 @@ public class RendererTests
     private static Bounds<ScaledPixels> Rect(float x, float y, float w, float h) => new(new(new(x), new(y)), new(new(w), new(h)));
 
     [Fact]
+    public void TransformedMonochromeSpritesSampleTheTileThroughTheMatrix()
+    {
+        // An 8×8 mask, opaque on its left half, rotated half a turn about its center and moved 24 px right:
+        // the opaque half ends up on the right, at x 44..48.
+        var renderer = new SoftwareRenderer { ClearColor = 0xFFFFFFFF };
+        AtlasTile tile = renderer.Atlas.GetOrInsertWith(AtlasKey.ForSvg(1, new(new(8), new(8))), _ =>
+        {
+            byte[] bytes = new byte[64];
+            for (int i = 0; i < 64; i++)
+            {
+                bytes[i] = (i % 8) < 4 ? (byte)255 : (byte)0;
+            }
+            return new RasterizedTile(new(new(8), new(8)), bytes);
+        })!.Value;
+        TransformationMatrix matrix = TransformationMatrix.Translation(24 + 20, 20)
+            .Compose(TransformationMatrix.Rotation(new Radians(MathF.PI)))
+            .Compose(TransformationMatrix.Translation(-20, -20));
+        var scene = new Scene();
+        scene.Insert(new MonochromeSprite { Tile = tile, Bounds = Rect(16, 16, 8, 8), ContentMask = Mask(), Color = Rgb(0x000000), Transformation = matrix });
+        scene.Finish();
+        var fb = new Framebuffer();
+        fb.Resize(64, 64);
+        renderer.Draw(scene, fb);
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(17, 20)); // nothing at the untransformed spot
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(41, 20)); // the rotated sprite's clear half
+        Assert.Equal(0xFF000000u, fb.GetPixel(46, 20)); // its opaque half
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(49, 20)); // past its right edge
+    }
+
+    [Fact]
     public void SolidQuadFillsExactPixels()
     {
         Framebuffer fb = Render(s => s.Insert(new Quad { Bounds = Rect(10, 10, 20, 20), ContentMask = Mask(), Background = Rgb(0xff0000) }));

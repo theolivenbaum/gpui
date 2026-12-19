@@ -30,6 +30,7 @@ public sealed partial class App : AppContextBase
         TextSystemCore = new TextSystem(platform.TextSystem);
         Keymap = new Keymap();
         AsyncApp = new AsyncApp(this);
+        SyncedAnimationEpoch = ForegroundExecutorCore.Now;
         InitAppMenus();
     }
 

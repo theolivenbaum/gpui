@@ -147,7 +147,11 @@ public readonly record struct Rems(float Value)
 }
 
 /// <summary>An angle in radians.</summary>
-public readonly record struct Radians(float Value);
+public readonly record struct Radians(float Value)
+{
+    /// <summary>A fraction of a full turn (Rust's <c>From&lt;Percentage&gt; for Radians</c>).</summary>
+    public static implicit operator Radians(Percentage turn) => new(turn.Value * 2 * MathF.PI);
+}
 
 /// <summary>A fraction in [0, 1] expressed as a percentage helper.</summary>
 public readonly record struct Percentage(float Value);

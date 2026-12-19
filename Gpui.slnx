@@ -25,6 +25,7 @@
     <Project Path="tests/Gpui.Svg.Tests/Gpui.Svg.Tests.csproj" />
     <Project Path="tests/Gpui.Tests/Gpui.Tests.csproj" />
     <Project Path="tests/Gpui.Util.Tests/Gpui.Util.Tests.csproj" />
+    <Project Path="tests/Gpui.VisualTests/Gpui.VisualTests.csproj" />
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/Gpui.Benchmarks/Gpui.Benchmarks.csproj" />
@@ -55,5 +56,9 @@
     <Project Path="examples/Input/Input.csproj" />
     <Project Path="examples/Image/Image.csproj" />
     <Project Path="examples/Svg/Svg.csproj" />
+    <Project Path="examples/Animation/Animation.csproj" />
+    <Project Path="examples/SvgAnimation/SvgAnimation.csproj" />
+    <Project Path="examples/GifViewer/GifViewer.csproj" />
+    <Project Path="examples/ActiveStateBug/ActiveStateBug.csproj" />
   </Folder>
 </Solution>

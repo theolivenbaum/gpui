@@ -72,21 +72,36 @@ public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelp
     [Fact]
     public void TransformedMonochromeSpritesSampleTheAtlas()
     {
-        // The software renderer ignores sprite transformations (TODO there), so compare a Vulkan
-        // sprite translated by a non-unit matrix with a software sprite placed at the translated spot.
-        _compare.AssertMatches(nameof(TransformedMonochromeSpritesSampleTheAtlas), 64, 40, (s, atlas) =>
+        // Both renderers sample the tile through the sprite's matrix: a translation, then a rotation
+        // and scale about the sprite's center (bilinear filtering, so allow a small difference).
+        _compare.AssertMatches(nameof(TransformedMonochromeSpritesSampleTheAtlas), 96, 48, (s, atlas) =>
         {
             AtlasTile ring = atlas.GetOrInsertWith(AtlasKey.ForSvg(3, new(new(24), new(24))), _ => PixelParityTests.RingCoverage(24))!.Value;
-            bool gpu = atlas is VulkanAtlas;
             s.Insert(new MonochromeSprite
             {
                 Tile = ring,
-                Bounds = Rect(gpu ? 4 : 30, 8, 24, 24),
-                ContentMask = Mask(64, 40),
+                Bounds = Rect(4, 8, 24, 24),
+                ContentMask = Mask(96, 48),
                 Color = Rgb(0x000000),
-                Transformation = gpu ? TransformationMatrix.Translation(26, 0) : TransformationMatrix.Unit,
+                Transformation = TransformationMatrix.Translation(26, 0),
             });
-        }, tolerance: 2, maxDifferingFraction: 0);
+            TransformationMatrix spin = TransformationMatrix.Translation(70, 20)
+                .Compose(TransformationMatrix.Rotation(new Radians(0.6f)))
+                .Compose(TransformationMatrix.Scaling(1.3f, 0.8f))
+                .Compose(TransformationMatrix.Translation(-70, -20));
+            s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(58, 8, 24, 24), ContentMask = Mask(96, 48), Color = Rgb(0x2244aa), Transformation = spin });
+        }, tolerance: 8, maxDifferingFraction: 0.01);
+    }
+
+    [Fact]
+    public void UntransformedSpritesWithLargerTilesScaleDown()
+    {
+        // SVG masks rasterize at 2×: a 24 px tile drawn into 12 px bounds must shrink, not draw 1:1.
+        _compare.AssertMatches(nameof(UntransformedSpritesWithLargerTilesScaleDown), 48, 32, (s, atlas) =>
+        {
+            AtlasTile ring = atlas.GetOrInsertWith(AtlasKey.ForSvg(4, new(new(24), new(24))), _ => PixelParityTests.RingCoverage(24))!.Value;
+            s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(4, 4, 12, 12), ContentMask = Mask(48, 32), Color = Rgb(0x000000), Transformation = TransformationMatrix.Unit });
+        }, tolerance: 3, maxDifferingFraction: 0);
     }
 
     [Fact]

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Scenes are data-heavy one-shot builders; constant arrays read better inline. -->
+    <NoWarn>$(NoWarn);CA1861</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
+    <ProjectReference Include="../../src/Gpui.Imaging/Gpui.Imaging.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Vulkan/Gpui.Renderer.Vulkan.csproj" />
+    <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The fonts the Rust visual tests render with (see .references/gpui/crates/gpui_visual_tests/README.md#fonts). -->
+    <None Include="../../.references/gpui/assets/fonts/ibm-plex-sans/*.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.references/gpui/assets/fonts/lilex/*.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.references/gpui/crates/gpui/test_fonts/GpuiTestColor.ttf;../../.references/gpui/crates/gpui/test_fonts/GpuiTestFallback-*.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.references/gpui/crates/gpui_visual_tests/fonts/noto/*.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.references/gpui/crates/gpui/examples/image/arrow_circle.svg;../../.references/gpui/crates/gpui/examples/image/color.svg;../../.references/gpui/crates/gpui/examples/image/app-icon.png" LinkBase="Assets" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>ProjectDirectory</_Parameter1>
+      <_Parameter2>$(MSBuildProjectDirectory)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

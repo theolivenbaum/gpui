@@ -194,11 +194,15 @@ public sealed class SoftwareRenderer
         {
             return;
         }
+        if (!sprite.Transformation.IsUnit)
+        {
+            DrawTransformedMonochrome(sprite, texture, alpha, target);
+            return;
+        }
         if (!PixelRect(sprite.Bounds, sprite.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
-        // TODO(port): non-unit sprite transformations (animated/rotated SVGs).
         ColorF color = ColorF.From(sprite.Color);
         int ox = (int)MathF.Floor(sprite.Bounds.Origin.X.Value);
         int oy = (int)MathF.Floor(sprite.Bounds.Origin.Y.Value);
@@ -225,6 +229,78 @@ public sealed class SoftwareRenderer
         {
             ReadOnlySpan<byte> coverage = alpha.AsSpan(((ty + y - oy) * texture.Size) + tx + (x0 - ox), x1 - x0);
             Blend.OverRowWithCoverage(target.Row(y).Slice(x0, x1 - x0), coverage, color);
+        }
+    }
+
+    /// <summary>
+    /// Draws a mask through its transformation (rotated/scaled SVGs), like the Vulkan shader: every
+    /// pixel whose center maps back inside the sprite's bounds samples the tile bilinearly there,
+    /// times the content mask's coverage.
+    /// </summary>
+    private static void DrawTransformedMonochrome(in MonochromeSprite sprite, AtlasTexture texture, byte[] alpha, Framebuffer target)
+    {
+        TransformationMatrix m = sprite.Transformation;
+        float det = (m.M00 * m.M11) - (m.M01 * m.M10);
+        float bw = sprite.Bounds.Size.Width.Value, bh = sprite.Bounds.Size.Height.Value;
+        if (MathF.Abs(det) < 1e-12f || bw <= 0 || bh <= 0)
+        {
+            return;
+        }
+        Bounds<ScaledPixels> transformed = m.TransformBounds(sprite.Bounds);
+        if (!PixelRect(transformed, sprite.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
+        {
+            return;
+        }
+        // Inverse of the 2×3 affine matrix.
+        float i00 = m.M11 / det, i01 = -m.M01 / det, i10 = -m.M10 / det, i11 = m.M00 / det;
+        float itx = -((i00 * m.Tx) + (i01 * m.Ty)), ity = -((i10 * m.Tx) + (i11 * m.Ty));
+        float bx = sprite.Bounds.Origin.X.Value, by = sprite.Bounds.Origin.Y.Value;
+        int tx = sprite.Tile.Bounds.Origin.X.Value, ty = sprite.Tile.Bounds.Origin.Y.Value;
+        int tw = sprite.Tile.Bounds.Size.Width.Value, th = sprite.Tile.Bounds.Size.Height.Value;
+        float sx = tw / bw, sy = th / bh;
+        int stride = texture.Size;
+        ColorF color = ColorF.From(sprite.Color);
+        int width = x1 - x0;
+        byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(width);
+        Span<byte> coverage = rented.AsSpan(0, width);
+        try
+        {
+            for (int y = y0; y < y1; y++)
+            {
+                float py = y + 0.5f;
+                bool any = false;
+                for (int x = x0; x < x1; x++)
+                {
+                    float px = x + 0.5f;
+                    float u = (i00 * px) + (i01 * py) + itx - bx;
+                    float v = (i10 * px) + (i11 * py) + ity - by;
+                    if (u < 0 || v < 0 || u >= bw || v >= bh)
+                    {
+                        coverage[x - x0] = 0;
+                        continue;
+                    }
+                    // Texel space, sampled at texel centers and clamped to the tile (no atlas bleeding).
+                    float fu = Math.Clamp((u * sx) - 0.5f, 0, tw - 1);
+                    float fv = Math.Clamp((v * sy) - 0.5f, 0, th - 1);
+                    int u0 = (int)fu, v0 = (int)fv;
+                    int u1 = Math.Min(u0 + 1, tw - 1), v1 = Math.Min(v0 + 1, th - 1);
+                    float au = fu - u0, av = fv - v0;
+                    int r0 = ((ty + v0) * stride) + tx, r1 = ((ty + v1) * stride) + tx;
+                    float top = alpha[r0 + u0] + ((alpha[r0 + u1] - alpha[r0 + u0]) * au);
+                    float bottom = alpha[r1 + u0] + ((alpha[r1 + u1] - alpha[r1 + u0]) * au);
+                    float sample = (top + ((bottom - top) * av)) * MaskCoverage(sprite.ContentMask, x, y);
+                    coverage[x - x0] = (byte)Math.Clamp((int)MathF.Round(sample), 0, 255);
+                    any = true;
+                }
+                if (any)
+                {
+                    Blend.OverRowWithCoverage(target.Row(y).Slice(x0, width), coverage, color);
+                }
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rented);
         }
     }
 

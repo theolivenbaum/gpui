@@ -15,13 +15,14 @@ Last updated: 2026-12-19 (Linux container session).
 | macOS | ✅ (cross-compiled) | ⬜ run them | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
 
 ### Next session on Windows
-1. `dotnet test --solution Gpui.slnx` (all suites should be platform-neutral).
+1. `dotnet test --solution Gpui.slnx` (all suites should be platform-neutral; `Gpui.VisualTests` compares software
+   renders with references made on Linux x64, so a mismatch there is either a determinism bug or a real difference).
 2. `dotnet run --project examples/HelloWorld`: check window opens, DPI scaling, resize redraw, close quits.
 3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes.
 4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs.
 
 ### Next session on macOS
-1. `dotnet test --solution Gpui.slnx`.
+1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
 3. Verify `objc_msgSend` signatures (NSRect returns use `_stret` on x86-64 only), `isFlipped` coordinates,
    `postEvent:atStart:` wake from background threads, `windowShouldClose:` close flow.
@@ -45,9 +46,9 @@ Last updated: 2026-12-19 (Linux container session).
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
-| `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP → premultiplied BGRA, SIMD conversions) | 🟡 WebP ⬜ |
+| `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
 | `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA) | 🟡 text/filters/patterns ⬜ |
-| `gpui_visual_tests` | — | ⬜ |
+| `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
 ## Core (`src/Gpui`) — what exists and what's missing
@@ -103,8 +104,15 @@ Last updated: 2026-12-19 (Linux container session).
   loading (200 ms delay)/fallback, animated GIFs via `RequestAnimationFrame`, `RetainAllImageCache` entities) and
   `SvgElement` (`Elements.Svg()`: asset path/file/bytes, text-color tint, `Transformation`), `Window.PaintImage`/`PaintSvg`/
   `UseAsset`/`GetAsset` (`Window.Images.cs`). Tests: `ImageTests`. ⬜ `ImageCacheElement` (cache for a subtree),
-  HTTP image loading (no HTTP client), timed (animated) SVG transformations, re-rasterizing SVG images at paint size.
-- ⬜ Elements: `Surface`, spring animations, `repeat_synced`, hoverable tooltips,
+  HTTP image loading (no HTTP client), re-rasterizing SVG images at paint size.
+- ✅ Animations (`Elements/Animation.cs`, `Elements/Spring.cs`): `WithSpring` (`SpringAnimation.New(config).To(...)`,
+  analytic `SpringConfig.Step/StepRamp/SettleTime/SampledEasing`, `SpringPlayback` running/paused/stopped/completed/
+  cancelled, `AnimationPhase` interpolation incl. shortest-hue `Hsla`), `Animation.RepeatSynced()` (phase from
+  `App.SyncedAnimationEpoch`, integer-tick modulo), `App.SetReduceMotion` (static frames, no frame requests),
+  `SvgElement.WithTimedTransformation(TimedTransformation)` (per-value easing, alternate, max fps). Tests:
+  `AnimationTests` (ports of the Rust animation/spring/svg tests). Difference: Rust animates timed SVGs in the
+  retained scene (`SpriteAnimation`) without rendering views; the port redraws the window each animation frame.
+- ⬜ Elements: `Surface`, hoverable tooltips,
   external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
 - 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition on
   every backend remains.
@@ -134,7 +142,7 @@ Last updated: 2026-12-19 (Linux container session).
   (strokes via `Gpui.Svg`'s stroker), `TestWindowHandle.SimulateInput(string)`. Fixes: `Div` pushes its text style during
   prepaint too (custom elements shaping text there saw the parent's size); fill paths close their last contour implicitly; element pools are per thread (parallel test apps raced on the shared stacks); a key the window typed as text is reported as handled, so X11 (which types unhandled keys itself, as in Rust) no longer inserts it twice.
 - ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
-- ⬜ Spring/easing animations, gestures (pinch, touch, long press).
+- ⬜ Gestures (pinch, touch, long press).
 - ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.
 - ⬜ `SharedString`/`SharedUri` decision: currently plain `string`.
 - 🟡 `AppContext` name collides with `System.AppContext` (use `System.AppContext` explicitly in apps); consider renaming.
@@ -202,7 +210,8 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Software: quads (SDF corners, solid/dashed borders, gradients, patterns), blurred shadows (Levien's approximation),
   underlines (straight/wavy), monochrome/polychrome sprites, paths (signed-area accumulation), SIMD row blending, PNG output.
 - ✅ Software: monochrome sprites scale (box filter) when the tile size differs from the bounds (2× SVG masks).
-- ⬜ Software: sprite transformations, subpixel (LCD) sprites, multi-threaded tile rendering on the background executor.
+- ✅ Software: monochrome sprite transformations (inverse-mapped pixel centers, bilinear tile sampling, like the Vulkan shader).
+- ⬜ Software: polychrome sprite transformations, subpixel (LCD) sprites, multi-threaded tile rendering on the background executor.
 - 🟡 **Vulkan** (`src/Gpui.Renderer.Vulkan`): hand-written P/Invoke over libvulkan (function pointers via
   `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`), device selection (discrete > integrated > virtual > CPU;
   `GPUI_VULKAN_DEVICE` picks by name), `GPUI_VULKAN_VALIDATION=1` turns on the Khronos layer + debug messenger.
@@ -232,6 +241,8 @@ Last updated: 2026-12-19 (Linux container session).
   - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer; surfaces (video) primitive.
   - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer). sRGB swapchain formats are not handled
     specially (UNORM preferred; blending happens in sRGB-encoded space like GPUI).
+  - ✅ Fixed: untransformed monochrome sprites whose tile size differs from their bounds (2× SVG masks) were drawn
+    1:1 instead of scaled (`UntransformedSpritesWithLargerTilesScaleDown`, found by the visual tests).
   - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
 - ⬜ GPU: D3D11 (Windows) via COM, Metal (macOS) via objc; port the HLSL/MSL shaders from `.references`.
 
@@ -325,9 +336,20 @@ Last updated: 2026-12-19 (Linux container session).
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
 
 ## Infrastructure
-- ⬜ CI for the .NET port (Linux/Windows/macOS matrix running build + tests + headless screenshot). The original Rust workflows
-  are disabled (`*.yml.disabled`).
-- ⬜ Visual regression tests: port scenes from `crates/gpui_visual_tests` and compare PNGs from the headless platform.
+- 🧪 CI for the .NET port: `.github/workflows/dotnet.yml` (ubuntu-24.04/windows/macos matrix; .NET from `global.json`
+  via `actions/setup-dotnet`; Linux installs Xvfb/X11 tools, Weston, sway, wtype + wl-clipboard, lavapipe and Noto fonts and runs the
+  tests under `xvfb-run`; every example's headless `--screenshot` is uploaded as `screenshots-<os>`, visual-test
+  failures as `visual-failures-<os>`). Validated here: YAML parses, the apt packages resolve, and the Linux
+  restore/build/test/screenshot commands pass in this container. Not yet run on GitHub: check that setup-dotnet finds
+  the preview SDK and that the visual references match on Windows/macOS (x64 vs arm64 float paths). The original
+  Rust workflows stay disabled (`*.yml.disabled`).
+- ✅ Visual regression tests (`tests/Gpui.VisualTests`, see its README): every scene of `gpui_visual_tests` on the test
+  platform with the bundled fonts, software-rendered and compared with `References/*.png` (±2 per channel);
+  `GPUI_UPDATE_VISUAL_REFERENCES=1` rewrites them. Each scene is also Vulkan-rendered (lavapipe) and compared with
+  the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
+  invariants (only "render twice → identical"), the comparison site. Known differences the references record:
+  CJK as `.notdef` (no Noto CJK), no SVG `<text>`, no font-feature toggling, completions popover detail text wrapping in `kitchen_sink`.
+  ⬜ Fix the Vulkan slash-pattern decode precision (`patterns` differs from software by up to 26 levels).
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Remaining gaps to close:
   `frame/labels_200` is 2.8× Rust (per-glyph paint, text measure during layout), `layout/flex_grid` 1.5×,
   glyph rasterization 1.4×.
@@ -341,15 +363,23 @@ Last updated: 2026-12-19 (Linux container session).
   drag/shift-click selection, platform clipboard, IME marked text, keystroke log; typing verified on X11 under Xvfb),
   UniformList, ListExample, Scrollable, DragDrop, TabStop (verified on X11), Anchor, Popover, Shadow, Gradient, Opacity,
   Pattern, Painting, Text, TextWrapper, TextLayout, Tree, DataTable, FocusVisible, WindowDemo (window.rs), WindowShadow,
-  GridLayout. Known differences: Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
+  GridLayout, Animation (springs: click-to-retarget knob, damping slider, phase-morphing bar, bouncing spinner),
+  SvgAnimation (100 timed-transformation spinners + 100 pulses, toggles to `WithAnimation` + `RepeatSynced`), GifViewer,
+  ActiveStateBug (tests in `AnimationExampleTests`). Known differences: SvgAnimation's render counter climbs in timed
+  mode too (no retained-scene sprite animation); Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
   `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
   changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
   implemented by `TextElement` yet); Text's emoji/CJK fall back to tofu without system fonts.
-  ⬜ Skipped (missing features): animation (spring animations), svg_animation (`TimedTransformation`, `repeat_synced`),
-  image_gallery/image_loading (HTTP image loading; could use `file://`), gif_viewer, a11y, native_view,
+  ⬜ Skipped: image_gallery/image_loading (HTTP image loading; could use `file://`), a11y, native_view,
   native_view_appkit_field, set_menus (native menus), system_notifications, layer_shell, mouse_pressure (pressure
-  events), window_positioning, window_movable, move_entity_between_windows, toggle_headless, on_window_close_quit,
-  active_state_bug, ownership_post, paths_bench, testing, view_example.
-- ⬜ Imaging: WebP (lossless VP8L, then lossy VP8 + alpha + animation), APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
+  events), window_positioning, window_movable, move_entity_between_windows, toggle_headless, on_window_close_quit
+  (needs `App.OnWindowClosed`), ownership_post, paths_bench, testing, view_example.
+- ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
+  uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all
+  intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),
+  animation (`ANIM`/`ANMF`, offsets, blend/no-blend, dispose to transparent). Fixtures from Pillow/libwebp
+  (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
+  every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
+- ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
   CMYK JPEG ICC handling. SVG: `<text>` (via HarfBuzz.Net outlines), `<image>`, filters, patterns, markers,
   `@media`/attribute/pseudo-class selectors.

@@ -177,7 +177,12 @@ internal static class GpuConvert
         gpu.Color = Color(color);
         gpu.Tile = Rect(tile.Bounds);
         gpu.Transform = new(t.M00, t.M01, t.M10, t.M11);
-        gpu.Translation = new(t.Tx, t.Ty, t.IsUnit ? 1 : 0, 0);
+        // Texels map 1:1 to pixels only for an untransformed tile of the sprite's own size; a tile
+        // rasterized at another size (2× SVG masks) is sampled through its UVs, like a transform.
+        bool oneToOne = t.IsUnit
+            && MathF.Abs(bounds.Size.Width.Value - tile.Bounds.Size.Width.Value) <= 0.5f
+            && MathF.Abs(bounds.Size.Height.Value - tile.Bounds.Size.Height.Value) <= 0.5f;
+        gpu.Translation = new(t.Tx, t.Ty, oneToOne ? 1 : 0, 0);
     }
 
     public static void Write(in PolychromeSprite sprite, ref GpuPolySprite gpu)
