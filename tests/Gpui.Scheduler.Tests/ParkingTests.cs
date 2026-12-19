@@ -36,7 +36,7 @@ public class ParkingTests
             return value;
         });
         dispatcher.RunUntilParked();
-        _ = Task.Run(() => external.SetResult(42));
+        _ = Task.Run(() => external.SetResult(42), TestContext.Current.CancellationToken);
 
         Assert.Equal(42, dispatcher.RunUntil(task));
         // The continuation was posted back to the dispatcher and ran on the test thread.
