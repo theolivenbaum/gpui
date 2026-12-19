@@ -34,6 +34,7 @@ public sealed partial class App : AppContextBase
         InitAppMenus();
         InitPlatformSettings();
         InitPower();
+        HotReload.Register(this);
     }
 
     internal override App Core => this;
