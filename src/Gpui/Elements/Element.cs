@@ -487,6 +487,7 @@ internal sealed class ViewElement : Element
                 && window.OuterGroupsMatch(state.PaintStart.GroupBindings, state.PaintEnd.GroupBindings, state.GroupDepth))
             {
                 PrepaintIndex reuseStart = window.CurrentPrepaintIndex();
+                window.LayoutEngine.KeepScopes(state.LayoutScopes);
                 window.ReusePrepaint(state.PrepaintStart, state.PrepaintEnd);
                 state.PrepaintStart = reuseStart;
                 state.PrepaintEnd = window.CurrentPrepaintIndex();
@@ -499,10 +500,26 @@ internal sealed class ViewElement : Element
             // The state is stored first, so it isn't inside the range the view records.
             window.SetElementState(globalId, state);
             PrepaintIndex start = window.CurrentPrepaintIndex();
-            Element child = RenderView(window, cx);
-            child.LayoutAsRoot(new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.Definite(bounds.Size.Height)), window, cx);
-            // The bounds include the current element offset, which prepaint applies again.
-            child.PrepaintAt(bounds.Origin - window.ElementOffset, window, cx);
+            List<ulong> touched = window.LayoutEngine.TouchedScopes;
+            int scopesStart = touched.Count;
+            Element child;
+            window.ShiftLayoutScopeDepth(1);
+            try
+            {
+                child = RenderView(window, cx);
+                child.LayoutAsRoot(new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.Definite(bounds.Size.Height)), window, cx);
+                // The bounds include the current element offset, which prepaint applies again.
+                child.PrepaintAt(bounds.Origin - window.ElementOffset, window, cx);
+            }
+            finally
+            {
+                window.ShiftLayoutScopeDepth(-1);
+            }
+            state.LayoutScopes.Clear();
+            for (int i = scopesStart; i < touched.Count; i++)
+            {
+                state.LayoutScopes.Add(touched[i]);
+            }
             _child = child;
             state.Key = key;
             state.GroupDepth = window.PrepaintGroupDepth;

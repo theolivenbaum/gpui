@@ -297,7 +297,8 @@ public sealed partial class Window : IDisposable
             _glyphCacheAtlas = PlatformWindow.SpriteAtlas;
             _glyphCache.Clear();
         }
-        LayoutEngine.Clear();
+        LayoutEngine.BeginFrame(ScaleFactor);
+        _layoutScopeDepth = 0;
         _elementIdStack.Clear();
         _elementOffsetStack.Clear();
         _contentMaskStack.Clear();
@@ -314,6 +315,7 @@ public sealed partial class Window : IDisposable
         try
         {
             DrawElements();
+            LayoutEngine.EndFrame();
             _app.TextSystemCore.FinishFrame();
         }
         finally
@@ -510,9 +512,29 @@ public sealed partial class Window : IDisposable
 
     // ---- Layout ----------------------------------------------------------------------------
 
-    public LayoutId RequestLayout(in Style style, ReadOnlySpan<LayoutId> children) => LayoutEngine.RequestLayout(style, RemSize, ScaleFactor, children);
+    public LayoutId RequestLayout(in Style style, ReadOnlySpan<LayoutId> children) => LayoutEngine.RequestLayout(LayoutScope, style, RemSize, ScaleFactor, children);
 
-    public LayoutId RequestMeasuredLayout(in Style style, IMeasurable measurable) => LayoutEngine.RequestMeasuredLayout(style, RemSize, ScaleFactor, measurable);
+    public LayoutId RequestMeasuredLayout(in Style style, IMeasurable measurable) => LayoutEngine.RequestMeasuredLayout(LayoutScope, style, RemSize, ScaleFactor, measurable, this);
+
+    // How many cached views are rendering their own layout tree around the current element.
+    private int _layoutScopeDepth;
+
+    /// <summary>
+    /// The layout scope of the element requesting a layout: the hash of its element id path, mixed with how many
+    /// cached views it renders inside (Rust's <c>PathHash::mix_depth</c>), so a cached view's placeholder box and
+    /// its own root, requested under the same path, don't take each other's nodes.
+    /// </summary>
+    private ulong LayoutScope
+    {
+        get
+        {
+            ulong hash = CurrentGlobalId.Value;
+            return _layoutScopeDepth == 0 ? hash : hash + ((ulong)_layoutScopeDepth * 0x9e3779b97f4a7c15UL);
+        }
+    }
+
+    /// <summary>Enters (+1) or leaves (-1) a cached view's own layout tree.</summary>
+    internal void ShiftLayoutScopeDepth(int delta) => _layoutScopeDepth += delta;
 
     /// <summary>The element's bounds in window coordinates, including any element offset (e.g. scrolling).</summary>
     public Bounds<Pixels> LayoutBounds(LayoutId id)

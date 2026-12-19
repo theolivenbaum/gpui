@@ -65,6 +65,9 @@ internal sealed class CachedViewState
 
     /// <summary>How many groups were open around the view when it rendered (prepaint).</summary>
     public int GroupDepth;
+
+    /// <summary>The layout scopes the view's rendering requested (or kept, for cached views inside it), kept alive while it replays.</summary>
+    public readonly List<ulong> LayoutScopes = [];
 }
 
 // Cached views (Rust: view.rs `ViewElement::cached`, window.rs `reuse_prepaint`/`reuse_paint`,

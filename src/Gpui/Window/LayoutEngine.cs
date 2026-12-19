@@ -47,18 +47,49 @@ public interface IMeasurable
 }
 
 /// <summary>
-/// Converts element styles to layout styles and runs the layout tree. One per window,
-/// cleared every frame and reused without reallocating.
+/// A measurable whose measurement is described by a key (Rust's <c>request_keyed_measure</c>): while the key equals
+/// the one the element's layout node was last measured with, the sizes measured then still apply, so the node
+/// isn't measured or laid out again.
+/// </summary>
+public interface IKeyedMeasurable : IMeasurable
+{
+    /// <summary>
+    /// Compares this measurable with what the layout node kept from the one it held last frame, and records this
+    /// one in its place. <paramref name="state"/> is null when the node had no keyed measure, and is otherwise
+    /// whatever an earlier call stored there (possibly another type's). Return true when this measurable
+    /// measures exactly as the recorded one did, after taking over its measurement.
+    /// </summary>
+    bool ReuseMeasurement(ref object? state, Window window);
+}
+
+/// <summary>
+/// Converts element styles to layout styles and runs the layout tree. One per window. Like GPUI's
+/// <c>TaffyLayoutEngine</c>, it keeps layout nodes from frame to frame: a request reuses the node the same
+/// element requested last frame (identified by its element id path and its order among the requests under that
+/// path), updating its style and children only when they changed, so the layout tree caches the layouts of
+/// unchanged subtrees. Nodes no element requested are evicted at the end of the frame, except those of cached
+/// views that replayed their output.
 /// </summary>
 public sealed class LayoutEngine
 {
     private readonly L.LayoutTree _tree = new(256) { UseRounding = false };
-    private readonly List<MeasureAdapter> _measureAdapters = [];
-    private int _measureAdaptersUsed;
+    private NodeState[] _nodes = new NodeState[256];
+    private readonly Dictionary<ulong, LayoutScope> _scopes = [];
+    private readonly Stack<LayoutScope> _scopePool = new();
+    private List<ulong> _touchedScopes = [];
+    private List<ulong> _previousTouchedScopes = [];
+    // Nodes no element requested last frame, detached: a request that misses reuses one before allocating, and
+    // those still unused at the end of the frame are removed.
+    private readonly List<L.NodeId> _freeNodes = [];
+    private ulong _frame = 1;
+    private float? _scaleFactor;
     private Window? _window;
     private App? _app;
 
     public int NodeCount => _tree.Count;
+
+    /// <summary>How many times a leaf was measured, for tests.</summary>
+    internal int MeasureCalls { get; private set; }
 
     /// <summary>
     /// Whether the measure call in progress is the leaf's final layout (Rust's <c>final_layout</c>):
@@ -66,58 +97,258 @@ public sealed class LayoutEngine
     /// </summary>
     public bool IsFinalMeasure { get; private set; }
 
-    public void Clear()
+    /// <summary>The layout scopes requested or kept this frame, in order; cached views record their range.</summary>
+    internal List<ulong> TouchedScopes => _touchedScopes;
+
+    /// <summary>
+    /// Drops every layout node kept from earlier frames, so the next frame builds its tree from scratch (Rust's
+    /// <c>clear_layout_cache</c>).
+    /// </summary>
+    public void ClearLayoutCache()
     {
         _tree.Clear();
-        for (int i = 0; i < _measureAdaptersUsed; i++)
+        Array.Clear(_nodes);
+        foreach (LayoutScope scope in _scopes.Values)
         {
-            _measureAdapters[i].Target = null;
+            scope.Nodes.Clear();
+            _scopePool.Push(scope);
         }
-        _measureAdaptersUsed = 0;
+        _scopes.Clear();
+        _touchedScopes.Clear();
+        _previousTouchedScopes.Clear();
+        _freeNodes.Clear();
     }
 
-    public LayoutId RequestLayout(in Style style, Pixels remSize, float scaleFactor, ReadOnlySpan<LayoutId> children)
+    /// <summary>
+    /// Starts a frame. Layout styles and measured sizes are in device pixels, so none of the kept layouts apply
+    /// at another scale factor (Rust's <c>clear_if_scale_factor_changed</c>).
+    /// </summary>
+    internal void BeginFrame(float scaleFactor)
     {
-        L.LayoutStyle layoutStyle = ToLayoutStyle(style, new Units(remSize, scaleFactor));
-        if (children.IsEmpty)
+        if (_scaleFactor is { } previous && previous != scaleFactor)
         {
-            return new LayoutId(_tree.NewLeaf(layoutStyle).Index);
+            ClearLayoutCache();
         }
-        Span<L.NodeId> nodes = children.Length <= 64 ? stackalloc L.NodeId[children.Length] : new L.NodeId[children.Length];
-        for (int i = 0; i < children.Length; i++)
-        {
-            nodes[i] = new L.NodeId(children[i].Value);
-        }
-        return new LayoutId(_tree.NewWithChildren(layoutStyle, nodes).Index);
+        _scaleFactor = scaleFactor;
     }
 
-    public LayoutId RequestMeasuredLayout(in Style style, Pixels remSize, float scaleFactor, IMeasurable measurable)
+    /// <summary>
+    /// Ends a frame (Rust's <c>evict_unrequested</c>): nodes freed last frame and still unused are removed, and
+    /// nodes no element requested this frame are freed, unless their scope was kept by a reused cached view.
+    /// </summary>
+    internal void EndFrame()
     {
-        MeasureAdapter adapter;
-        if (_measureAdaptersUsed < _measureAdapters.Count)
+        foreach (L.NodeId id in _freeNodes)
         {
-            adapter = _measureAdapters[_measureAdaptersUsed];
+            _tree.Remove(id);
+            _nodes[id.Index] = default;
+        }
+        _freeNodes.Clear();
+
+        ulong frame = _frame;
+        foreach (ulong hash in _previousTouchedScopes)
+        {
+            if (_scopes.TryGetValue(hash, out LayoutScope? scope) && scope.Frame != frame)
+            {
+                // Neither requested nor kept this frame.
+                _freeNodes.AddRange(scope.Nodes);
+                scope.Nodes.Clear();
+                _scopes.Remove(hash);
+                _scopePool.Push(scope);
+            }
+        }
+        foreach (ulong hash in _touchedScopes)
+        {
+            LayoutScope scope = _scopes[hash];
+            if (scope.Requested > 0 && scope.Requested < scope.Nodes.Count)
+            {
+                for (int i = scope.Requested; i < scope.Nodes.Count; i++)
+                {
+                    _freeNodes.Add(scope.Nodes[i]);
+                }
+                scope.Nodes.RemoveRange(scope.Requested, scope.Nodes.Count - scope.Requested);
+            }
+        }
+
+        // Every node requested this frame had its children set to nodes also requested this frame, so a freed
+        // node's parent is freed too (or it has none): clearing their children detaches all of them without
+        // touching the live tree. Measures can hold on to anything, so they're dropped now.
+        foreach (L.NodeId id in _freeNodes)
+        {
+            ref NodeState node = ref _nodes[id.Index];
+            node.MeasureState = null;
+            if (node.Adapter is { } adapter)
+            {
+                adapter.Target = null;
+            }
+            if (_tree.GetMeasure(id) is not null)
+            {
+                _tree.ReplaceMeasure(id, null);
+            }
+            if (!_tree.GetChildren(id).IsEmpty)
+            {
+                _tree.SetChildren(id, []);
+            }
+        }
+
+        (_previousTouchedScopes, _touchedScopes) = (_touchedScopes, _previousTouchedScopes);
+        _touchedScopes.Clear();
+        _frame++;
+    }
+
+    /// <summary>
+    /// Keeps the nodes of <paramref name="scopes"/> through this frame without requesting them: a cached view
+    /// replaying its output keeps the layout nodes it requested when it rendered.
+    /// </summary>
+    internal void KeepScopes(List<ulong> scopes)
+    {
+        ulong frame = _frame;
+        foreach (ulong hash in scopes)
+        {
+            if (_scopes.TryGetValue(hash, out LayoutScope? scope) && scope.Frame != frame)
+            {
+                scope.Frame = frame;
+                scope.Requested = 0;
+                _touchedScopes.Add(hash);
+            }
+        }
+    }
+
+    public LayoutId RequestLayout(ulong scope, in Style style, Pixels remSize, float scaleFactor, ReadOnlySpan<LayoutId> children)
+    {
+        L.NodeId id = AcquireNode(scope, style, remSize, scaleFactor, children);
+        ref NodeState node = ref _nodes[id.Index];
+        node.MeasureState = null;
+        if (_tree.GetMeasure(id) is not null)
+        {
+            if (node.Adapter is { } adapter)
+            {
+                adapter.Target = null;
+            }
+            _tree.SetMeasure(id, null);
+        }
+        return new LayoutId(id.Index);
+    }
+
+    public LayoutId RequestMeasuredLayout(ulong scope, in Style style, Pixels remSize, float scaleFactor, IMeasurable measurable, Window window)
+    {
+        L.NodeId id = AcquireNode(scope, style, remSize, scaleFactor, []);
+        ref NodeState node = ref _nodes[id.Index];
+        MeasureAdapter adapter = node.Adapter ??= new MeasureAdapter(this);
+        bool hadMeasure = ReferenceEquals(_tree.GetMeasure(id), adapter);
+        if (!hadMeasure)
+        {
+            node.MeasureState = null;
+        }
+        // A measure that measures the same as the node's previous one keeps the sizes the tree cached from it;
+        // any other invalidates them.
+        bool reused;
+        if (measurable is IKeyedMeasurable keyed)
+        {
+            reused = keyed.ReuseMeasurement(ref node.MeasureState, window) && hadMeasure;
         }
         else
         {
-            adapter = new MeasureAdapter(this);
-            _measureAdapters.Add(adapter);
+            // Rust's `request_measured_layout`: an unkeyed measure is measured every frame.
+            node.MeasureState = null;
+            reused = false;
         }
-        _measureAdaptersUsed++;
         adapter.Target = measurable;
         adapter.ScaleFactor = scaleFactor;
-        return new LayoutId(_tree.NewLeafWithMeasure(ToLayoutStyle(style, new Units(remSize, scaleFactor)), adapter).Index);
+        if (!hadMeasure)
+        {
+            _tree.SetMeasure(id, adapter);
+        }
+        else if (!reused)
+        {
+            _tree.MarkDirty(id);
+        }
+        return new LayoutId(id.Index);
+    }
+
+    private L.NodeId AcquireNode(ulong scopeHash, in Style style, Pixels remSize, float scaleFactor, ReadOnlySpan<LayoutId> children)
+    {
+        // LayoutId and NodeId both wrap a node index.
+        ReadOnlySpan<L.NodeId> childNodes = System.Runtime.InteropServices.MemoryMarshal.Cast<LayoutId, L.NodeId>(children);
+        ulong frame = _frame;
+        if (!_scopes.TryGetValue(scopeHash, out LayoutScope? scope))
+        {
+            scope = _scopePool.Count > 0 ? _scopePool.Pop() : new LayoutScope();
+            scope.Frame = 0;
+            _scopes.Add(scopeHash, scope);
+        }
+        if (scope.Frame != frame)
+        {
+            scope.Frame = frame;
+            scope.Requested = 0;
+            _touchedScopes.Add(scopeHash);
+        }
+        int ordinal = scope.Requested++;
+        L.NodeId id;
+        if (ordinal < scope.Nodes.Count)
+        {
+            id = scope.Nodes[ordinal];
+            ref NodeState node = ref _nodes[id.Index];
+            System.Diagnostics.Debug.Assert(node.Frame != frame, "layout node requested twice in one frame");
+            if (!node.Key.Matches(style, remSize, scaleFactor))
+            {
+                node.Key = new LayoutStyleKey(style, remSize, scaleFactor);
+                L.LayoutStyle layoutStyle = ToLayoutStyle(style, new Units(remSize, scaleFactor));
+                if (!_tree.GetStyle(id).Equals(layoutStyle))
+                {
+                    _tree.SetStyle(id, layoutStyle);
+                }
+            }
+            if (!_tree.GetChildren(id).SequenceEqual(childNodes))
+            {
+                _tree.SetChildren(id, childNodes);
+            }
+        }
+        else
+        {
+            L.LayoutStyle layoutStyle = ToLayoutStyle(style, new Units(remSize, scaleFactor));
+            if (_freeNodes.Count > 0)
+            {
+                id = _freeNodes[^1];
+                _freeNodes.RemoveAt(_freeNodes.Count - 1);
+                _tree.SetStyle(id, layoutStyle);
+            }
+            else
+            {
+                id = _tree.NewLeaf(layoutStyle);
+                if (id.Index >= _nodes.Length)
+                {
+                    Array.Resize(ref _nodes, Math.Max(_nodes.Length * 2, id.Index + 1));
+                }
+            }
+            _nodes[id.Index].Key = new LayoutStyleKey(style, remSize, scaleFactor);
+            if (!childNodes.IsEmpty)
+            {
+                // Detaches the children from the parents they had last frame.
+                _tree.SetChildren(id, childNodes);
+            }
+            scope.Nodes.Add(id);
+        }
+        _nodes[id.Index].Frame = frame;
+        return id;
     }
 
     public void ComputeLayout(LayoutId root, SizeOf<AvailableSpace> availableSpace, Window window, App app)
     {
+        var rootNode = new L.NodeId(root.Value);
+        // A node laid out as a root may still be attached to a parent from an earlier frame that no element
+        // requested in this one; its layout must not be relative to that parent.
+        if (_tree.GetParent(rootNode) is { } parent && _nodes[parent.Index].Frame != _frame)
+        {
+            _tree.RemoveChild(parent, rootNode);
+        }
         _window = window;
         _app = app;
         try
         {
             // Like Rust's taffy integration, layout runs in device pixels.
             float scale = window.ScaleFactor;
-            _tree.ComputeLayout(new L.NodeId(root.Value), new L.Size<L.AvailableSpace>(ToDevice(availableSpace.Width, scale), ToDevice(availableSpace.Height, scale)));
+            _tree.ComputeLayout(rootNode, new L.Size<L.AvailableSpace>(ToDevice(availableSpace.Width, scale), ToDevice(availableSpace.Height, scale)));
         }
         finally
         {
@@ -125,7 +356,6 @@ public sealed class LayoutEngine
             _app = null;
         }
     }
-
     private static L.AvailableSpace ToDevice(AvailableSpace space, float scale) => space.Kind switch
     {
         AvailableSpaceKind.Definite => L.AvailableSpace.Definite(space.Value.Value * scale),
@@ -186,6 +416,98 @@ public sealed class LayoutEngine
         return new Size<Pixels>(layout.ContentSize.Width / scaleFactor, layout.ContentSize.Height / scaleFactor);
     }
 
+    /// <summary>What the engine keeps for a layout node from frame to frame (Rust's <c>CachedNode</c> and the node's context).</summary>
+    private struct NodeState
+    {
+        /// <summary>What the node's layout style was converted from, compared before converting again.</summary>
+        public LayoutStyleKey Key;
+
+        /// <summary>The last frame the node was requested in.</summary>
+        public ulong Frame;
+
+        /// <summary>The node's measure adapter, kept so a measured node allocates once.</summary>
+        public MeasureAdapter? Adapter;
+
+        /// <summary>What a keyed measurable recorded (<see cref="IKeyedMeasurable.ReuseMeasurement"/>).</summary>
+        public object? MeasureState;
+    }
+
+    /// <summary>
+    /// The fields of a <see cref="Style"/> that affect layout, and what their lengths are resolved against (Rust's
+    /// <c>LayoutStyle</c>). <see cref="ToLayoutStyle"/> reads only these, so a field can't affect layout without
+    /// being compared.
+    /// </summary>
+    private readonly struct LayoutStyleKey(in Style style, Pixels remSize, float scaleFactor)
+    {
+        private readonly Pixels _remSize = remSize;
+        private readonly float _scaleFactor = scaleFactor;
+        private readonly Display _display = style.Display;
+        private readonly PointOf<Overflow> _overflow = style.Overflow;
+        private readonly AbsoluteLength _scrollbarWidth = style.ScrollbarWidth;
+        private readonly Position _position = style.Position;
+        private readonly Edges<Length> _inset = style.Inset;
+        private readonly SizeOf<Length> _size = style.Size;
+        private readonly SizeOf<Length> _minSize = style.MinSize;
+        private readonly SizeOf<Length> _maxSize = style.MaxSize;
+        private readonly float? _aspectRatio = style.AspectRatio;
+        private readonly Edges<Length> _margin = style.Margin;
+        private readonly Edges<DefiniteLength> _padding = style.Padding;
+        private readonly Edges<AbsoluteLength> _borderWidths = style.BorderWidths;
+        private readonly AlignItems? _alignItems = style.AlignItems;
+        private readonly AlignItems? _alignSelf = style.AlignSelf;
+        private readonly AlignContent? _alignContent = style.AlignContent;
+        private readonly AlignContent? _justifyContent = style.JustifyContent;
+        private readonly SizeOf<DefiniteLength> _gap = style.Gap;
+        private readonly FlexDirection _flexDirection = style.FlexDirection;
+        private readonly FlexWrap _flexWrap = style.FlexWrap;
+        private readonly Length _flexBasis = style.FlexBasis;
+        private readonly float _flexGrow = style.FlexGrow;
+        private readonly float _flexShrink = style.FlexShrink;
+        private readonly GridTemplate? _gridRows = style.GridRows;
+        private readonly GridTemplate? _gridCols = style.GridCols;
+        private readonly GridLocation? _gridLocation = style.GridLocation;
+        private readonly bool _valid = true;
+
+        public bool Matches(in Style style, Pixels remSize, float scaleFactor) =>
+            _valid
+            && _remSize == remSize
+            && _scaleFactor.Equals(scaleFactor)
+            && _display == style.Display
+            && _overflow == style.Overflow
+            && _scrollbarWidth == style.ScrollbarWidth
+            && _position == style.Position
+            && _inset == style.Inset
+            && _size == style.Size
+            && _minSize == style.MinSize
+            && _maxSize == style.MaxSize
+            && Nullable.Equals(_aspectRatio, style.AspectRatio)
+            && _margin == style.Margin
+            && _padding == style.Padding
+            && _borderWidths == style.BorderWidths
+            && _alignItems == style.AlignItems
+            && _alignSelf == style.AlignSelf
+            && _alignContent == style.AlignContent
+            && _justifyContent == style.JustifyContent
+            && _gap == style.Gap
+            && _flexDirection == style.FlexDirection
+            && _flexWrap == style.FlexWrap
+            && _flexBasis == style.FlexBasis
+            && _flexGrow.Equals(style.FlexGrow)
+            && _flexShrink.Equals(style.FlexShrink)
+            && _gridRows == style.GridRows
+            && _gridCols == style.GridCols
+            && _gridLocation == style.GridLocation;
+    }
+
+    /// <summary>Layout nodes requested under one element id path, in request order (Rust's <c>LayoutScope</c>).</summary>
+    private sealed class LayoutScope
+    {
+        /// <summary>How many of <see cref="Nodes"/> were requested in <see cref="Frame"/>.</summary>
+        public int Requested;
+        public ulong Frame;
+        public readonly List<L.NodeId> Nodes = [];
+    }
+
     private sealed class MeasureAdapter(LayoutEngine engine) : L.ILayoutMeasure
     {
         public IMeasurable? Target;
@@ -194,6 +516,7 @@ public sealed class LayoutEngine
         public L.LeafMeasurement MeasureLeaf(L.Size<float?> knownDimensions, L.Size<L.AvailableSpace> availableSpace, L.LeafMeasureMode mode)
         {
             engine.IsFinalMeasure = mode == L.LeafMeasureMode.PerformLayout;
+            engine.MeasureCalls++;
             try
             {
                 return new L.LeafMeasurement(Measure(knownDimensions, availableSpace));

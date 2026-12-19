@@ -1,7 +1,7 @@
 namespace Gpui;
 
 /// <summary>Text that inherits its style from ancestors and wraps to its container.</summary>
-public sealed class TextElement : Element, IMeasurable
+public sealed class TextElement : Element, IKeyedMeasurable
 {
     public TextElement()
     {
@@ -50,6 +50,7 @@ public sealed class TextElement : Element, IMeasurable
         _nextProbe = 0;
         _highlights = null;
         _singleRun[0] = default;
+        _measureState = null;
     }
 
     internal override void ReturnToPool()
@@ -131,6 +132,73 @@ public sealed class TextElement : Element, IMeasurable
         return window.RequestMeasuredLayout(style, this);
     }
 
+    /// <summary>What a text's layout node keeps between frames (Rust's <c>TextMeasure</c> key and the measured lines).</summary>
+    private sealed class MeasureState
+    {
+        public string Text = string.Empty;
+        public TextStyle? Style;
+        public List<(Range Range, HighlightStyle Style)>? Highlights;
+        public Pixels RemSize;
+        public float ScaleFactor;
+        public ulong FontGeneration;
+        public ShapeKey FinalKey;
+        public WrappedLine[]? FinalLines;
+        public Pixels LineHeight;
+    }
+
+    private MeasureState? _measureState;
+
+    /// <summary>
+    /// Rust's <c>TextMeasure::reuse_measurement</c>: text whose content, style, rem size, scale and fonts are
+    /// unchanged takes over the lines measured last frame, so it isn't measured or laid out again.
+    /// </summary>
+    public bool ReuseMeasurement(ref object? state, Window window)
+    {
+        if (state is not MeasureState previous)
+        {
+            state = previous = new MeasureState();
+        }
+        TextStyle style = _style!;
+        ulong fontGeneration = window.App.TextSystem.FontGeneration;
+        bool same = previous.FinalLines is not null
+            && string.Equals(previous.Text, Text, StringComparison.Ordinal)
+            && Equals(previous.Style, style)
+            && previous.RemSize == window.RemSize
+            && previous.ScaleFactor.Equals(window.ScaleFactor)
+            && previous.FontGeneration == fontGeneration
+            && HighlightsEqual(previous.Highlights, _highlights);
+        if (same)
+        {
+            _final = (previous.FinalKey, previous.FinalLines);
+            _lines = previous.FinalLines;
+            _key = previous.FinalKey;
+            _lineHeight = previous.LineHeight;
+        }
+        else
+        {
+            previous.Text = Text;
+            previous.Style = style;
+            previous.RemSize = window.RemSize;
+            previous.ScaleFactor = window.ScaleFactor;
+            previous.FontGeneration = fontGeneration;
+            previous.FinalLines = null;
+            if (_highlights is null)
+            {
+                previous.Highlights = null;
+            }
+            else
+            {
+                (previous.Highlights ??= []).Clear();
+                previous.Highlights.AddRange(_highlights);
+            }
+        }
+        _measureState = previous;
+        return same;
+    }
+
+    private static bool HighlightsEqual(List<(Range Range, HighlightStyle Style)>? a, List<(Range Range, HighlightStyle Style)>? b) =>
+        (a is null || a.Count == 0) ? (b is null || b.Count == 0) : b is not null && a.SequenceEqual(b);
+
     public Size<Pixels> Measure(SizeOf<Pixels?> knownDimensions, SizeOf<AvailableSpace> availableSpace, Window window, App cx)
     {
         TextStyle style = _style!;
@@ -150,6 +218,12 @@ public sealed class TextElement : Element, IMeasurable
         if (window.LayoutEngine.IsFinalMeasure)
         {
             _final = (_key, _lines);
+            if (_measureState is { } state)
+            {
+                state.FinalKey = _key;
+                state.FinalLines = _lines;
+                state.LineHeight = _lineHeight;
+            }
         }
         Pixels width = Pixels.Zero;
         int lineCount = 0;

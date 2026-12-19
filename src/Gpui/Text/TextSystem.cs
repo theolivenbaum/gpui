@@ -31,7 +31,11 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     {
         Platform.AddFonts(fonts);
         _fontIds.Clear();
+        FontGeneration++;
     }
+
+    /// <summary>Counts font additions: text measured before one may measure differently after it (Rust's <c>font_generation</c>).</summary>
+    public ulong FontGeneration { get; private set; }
 
     public FontId ResolveFont(Font font)
     {

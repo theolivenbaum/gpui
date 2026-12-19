@@ -343,7 +343,19 @@ Last updated: 2026-12-19 (Linux container session).
   (checked `style.rs`/`styled.rs`), so there is nothing to expose. GPUI also doesn't map justify-items/justify-self
   (the layout engine supports them).
 - ⬜ Content-box fixture variants: the generator translates only Taffy's `__border_box` tests (GPUI is border-box only).
-- 🟡 Cross-frame layout reuse (GPUI's `taffy.rs` `LayoutCache`), layout-tree half: `LayoutTree` keeps nodes across
+- ✅ Cross-frame layout reuse (GPUI's `taffy.rs` `LayoutCache`). Core half: `LayoutEngine` keeps nodes across
+  frames keyed by layout scope (element id path hash mixed with the cached-view nesting depth, Rust's `mix_depth`) +
+  request order (`AcquireNode`), compares the layout fields of `Style` (+ rem, scale) before converting, sets
+  children only when they differ, detaches a root from a stale parent before computing, frees nodes no element
+  requested (free list reused next frame, then removed) and clears everything when the scale factor changes.
+  Cached views record the scopes they requested and keep them alive while they replay (`KeepScopes`, the port's
+  counterpart of Rust's per-record `layout_scopes`/`clear_dropping`). Keyed measures: `IKeyedMeasurable`
+  (`request_keyed_measure`); `TextElement` takes over last frame's final lines when its text, style, highlights,
+  rem size, scale and `TextSystem.FontGeneration` are unchanged, so unchanged text is neither measured nor laid out.
+  Tests: `LayoutReuseTests` (40 random view trees with cached child views × 30 mutated frames, every box's bounds
+  and every glyph sprite compared with a window that clears its layout cache each frame; measure counts; eviction;
+  cached views keeping their nodes). Layout-tree half:
+ `LayoutTree` keeps nodes across
   layouts like `TaffyTree` (`SetChildren`/`RemoveChild` with Taffy's detach-from-old-parent semantics and child-range
   reallocation with compaction, `Remove` with a free list, `ReplaceMeasure` for keyed measures that keep their cached
   sizes). Three changes make a kept tree lay out exactly like a fresh one (`IncrementalLayoutTests`: 300 random trees ×
