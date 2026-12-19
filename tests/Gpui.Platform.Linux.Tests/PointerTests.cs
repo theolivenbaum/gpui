@@ -193,5 +193,47 @@ public sealed class PointerTests(XvfbFixture fixture) : IClassFixture<XvfbFixtur
         XClientPoll(() => x.CurrentCursor().Visible, "the cursor is visible again");
     }
 
+    [Theory]
+    [MemberData(nameof(PointerApis))]
+    public void InputRegionLetsClicksOutsideItThrough(bool disableXInput2)
+    {
+        using X11TestApp app = X11TestApp.Start(Server, Options(disableXInput2));
+        Assert.SkipUnless(app.Invoke(_ => app.Platform.HasShape), "The X server lacks the SHAPE extension.");
+        var window = app.OpenWindow(() => new ProbeView());
+        using var x = new XClient(Server.Display!);
+        app.Invoke(a => window.Window(a).SetInputRegion([new Bounds<Pixels>(new Point<Pixels>(0, 0), new Size<Pixels>(100, 300))]));
+        XClientPoll(() => x.InputShape(window.XWindow) is [(0, 0, 100, 300)], "the input shape is the region");
+        // Outside the region the press goes to the root window; inside it reaches the view.
+        x.MoveTo(200, 100);
+        x.Click(3);
+        x.MoveTo(50, 250);
+        x.Click(3);
+        app.WaitUntil(a => window.Handle.RootView(a).Read(a).RightDowns.Count >= 1, "the press inside the region arrived");
+        Assert.Equal([new Point<Pixels>(50, 250)], window.Read(v => v.RightDowns.Select(d => d.Position).ToArray()));
+
+        // No region: the whole window takes input again.
+        app.Invoke(a => window.Window(a).SetInputRegion(null));
+        XClientPoll(() => x.InputShape(window.XWindow) is [(0, 0, 400, 300)], "the input shape is the whole window");
+        x.MoveTo(200, 100);
+        x.Click(3);
+        app.WaitUntil(a => window.Handle.RootView(a).Read(a).RightDowns.Count == 2, "the press reached the whole window");
+
+        // An empty region takes no input at all.
+        app.Invoke(a => window.Window(a).SetInputRegion([]));
+        XClientPoll(() => x.InputShape(window.XWindow).Length == 0, "the input shape is empty");
+    }
+
+    [Fact]
+    public void SystemBellDoesNotDisturbTheWindow()
+    {
+        using X11TestApp app = X11TestApp.Start(Server);
+        var window = app.OpenWindow(() => new FillView(0x112233));
+        app.Invoke(a => window.Window(a).PlaySystemBell());
+        // XBell has no observable effect under Xvfb; the connection stays healthy.
+        int frames = window.FrameCount;
+        app.Invoke(a => window.Window(a).Refresh());
+        window.WaitForFrameAfter(frames);
+    }
+
     private static void XClientPoll(Func<bool> condition, string description) => X11TestApp.Poll(condition, description);
 }

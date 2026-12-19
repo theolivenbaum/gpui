@@ -275,21 +275,26 @@ Last updated: 2026-12-19 (Linux container session).
     `_NET_WM_SYNC_REQUEST` (XSync counter set after the configure, as Rust), `_NET_WM_ICON`, urgency (`WM_HINTS`
     XUrgencyHint, cleared on focus), `IsMaximized` now reaches the core. Openbox E2E: real interactive move and a
     sync-throttled resize, urgency → `_NET_WM_STATE_DEMANDS_ATTENTION`. 🧪 `_GTK_SHOW_WINDOW_MENU`/CSD against Mutter or
-    KWin (Openbox supports neither; only the protocol is tested). ⬜ input shape (`set_input_region`), `_NET_MOVERESIZE_WINDOW`.
+    KWin (Openbox supports neither; only the protocol is tested). ✅ Input shape (`SetInputRegion` via XShape's input kind;
+    E2E: clicks outside the region reach the root, `XShapeGetRectangles` checks), `SetBounds` (`_NET_MOVERESIZE_WINDOW` with
+    static gravity when the WM advertises it, else ConfigureWindow; Openbox E2E places the client area, not the frame),
+    `PlaySystemBell` (XBell).
   - ✅ Text input: XIM (IM server from XMODIFIERS, else Xlib's local compose method; LC_CTYPE switched to UTF-8 if needed),
     Xutf8LookupString, on-the-spot preedit callbacks → marked text (recorded in the callback, applied by the loop), spot
     location from SelectedTextRange/BoundsForRange, commit via input handler, unhandled KeyDown text → ReplaceTextInRange,
     keys named like Rust's keystroke_from_xkb, ModifiersChanged, IsHeld via detectable auto-repeat or release/press
     pairing (15 ms hold-back). E2E: typing, ctrl/named keys, Compose sequence, auto-repeat in both modes, preedit
     application. 🧪 preedit callbacks against a real IM server (IBus/Fcitx) — none under Xvfb. ⬜ XIM instantiate/destroy
-    callbacks (IM server restarts), keyboard layout change notifications.
+    callbacks (IM server restarts). ✅ Keyboard layout change notifications: XKB new-keyboard/map/state events (group changes)
+    → `IPlatform.OnKeyboardLayoutChange` when the layout name changes (E2E: setxkbmap two layouts + XkbLockGroup).
   - ✅ XInput 2.2 pointer events (core fallback; both E2E-tested), smooth-scroll valuators (🧪: Xvfb's XTest pointer has
     no scroll valuators, so only the wheel-button path is exercised), themed cursors via libXcursor, CursorStyle.None,
     `HideCursorUntilMouseMoves`. ⬜ pinch gestures.
   - ✅ Displays from RandR 1.5 monitors (E2E with `xrandr --setmonitor`), scale from options → `GPUI_X11_SCALE_FACTOR`
     (number or `randr`) → Xft.dpi → RandR DPI. ✅ Per-monitor refresh rate (monitor output → CRTC → mode clock, Rust's
     `mode_refresh_rate`, 16 ms without a clock as under Xvfb); the loop paces frames at the fastest monitor with a
-    pending frame. ⬜ DisplayId placement of new windows.
+    pending frame. ✅ `WindowOptions.DisplayId` places new windows without bounds on that monitor (core centers the default
+    size on the requested display; E2E with two virtual RandR monitors).
   - ✅ XDND v5 drops → FileDropEvent (Entered/Pending/Submit/Exited), E2E with a protocol-level drag source.
   - ✅ MIT-SHM presents (XPutImage fallback, `GPUI_X11_NO_SHM=1`), Expose repaints the last frame without a new one.
   - ✅ XDG desktop portal over D-Bus, as Rust (shared with Wayland, see below): file dialogs (`FileChooser`

@@ -97,6 +97,9 @@ internal static unsafe partial class Xlib
     [LibraryImport(Lib)] public static partial int XkbGetNames(nint display, uint which, nint xkb);
     [LibraryImport(Lib)] public static partial void XkbFreeKeyboard(nint xkb, uint which, int freeAll);
     [LibraryImport(Lib)] public static partial int XRefreshKeyboardMapping(XEvent* evt);
+    [LibraryImport(Lib)] public static partial int XkbQueryExtension(nint display, int* opcode, int* eventBase, int* errorBase, int* major, int* minor);
+    [LibraryImport(Lib)] public static partial int XkbRefreshKeyboardMapping(XEvent* mapNotify);
+    [LibraryImport(Lib)] public static partial int XkbSelectEvents(nint display, uint deviceSpec, nuint affect, nuint values);
 
     // ---- Input methods (XIM). Several of these are variadic in C; on the SysV x86-64 and
     // AAPCS64 Linux ABIs, integer/pointer varargs are passed exactly like fixed arguments, so
@@ -232,6 +235,10 @@ internal struct XEvent
     [FieldOffset(72)] public nint Data2;
     [FieldOffset(80)] public nint Data3;
     [FieldOffset(88)] public nint Data4;
+
+    // XkbAnyEvent (time at 32): xkb_type, device; XkbStateNotifyEvent: changed.
+    [FieldOffset(40)] public int XkbType;
+    [FieldOffset(48)] public uint XkbChanged;
 
     // XGenericEventCookie
     [FieldOffset(32)] public int CookieExtension;

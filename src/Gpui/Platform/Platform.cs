@@ -172,6 +172,12 @@ public interface IPlatformWindow : IDisposable
 
     void Resize(Size<Pixels> size);
 
+    /// <summary>
+    /// Moves and resizes the window (Rust's <c>set_bounds</c>), in the terms of <see cref="Bounds"/>.
+    /// Platforms that can't place windows only resize. Ignored while maximized or fullscreen.
+    /// </summary>
+    void SetBounds(Bounds<Pixels> bounds, DisplayId? displayId) => Resize(bounds.Size);
+
     void SetCursorStyle(CursorStyle style);
 
     /// <summary>Asks for <see cref="PlatformWindowCallbacks.RequestFrame"/> at the next vsync.</summary>

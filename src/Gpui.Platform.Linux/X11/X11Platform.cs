@@ -122,6 +122,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         XInput2 = _options.DisableXInput2 ? null : X11XInput2.TryCreate(this);
         InputMethod = X11InputMethod.TryOpen(Display);
         HasSync = InitSync();
+        InitXkbEvents();
         Clipboard = new X11Clipboard(this);
         Portal = new XdgDesktopPortal(options.SessionBusAddress);
         _wakeFd = LibC.eventfd(0, LibC.EFD_NONBLOCK | LibC.EFD_CLOEXEC);
@@ -412,6 +413,33 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         return compositor && GetProperty32(Root, Atoms.NetSupported, Xlib.XA_ATOM).Contains(Atoms.GtkFrameExtents);
     }
 
+    /// <summary>Whether the window manager advertises <c>_NET_MOVERESIZE_WINDOW</c> in <c>_NET_SUPPORTED</c>.</summary>
+    internal bool SupportsNetMoveResizeWindow() => GetProperty32(Root, Atoms.NetSupported, Xlib.XA_ATOM).Contains(Atoms.NetMoveResizeWindow);
+
+    private bool? _hasShape;
+
+    /// <summary>Whether the X server has the SHAPE extension (input regions).</summary>
+    internal bool HasShape
+    {
+        get
+        {
+            if (_hasShape is null)
+            {
+                int eventBase, errorBase;
+                try
+                {
+                    // SAFETY: stack out-parameters.
+                    _hasShape = XShape.XShapeQueryExtension(Display, &eventBase, &errorBase) != 0;
+                }
+                catch (DllNotFoundException)
+                {
+                    _hasShape = false;
+                }
+            }
+            return _hasShape.Value;
+        }
+    }
+
     // ---- Keyboard layout -----------------------------------------------------------------------
 
     private const uint XkbUseCoreKbd = 0x100;
@@ -458,6 +486,64 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
                 // SAFETY: frees the descriptor and everything XkbGetNames allocated in it.
                 Xlib.XkbFreeKeyboard(xkb, 0, 1);
             }
+        }
+    }
+
+    private const int XkbNewKeyboardNotify = 0, XkbMapNotify = 1, XkbStateNotify = 2;
+    private const uint XkbGroupStateMasks = 0xF0; // XkbGroupState|GroupBase|GroupLatch|GroupLock
+
+    /// <summary>The XKB event code, or -1 without XKB.</summary>
+    internal int XkbEventBase { get; private set; } = -1;
+
+    private KeyboardLayout? _lastKeyboardLayout;
+    private Action? _keyboardLayoutChanged;
+
+    /// <summary>Times the layout-change callback ran (tests).</summary>
+    internal int KeyboardLayoutChanges { get; private set; }
+
+    /// <summary>Selects XKB new-keyboard, map and state notifications, as Rust does, to follow layout switches.</summary>
+    private void InitXkbEvents()
+    {
+        int opcode, eventBase, errorBase, major = 1, minor = 0;
+        // SAFETY: stack ints the call writes; major/minor are in-out (the library's version).
+        if (Xlib.XkbQueryExtension(Display, &opcode, &eventBase, &errorBase, &major, &minor) == 0)
+        {
+            return;
+        }
+        XkbEventBase = eventBase;
+        const nuint mask = (1 << XkbNewKeyboardNotify) | (1 << XkbMapNotify) | (1 << XkbStateNotify);
+        Xlib.XkbSelectEvents(Display, XkbUseCoreKbd, mask, mask);
+        _lastKeyboardLayout = KeyboardLayout;
+    }
+
+    public void OnKeyboardLayoutChange(Action callback) => _keyboardLayoutChanged = callback;
+
+    /// <summary>
+    /// A new keymap, or a state change that touched the group: if the layout name changed, tell GPUI
+    /// (Rust's <c>handle_keyboard_layout_change</c>).
+    /// </summary>
+    private void HandleXkbEvent(in XEvent evt)
+    {
+        if (evt.XkbType == XkbStateNotify && (evt.XkbChanged & XkbGroupStateMasks) == 0)
+        {
+            return;
+        }
+        if (evt.XkbType is not (XkbNewKeyboardNotify or XkbMapNotify or XkbStateNotify))
+        {
+            return;
+        }
+        if (evt.XkbType == XkbMapNotify)
+        {
+            XEvent copy = evt;
+            // SAFETY: copy is a live XkbMapNotifyEvent; Xlib updates its keysym tables from it.
+            Xlib.XkbRefreshKeyboardMapping(&copy);
+        }
+        KeyboardLayout layout = KeyboardLayout;
+        if (layout != _lastKeyboardLayout)
+        {
+            _lastKeyboardLayout = layout;
+            KeyboardLayoutChanges++;
+            _keyboardLayoutChanged?.Invoke();
         }
     }
 
@@ -923,6 +1009,11 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
                 return;
             default:
                 break;
+        }
+        if (XkbEventBase >= 0 && evt.Type == XkbEventBase)
+        {
+            HandleXkbEvent(evt);
+            return;
         }
         if (RandREventBase >= 0 && (evt.Type == RandREventBase + XRandR.RRScreenChangeNotify || evt.Type == RandREventBase + XRandR.RRNotify))
         {

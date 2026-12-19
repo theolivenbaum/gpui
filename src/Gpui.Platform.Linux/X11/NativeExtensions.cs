@@ -111,6 +111,27 @@ internal static unsafe partial class XSync
     [LibraryImport(Lib)] public static partial int XSyncDestroyCounter(nint display, nuint counter);
 }
 
+/// <summary>The SHAPE extension (libXext.so.6): input regions.</summary>
+[SupportedOSPlatform("linux")]
+internal static unsafe partial class XShape
+{
+    private const string Lib = "libXext.so.6";
+
+    public const int ShapeInput = 2, ShapeSet = 0, Unsorted = 0;
+
+    [LibraryImport(Lib)] public static partial int XShapeQueryExtension(nint display, int* eventBase, int* errorBase);
+    [LibraryImport(Lib)] public static partial void XShapeCombineRectangles(nint display, nuint window, int destKind, int xOff, int yOff, XRectangle* rectangles, int count, int op, int ordering);
+    [LibraryImport(Lib)] public static partial void XShapeCombineMask(nint display, nuint window, int destKind, int xOff, int yOff, nuint mask, int op);
+    [LibraryImport(Lib)] public static partial XRectangle* XShapeGetRectangles(nint display, nuint window, int kind, int* count, int* ordering);
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct XRectangle
+{
+    public short X, Y;
+    public ushort Width, Height;
+}
+
 /// <summary>A 64-bit sync counter value, high word first (XSyncValue).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct XSyncValue(int Hi, uint Lo)

@@ -244,6 +244,64 @@ public sealed class WindowManagerTests(XvfbFixture fixture) : IClassFixture<Xvfb
     }
 
     [Fact]
+    public void SetBoundsMovesAndResizesWithoutAWindowManager()
+    {
+        using X11TestApp app = X11TestApp.Start(Server);
+        var window = app.OpenWindow(() => new FillView(0x335577), At(10, 20, 200, 100));
+        app.Invoke(a => window.Window(a).SetBounds(new Bounds<Pixels>(new Point<Pixels>(120, 80), new Size<Pixels>(320, 240))));
+        app.WaitUntil(a => window.X11(a).Bounds == new Bounds<Pixels>(new Point<Pixels>(120, 80), new Size<Pixels>(320, 240)), "the window took the new bounds");
+    }
+
+    [Fact]
+    public void SetBoundsUsesNetMoveResizeWindowWhenTheWmSupportsIt()
+    {
+        using var wm = new MiniWindowManager(Server, supportsMoveResizeWindow: true);
+        using X11TestApp app = X11TestApp.Start(Server);
+        var window = app.OpenWindow(() => new FillView(0x335577), At(10, 20, 200, 100));
+        app.Invoke(a => window.Window(a).SetBounds(new Bounds<Pixels>(new Point<Pixels>(120, 80), new Size<Pixels>(320, 240))));
+        var message = LastMessage(wm, "_NET_MOVERESIZE_WINDOW");
+        Assert.Equal(window.XWindow, message.Window);
+        // Static gravity (10), x/y/width/height present, from an application (EWMH flags).
+        Assert.Equal([10 | (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 12), 120, 80, 320, 240], message.Data);
+    }
+
+    [Fact]
+    public void KeyboardLayoutChangesNotifyTheApp()
+    {
+        if (XvfbServer.FindOnPath("setxkbmap") is null)
+        {
+            Assert.Skip("setxkbmap is not installed.");
+        }
+        using X11TestApp app = X11TestApp.Start(Server);
+        var seen = new List<string>();
+        app.Invoke(a => a.OnKeyboardLayoutChange(cx => seen.Add(cx.KeyboardLayout.Name)).Detach());
+        Server.RunTool("setxkbmap", "-layout", "us,de");
+        try
+        {
+            using var x = new XClient(Server.Display!);
+            app.WaitUntil(_ =>
+            {
+                x.LockKeyboardGroup(1);
+                return seen.Count > 0 && seen[^1].Contains("German", StringComparison.Ordinal);
+            }, "switching to the second group reported German");
+            int count = app.Invoke(_ => seen.Count);
+            // Modifier-only state changes don't count as layout changes.
+            x.Tap(XClient.ShiftL);
+            app.Invoke(_ => app.Platform.KeyboardLayoutChanges);
+            Assert.Equal(count, app.Invoke(_ => seen.Count));
+            app.WaitUntil(_ =>
+            {
+                x.LockKeyboardGroup(0);
+                return !seen[^1].Contains("German", StringComparison.Ordinal);
+            }, "switching back reported the first layout");
+        }
+        finally
+        {
+            Server.RunTool("setxkbmap", "-layout", "us");
+        }
+    }
+
+    [Fact]
     public void DisplaysReportARefreshInterval()
     {
         // Xvfb's modes have no pixel clock, which falls back to 16 ms as in Rust.
