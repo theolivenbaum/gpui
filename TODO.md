@@ -459,13 +459,14 @@ Last updated: 2026-12-19 (Linux container session).
   journal's power/sleep invalidation and serialization, the hang monitor, platform refresh-interval/frame-signal
   reporting (no backend reports them yet), `bench_metrics`. GPUI core has no debug overlay beyond the inspector
   highlight (`Style.Debug` outlines aside).
-- 🟡 Hot reload (Rust's `hot_reload.rs`, debug builds with `dx serve --hot-patch`: apply the patch between foreground
+- ✅ Hot reload (Rust's `hot_reload.rs`, debug builds with `dx serve --hot-patch`: apply the patch between foreground
   updates, then `refresh_windows`). .NET applies code edits in the runtime (`dotnet watch`/IDE hot reload), so the
   port is the refresh half: `Gpui.HotReload` is the assembly's `MetadataUpdateHandler`; `UpdateApplication` posts a
   window refresh to every live app's foreground executor, so edited render code runs on the next frame and cached
   views render again with their state kept (`HotReloadTests`, port of `refresh_renders_cached_views_without_recreating_state`,
-  mutation-checked). Not ported: the dx devserver websocket and jump tables (no equivalent needed). ⬜ Not yet tried
-  under a real `dotnet watch` session.
+  mutation-checked). Not ported: the dx devserver websocket and jump tables (no equivalent needed). ✅ Tried under a real
+  `dotnet watch` session (HelloWorld on X11 in Xvfb): editing the label applied in ~0.6 s and the open window showed
+  the new text without restarting.
 - ⬜ Complex-UI test bed: Zed's `ui` crate was considered but is GPL-3.0-or-later (removed from `.references` pending
   the owner's decision). Don't fetch or port it without that decision.
 - 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
@@ -750,7 +751,7 @@ Last updated: 2026-12-19 (Linux container session).
     pays for every tested fragment). `port_only/vulkan_render_panels_1280x800` 9.0 → 6.1 ms, labels 2.42 → 2.46 ms,
     paths unchanged (benchmarks README). Tests: `PixelParityTests.OpaqueQuadsOccludeOnlyWhatWasPaintedBeforeThem`
     (interleaved kinds, layers, fractional bounds and masks; mutation-checked),
-    `TheOpaquePassTakesOnlyRectanglesThatCoverAWholePixel`. ⬜ Surfaces (video) primitive.
+    `TheOpaquePassTakesOnlyRectanglesThatCoverAWholePixel`. n/a Surfaces (video) primitive: macOS-only in Rust; its wgpu renderer skips them on Linux too.
   - ✅ Subpixel sprites: `subpixel_sprite.frag` (mono sprite vertex shader) with SRC1_COLOR/ONE_MINUS_SRC1_COLOR blending
     and an RGB write mask, BGRA8 subpixel atlas textures, `dualSrcBlend` enabled when present
     (`VulkanDevice.SupportsDualSourceBlending`), the BGR flag in the push constants.
