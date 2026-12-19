@@ -197,6 +197,10 @@ public sealed partial class Window : IDisposable
         Paint,
     }
 
+    // Cached so each frame doesn't allocate a delegate per phase.
+    private Action? _drawCore;
+    private Action? _dispatchFocusEvents;
+
     /// <summary>Lays out, prepaints and paints the root view into a new frame and presents it.</summary>
     public void Draw()
     {
@@ -214,7 +218,7 @@ public sealed partial class Window : IDisposable
         _animationFrameViews.Clear();
         try
         {
-            _app.Updating(DrawCore);
+            _app.Updating(_drawCore ??= DrawCore);
         }
         finally
         {
@@ -223,7 +227,7 @@ public sealed partial class Window : IDisposable
         FrameCount++;
         PlatformWindow.Draw(_renderedFrame.Scene);
 
-        _app.Updating(DispatchFocusEvents);
+        _app.Updating(_dispatchFocusEvents ??= DispatchFocusEvents);
 
         if (_nextFrameCallbacks.Count > 0)
         {
@@ -286,7 +290,11 @@ public sealed partial class Window : IDisposable
         ResolveFocusPath(_nextFrame);
         (_renderedFrame, _nextFrame) = (_nextFrame, _renderedFrame);
         _renderedViews.Clear();
-        _renderedViews.UnionWith(_renderedFrame.RenderedViews);
+        // Not UnionWith: on an empty set it rebuilds the backing arrays from the source set.
+        foreach (EntityId view in _renderedFrame.RenderedViews)
+        {
+            _renderedViews.Add(view);
+        }
         _app.TextSystemCore.FinishFrame();
         UpdateCursorStyle();
         SyncPlatformInputHandler();

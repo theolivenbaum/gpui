@@ -64,4 +64,44 @@ public class TextRenderingTests
         Assert.True(layout.Runs[0].Glyphs[1].Position.X < spaced.Runs[0].Glyphs[1].Position.X);
         Assert.True(layout.Ascent.Value > 0 && layout.Descent.Value > 0);
     }
+
+    private sealed class Rows : IRender<Rows>
+    {
+        public IIntoElement Render(Window window, Context<Rows> cx)
+        {
+            Div root = Div().Flex().FlexCol().SizeFull().FontFamily("IBM Plex Sans").TextSize(Px(14));
+            for (int i = 0; i < 50; i++)
+            {
+                root.Child(Div().Flex().Gap2().Child("Row").Child("The quick brown fox jumps over the lazy dog."));
+            }
+            return root;
+        }
+    }
+
+    [Fact]
+    public void RedrawingTextAllocatesLittlePerFrame()
+    {
+        var cx = new TestAppContext(0, PlexOnly());
+        var window = cx.OpenWindow((_, app) => app.New(() => new Rows()), new Size<Pixels>(800, 1200));
+        Entity<Rows> view = window.RootView;
+        void Frame() => cx.Update(app => view.Update(app, (_, vcx) => vcx.Notify()));
+        for (int i = 0; i < 5; i++)
+        {
+            Frame();
+        }
+
+        // 100 labels: a per-label allocation (a runs array, a delegate) costs at least 3.2 KB a
+        // frame. The bound leaves room for per-frame bookkeeping, as in the frame benchmarks.
+        long best = long.MaxValue;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 10; i++)
+            {
+                Frame();
+            }
+            best = Math.Min(best, (GC.GetAllocatedBytesForCurrentThread() - before) / 10);
+        }
+        Assert.True(best < 3_000, $"{best} bytes per frame");
+    }
 }

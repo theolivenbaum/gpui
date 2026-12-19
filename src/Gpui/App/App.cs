@@ -172,11 +172,22 @@ public sealed partial class App : AppContextBase
         return result;
     }
 
-    public void Updating(Action work) => Updating(() =>
+    public void Updating(Action work)
     {
-        work();
-        return 0;
-    });
+        _pendingUpdates++;
+        try
+        {
+            work();
+        }
+        finally
+        {
+            _pendingUpdates--;
+        }
+        if (_pendingUpdates == 0)
+        {
+            FlushEffects();
+        }
+    }
 
     /// <summary>
     /// Forces a GC so entities without strong handles are released now. Releases otherwise
