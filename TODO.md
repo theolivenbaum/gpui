@@ -793,6 +793,14 @@ Last updated: 2026-12-19 (Linux container session).
   Fixtures `exact/m_*.svg` match resvg within ±1 (layer compositing rounding); `markers.svg` at 3x. Differences:
   arcs are split into cubics differently from kurbo, so mid markers on arcs can differ; `context-fill` outside
   markers (on `use`) isn't supported.
+  ✅ SVG CSS (`Css.cs`, a port of simplecss 0.2.2 as usvg uses it): type/universal/class/id/attribute selectors
+  (`=`, `~=`, `|=`, presence), `:first-child` (`:link`/`:hover`/`:focus`/… and `:lang()` parse but never match;
+  unsupported pseudo-classes drop their selector), descendant/child/adjacent-sibling combinators, stable
+  specificity order across all `<style>` sheets (only `text/css` or untyped ones), `!important` with usvg's rule
+  (a later declaration never replaces an important one), the `style` attribute parsed up to its first error,
+  only presentation properties (incl. CSS `transform`), the `marker` shorthand; at-rules (`@media`, `@import`,
+  `@font-face`, …) are skipped whole, as usvg does. Fixtures `exact/c_*.svg` match resvg byte for byte.
+  Difference: foreign (non-SVG) elements aren't in the tree, so they don't count as siblings for `:first-child`/`+`.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
@@ -861,5 +869,4 @@ Last updated: 2026-12-19 (Linux container session).
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
   every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
 - ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
-  CMYK JPEG ICC handling. SVG:
-  `@media`/attribute/pseudo-class selectors.
+  CMYK JPEG ICC handling.
