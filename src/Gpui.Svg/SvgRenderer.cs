@@ -10,6 +10,10 @@ internal enum PaintKind : byte
     Color,
     CurrentColor,
     Server,
+    /// <summary><c>context-fill</c>: the fill of the shape a marker is drawn for.</summary>
+    ContextFill,
+    /// <summary><c>context-stroke</c>: the stroke of the shape a marker is drawn for.</summary>
+    ContextStroke,
 }
 
 /// <summary>A fill or stroke paint: none, a color, currentColor, or a paint server with a fallback.</summary>
@@ -30,6 +34,11 @@ internal readonly record struct Paint(PaintKind Kind, SvgColor Color, string? Se
         if (text == "currentColor")
         {
             paint = new Paint(PaintKind.CurrentColor, default, null, PaintKind.None, default);
+            return true;
+        }
+        if (text is "context-fill" or "context-stroke")
+        {
+            paint = new Paint(text == "context-fill" ? PaintKind.ContextFill : PaintKind.ContextStroke, default, null, PaintKind.None, default);
             return true;
         }
         if (text.StartsWith("url(", StringComparison.Ordinal))
@@ -180,7 +189,7 @@ internal sealed class Layer(int width, int height, int channels) : IDisposable
 }
 
 /// <summary>Walks the document tree and rasterizes it into layers.</summary>
-internal sealed class SvgRenderer : IDisposable
+internal sealed partial class SvgRenderer : IDisposable
 {
     private const float Tolerance = 0.03f;
     private const int MaxUseDepth = 24;
@@ -192,6 +201,9 @@ internal sealed class SvgRenderer : IDisposable
     private float _viewportDiagonal;
     private (float W, float H) _viewport;
 
+    /// <summary>The pixels a filter layer may cover, in this renderer's pixel space (resvg's <c>max_bbox</c>).</summary>
+    private readonly Filters.IntRect _maxBbox;
+
     public SvgRenderer(SvgDocument doc, int width, int height)
     {
         _doc = doc;
@@ -199,7 +211,22 @@ internal sealed class SvgRenderer : IDisposable
         _height = height;
         _raster.Reset(width, height);
         _coverage = ArrayPool<float>.Shared.Rent(width * height);
+        // Up to twice the canvas size beyond each edge.
+        _maxBbox = new Filters.IntRect(SatMul(width, -2), SatMul(height, -2), SatMul(width, 3), SatMul(height, 3));
     }
+
+    /// <summary>A renderer for a layer of the same document (filter content), sharing the parent's state.</summary>
+    private SvgRenderer(SvgRenderer parent, int width, int height, Filters.IntRect maxBbox)
+        : this(parent._doc, width, height)
+    {
+        _viewport = parent._viewport;
+        _viewportDiagonal = parent._viewportDiagonal;
+        _active = parent._active;
+        _maxBbox = maxBbox;
+        _markerContext = parent._markerContext;
+    }
+
+    private static int SatMul(int a, int b) => (int)Math.Clamp((long)a * b, int.MinValue, int.MaxValue);
 
     public void Dispose()
     {
@@ -331,6 +358,15 @@ internal sealed class SvgRenderer : IDisposable
         {
             return; // A reference to a missing clip path disables rendering, per spec.
         }
+        if (!TryConvertFilters(node, out List<Filters.FilterGraph> filters))
+        {
+            return; // An invalid filter reference disables rendering, as in usvg.
+        }
+        if (filters.Count > 0)
+        {
+            RenderFiltered(node, ctm, state, target, useDepth, useSite, filters, opacity, clip, mask);
+            return;
+        }
         bool isolate = opacity < 1 || clip is not null || mask is not null;
         if (!isolate)
         {
@@ -400,7 +436,7 @@ internal sealed class SvgRenderer : IDisposable
             default:
                 if (Shapes.Build(node, _viewport) is { } path && state.Visible)
                 {
-                    PaintShape(path, ctm, state, target);
+                    PaintShapeInOrder(node, path, ctm, state, target);
                 }
                 break;
         }
@@ -496,6 +532,19 @@ internal sealed class SvgRenderer : IDisposable
         {
             return;
         }
+        DrawImageContent(content, ctm, place, node.FindProp("image-rendering") is not ("optimizeSpeed" or "pixelated" or "crisp-edges"), target,
+            clipNested: node.Prop("opacity") is not null || node.Prop("clip-path") is not null || node.Prop("mask") is not null || node.Prop("filter") is not null);
+    }
+
+    /// <summary>Draws placed image content: a raster sampled bicubically, or a nested document, clipped as usvg clips it.</summary>
+    private void DrawImageContent(SvgImageContent content, SvgTransform ctm, (Vector2 RectMin, Vector2 RectSize, SvgTransform ImageTransform, bool Slice) place,
+        bool smooth, Layer target, bool clipNested)
+    {
+        SvgTransform t = ctm.Then(place.ImageTransform);
+        if (!t.IsInvertible)
+        {
+            return;
+        }
         using var layer = new Layer(_width, _height, target.Channels);
         if (content.Nested is { } nested)
         {
@@ -503,14 +552,13 @@ internal sealed class SvgRenderer : IDisposable
             // Not clipped to its own viewport: resvg draws a nested document's overflow too, except
             // that a group layer (opacity, clip, mask, filter) is only as large as the image's box.
             renderer.RenderRootInto(layer, t);
-            if (node.Prop("opacity") is not null || node.Prop("clip-path") is not null || node.Prop("mask") is not null || node.Prop("filter") is not null)
+            if (clipNested)
             {
                 ClipToRect(layer, t, Vector2.Zero, new Vector2(nested.Width, nested.Height));
             }
         }
         else
         {
-            bool smooth = node.FindProp("image-rendering") is not ("optimizeSpeed" or "pixelated" or "crisp-edges");
             DrawRaster(layer, content, t, smooth);
             ClipToRect(layer, t, Vector2.Zero, new Vector2(content.Width, content.Height));
         }
@@ -543,6 +591,8 @@ internal sealed class SvgRenderer : IDisposable
     private void DrawRaster(Layer layer, SvgImageContent image, SvgTransform t, bool smooth)
     {
         SvgTransform inverse = t.Invert();
+        // tiny-skia samples the nearest texel when the image is only translated.
+        smooth &= !(inverse.A == 1 && inverse.B == 0 && inverse.C == 0 && inverse.D == 1);
         int iw = image.Width, ih = image.Height;
         byte[] src = image.Bgra!;
         Vector2[] corners = [t.Apply(Vector2.Zero), t.Apply(new Vector2(iw, 0)), t.Apply(new Vector2(iw, ih)), t.Apply(new Vector2(0, ih))];
@@ -662,6 +712,12 @@ internal sealed class SvgRenderer : IDisposable
 
     private void PaintShape(SvgPath path, SvgTransform ctm, RenderState state, Layer target, (Vector2 Min, Vector2 Max)? objectBounds = null)
     {
+        PaintFill(path, ctm, state, target, objectBounds);
+        PaintStroke(path, ctm, state, target, objectBounds);
+    }
+
+    private void PaintFill(SvgPath path, SvgTransform ctm, RenderState state, Layer target, (Vector2 Min, Vector2 Max)? objectBounds = null)
+    {
         if (!ctm.IsInvertible)
         {
             return;
@@ -676,6 +732,15 @@ internal sealed class SvgRenderer : IDisposable
             (int minY, int maxY) = _raster.Resolve(state.FillRule, _coverage);
             Composite(target, minY, maxY, state.Fill, state.FillOpacity, state, bounds, ctm);
         }
+    }
+
+    private void PaintStroke(SvgPath path, SvgTransform ctm, RenderState state, Layer target, (Vector2 Min, Vector2 Max)? objectBounds = null)
+    {
+        if (!ctm.IsInvertible)
+        {
+            return;
+        }
+        var bounds = objectBounds ?? path.Bounds();
         if (state.Stroke.Kind != PaintKind.None && state.StrokeWidth > 0)
         {
             float scale = MathF.Max(ctm.MeanScale, 1e-6f);
@@ -698,6 +763,22 @@ internal sealed class SvgRenderer : IDisposable
         {
             return;
         }
+        if (paint.Kind is PaintKind.ContextFill or PaintKind.ContextStroke)
+        {
+            // The paint of the shape whose marker this is, with that shape's bounding box and transform.
+            if (_markerContext is not { } context)
+            {
+                return;
+            }
+            paint = paint.Kind == PaintKind.ContextFill ? context.State.Fill : context.State.Stroke;
+            if (paint.Kind is PaintKind.ContextFill or PaintKind.ContextStroke)
+            {
+                return;
+            }
+            state = context.State;
+            bounds = context.Bounds;
+            ctm = context.Ctm;
+        }
         Gradient? gradient = null;
         SvgColor color;
         switch (paint.Kind)
@@ -709,7 +790,23 @@ internal sealed class SvgRenderer : IDisposable
                 color = state.Color;
                 break;
             case PaintKind.Server:
-                gradient = Gradient.Resolve(_doc, paint.ServerId!, bounds, ctm, state.Color);
+                if (_doc.Ids.TryGetValue(paint.ServerId!, out SvgNode? server) && server.Name == "pattern")
+                {
+                    switch (ResolvePattern(server, bounds, ctm))
+                    {
+                        case { } tile:
+                            CompositePattern(target, minY, maxY, tile, opacity);
+                            return;
+                        case null when _patternPaintsNothing:
+                            return;
+                        case null:
+                            break;
+                    }
+                }
+                else
+                {
+                    gradient = Gradient.Resolve(_doc, paint.ServerId!, bounds, ctm, state.Color);
+                }
                 if (gradient is null)
                 {
                     switch (paint.FallbackKind)
@@ -734,6 +831,7 @@ internal sealed class SvgRenderer : IDisposable
                     color = default;
                 }
                 break;
+            case PaintKind.None or PaintKind.ContextFill or PaintKind.ContextStroke:
             default:
                 return;
         }
@@ -741,7 +839,8 @@ internal sealed class SvgRenderer : IDisposable
         int w = _width;
         if (gradient is null)
         {
-            float a = color.A * opacity;
+            // resvg paints solid colors as RGBA8: the alpha (color alpha × opacity) is rounded to 8 bits.
+            float a = MathF.Floor((Math.Clamp(color.A * opacity, 0, 1) * 255) + 0.5f) / 255;
             if (a <= 0)
             {
                 return;

@@ -124,13 +124,45 @@ public class DecoderTests
         Assert.Equal((31, 45), (image.Width, image.Height));
     }
 
+    /// <summary>
+    /// zune-jpeg 0.5 (what the image crate GPUI uses decodes JPEGs with) handles 8-bit baseline,
+    /// extended (SOF1) and progressive JPEGs only: 12-bit precision, arithmetic coding, lossless
+    /// and hierarchical processes are errors, so they are here too.
+    /// </summary>
+    [Theory]
+    [InlineData(0xC1, 8, true)]
+    [InlineData(0xC1, 12, false)]
+    [InlineData(0xC0, 12, false)]
+    [InlineData(0xC3, 8, false)]
+    [InlineData(0xC5, 8, false)]
+    [InlineData(0xC9, 8, false)]
+    [InlineData(0xCA, 8, false)]
+    public void JpegProcessesMatchZuneJpeg(int marker, int precision, bool decodes)
+    {
+        byte[] jpeg = Fixtures.Bytes("jpeg_444.jpg");
+        int sof = jpeg.AsSpan().IndexOf((ReadOnlySpan<byte>)[0xFF, 0xC0]);
+        jpeg[sof + 1] = (byte)marker;
+        jpeg[sof + 4] = (byte)precision;
+        if (decodes)
+        {
+            DecodedImage image = ImageDecoder.Decode(jpeg);
+            DecodedImage baseline = ImageDecoder.Decode(Fixtures.Bytes("jpeg_444.jpg"));
+            Assert.Equal(baseline.Frames[0].Pixels, image.Frames[0].Pixels);
+        }
+        else
+        {
+            Assert.Throws<ImageFormatException>(() => ImageDecoder.Decode(jpeg));
+        }
+    }
+
     [Fact]
     public void LimitsRejectHugeImagesBeforeAllocating()
     {
         byte[] png = Fixtures.Bytes("png_rgb8.png");
-        // Patch IHDR to 60000×60000 (the CRC isn't checked).
+        // Patch IHDR to 60000×60000 and fix its CRC, so the limit is what rejects it.
         BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(16), 60000);
         BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(20), 60000);
+        BinaryPrimitives.WriteUInt32BigEndian(png.AsSpan(29), ApngTests.Crc(png.AsSpan(12, 17).ToArray()));
         Assert.Throws<ImageFormatException>(() => ImageDecoder.Decode(png, new ImageDecodeLimits(64 << 20, 64 << 20)));
     }
 }

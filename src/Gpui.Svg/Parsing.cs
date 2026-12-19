@@ -17,6 +17,14 @@ internal ref struct Scanner(ReadOnlySpan<char> text)
 
     public void Advance(int count = 1) => _pos += count;
 
+    public int Position
+    {
+        readonly get => _pos;
+        set => _pos = value;
+    }
+
+    public readonly string Slice(int start, int end) => new(_text[start..end]);
+
     public void SkipSpaces()
     {
         while (_pos < _text.Length && IsSpace(_text[_pos]))
