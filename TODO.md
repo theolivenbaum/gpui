@@ -49,7 +49,7 @@ Last updated: 2026-12-19 (Linux container session).
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
-| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA) | 🟡 text/filters/patterns ⬜ |
+| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net) | 🟡 filters/patterns ⬜ |
 | `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
@@ -610,16 +610,26 @@ Last updated: 2026-12-19 (Linux container session).
   the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
   invariants (only "render twice → identical"), the comparison site. Fonts as in Rust, including `GpuiVisualTofu`
   and Noto Sans CJK SC (gitignored download, `fetch-cjk-font.sh`, run by CI; `text_scripts` skips without it).
-  Known differences the references record: no SVG `<text>`, no font-feature toggling.
+  Known differences the references record: no font-feature toggling.
   ✅ Cross-implementation check: `Original/` has the Rust renders at 1x light (`scripts/render-original-scenes.sh`);
   `OriginalParityTests` fails when a scene's share of pixels differing by > 32 grows 0.1% beyond `OriginalBudgets`
-  (all scenes now ≤ 1.9%, most < 0.6%; what remains is mostly glyph rasterization). ⬜ Left: SVG `<text>` (sprites),
+  (all scenes now ≤ 1.9%, most < 0.6%; what remains is mostly glyph rasterization). ⬜ Left:
   Rust's visual-order wrapping of right-to-left paragraphs (text_scripts' wrapped Arabic card).
   ✅ Paths: curves and arcs were ~0.25 px inside the original's (chords of a quarter-pixel flattening; the original
   covers quadratics exactly), now flattened within 0.02 px; filled cubics go through lyon's quadratic
   approximation (0.25 px) first, as `Outline::cubic_to` does; `LineJoin.MiterClip` (tiny-skia's clipped miter, also
   SVG `miter-clip`). `paths` 0.54% → 0.16%, `path_geometry` 0.24% → 0.16% (left: dash ends, miter tips). Tests:
   `PathBuilderAccuracyTests`.
+  ✅ SVG `<text>` (`Gpui.Svg/Text`, ported from usvg 0.51's text-to-path conversion): white space rules (`xml:space`,
+  `tref`, `a`), chunks at absolute positions, spans per styled `tspan`, x/y/dx/dy/rotate lists, `text-anchor`,
+  HarfBuzz.Net shaping per bidi run with usvg's per-span font merging and fallback (all glyphs replaced when a
+  fallback covers everything), letter/word spacing, baselines (`baseline-shift`, `dominant-`/`alignment-baseline`),
+  decorations, kerning/small-caps, variable `wght`. Fonts come from an `ISvgFontResolver` (`SvgOptions`); GPUI's
+  `SvgFonts` resolves through the platform text system as Rust's does (generic families, the families after the
+  match as its first fallbacks, system UI font last) via new `IPlatformTextSystem.FindFontId`/`FontData`/
+  `FallbackFont`/`GenericFontFamily`. `sprites` 1.11% → 0.17%. Fixtures `text_*.svg` match resvg 0.51 renders
+  (`Fixtures/gen_resvg.sh`, with the repository's fonts); `SvgTextTests` port Rust's font tests. Not ported:
+  `textPath` (skipped), vertical writing modes, `textLength`/`lengthAdjust`, color/bitmap glyphs in SVG text.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
@@ -688,5 +698,5 @@ Last updated: 2026-12-19 (Linux container session).
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
   every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
 - ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
-  CMYK JPEG ICC handling. SVG: `<text>` (via HarfBuzz.Net outlines), `<image>`, filters, patterns, markers,
+  CMYK JPEG ICC handling. SVG: `<image>`, filters, patterns, markers,
   `@media`/attribute/pseudo-class selectors.

@@ -13,7 +13,7 @@ public class RenderTests
     private static (ImageFrame Reference, SvgDocument Document) Load(string name)
     {
         ImageFrame reference = ImageDecoder.Decode(File.ReadAllBytes(Path.Combine(Dir, name + ".ref.png"))).Frames[0];
-        SvgDocument document = SvgDocument.Parse(File.ReadAllBytes(Path.Combine(Dir, name + ".svg")));
+        SvgDocument document = SvgDocument.Parse(File.ReadAllBytes(Path.Combine(Dir, name + ".svg")), TestFonts.Options);
         return (reference, document);
     }
 

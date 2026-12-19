@@ -410,7 +410,7 @@ public static class PrimitiveScenes
 
     public static SceneSpec Sprites() => SceneSpec.Elements(
         "sprites",
-        "Images and SVGs. Rows: a stroked monochrome icon tinted with the accent color, at the column's size; a multi-colored SVG drawn as a monochrome mask, tinted the accent color; 8×8 color bars magnified (white, yellow, cyan, green, magenta, red, blue, black; the bottom row half transparent); a 256 px zone plate minified, where new rings are aliasing; and a 64 px field of hues with corner radii 0, 8 and full, and in grayscale. Images must not bleed colors from the atlas at their edges. The SVG text row is empty in this port: its SVG renderer doesn't draw <text> yet.",
+        "Images and SVGs. Rows: a stroked monochrome icon tinted with the accent color, at the column's size; a multi-colored SVG drawn as a monochrome mask, tinted the accent color; 8×8 color bars magnified (white, yellow, cyan, green, magenta, red, blue, black; the bottom row half transparent); a 256 px zone plate minified, where new rings are aliasing; and a 64 px field of hues with corner radii 0, 8 and full, and in grayscale. Images must not bleed colors from the atlas at their edges. SVG text below the grid shows Plex regular, semibold, italic and monospaced Lilex. Below that, only the digits are bold Lilex at 12 and 20 px. The two Å│Å samples must match: Plex lacks │, so the first falls back to Lilex and the second selects it explicitly.",
         540, 560,
         (palette, _) =>
         {

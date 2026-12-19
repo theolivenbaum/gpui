@@ -32,9 +32,17 @@ public sealed class SvgDocument
 
     internal Dictionary<string, SvgNode> Ids { get; } = new(StringComparer.Ordinal);
 
-    private SvgDocument(SvgNode root)
+    private readonly Lock _textLock = new();
+    private object? _textLayout;
+    private readonly Dictionary<SvgNode, LaidOutText?> _laidOutText = [];
+
+    /// <summary>What the document may load: fonts for text, files for images.</summary>
+    public SvgOptions Options { get; }
+
+    private SvgDocument(SvgNode root, SvgOptions? options)
     {
         Root = root;
+        Options = options ?? SvgOptions.Default;
         Index(root);
         (Width, Height, ViewBox) = ComputeSize(root);
     }
@@ -48,13 +56,17 @@ public sealed class SvgDocument
     /// <summary>The root viewBox (x, y, width, height), if any.</summary>
     public (float X, float Y, float W, float H)? ViewBox { get; }
 
-    public static SvgDocument Parse(string text)
+    public static SvgDocument Parse(string text) => Parse(text, null);
+
+    public static SvgDocument Parse(string text, SvgOptions? options)
     {
         using var reader = new StringReader(text);
-        return new SvgDocument(SvgParser.Parse(reader));
+        return new SvgDocument(SvgParser.Parse(reader), options);
     }
 
-    public static SvgDocument Parse(ReadOnlySpan<byte> utf8)
+    public static SvgDocument Parse(ReadOnlySpan<byte> utf8) => Parse(utf8, null);
+
+    public static SvgDocument Parse(ReadOnlySpan<byte> utf8, SvgOptions? options)
     {
         if (utf8.Length >= 2 && utf8[0] == 0x1F && utf8[1] == 0x8B)
         {
@@ -72,7 +84,7 @@ public sealed class SvgDocument
                     throw new SvgFormatException("Compressed SVG is too large.");
                 }
             }
-            return Parse(output.ToArray());
+            return Parse(output.ToArray(), options);
         }
         if (utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF)
         {
@@ -87,7 +99,31 @@ public sealed class SvgDocument
         {
             throw new SvgFormatException("SVG is not valid UTF-8.", e);
         }
-        return Parse(text);
+        return Parse(text, options);
+    }
+
+    /// <summary>The text element laid out as paths (cached: layout doesn't depend on the raster size).</summary>
+    internal LaidOutText? LaidOut(SvgNode text, (float W, float H) viewport)
+    {
+        if (Options.FontResolver is not { } resolver)
+        {
+            return null;
+        }
+        lock (_textLock)
+        {
+            if (!_laidOutText.TryGetValue(text, out LaidOutText? laidOut))
+            {
+                laidOut = TextLayout.Layout(this, text, resolver, viewport);
+                _laidOutText[text] = laidOut;
+            }
+            return laidOut;
+        }
+    }
+
+    internal TextLayout TextLayoutFor(ISvgFontResolver resolver, Func<TextLayout> create)
+    {
+        _ = resolver;
+        return (TextLayout)(_textLayout ??= create());
     }
 
     /// <summary>True if the bytes look like SVG (an XML document with an svg root).</summary>

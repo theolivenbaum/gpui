@@ -26,7 +26,7 @@ public static class OriginalBudgets
         ["quad_borders@1x-light"] = 0.14,
         ["quad_corners@1x-light"] = 0.08,
         ["shadows@1x-light"] = 0.09,
-        ["sprites@1x-light"] = 1.11, // SVG <text> isn't rendered; icon rasterization
+        ["sprites@1x-light"] = 0.17, // icon and SVG text rasterization
         ["states.active@1x-light"] = 0.58,
         ["states.focus_visible@1x-light"] = 0.16,
         ["states.hover@1x-light"] = 0.58,

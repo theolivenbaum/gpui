@@ -203,13 +203,14 @@ public sealed class ImageResourceLoader : IAsset<Resource, ImageResult>
             && web.Scheme is "http" or "https")
         {
             System.Net.Http.HttpClient client = cx.HttpClient;
+            SvgOptions remoteSvgOptions = cx.SvgRenderer().Options(cx);
             CancellationToken cancellation = AssetLoad.CancellationToken;
             return cx.BackgroundExecutor.Spawn(async () =>
             {
                 try
                 {
                     byte[] bytes = await FetchAsync(client, web, cancellation).ConfigureAwait(false);
-                    return ImageLoading.Decode(bytes, null);
+                    return ImageLoading.Decode(bytes, null, remoteSvgOptions);
                 }
                 catch (ImageCacheException e)
                 {
@@ -227,6 +228,7 @@ public sealed class ImageResourceLoader : IAsset<Resource, ImageResult>
             });
         }
         IAssetSource assets = cx.AssetSource();
+        SvgOptions svgOptions = cx.SvgRenderer().Options(cx);
         return cx.BackgroundExecutor.Run(() =>
         {
             byte[]? bytes;
@@ -258,7 +260,7 @@ public sealed class ImageResourceLoader : IAsset<Resource, ImageResult>
             {
                 return ImageResult.Fail(new ImageCacheException(ImageCacheErrorKind.NotFound, $"Image not found: {source}"));
             }
-            return ImageLoading.Decode(bytes, null);
+            return ImageLoading.Decode(bytes, null, svgOptions);
         });
     }
 
@@ -314,8 +316,11 @@ public sealed class ImageResourceLoader : IAsset<Resource, ImageResult>
 /// <summary>Decodes <see cref="Image"/>s (encoded bytes held in memory).</summary>
 public sealed class MemoryImageLoader : IAsset<Image, ImageResult>
 {
-    public static Task<ImageResult> Load(Image source, App cx) =>
-        cx.BackgroundExecutor.Run(() => ImageLoading.Decode(source.Bytes, source.Format));
+    public static Task<ImageResult> Load(Image source, App cx)
+    {
+        SvgOptions svgOptions = cx.SvgRenderer().Options(cx);
+        return cx.BackgroundExecutor.Run(() => ImageLoading.Decode(source.Bytes, source.Format, svgOptions));
+    }
 }
 
 /// <summary>Shared decoding: raster formats via Gpui.Imaging, otherwise SVG via Gpui.Svg.</summary>
@@ -324,7 +329,10 @@ public static class ImageLoading
     /// <summary>SVGs shown as images rasterize at this multiple of their intrinsic size.</summary>
     public const float SvgImageScale = 2f;
 
-    public static ImageResult Decode(byte[] bytes, ImageFormat? format)
+    public static ImageResult Decode(byte[] bytes, ImageFormat? format) => Decode(bytes, format, null);
+
+    /// <summary>Decodes an image; SVGs get <paramref name="svgOptions"/> (fonts for text, files for images).</summary>
+    public static ImageResult Decode(byte[] bytes, ImageFormat? format, SvgOptions? svgOptions)
     {
         try
         {
@@ -334,7 +342,7 @@ public static class ImageLoading
             }
             if (format is ImageFormat.Svg or null && SvgDocument.LooksLikeSvg(bytes))
             {
-                return ImageResult.Ok(RenderSvg(SvgDocument.Parse(bytes), SvgImageScale));
+                return ImageResult.Ok(RenderSvg(SvgDocument.Parse(bytes, svgOptions), SvgImageScale));
             }
             return ImageResult.Fail(new ImageCacheException(ImageCacheErrorKind.Decode, "Unrecognized image format."));
         }

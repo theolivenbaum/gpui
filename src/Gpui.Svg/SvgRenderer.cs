@@ -282,7 +282,7 @@ internal sealed class SvgRenderer : IDisposable
     // ---- Tree walk -------------------------------------------------------------------------
 
     private static bool IsNeverRendered(string name) => name is "defs" or "symbol" or "clipPath" or "mask" or "linearGradient"
-        or "radialGradient" or "pattern" or "marker" or "style" or "title" or "desc" or "metadata" or "text" or "image"
+        or "radialGradient" or "pattern" or "marker" or "style" or "title" or "desc" or "metadata" or "image"
         or "filter" or "script" or "foreignObject" or "stop" or "font" or "font-face" or "cursor" or "view";
 
     private void RenderChildrenIsolated(SvgNode node, SvgTransform ctm, RenderState state, Layer target)
@@ -391,6 +391,9 @@ internal sealed class SvgRenderer : IDisposable
             case "use":
                 RenderUse(node, ctm, state, target, useDepth);
                 break;
+            case "text":
+                RenderText(node, ctm, state, target);
+                break;
             default:
                 if (Shapes.Build(node, _viewport) is { } path && state.Visible)
                 {
@@ -465,15 +468,71 @@ internal sealed class SvgRenderer : IDisposable
         }
     }
 
+    // ---- Text ------------------------------------------------------------------------------
+
+    /// <summary>Paints a text element's glyph and decoration paths, each with its tspan's style.</summary>
+    private void RenderText(SvgNode text, SvgTransform ctm, RenderState textState, Layer target)
+    {
+        if (_doc.LaidOut(text, _viewport) is not { } laidOut)
+        {
+            return;
+        }
+        foreach (TextPathPart part in laidOut.Parts)
+        {
+            if (!part.Visible)
+            {
+                continue;
+            }
+            // The fill rule doesn't apply to text (SVG 2 text rendering order).
+            RenderState state = StateWithin(text, part.StyleNode, textState) with { FillRule = SvgFillRule.NonZero };
+            PaintShape(part.Path, ctm, state, target, laidOut.Bounds);
+        }
+    }
+
+    /// <summary>The style of <paramref name="node"/>, a descendant of <paramref name="ancestor"/> whose state is known.</summary>
+    private RenderState StateWithin(SvgNode ancestor, SvgNode node, RenderState ancestorState)
+    {
+        if (ReferenceEquals(node, ancestor))
+        {
+            return ancestorState;
+        }
+        var chain = new List<SvgNode>();
+        for (SvgNode? n = node; n is not null && !ReferenceEquals(n, ancestor); n = n.Parent)
+        {
+            chain.Add(n);
+        }
+        if (chain.Count == 0 || !ReferenceEquals(chain[^1].Parent, ancestor))
+        {
+            // A decoration declared above the text element: derive from the root.
+            RenderState s = RenderState.Initial;
+            var full = new List<SvgNode>();
+            for (SvgNode? n = node; n is not null; n = n.Parent)
+            {
+                full.Add(n);
+            }
+            for (int i = full.Count - 1; i >= 0; i--)
+            {
+                s = s.Derive(full[i], _viewportDiagonal);
+            }
+            return s;
+        }
+        RenderState state = ancestorState;
+        for (int i = chain.Count - 1; i >= 0; i--)
+        {
+            state = state.Derive(chain[i], _viewportDiagonal);
+        }
+        return state;
+    }
+
     // ---- Shapes ----------------------------------------------------------------------------
 
-    private void PaintShape(SvgPath path, SvgTransform ctm, RenderState state, Layer target)
+    private void PaintShape(SvgPath path, SvgTransform ctm, RenderState state, Layer target, (Vector2 Min, Vector2 Max)? objectBounds = null)
     {
         if (!ctm.IsInvertible)
         {
             return;
         }
-        var bounds = path.Bounds();
+        var bounds = objectBounds ?? path.Bounds();
         if (state.Fill.Kind != PaintKind.None)
         {
             foreach (Polyline line in path.Flatten(ctm, Tolerance))
@@ -667,7 +726,18 @@ internal sealed class SvgRenderer : IDisposable
         {
             return null;
         }
-        if (Shapes.Build(node, _viewport) is { } path)
+        SvgPath? shape = Shapes.Build(node, _viewport);
+        if (node.Name == "text")
+        {
+            if (_doc.LaidOut(node, _viewport)?.Bounds is not { } tb)
+            {
+                return null;
+            }
+            shape = new SvgPath();
+            shape.MoveTo(tb.Min);
+            shape.LineTo(tb.Max);
+        }
+        if (shape is { } path)
         {
             (Vector2 Min, Vector2 Max)? local = path.Bounds();
             if (local is not { } b)
