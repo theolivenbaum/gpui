@@ -111,6 +111,27 @@ internal static unsafe partial class XSync
     [LibraryImport(Lib)] public static partial int XSyncDestroyCounter(nint display, nuint counter);
 }
 
+/// <summary>The SHAPE extension (libXext.so.6): input regions.</summary>
+[SupportedOSPlatform("linux")]
+internal static unsafe partial class XShape
+{
+    private const string Lib = "libXext.so.6";
+
+    public const int ShapeInput = 2, ShapeSet = 0, Unsorted = 0;
+
+    [LibraryImport(Lib)] public static partial int XShapeQueryExtension(nint display, int* eventBase, int* errorBase);
+    [LibraryImport(Lib)] public static partial void XShapeCombineRectangles(nint display, nuint window, int destKind, int xOff, int yOff, XRectangle* rectangles, int count, int op, int ordering);
+    [LibraryImport(Lib)] public static partial void XShapeCombineMask(nint display, nuint window, int destKind, int xOff, int yOff, nuint mask, int op);
+    [LibraryImport(Lib)] public static partial XRectangle* XShapeGetRectangles(nint display, nuint window, int kind, int* count, int* ordering);
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct XRectangle
+{
+    public short X, Y;
+    public ushort Width, Height;
+}
+
 /// <summary>A 64-bit sync counter value, high word first (XSyncValue).</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal readonly record struct XSyncValue(int Hi, uint Lo)
@@ -129,10 +150,11 @@ internal static unsafe partial class XInput2
     [LibraryImport(Lib)] public static partial XIDeviceInfo* XIQueryDevice(nint display, int deviceId, int* count);
     [LibraryImport(Lib)] public static partial void XIFreeDeviceInfo(XIDeviceInfo* info);
     [LibraryImport(Lib)] public static partial int XIUngrabDevice(nint display, int deviceId, nuint time);
+    [LibraryImport(Lib)] public static partial XIEventMask* XIGetSelectedEvents(nint display, nuint window, int* count);
 
     public const int XIAllDevices = 0, XIAllMasterDevices = 1;
     public const int XI_DeviceChanged = 1, XI_ButtonPress = 4, XI_ButtonRelease = 5, XI_Motion = 6, XI_Enter = 7, XI_Leave = 8,
-        XI_HierarchyChanged = 11;
+        XI_HierarchyChanged = 11, XI_GesturePinchBegin = 27, XI_GesturePinchUpdate = 28, XI_GesturePinchEnd = 29;
     public const int XIMasterPointer = 1, XISlavePointer = 3;
     public const int XIScrollClass = 3;
     public const int XIScrollTypeVertical = 1, XIScrollTypeHorizontal = 2;
@@ -169,6 +191,30 @@ internal unsafe struct XIDeviceEvent
     [FieldOffset(172)] public int ModsLatched;
     [FieldOffset(176)] public int ModsLocked;
     [FieldOffset(180)] public int ModsEffective;
+}
+
+/// <summary>XIGesturePinchEvent (XI 2.4 XI_GesturePinchBegin/Update/End), LP64 layout.</summary>
+[StructLayout(LayoutKind.Explicit, Size = 208)]
+internal struct XIGesturePinchEvent
+{
+    [FieldOffset(0)] public int Type;
+    [FieldOffset(32)] public int Extension;
+    [FieldOffset(36)] public int EvType;
+    [FieldOffset(40)] public nuint Time;
+    [FieldOffset(48)] public int DeviceId;
+    [FieldOffset(52)] public int SourceId;
+    /// <summary>The number of touches.</summary>
+    [FieldOffset(56)] public int Detail;
+    [FieldOffset(72)] public nuint EventWindow;
+    [FieldOffset(104)] public double EventX;
+    [FieldOffset(112)] public double EventY;
+    /// <summary>The absolute scale since the gesture began (1 at the start).</summary>
+    [FieldOffset(152)] public double Scale;
+    [FieldOffset(168)] public int Flags;
+    [FieldOffset(172)] public int ModsBase;
+    [FieldOffset(176)] public int ModsLatched;
+    [FieldOffset(180)] public int ModsLocked;
+    [FieldOffset(184)] public int ModsEffective;
 }
 
 /// <summary>XIEnterEvent (XI_Enter, XI_Leave), LP64 layout.</summary>

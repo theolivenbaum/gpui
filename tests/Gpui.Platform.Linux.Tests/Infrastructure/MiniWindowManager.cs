@@ -20,7 +20,8 @@ public sealed unsafe class MiniWindowManager : IDisposable
     private readonly nuint _check;
 
     /// <param name="supportsFrameExtents">Advertise _GTK_FRAME_EXTENTS in _NET_SUPPORTED (what client-side decorations need).</param>
-    public MiniWindowManager(XvfbServer server, bool supportsFrameExtents = false)
+    /// <param name="supportsMoveResizeWindow">Advertise _NET_MOVERESIZE_WINDOW (recorded, not applied).</param>
+    public MiniWindowManager(XvfbServer server, bool supportsFrameExtents = false, bool supportsMoveResizeWindow = false)
     {
         _x = new XClient(server.Display!);
         _screenWidth = server.Width;
@@ -33,6 +34,10 @@ public sealed unsafe class MiniWindowManager : IDisposable
         nuint[] supported = supportsFrameExtents
             ? [_x.Atom("_NET_WM_STATE"), _x.Atom("_NET_WM_MOVERESIZE"), _x.Atom("_GTK_FRAME_EXTENTS"), _x.Atom("_GTK_SHOW_WINDOW_MENU")]
             : [_x.Atom("_NET_WM_STATE"), _x.Atom("_NET_WM_MOVERESIZE")];
+        if (supportsMoveResizeWindow)
+        {
+            supported = [.. supported, _x.Atom("_NET_MOVERESIZE_WINDOW")];
+        }
         fixed (nuint* p = supported)
         {
             Xlib.XChangeProperty(d, _x.Root, _x.Atom("_NET_SUPPORTED"), Xlib.XA_ATOM, 32, Xlib.PropModeReplace, (byte*)p, supported.Length);

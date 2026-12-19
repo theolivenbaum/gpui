@@ -375,5 +375,27 @@ public sealed unsafe partial class XClient : IDisposable
     /// <summary>A format-32 property as unsigned values (CARDINAL arrays such as _NET_WM_ICON).</summary>
     public nuint[] CardinalProperty(nuint window, string name) => AtomProperty(window, name);
 
+    [LibraryImport("libXext.so.6")]
+    private static partial short* XShapeGetRectangles(nint display, nuint window, int kind, int* count, int* ordering);
+
+    /// <summary>The window's input shape (SHAPE kind 2) as (x, y, width, height) rectangles.</summary>
+    public (int X, int Y, int Width, int Height)[] InputShape(nuint window)
+    {
+        int count, ordering;
+        Sync();
+        short* rects = XShapeGetRectangles(Display, window, 2, &count, &ordering);
+        var result = new (int, int, int, int)[count];
+        for (int i = 0; i < count; i++)
+        {
+            short* r = rects + (i * 4);
+            result[i] = (r[0], r[1], (ushort)r[2], (ushort)r[3]);
+        }
+        if (rects != null)
+        {
+            Xlib.XFree((nint)rects);
+        }
+        return result;
+    }
+
     public void Dispose() => Xlib.XCloseDisplay(Display);
 }

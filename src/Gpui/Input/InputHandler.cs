@@ -103,5 +103,13 @@ internal sealed class PlatformInputHandlerAdapter(Window window, IInputHandler h
 
     public string? TextForRange(Range range) => Update(() => Handler.TextForRange(range, out _, window, window.App));
 
+    public string? TextForRange(Range range, out Range adjustedRange)
+    {
+        Range? adjusted = null;
+        string? text = Update(() => Handler.TextForRange(range, out adjusted, window, window.App));
+        adjustedRange = adjusted ?? range;
+        return text;
+    }
+
     public int? CharacterIndexForPoint(Point<Pixels> point) => Update(() => Handler.CharacterIndexForPoint(point, window, window.App));
 }

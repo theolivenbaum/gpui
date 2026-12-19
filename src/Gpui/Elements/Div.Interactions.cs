@@ -20,6 +20,7 @@ public partial class Div
     private int? _tabIndex;
     private bool _tabGroup;
     private WindowControlArea? _windowControlArea;
+    private List<(DispatchPhase Phase, Action<PinchEvent, Window, App> Handler)>? _pinchListeners;
 
     private sealed record DragListener(object Value, Func<Point<Pixels>, Window, App, IIntoElement> Render);
 
@@ -36,11 +37,13 @@ public partial class Div
         _tabIndex = null;
         _tabGroup = false;
         _windowControlArea = null;
+        _pinchListeners = null;
     }
 
     private bool HasExtendedInteractivity =>
         _group is not null || _tooltip is not null || _dragListener is not null || _dropListeners is not null
-        || _dragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null || _windowControlArea is not null;
+        || _dragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null || _windowControlArea is not null
+        || _pinchListeners is not null;
 
     /// <summary>Whether this div's paint-time style depends on hit testing (and must be recomputed in paint).</summary>
     private bool HasPaintTimeStyles => _groupHoverStyle is not null || _groupActiveStyle is not null || _dragOverStyles is not null;
@@ -189,8 +192,35 @@ public partial class Div
         }
     }
 
+    /// <summary>Runs <paramref name="handler"/> for pinch gestures over this element, in the bubble phase (Rust's <c>on_pinch</c>).</summary>
+    public Div OnPinch(Action<PinchEvent, Window, App> handler)
+    {
+        (_pinchListeners ??= []).Add((DispatchPhase.Bubble, handler));
+        return this;
+    }
+
+    /// <summary>Runs <paramref name="handler"/> for every pinch gesture in the capture phase, wherever it is (Rust's <c>capture_pinch</c>).</summary>
+    public Div CapturePinch(Action<PinchEvent, Window, App> handler)
+    {
+        (_pinchListeners ??= []).Add((DispatchPhase.Capture, handler));
+        return this;
+    }
+
     private void RegisterExtendedMouseListeners(Hitbox hitbox, Window window)
     {
+        if (_pinchListeners is { } pinches)
+        {
+            window.OnMouseEvent<PinchEvent>((e, phase, w, cx) =>
+            {
+                foreach (var (listenerPhase, handler) in pinches)
+                {
+                    if (phase == listenerPhase && (phase == DispatchPhase.Capture || hitbox.IsHovered(w)))
+                    {
+                        handler(e, w, cx);
+                    }
+                }
+            });
+        }
         if (_windowControlArea is { } controlArea)
         {
             window.InsertWindowControlHitbox(controlArea, hitbox);

@@ -32,7 +32,7 @@ public readonly record struct PortalReply<T>(PortalOutcome Outcome, T? Value)
 /// xdg-open). Results complete on the thread pool.
 /// </remarks>
 [SupportedOSPlatform("linux")]
-public sealed class XdgDesktopPortal : IDisposable
+public sealed partial class XdgDesktopPortal : IDisposable
 {
     public const string ServiceName = "org.freedesktop.portal.Desktop";
     public const string ObjectPath = "/org/freedesktop/portal/desktop";
@@ -96,7 +96,8 @@ public sealed class XdgDesktopPortal : IDisposable
     /// Calls a request-style portal method (one returning a <c>Request</c> handle) and waits for its
     /// <c>Response</c> signal. <paramref name="options"/> gets a <c>handle_token</c>.
     /// </summary>
-    private async Task<PortalReply<Dictionary<object, object>>> RequestAsync(string iface, string member, string signature, object[] args, Dictionary<string, DBusVariant> options, CancellationToken cancellationToken)
+    private async Task<PortalReply<Dictionary<object, object>>> RequestAsync(string iface, string member, string signature, object[] args, Dictionary<string, DBusVariant> options, CancellationToken cancellationToken,
+        IReadOnlyList<Microsoft.Win32.SafeHandles.SafeFileHandle>? fds = null)
     {
         DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
         if (bus is null)
@@ -130,7 +131,22 @@ public sealed class XdgDesktopPortal : IDisposable
         try
         {
             subscription = await bus.SubscribeAsync(new DBusSignalMatch(ServiceName, null, RequestInterface, "Response"), OnResponse, cancellationToken).ConfigureAwait(false);
-            DBusMessage reply = await bus.CallAsync(DBusMessage.MethodCall(ServiceName, ObjectPath, iface, member, signature, [.. args, options]), cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (fds is { Count: > 0 } && !bus.SupportsUnixFds)
+            {
+                return PortalReply<Dictionary<object, object>>.Unavailable;
+            }
+            var call = new DBusMessage
+            {
+                Type = DBusMessageType.MethodCall,
+                Destination = ServiceName,
+                Path = ObjectPath,
+                Interface = iface,
+                Member = member,
+                Signature = signature,
+                Body = [.. args, options],
+                UnixFdHandles = fds ?? [],
+            };
+            DBusMessage reply = await bus.CallAsync(call, cancellationToken: cancellationToken).ConfigureAwait(false);
             lock (early)
             {
                 handle = ((DBusObjectPath)reply.Body[0]).Value;
@@ -231,6 +247,43 @@ public sealed class XdgDesktopPortal : IDisposable
         return reply.Outcome;
     }
 
+    private const int OPath = 0x200000, OCloexec = 0x80000;
+
+    [System.Runtime.InteropServices.LibraryImport("libc", SetLastError = true, StringMarshalling = System.Runtime.InteropServices.StringMarshalling.Utf8)]
+    private static partial int open(string path, int flags);
+
+    /// <summary>An <c>O_PATH</c> descriptor for <paramref name="path"/> (what the portal's fd arguments accept), or null.</summary>
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle? OpenPathHandle(string path)
+    {
+        // SAFETY: open has no memory preconditions; a negative result is checked.
+        int fd = open(path, OPath | OCloexec);
+        return fd < 0 ? null : new Microsoft.Win32.SafeHandles.SafeFileHandle(fd, ownsHandle: true);
+    }
+
+    /// <summary>
+    /// <c>OpenURI.OpenFile</c>/<c>OpenDirectory</c>: hands the portal a descriptor for <paramref name="path"/>
+    /// (unix fd passing), so sandboxed apps can open files the portal can't see by name. OpenDirectory
+    /// shows the file in its folder (Rust's <c>reveal_path</c>).
+    /// </summary>
+    private async Task<PortalOutcome> OpenPathAsync(string member, string parentWindow, string path, CancellationToken cancellationToken)
+    {
+        using Microsoft.Win32.SafeHandles.SafeFileHandle? handle = OpenPathHandle(path);
+        if (handle is null)
+        {
+            return PortalOutcome.Failed;
+        }
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, member, "sha{sv}", [parentWindow, new DBusUnixFd(0)], [], cancellationToken, [handle]).ConfigureAwait(false);
+        return reply.Outcome;
+    }
+
+    /// <summary><c>OpenURI.OpenFile</c> with a descriptor for <paramref name="path"/>: opens it with the default application.</summary>
+    public Task<PortalOutcome> OpenFileAsync(string parentWindow, string path, CancellationToken cancellationToken = default) =>
+        OpenPathAsync("OpenFile", parentWindow, path, cancellationToken);
+
+    /// <summary><c>OpenURI.OpenDirectory</c> with a descriptor for <paramref name="path"/>: shows it in the file manager.</summary>
+    public Task<PortalOutcome> OpenDirectoryAsync(string parentWindow, string path, CancellationToken cancellationToken = default) =>
+        OpenPathAsync("OpenDirectory", parentWindow, path, cancellationToken);
+
     /// <summary>Maps the portal's <c>color-scheme</c> (0 no preference, 1 prefer dark, 2 prefer light) to an appearance, as Rust does.</summary>
     public static WindowAppearance AppearanceFromColorScheme(uint scheme) => scheme == 1 ? WindowAppearance.Dark : WindowAppearance.Light;
 
@@ -296,6 +349,122 @@ public sealed class XdgDesktopPortal : IDisposable
         }
     }
 
+    public const string GnomeInterfaceNamespace = "org.gnome.desktop.interface";
+    public const string GnomeWmPreferencesNamespace = "org.gnome.desktop.wm.preferences";
+
+    /// <summary>Reads one setting (<c>ReadOne</c>, else the deprecated <c>Read</c>) and unwraps its variants. Null if unavailable.</summary>
+    public async Task<object?> ReadSettingAsync(string ns, string key, CancellationToken cancellationToken = default)
+    {
+        DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
+        if (bus is null)
+        {
+            return null;
+        }
+        foreach (string member in (string[])["ReadOne", "Read"])
+        {
+            try
+            {
+                DBusMessage reply = await bus.CallAsync(DBusMessage.MethodCall(ServiceName, ObjectPath, SettingsInterface, member, "ss", ns, key), cancellationToken: cancellationToken).ConfigureAwait(false);
+                return reply.Body.Count > 0 ? Unwrap(reply.Body[0]) : null;
+            }
+            catch (DBusException e) when (e.ErrorName == DBusException.UnknownMethod && member == "ReadOne")
+            {
+                // Settings version 1 has only Read.
+            }
+            catch (DBusException)
+            {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static object Unwrap(object value) => value is DBusVariant variant ? Unwrap(variant.Value) : value;
+
+    /// <summary>GNOME's <c>text-scaling-factor</c> as GPUI uses it: clamped to [0.5, 3], null when it isn't a factor (Rust's <c>text_scale_factor</c>).</summary>
+    public static float? TextScaleFactor(double value) =>
+        !double.IsFinite(value) || value <= 0 ? null : Math.Clamp((float)value, 0.5f, 3f);
+
+    /// <summary>
+    /// Follows the desktop settings GPUI reads from the portal (Rust's <c>XDPEventSource</c>): color-scheme,
+    /// GNOME's cursor-theme, cursor-size, button-layout and text-scaling-factor. Subscribes first so no
+    /// change is missed, then reads each current value; callbacks run on <paramref name="dispatcher"/>'s
+    /// main thread. Returns the subscription (null without a bus).
+    /// </summary>
+    public async Task<IDisposable?> FollowSettingsAsync(Gpui.Scheduler.IDispatcher dispatcher, DesktopSettingsHandlers handlers)
+    {
+        void Post(Action action) =>
+            dispatcher.DispatchOnMainThread(new Gpui.Scheduler.Runnable(state => ((Action)state!)(), action), Gpui.Scheduler.Priority.High);
+        void Apply(string ns, string key, object value)
+        {
+            switch (ns, key, value)
+            {
+                case (AppearanceNamespace, ColorSchemeKey, _) when ColorSchemeValue(value) is { } scheme:
+                    if (handlers.Appearance is { } appearance)
+                    {
+                        Post(() => appearance(AppearanceFromColorScheme(scheme)));
+                    }
+                    break;
+                case (GnomeInterfaceNamespace, "cursor-theme", string theme):
+                    if (handlers.CursorTheme is { } cursorTheme)
+                    {
+                        Post(() => cursorTheme(theme));
+                    }
+                    break;
+                case (GnomeInterfaceNamespace, "cursor-size", int size):
+                    if (handlers.CursorSize is { } cursorSize && size > 0)
+                    {
+                        Post(() => cursorSize(size));
+                    }
+                    break;
+                case (GnomeWmPreferencesNamespace, "button-layout", string layout):
+                    if (handlers.ButtonLayout is { } buttonLayout)
+                    {
+                        Post(() => buttonLayout(layout));
+                    }
+                    break;
+                case (GnomeInterfaceNamespace, "text-scaling-factor", double factor):
+                    if (handlers.TextScaleFactor is { } textScale && TextScaleFactor(factor) is { } clamped)
+                    {
+                        Post(() => textScale(clamped));
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
+        if (bus is null)
+        {
+            return null;
+        }
+        IDisposable watch;
+        try
+        {
+            watch = await bus.SubscribeAsync(new DBusSignalMatch(ServiceName, ObjectPath, SettingsInterface, "SettingChanged"), signal =>
+            {
+                if (signal.Signature == "ssv")
+                {
+                    Apply((string)signal.Body[0], (string)signal.Body[1], Unwrap(signal.Body[2]));
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (DBusException)
+        {
+            return null;
+        }
+        foreach ((string ns, string key) in ((string, string)[])[
+            (AppearanceNamespace, ColorSchemeKey), (GnomeInterfaceNamespace, "cursor-theme"), (GnomeInterfaceNamespace, "cursor-size"),
+            (GnomeWmPreferencesNamespace, "button-layout"), (GnomeInterfaceNamespace, "text-scaling-factor")])
+        {
+            if (await ReadSettingAsync(ns, key).ConfigureAwait(false) is { } value)
+            {
+                Apply(ns, key, value);
+            }
+        }
+        return watch;
+    }
+
     /// <summary>
     /// Follows <c>color-scheme</c> for a platform: subscribes first so no change is missed, then reads
     /// the current value, and calls <paramref name="apply"/> on <paramref name="dispatcher"/>'s main
@@ -337,3 +506,11 @@ public sealed class XdgDesktopPortal : IDisposable
         }
     }
 }
+
+/// <summary>What a platform does with each desktop setting from the portal; null handlers ignore it.</summary>
+public sealed record DesktopSettingsHandlers(
+    Action<WindowAppearance>? Appearance = null,
+    Action<string>? CursorTheme = null,
+    Action<int>? CursorSize = null,
+    Action<string>? ButtonLayout = null,
+    Action<float>? TextScaleFactor = null);

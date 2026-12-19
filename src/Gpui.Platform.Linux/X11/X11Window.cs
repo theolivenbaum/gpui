@@ -16,7 +16,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private const float DoubleClickDistance = 5f;
 
     private readonly X11Platform _platform;
-    private readonly SoftwareRenderer _renderer = new();
+    private readonly SoftwareRenderer _renderer;
     private readonly Framebuffer _framebuffer = new();
     private readonly X11Surface _surface;
     private X11VulkanPresenter? _vulkan;
@@ -54,6 +54,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     public X11Window(X11Platform platform, WindowParams parameters)
     {
         _platform = platform;
+        _renderer = new SoftwareRenderer(executor: platform.RenderExecutor);
         WindowOptions options = parameters.Options;
         _bounds = parameters.Bounds;
         float scale = platform.ScaleFactor;
@@ -388,6 +389,85 @@ internal sealed unsafe class X11Window : IPlatformWindow
     {
         float s = ScaleFactor;
         Xlib.XResizeWindow(_platform.Display, XWindow, (uint)Math.Max(1, MathF.Round(size.Width.Value * s)), (uint)Math.Max(1, MathF.Round(size.Height.Value * s)));
+        Xlib.XFlush(_platform.Display);
+    }
+
+    /// <summary>
+    /// Moves and resizes (Rust's <c>set_bounds</c>): <c>_NET_MOVERESIZE_WINDOW</c> with static gravity
+    /// for mapped windows when the WM supports it, so the origin is the client's and not its frame's;
+    /// otherwise a plain ConfigureWindow. The ConfigureNotify that follows reports the result.
+    /// </summary>
+    public void SetBounds(Bounds<Pixels> bounds, DisplayId? displayId)
+    {
+        if (_wmState.Fullscreen || IsMaximized || _disposed)
+        {
+            return;
+        }
+        float s = ScaleFactor;
+        int x = (int)MathF.Round(bounds.Origin.X.Value * s);
+        int y = (int)MathF.Round(bounds.Origin.Y.Value * s);
+        int width = Math.Max(1, (int)MathF.Round(bounds.Size.Width.Value * s));
+        int height = Math.Max(1, (int)MathF.Round(bounds.Size.Height.Value * s));
+        if (_mapped && Kind != WindowKind.PopUp && _platform.SupportsNetMoveResizeWindow())
+        {
+            const nint StaticGravity = 10, FlagX = 1 << 8, FlagY = 1 << 9, FlagWidth = 1 << 10, FlagHeight = 1 << 11, SourceApplication = 1 << 12;
+            _platform.SendClientMessage(_platform.Root, XWindow, _platform.Atoms.NetMoveResizeWindow,
+                Xlib.SubstructureRedirectMask | Xlib.SubstructureNotifyMask,
+                StaticGravity | FlagX | FlagY | FlagWidth | FlagHeight | SourceApplication, x, y, width, height);
+        }
+        else
+        {
+            Xlib.XMoveResizeWindow(_platform.Display, XWindow, x, y, (uint)width, (uint)height);
+        }
+        Xlib.XFlush(_platform.Display);
+    }
+
+    /// <summary>Restricts pointer input to <paramref name="region"/> with the SHAPE extension's input kind (Rust's <c>set_input_region</c>).</summary>
+    public void SetInputRegion(IReadOnlyList<Bounds<Pixels>>? region)
+    {
+        if (!_platform.HasShape || _disposed)
+        {
+            return;
+        }
+        nint display = _platform.Display;
+        if (region is null)
+        {
+            // A None mask resets the input shape to the window's bounding shape.
+            XShape.XShapeCombineMask(display, XWindow, XShape.ShapeInput, 0, 0, 0, XShape.ShapeSet);
+        }
+        else
+        {
+            float s = ScaleFactor;
+            Span<XRectangle> rects = region.Count <= 32 ? stackalloc XRectangle[region.Count] : new XRectangle[region.Count];
+            int count = 0;
+            foreach (Bounds<Pixels> rect in region)
+            {
+                int x = (int)MathF.Round(rect.Origin.X.Value * s), y = (int)MathF.Round(rect.Origin.Y.Value * s);
+                int w = (int)MathF.Round(rect.Size.Width.Value * s), h = (int)MathF.Round(rect.Size.Height.Value * s);
+                if (w <= 0 || h <= 0)
+                {
+                    continue;
+                }
+                if (x is < short.MinValue or > short.MaxValue || y is < short.MinValue or > short.MaxValue || w > ushort.MaxValue || h > ushort.MaxValue)
+                {
+                    // Beyond X11's 16-bit coordinates (Rust logs and gives up too).
+                    return;
+                }
+                rects[count++] = new XRectangle { X = (short)x, Y = (short)y, Width = (ushort)w, Height = (ushort)h };
+            }
+            fixed (XRectangle* p = rects)
+            {
+                // SAFETY: p holds count rectangles for the call; Xlib copies them into the request.
+                XShape.XShapeCombineRectangles(display, XWindow, XShape.ShapeInput, 0, 0, p, count, XShape.ShapeSet, XShape.Unsorted);
+            }
+        }
+        Xlib.XFlush(display);
+    }
+
+    /// <summary>Rings the X server's bell (Rust's <c>play_system_bell</c>).</summary>
+    public void PlaySystemBell()
+    {
+        Xlib.XBell(_platform.Display, 0);
         Xlib.XFlush(_platform.Display);
     }
 
@@ -1177,6 +1257,20 @@ internal sealed unsafe class X11Window : IPlatformWindow
         {
             DispatchScroll(position, delta);
         }
+    }
+
+    /// <summary>A pinch gesture step at device position (<paramref name="x"/>, <paramref name="y"/>).</summary>
+    internal void HandlePinch(double x, double y, float delta, Modifiers modifiers, TouchPhase phase)
+    {
+        float s = ScaleFactor;
+        var position = new Point<Pixels>((float)(x / s), (float)(y / s));
+        Modifiers = modifiers;
+        if (IsBlocked)
+        {
+            return;
+        }
+        MousePosition = position;
+        Dispatch(new PinchEvent(position, delta, modifiers, phase));
     }
 
     internal void HandleXIButton(XIDeviceEvent* evt, bool pressed, bool sourceHasSmoothScrolling)

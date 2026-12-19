@@ -60,7 +60,48 @@ public sealed class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem?
 
     public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Task.FromResult<string?>(null);
 
-    public KeyboardLayout KeyboardLayout => new("gpui.keyboard.example", "gpui.keyboard.example");
+    public KeyboardLayout KeyboardLayout { get; set; } = new("gpui.keyboard.example", "gpui.keyboard.example");
+
+    private Action? _keyboardLayoutChanged;
+    private Action? _textScaleFactorChanged;
+    private Action? _buttonLayoutChanged;
+
+    public void OnKeyboardLayoutChange(Action callback) => _keyboardLayoutChanged = callback;
+
+    public void OnTextScaleFactorChange(Action callback) => _textScaleFactorChanged = callback;
+
+    public void OnButtonLayoutChange(Action callback) => _buttonLayoutChanged = callback;
+
+    public float TextScaleFactor { get; private set; } = 1f;
+
+    public WindowButtonLayout? ButtonLayout { get; private set; }
+
+    public List<string> RevealedPaths { get; } = [];
+
+    public List<string> OpenedPaths { get; } = [];
+
+    public void RevealPath(string path) => RevealedPaths.Add(path);
+
+    public void OpenWithSystem(string path) => OpenedPaths.Add(path);
+
+    /// <summary>Switches the keyboard layout and tells the app, as an OS layout switch would.</summary>
+    public void SimulateKeyboardLayoutChange(KeyboardLayout layout)
+    {
+        KeyboardLayout = layout;
+        _keyboardLayoutChanged?.Invoke();
+    }
+
+    public void SimulateTextScaleFactorChange(float factor)
+    {
+        TextScaleFactor = factor;
+        _textScaleFactorChanged?.Invoke();
+    }
+
+    public void SimulateButtonLayoutChange(WindowButtonLayout? layout)
+    {
+        ButtonLayout = layout;
+        _buttonLayoutChanged?.Invoke();
+    }
 }
 
 public sealed class TestDisplay : IPlatformDisplay
@@ -148,6 +189,15 @@ public sealed class TestWindow(WindowParams options) : IPlatformWindow
     public void StartWindowMove() => WindowMoves++;
 
     public void StartWindowResize(ResizeEdge edge) => LastResizeEdge = edge;
+
+    /// <summary>The last input region GPUI set (null: the whole window).</summary>
+    public IReadOnlyList<Bounds<Pixels>>? InputRegion { get; private set; }
+
+    public int SystemBells { get; private set; }
+
+    public void SetInputRegion(IReadOnlyList<Bounds<Pixels>>? region) => InputRegion = region;
+
+    public void PlaySystemBell() => SystemBells++;
 
     public void Draw(Scene scene)
     {

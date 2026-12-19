@@ -70,11 +70,19 @@ internal static unsafe class Protocol
     public static readonly WlInterface* BackgroundEffectManager = Alloc();
     public static readonly WlInterface* BackgroundEffectSurface = Alloc();
 
+    // xdg-system-bell-v1, xdg-foreign-unstable-v2, pointer-gestures-unstable-v1.
+    public static readonly WlInterface* SystemBell = Alloc();
+    public static readonly WlInterface* XdgExporter = Alloc();
+    public static readonly WlInterface* XdgExported = Alloc();
+    public static readonly WlInterface* PointerGestures = Alloc();
+    public static readonly WlInterface* PointerGesturePinch = Alloc();
+
     /// <summary>Highest versions the tables describe; we bind <c>min(advertised, this)</c>.</summary>
     public const uint CompositorVersion = 6, ShmVersion = 1, SeatVersion = 5, OutputVersion = 4,
         DataDeviceManagerVersion = 3, XdgWmBaseVersion = 5, DecorationManagerVersion = 1, ViewporterVersion = 1,
         FractionalScaleManagerVersion = 1, PrimarySelectionDeviceManagerVersion = 1, ActivationVersion = 1,
-        TextInputManagerVersion = 1, CursorShapeManagerVersion = 1, KdeBlurManagerVersion = 1, BackgroundEffectManagerVersion = 1;
+        TextInputManagerVersion = 1, CursorShapeManagerVersion = 1, KdeBlurManagerVersion = 1, BackgroundEffectManagerVersion = 1,
+        SystemBellVersion = 1, XdgExporterVersion = 1, PointerGesturesVersion = 1;
 
     static Protocol()
     {
@@ -232,6 +240,16 @@ internal static unsafe class Protocol
             [M("capabilities", "u")]);
         Define(BackgroundEffectSurface, "ext_background_effect_surface_v1", 1,
             [M("destroy", ""), M("set_blur_region", "?o", Region)], []);
+
+        Define(SystemBell, "xdg_system_bell_v1", 1, [M("destroy", ""), M("ring", "?o", Surface)], []);
+        Define(XdgExporter, "zxdg_exporter_v2", 1, [M("destroy", ""), M("export_toplevel", "no", XdgExported, Surface)], []);
+        Define(XdgExported, "zxdg_exported_v2", 1, [M("destroy", "")], [M("handle", "s")]);
+        // Swipe and hold gestures aren't used; their requests are listed (unbound) so opcodes line up.
+        Define(PointerGestures, "zwp_pointer_gestures_v1", 1,
+            [M("get_swipe_gesture", "no", n, Pointer), M("get_pinch_gesture", "no", PointerGesturePinch, Pointer)], []);
+        Define(PointerGesturePinch, "zwp_pointer_gesture_pinch_v1", 1,
+            [M("destroy", "")],
+            [M("begin", "uuou", n, n, Surface, n), M("update", "uffff"), M("end", "uui")]);
     }
 
     /// <summary>
@@ -374,6 +392,11 @@ internal static class Op
     public const uint BackgroundEffectManagerDestroy = 0, BackgroundEffectManagerGetBackgroundEffect = 1;
     public const uint BackgroundEffectSurfaceDestroy = 0, BackgroundEffectSurfaceSetBlurRegion = 1;
     public const uint RegionDestroy = 0, RegionAdd = 1;
+    public const uint SystemBellDestroy = 0, SystemBellRing = 1;
+    public const uint XdgExporterDestroy = 0, XdgExporterExportToplevel = 1;
+    public const uint XdgExportedDestroy = 0;
+    public const uint PointerGesturesGetPinchGesture = 1;
+    public const uint PointerGesturePinchDestroy = 0;
     public const uint CompositorCreateRegion = 1;
     public const uint DataSourceSetActions = 2;
     public const uint DataDeviceStartDrag = 0;

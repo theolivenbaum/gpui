@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Gpui.Platform.Linux.DBus;
 
@@ -75,6 +76,7 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
     private readonly List<(DBusSignalMatch Match, Action<DBusMessage> Handler)> _signalHandlers = [];
     private readonly CancellationTokenSource _closing = new();
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Queue<SafeFileHandle> _receivedFds = new();
     private int _serial;
     private int _disposed;
 
@@ -90,6 +92,9 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
     public Task Closed => _closed.Task;
 
     public bool IsConnected => !_closed.Task.IsCompleted;
+
+    /// <summary>Whether the bus agreed to pass unix file descriptors (<c>NEGOTIATE_UNIX_FD</c>).</summary>
+    public bool SupportsUnixFds { get; private set; }
 
     /// <summary>
     /// Serves incoming method calls (objects this connection exports). The handler sends replies
@@ -218,6 +223,8 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
             throw new DBusException(DBusException.Disconnected, $"Authentication failed: {reply}");
         }
         ServerGuid = reply[3..].Trim();
+        await SendRawAsync("NEGOTIATE_UNIX_FD\r\n", cancellationToken).ConfigureAwait(false);
+        SupportsUnixFds = await ReadLineAsync(cancellationToken).ConfigureAwait(false) == "AGREE_UNIX_FD";
         await SendRawAsync("BEGIN\r\n", cancellationToken).ConfigureAwait(false);
     }
 
@@ -276,7 +283,25 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
                 {
                     break;
                 }
-                Dispatch(DBusMessage.Parse(data));
+                DBusMessage parsed = DBusMessage.Parse(data);
+                if (parsed.UnixFds > 0)
+                {
+                    // The descriptors arrived with the message's bytes, in order.
+                    var fds = new List<SafeFileHandle>((int)parsed.UnixFds);
+                    lock (_receivedFds)
+                    {
+                        while (fds.Count < parsed.UnixFds && _receivedFds.TryDequeue(out SafeFileHandle? fd))
+                        {
+                            fds.Add(fd);
+                        }
+                    }
+                    if (fds.Count < parsed.UnixFds)
+                    {
+                        throw new DBusProtocolException($"The message announces {parsed.UnixFds} file descriptors, {fds.Count} arrived.");
+                    }
+                    parsed = DBusMessage.Parse(data, fds);
+                }
+                Dispatch(parsed);
             }
         }
         catch (Exception e) when (e is SocketException or IOException or ObjectDisposedException or OperationCanceledException or DBusProtocolException)
@@ -291,7 +316,13 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
         int received = 0;
         while (received < buffer.Length)
         {
-            int read = await _socket.ReceiveAsync(buffer[received..], SocketFlags.None, _closing.Token).ConfigureAwait(false);
+            int read = ReceiveWithFds(buffer.Span[received..]);
+            if (read < 0)
+            {
+                // Nothing to read yet: a zero-byte receive completes once data arrives, without consuming it.
+                await _socket.ReceiveAsync(Memory<byte>.Empty, SocketFlags.None, _closing.Token).ConfigureAwait(false);
+                continue;
+            }
             if (read == 0)
             {
                 return false;
@@ -386,7 +417,7 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
     {
         uint serial = NextSerial();
         message.Serial = serial;
-        await SendBytesAsync(message.Serialize(serial), cancellationToken).ConfigureAwait(false);
+        await SendBytesAsync(message.Serialize(serial), message.UnixFdHandles, cancellationToken).ConfigureAwait(false);
         return serial;
     }
 
@@ -397,8 +428,182 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
         return serial != 0 ? serial : (uint)Interlocked.Increment(ref _serial);
     }
 
-    private async Task SendBytesAsync(byte[] bytes, CancellationToken cancellationToken)
+    // ---- unix fd passing (SCM_RIGHTS) ------------------------------------------------------------
+
+    private const int SolSocket = 1, ScmRights = 1, MsgDontWait = 0x40, MsgNoSignal = 0x4000, MsgCmsgCloexec = 0x40000000;
+    private const int EAgain = 11, EIntr = 4;
+
+    /// <summary>struct msghdr, LP64.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct MsgHdr
     {
+        public void* Name;
+        public uint NameLength;
+        public void* Iov;
+        public nuint IovLength;
+        public void* Control;
+        public nuint ControlLength;
+        public int Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct IoVec
+    {
+        public void* Base;
+        public nuint Length;
+    }
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static unsafe partial nint recvmsg(int fd, MsgHdr* message, int flags);
+
+    [LibraryImport("libc", SetLastError = true)]
+    private static unsafe partial nint sendmsg(int fd, MsgHdr* message, int flags);
+
+    private int SocketFd => (int)_socket.SafeHandle.DangerousGetHandle();
+
+    private static int CmsgAlign(int length) => (length + 7) & ~7;
+
+    /// <summary>
+    /// One non-blocking recvmsg into <paramref name="buffer"/>, queuing any SCM_RIGHTS descriptors.
+    /// Returns the bytes read, 0 at end of stream, or -1 when nothing is available yet.
+    /// </summary>
+    private unsafe int ReceiveWithFds(Span<byte> buffer)
+    {
+        const int ControlSize = 512;
+        byte* control = stackalloc byte[ControlSize];
+        fixed (byte* pinned = buffer)
+        {
+            return ReceiveWithFds(pinned, buffer.Length, control, ControlSize);
+        }
+    }
+
+    private unsafe int ReceiveWithFds(byte* pinned, int bufferLength, byte* control, int controlSize)
+    {
+        var iov = new IoVec { Base = pinned, Length = (nuint)bufferLength };
+        var message = new MsgHdr { Iov = &iov, IovLength = 1, Control = control, ControlLength = (nuint)controlSize };
+        nint read;
+        while (true)
+        {
+            // SAFETY: message points at stack iov/control buffers and the pinned receive buffer for the call.
+            read = recvmsg(SocketFd, &message, MsgDontWait | MsgCmsgCloexec);
+            if (read >= 0)
+            {
+                break;
+            }
+            int errno = Marshal.GetLastPInvokeError();
+            if (errno == EIntr)
+            {
+                continue;
+            }
+            if (errno == EAgain)
+            {
+                return -1;
+            }
+            throw new IOException($"recvmsg failed (errno {errno}).");
+        }
+        // Walk the control messages (struct cmsghdr: size_t len, int level, int type, data).
+        int offset = 0;
+        while (offset + 16 <= (int)message.ControlLength)
+        {
+            int length = (int)*(nuint*)(control + offset);
+            if (length < 16 || offset + length > (int)message.ControlLength)
+            {
+                break;
+            }
+            if (*(int*)(control + offset + 8) == SolSocket && *(int*)(control + offset + 12) == ScmRights)
+            {
+                for (int i = 0; i < (length - 16) / 4; i++)
+                {
+                    lock (_receivedFds)
+                    {
+                        _receivedFds.Enqueue(new SafeFileHandle(*(int*)(control + offset + 16 + (i * 4)), ownsHandle: true));
+                    }
+                }
+            }
+            offset += CmsgAlign(length);
+        }
+        return (int)read;
+    }
+
+    /// <summary>Sends <paramref name="bytes"/> with <paramref name="fds"/> attached to the first byte (SCM_RIGHTS).</summary>
+    private async Task SendWithFdsAsync(byte[] bytes, IReadOnlyList<SafeFileHandle> fds, CancellationToken cancellationToken)
+    {
+        int sent;
+        while ((sent = SendFirstWithFds(bytes, fds)) < 0)
+        {
+            // The socket buffer is full (this runs off the main thread): wait briefly for it to drain.
+            cancellationToken.ThrowIfCancellationRequested();
+            _socket.Poll(TimeSpan.FromMilliseconds(100), SelectMode.SelectWrite);
+        }
+        while (sent < bytes.Length)
+        {
+            sent += await _socket.SendAsync(bytes.AsMemory(sent), SocketFlags.None, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private unsafe int SendFirstWithFds(byte[] bytes, IReadOnlyList<SafeFileHandle> fds)
+    {
+        int dataLength = fds.Count * 4;
+        int controlLength = CmsgAlign(16 + dataLength);
+        byte* control = stackalloc byte[controlLength];
+        new Span<byte>(control, controlLength).Clear();
+        *(nuint*)control = (nuint)(16 + dataLength);
+        *(int*)(control + 8) = SolSocket;
+        *(int*)(control + 12) = ScmRights;
+        var refs = new bool[fds.Count];
+        try
+        {
+            for (int i = 0; i < fds.Count; i++)
+            {
+                fds[i].DangerousAddRef(ref refs[i]);
+                *(int*)(control + 16 + (i * 4)) = (int)fds[i].DangerousGetHandle();
+            }
+            fixed (byte* data = bytes)
+            {
+                var iov = new IoVec { Base = data, Length = (nuint)bytes.Length };
+                var message = new MsgHdr { Iov = &iov, IovLength = 1, Control = control, ControlLength = (nuint)controlLength };
+                while (true)
+                {
+                    // SAFETY: message points at the pinned bytes and the stack control buffer; the kernel
+                    // duplicates the descriptors, which the AddRefs keep open for the call.
+                    nint sent = sendmsg(SocketFd, &message, MsgDontWait | MsgNoSignal);
+                    if (sent >= 0)
+                    {
+                        return (int)sent;
+                    }
+                    int errno = Marshal.GetLastPInvokeError();
+                    if (errno == EIntr)
+                    {
+                        continue;
+                    }
+                    if (errno == EAgain)
+                    {
+                        return -1;
+                    }
+                    throw new IOException($"sendmsg failed (errno {errno}).");
+                }
+            }
+        }
+        finally
+        {
+            for (int i = 0; i < fds.Count; i++)
+            {
+                if (refs[i])
+                {
+                    fds[i].DangerousRelease();
+                }
+            }
+        }
+    }
+
+    private Task SendBytesAsync(byte[] bytes, CancellationToken cancellationToken) => SendBytesAsync(bytes, [], cancellationToken);
+
+    private async Task SendBytesAsync(byte[] bytes, IReadOnlyList<SafeFileHandle> fds, CancellationToken cancellationToken)
+    {
+        if (fds.Count > 0 && !SupportsUnixFds)
+        {
+            throw new DBusException(DBusException.Failed, "The bus doesn't pass file descriptors.");
+        }
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -406,13 +611,18 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
             {
                 throw new DBusException(DBusException.Disconnected, "The connection is closed.");
             }
+            if (fds.Count > 0)
+            {
+                await SendWithFdsAsync(bytes, fds, cancellationToken).ConfigureAwait(false);
+                return;
+            }
             int sent = 0;
             while (sent < bytes.Length)
             {
                 sent += await _socket.SendAsync(bytes.AsMemory(sent), SocketFlags.None, cancellationToken).ConfigureAwait(false);
             }
         }
-        catch (Exception e) when (e is SocketException or ObjectDisposedException)
+        catch (Exception e) when (e is SocketException or ObjectDisposedException or IOException)
         {
             throw new DBusException(DBusException.Disconnected, e.Message);
         }
@@ -437,7 +647,7 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
         byte[] bytes = call.Serialize(serial);
         try
         {
-            await SendBytesAsync(bytes, cancellationToken).ConfigureAwait(false);
+            await SendBytesAsync(bytes, call.UnixFdHandles, cancellationToken).ConfigureAwait(false);
             using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutSource.CancelAfter(timeout ?? DefaultCallTimeout);
             try
@@ -539,6 +749,13 @@ public sealed partial class DBusConnection : IAsyncDisposable, IDisposable
         {
         }
         _socket.Dispose();
+        lock (_receivedFds)
+        {
+            while (_receivedFds.TryDequeue(out SafeFileHandle? fd))
+            {
+                fd.Dispose();
+            }
+        }
     }
 
     public void Dispose()

@@ -603,6 +603,8 @@ internal static unsafe class Listeners
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void TextInputDeleteSurroundingText(nint data, nint textInput, uint before, uint after)
     {
+        try { Target<WaylandPlatform>(data).OnTextInputDeleteSurrounding(before, after); }
+        catch (Exception e) { Capture(e); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -621,6 +623,46 @@ internal static unsafe class Listeners
     private static void BackgroundEffectCapabilities(nint data, nint manager, uint capabilities)
     {
         try { Target<WaylandPlatform>(data).BackgroundEffectCapabilities = capabilities; }
+        catch (Exception e) { Capture(e); }
+    }
+
+    // ---- zxdg_exported_v2 (xdg-foreign) -------------------------------------------------------
+
+    public static readonly nint* XdgExported = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, byte*, void>)&XdgExportedHandle);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void XdgExportedHandle(nint data, nint exported, byte* handle)
+    {
+        try { Target<WaylandWindow>(data).OnExportedHandle(Proxy.String(handle) ?? ""); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    // ---- zwp_pointer_gesture_pinch_v1 ---------------------------------------------------------
+
+    public static readonly nint* PointerGesturePinch = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, nint, uint, void>)&PinchBegin,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, int, int, int, int, void>)&PinchUpdate,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, uint, int, void>)&PinchEnd);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PinchBegin(nint data, nint pinch, uint serial, uint time, nint surface, uint fingers)
+    {
+        try { Target<WaylandPlatform>(data).OnPinch(TouchPhase.Started, 1); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PinchUpdate(nint data, nint pinch, uint time, int dx, int dy, int scale, int rotation)
+    {
+        try { Target<WaylandPlatform>(data).OnPinch(TouchPhase.Moved, scale / 256.0); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PinchEnd(nint data, nint pinch, uint serial, uint time, int cancelled)
+    {
+        try { Target<WaylandPlatform>(data).OnPinch(TouchPhase.Ended, 1); }
         catch (Exception e) { Capture(e); }
     }
 }

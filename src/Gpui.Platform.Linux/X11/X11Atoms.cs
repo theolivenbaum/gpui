@@ -17,6 +17,7 @@ internal sealed unsafe class X11Atoms
         "text/plain", "GPUI_SELECTION", "XdndAware", "XdndEnter", "XdndPosition", "XdndStatus", "XdndLeave", "XdndDrop",
         "XdndFinished", "XdndSelection", "XdndTypeList", "XdndActionCopy", "text/uri-list", "XDND_DATA", "MULTIPLE",
         "_NET_WM_MOVERESIZE", "_GTK_SHOW_WINDOW_MENU", "_MOTIF_WM_HINTS", "_GTK_FRAME_EXTENTS", "_GTK_EDGE_CONSTRAINTS", "_NET_WM_SYNC_REQUEST", "_NET_WM_SYNC_REQUEST_COUNTER", "_NET_WM_ICON", "_NET_SUPPORTED", "CLIPBOARD_MANAGER", "SAVE_TARGETS", "ATOM_PAIR",
+        "_NET_MOVERESIZE_WINDOW",
     ];
 
     public X11Atoms(nint display)
@@ -101,6 +102,7 @@ internal sealed unsafe class X11Atoms
         ClipboardManager = atoms[n++];
         SaveTargets = atoms[n++];
         AtomPair = atoms[n++];
+        NetMoveResizeWindow = atoms[n++];
     }
 
     public nuint WmProtocols { get; }
@@ -156,4 +158,5 @@ internal sealed unsafe class X11Atoms
     public nuint ClipboardManager { get; }
     public nuint SaveTargets { get; }
     public nuint AtomPair { get; }
+    public nuint NetMoveResizeWindow { get; }
 }

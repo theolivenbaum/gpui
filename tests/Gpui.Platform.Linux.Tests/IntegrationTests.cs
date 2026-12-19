@@ -47,6 +47,41 @@ public sealed class DisplayTests(XvfbFixture fixture) : IClassFixture<XvfbFixtur
     }
 
     [Fact]
+    public void NewWindowsOpenOnTheRequestedDisplay()
+    {
+        if (XvfbServer.FindOnPath("xrandr") is null)
+        {
+            Assert.Skip("xrandr is not installed.");
+        }
+        using X11TestApp app = X11TestApp.Start(Server);
+        try
+        {
+            Server.RunTool("xrandr", "--setmonitor", "LEFT", "512/135x768/203+0+0", "none");
+            Server.RunTool("xrandr", "--setmonitor", "RIGHT", "512/135x768/203+512+0", "none");
+        }
+        catch (InvalidOperationException e)
+        {
+            Assert.Skip($"This server doesn't support virtual monitors: {e.Message}");
+        }
+        try
+        {
+            app.WaitUntil(a => a.Displays.Any(d => d.Bounds.Origin.X.Value == 512), "the new monitors are listed");
+            IPlatformDisplay right = app.Invoke(a => a.Displays.First(d => d.Bounds.Origin.X.Value == 512));
+            // No bounds: the default size is centered on the requested monitor.
+            var window = app.OpenWindow(() => new FillView(0x123456), new WindowOptions { DisplayId = right.Id });
+            Bounds<Pixels> bounds = app.Invoke(a => window.X11(a).Bounds);
+            Assert.Equal(right.Bounds.Center, bounds.Center);
+            using var x = new XClient(Server.Display!);
+            Assert.Equal(((int)bounds.Origin.X.Value, (int)bounds.Origin.Y.Value), x.RootPosition(window.XWindow));
+        }
+        finally
+        {
+            Server.RunTool("xrandr", "--delmonitor", "LEFT");
+            Server.RunTool("xrandr", "--delmonitor", "RIGHT");
+        }
+    }
+
+    [Fact]
     public void DisplayBoundsAreInLogicalPixels()
     {
         using X11TestApp app = X11TestApp.Start(Server, new X11PlatformOptions { ScaleFactor = 2 });

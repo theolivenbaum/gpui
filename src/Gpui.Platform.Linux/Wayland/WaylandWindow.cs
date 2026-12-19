@@ -23,11 +23,12 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     private readonly WaylandPlatform _platform;
     private readonly GCHandle _self;
-    private readonly SoftwareRenderer _renderer = new();
+    private readonly SoftwareRenderer _renderer;
     private readonly Framebuffer _framebuffer = new();
     private readonly List<ShmBuffer> _buffers = [];
     private readonly HashSet<nint> _outputs = [];
-    private readonly ShmFormat _format;
+    private Pixels? _clientInset;
+    private nint _exported;
     private readonly bool _resizable;
     private nint _surface;
     private nint _xdgSurface;
@@ -61,13 +62,9 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     public WaylandWindow(WaylandPlatform platform, WindowParams options)
     {
         _platform = platform;
+        _renderer = new SoftwareRenderer(executor: platform.RenderExecutor);
         _self = GCHandle.Alloc(this);
         _size = new Size<Pixels>(Math.Max(1, MathF.Round(options.Bounds.Size.Width.Value)), Math.Max(1, MathF.Round(options.Bounds.Size.Height.Value)));
-        _format = options.Options.WindowBackground == WindowBackgroundAppearance.Opaque ? ShmFormat.Xrgb8888 : ShmFormat.Argb8888;
-        if (_format == ShmFormat.Argb8888)
-        {
-            _renderer.ClearColor = 0;
-        }
         _resizable = options.Options.IsResizable;
         _appId = options.Options.AppId;
         _background = options.Options.WindowBackground;
@@ -124,10 +121,16 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
 
         UpdateBlur();
+        if (platform.XdgExporter != 0)
+        {
+            // xdg-foreign: a handle the portal can make its dialogs transient for.
+            _exported = Proxy.Create(platform.XdgExporter, Op.XdgExporterExportToplevel, Protocol.XdgExported, WlArgument.NewId, WlArgument.Ptr(_surface));
+            Proxy.AddListener(_exported, Listeners.XdgExported, _self);
+        }
         if (platform.UseVulkan)
         {
             _vulkan = WaylandVulkanPresenter.TryCreate(platform.Display, _surface);
-            if (_vulkan is not null && _format == ShmFormat.Argb8888)
+            if (_vulkan is not null && IsTransparent)
             {
                 _vulkan.ClearColor = 0;
             }
@@ -149,6 +152,163 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     internal bool ServerSideDecorations { get; private set; }
 
+    /// <summary>The xdg-foreign handle of this toplevel, once the compositor sent it.</summary>
+    internal string? ExportedHandle { get; private set; }
+
+    internal void OnExportedHandle(string handle) => ExportedHandle = handle;
+
+    /// <summary>The portal's identifier for this window (<c>wayland:&lt;xdg-foreign handle&gt;</c>), or "" without one.</summary>
+    internal string PortalParentWindow => ExportedHandle is { } handle ? "wayland:" + handle : "";
+
+    /// <summary>The last input region set (null: the whole surface), in surface coordinates (tests).</summary>
+    internal IReadOnlyList<Bounds<Pixels>>? InputRegion { get; private set; }
+
+    /// <summary>
+    /// Limits pointer input to <paramref name="region"/> (Rust's <c>set_input_region</c>); committed
+    /// right away so the very next click can pass through.
+    /// </summary>
+    public void SetInputRegion(IReadOnlyList<Bounds<Pixels>>? region)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        InputRegion = region;
+        if (region is null)
+        {
+            Proxy.Send(_surface, Op.SurfaceSetInputRegion, WlArgument.Ptr(0));
+        }
+        else
+        {
+            nint wlRegion = Proxy.Create(_platform.Compositor, Op.CompositorCreateRegion, Protocol.Region, WlArgument.NewId);
+            foreach (Bounds<Pixels> rect in region)
+            {
+                Proxy.Send(wlRegion, Op.RegionAdd, WlArgument.Int((int)rect.Origin.X.Value), WlArgument.Int((int)rect.Origin.Y.Value),
+                    WlArgument.Int((int)rect.Size.Width.Value), WlArgument.Int((int)rect.Size.Height.Value));
+            }
+            Proxy.Send(_surface, Op.SurfaceSetInputRegion, WlArgument.Ptr(wlRegion));
+            Proxy.Destroy(wlRegion, Op.RegionDestroy);
+        }
+        if (Configured)
+        {
+            Proxy.Send(_surface, Op.SurfaceCommit);
+        }
+        _platform.Flush();
+    }
+
+    /// <summary>Times the bell was rung through xdg-system-bell (tests).</summary>
+    internal int BellsRung { get; private set; }
+
+    /// <summary>Rings the compositor's bell for this toplevel (xdg_system_bell_v1.ring), when it has one.</summary>
+    public void PlaySystemBell()
+    {
+        if (_platform.SystemBell != 0 && !_disposed)
+        {
+            Proxy.Send(_platform.SystemBell, Op.SystemBellRing, WlArgument.Ptr(_surface));
+            BellsRung++;
+            _platform.Flush();
+        }
+    }
+
+    /// <summary>
+    /// Client-side decorations draw shadows and rounded corners outside the window's geometry, so the
+    /// buffer has alpha then, as it does for non-opaque backgrounds (Rust's <c>is_transparent</c>).
+    /// </summary>
+    internal bool IsTransparent => !ServerSideDecorations || _background != WindowBackgroundAppearance.Opaque;
+
+    private ShmFormat Format => IsTransparent ? ShmFormat.Argb8888 : ShmFormat.Xrgb8888;
+
+    /// <summary>The invisible border around client-side decorations (0 with server-side ones), Rust's <c>inset</c>.</summary>
+    internal Pixels Inset => ServerSideDecorations ? new Pixels(0) : _clientInset ?? new Pixels(0);
+
+    /// <summary>The xdg window geometry last sent: the surface minus the inset on untiled edges (tests).</summary>
+    internal (int X, int Y, int Width, int Height) WindowGeometry { get; private set; }
+
+    /// <summary>Whether an opaque region covers the window (only opaque, server-decorated windows promise one).</summary>
+    internal bool HasOpaqueRegion { get; private set; }
+
+    /// <summary>The surface bounds minus <paramref name="inset"/> on each untiled edge (Rust's <c>inset_by_tiling</c>).</summary>
+    internal static (int X, int Y, int Width, int Height) InsetByTiling(Size<Pixels> size, Pixels inset, Tiling tiling)
+    {
+        float x = 0, y = 0, width = size.Width.Value, height = size.Height.Value, i = inset.Value;
+        if (!tiling.Top)
+        {
+            y += i;
+            height -= i;
+        }
+        if (!tiling.Bottom)
+        {
+            height -= i;
+        }
+        if (!tiling.Left)
+        {
+            x += i;
+            width -= i;
+        }
+        if (!tiling.Right)
+        {
+            width -= i;
+        }
+        return ((int)x, (int)y, Math.Max(1, (int)width), Math.Max(1, (int)height));
+    }
+
+    /// <summary>
+    /// A configure's size is the window geometry; the surface adds the inset on untiled edges
+    /// (Rust's <c>windowed_size</c>). Maximized and fullscreen sizes are tiled, so they're the surface.
+    /// </summary>
+    internal static Size<Pixels> WindowedSize(int width, int height, Pixels inset, Tiling tiling)
+    {
+        float w = width, h = height, i = inset.Value;
+        h += (tiling.Top ? 0 : i) + (tiling.Bottom ? 0 : i);
+        w += (tiling.Left ? 0 : i) + (tiling.Right ? 0 : i);
+        return new Size<Pixels>(w, h);
+    }
+
+    /// <summary>Sends the window geometry and the opaque region for the current size, inset and tiling (Rust's <c>update_window</c>).</summary>
+    private void UpdateGeometry()
+    {
+        if (_disposed || !Configured)
+        {
+            return;
+        }
+        var geometry = InsetByTiling(_size, Inset, _tiling);
+        if (geometry != WindowGeometry)
+        {
+            WindowGeometry = geometry;
+            Proxy.Send(_xdgSurface, Op.XdgSurfaceSetWindowGeometry, WlArgument.Int(geometry.X), WlArgument.Int(geometry.Y),
+                WlArgument.Int(geometry.Width), WlArgument.Int(geometry.Height));
+        }
+        bool opaque = !IsTransparent;
+        if (opaque)
+        {
+            nint region = Proxy.Create(_platform.Compositor, Op.CompositorCreateRegion, Protocol.Region, WlArgument.NewId);
+            Proxy.Send(region, Op.RegionAdd, WlArgument.Int(geometry.X), WlArgument.Int(geometry.Y), WlArgument.Int(geometry.Width), WlArgument.Int(geometry.Height));
+            Proxy.Send(_surface, Op.SurfaceSetOpaqueRegion, WlArgument.Ptr(region));
+            Proxy.Destroy(region, Op.RegionDestroy);
+        }
+        else if (HasOpaqueRegion)
+        {
+            Proxy.Send(_surface, Op.SurfaceSetOpaqueRegion, WlArgument.Ptr(0));
+        }
+        HasOpaqueRegion = opaque;
+        _renderer.ClearColor = IsTransparent ? 0 : 0xFFFFFFFF;
+        if (_vulkan is { } vulkan)
+        {
+            vulkan.ClearColor = IsTransparent ? 0 : 0xFFFFFFFF;
+        }
+    }
+
+    /// <summary>The invisible resize border client-side decorations draw around the window (Rust's <c>set_client_inset</c>).</summary>
+    public void SetClientInset(Pixels inset)
+    {
+        if (_clientInset != inset)
+        {
+            _clientInset = inset;
+            UpdateGeometry();
+            RequestFrame();
+        }
+    }
+
     /// <summary>The last buffer committed to the compositor (tests read its pixels).</summary>
     internal ShmBuffer? LastCommittedBuffer { get; private set; }
 
@@ -168,7 +328,14 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public WindowBounds WindowBounds => _fullscreen ? Gpui.WindowBounds.Fullscreen(Bounds)
         : _maximized ? Gpui.WindowBounds.Maximized(Bounds)
-        : Gpui.WindowBounds.Windowed(Bounds);
+        : Gpui.WindowBounds.Windowed(InnerBounds());
+
+    /// <summary>The windowed bounds without the client-side inset (Rust's <c>inner_window_bounds</c>).</summary>
+    private Bounds<Pixels> InnerBounds()
+    {
+        float i = Inset.Value;
+        return new Bounds<Pixels>(new Point<Pixels>(i, i), new Size<Pixels>(Math.Max(1, _size.Width.Value - (2 * i)), Math.Max(1, _size.Height.Value - (2 * i))));
+    }
 
     public Size<Pixels> ContentSize => _size;
 
@@ -290,6 +457,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             // No xdg-decoration: the client always draws its own.
             ServerSideDecorations = false;
         }
+        UpdateGeometry();
         RequestFrame();
     }
 
@@ -330,6 +498,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     public void Minimize() => Proxy.Send(_toplevel, Op.XdgToplevelSetMinimized);
 
     private Tiling _tiling;
+    private Tiling _pendingTiling;
+    private Size<Pixels>? _restoreSize;
 
     public bool IsMaximized => _maximized;
 
@@ -407,6 +577,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             {
                 SetSizeLimits(_size, _size);
             }
+            UpdateGeometry();
             _platform.Enqueue(new PendingEvent(this, PendingEventKind.Resize));
         }
     }
@@ -470,6 +641,12 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
                 break;
             case ImeInputKind.UnmarkText:
                 handler.UnmarkText();
+                break;
+            case ImeInputKind.DeleteSurrounding:
+                if (ime.Selection is { } surrounding)
+                {
+                    handler.ReplaceTextInRange(surrounding, "");
+                }
                 break;
             case ImeInputKind.DeleteText:
                 if (handler.MarkedTextRange() is { } marked)
@@ -580,6 +757,23 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
         _renderer.Draw(scene, _framebuffer);
 
+        // Damage only what changed since the frame the compositor shows (computed before a buffer is
+        // reused, since the last committed one may be the free one).
+        (int X, int Y, int Width, int Height)? damage = LastCommittedBuffer is { } previous && previous.Width == width && previous.Height == height
+            && previous.Format == Format && _appliedBufferScale == (_viewport != 0 && _fractionalScale120 != 0 ? 1 : _bufferScale)
+            ? ChangedRegion(previous.Pixels, _framebuffer.Pixels, width, height)
+            : (0, 0, width, height);
+        if (damage is null && !_needsCommit)
+        {
+            // Nothing changed: keep the last buffer, but still pace the next frame on the compositor's
+            // frame callback (a commit without attach), so continuous redraws don't spin.
+            SkippedFrames++;
+            _frameCallback = Proxy.Create(_surface, Op.SurfaceFrame, Protocol.Callback, WlArgument.NewId);
+            Proxy.AddListener(_frameCallback, Listeners.FrameCallback, _self);
+            Proxy.Send(_surface, Op.SurfaceCommit);
+            return;
+        }
+
         ShmBuffer? buffer = AcquireBuffer(width, height);
         if (buffer is null)
         {
@@ -592,13 +786,17 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         ApplyBufferScale();
 
         Proxy.Send(_surface, Op.SurfaceAttach, WlArgument.Ptr(buffer.Proxy), WlArgument.Int(0), WlArgument.Int(0));
-        if (Wl.wl_proxy_get_version(_surface) >= 4)
+        LastDamage = damage ?? default;
+        if (damage is { } rect)
         {
-            Proxy.Send(_surface, Op.SurfaceDamageBuffer, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(width), WlArgument.Int(height));
-        }
-        else
-        {
-            Proxy.Send(_surface, Op.SurfaceDamage, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(int.MaxValue), WlArgument.Int(int.MaxValue));
+            if (Wl.wl_proxy_get_version(_surface) >= 4)
+            {
+                Proxy.Send(_surface, Op.SurfaceDamageBuffer, WlArgument.Int(rect.X), WlArgument.Int(rect.Y), WlArgument.Int(rect.Width), WlArgument.Int(rect.Height));
+            }
+            else
+            {
+                Proxy.Send(_surface, Op.SurfaceDamage, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(int.MaxValue), WlArgument.Int(int.MaxValue));
+            }
         }
         _frameCallback = Proxy.Create(_surface, Op.SurfaceFrame, Protocol.Callback, WlArgument.NewId);
         Proxy.AddListener(_frameCallback, Listeners.FrameCallback, _self);
@@ -607,6 +805,44 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         _needsCommit = false;
         LastCommittedBuffer = buffer;
         CommittedFrames++;
+    }
+
+    /// <summary>The buffer region damaged by the last commit (tests).</summary>
+    internal (int X, int Y, int Width, int Height) LastDamage { get; private set; }
+
+    /// <summary>Frames GPUI drew that matched the shown one, so nothing was committed (tests).</summary>
+    internal int SkippedFrames { get; private set; }
+
+    /// <summary>
+    /// The bounding box of the pixels that differ between two frames, or null if none do. Rows compare
+    /// with vectorized span equality; only differing rows are scanned for their first and last change.
+    /// </summary>
+    internal static (int X, int Y, int Width, int Height)? ChangedRegion(ReadOnlySpan<uint> before, ReadOnlySpan<uint> after, int width, int height)
+    {
+        int top = -1, bottom = -1, left = width, right = -1;
+        for (int y = 0; y < height; y++)
+        {
+            ReadOnlySpan<uint> a = before.Slice(y * width, width);
+            ReadOnlySpan<uint> b = after.Slice(y * width, width);
+            int first = a.CommonPrefixLength(b);
+            if (first == width)
+            {
+                continue;
+            }
+            int last = width - 1;
+            while (last > first && a[last] == b[last])
+            {
+                last--;
+            }
+            if (top < 0)
+            {
+                top = y;
+            }
+            bottom = y;
+            left = Math.Min(left, first);
+            right = Math.Max(right, last);
+        }
+        return top < 0 ? null : (left, top, right - left + 1, bottom - top + 1);
     }
 
     /// <summary>Sets the buffer scale (integer scale) or viewport destination (fractional) for the next commit.</summary>
@@ -638,9 +874,9 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         for (int i = _buffers.Count - 1; i >= 0; i--)
         {
             ShmBuffer candidate = _buffers[i];
-            if (candidate.Width != width || candidate.Height != height)
+            if (candidate.Width != width || candidate.Height != height || candidate.Format != Format)
             {
-                // Stale size: the compositor keeps its own mapping, so it can go even while busy.
+                // Stale size or format: the compositor keeps its own mapping, so it can go even while busy.
                 if (candidate == LastCommittedBuffer)
                 {
                     LastCommittedBuffer = null;
@@ -661,7 +897,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         {
             return null;
         }
-        var created = ShmBuffer.Create(_platform.Shm, width, height, _format);
+        var created = ShmBuffer.Create(_platform.Shm, width, height, Format);
         _buffers.Add(created);
         return created;
     }
@@ -695,7 +931,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
                 default: break;
             }
         }
-        _tiling = maximized || fullscreen ? Tiling.Tiled : new Tiling(top, left, right, bottom);
+        _pendingTiling = maximized || fullscreen ? Tiling.Tiled : new Tiling(top, left, right, bottom);
         _pendingConfigure = (width, height, maximized, fullscreen, activated);
     }
 
@@ -703,10 +939,29 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     {
         Proxy.Send(_xdgSurface, Op.XdgSurfaceAckConfigure, WlArgument.UInt(serial));
         var (width, height, maximized, fullscreen, _) = _pendingConfigure;
+        bool wasTiled = _maximized || _fullscreen;
+        if (!wasTiled && (maximized || fullscreen) && Configured)
+        {
+            _restoreSize = _size;
+        }
         _maximized = maximized;
         _fullscreen = fullscreen;
-        // 0 means "you choose": keep our size.
-        var size = new Size<Pixels>(width > 0 ? width : _size.Width, height > 0 ? height : _size.Height);
+        _tiling = _pendingTiling;
+        Size<Pixels> size;
+        if (maximized || fullscreen)
+        {
+            size = new Size<Pixels>(width > 0 ? width : _size.Width, height > 0 ? height : _size.Height);
+        }
+        else if (width > 0 && height > 0)
+        {
+            // Floating sizes are window geometry, which excludes the inset.
+            size = WindowedSize(width, height, Inset, _tiling);
+        }
+        else
+        {
+            // 0 means "you choose": the size before maximizing, else ours (Rust's windowed_size fallback).
+            size = wasTiled && _restoreSize is { } restore ? restore : _size;
+        }
         bool first = !Configured;
         Configured = true;
         _needsCommit = true;
@@ -716,11 +971,23 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             _platform.Enqueue(new PendingEvent(this, PendingEventKind.Resize));
             UpdateBlur();
         }
+        UpdateGeometry();
     }
 
     internal void OnToplevelClose() => _platform.Enqueue(new PendingEvent(this, PendingEventKind.CloseRequested));
 
-    internal void OnDecorationConfigure(uint mode) => ServerSideDecorations = mode == 2;
+    /// <summary>The compositor chose a decoration mode; it applies with the next configure, which follows.</summary>
+    internal void OnDecorationConfigure(uint mode)
+    {
+        bool server = mode == 2;
+        if (server != ServerSideDecorations)
+        {
+            ServerSideDecorations = server;
+            // Transparency and the inset change with the mode (Rust calls appearance_changed here).
+            _platform.Enqueue(new PendingEvent(this, PendingEventKind.AppearanceChanged));
+            UpdateGeometry();
+        }
+    }
 
     internal void OnSurfaceEnter(nint output)
     {
@@ -802,6 +1069,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             Wl.wl_proxy_destroy(_frameCallback);
             _frameCallback = 0;
         }
+        Proxy.Destroy(_exported, Op.XdgExportedDestroy);
+        _exported = 0;
         Proxy.Destroy(_decoration, Op.ToplevelDecorationDestroy);
         Proxy.Destroy(_viewport, Op.ViewportDestroy);
         Proxy.Destroy(_fractional, Op.FractionalScaleDestroy);

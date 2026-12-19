@@ -15,6 +15,7 @@ internal enum PendingEventKind : byte
     HoverChanged,
     CloseRequested,
     Ime,
+    AppearanceChanged,
 }
 
 /// <summary>Work recorded by a protocol listener, delivered to GPUI once dispatch has returned.</summary>
@@ -34,6 +35,8 @@ internal enum ImeInputKind : byte
 
     /// <summary>Removes the marked text.</summary>
     DeleteText,
+    /// <summary>delete_surrounding_text: remove <see cref="ImeInput.Selection"/> from the document.</summary>
+    DeleteSurrounding,
 }
 
 internal readonly record struct ImeInput(ImeInputKind Kind, string Text = "", Range? Selection = null);
@@ -60,6 +63,11 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     private const string ActivationTokenVariable = "XDG_ACTIVATION_TOKEN";
 
     private readonly MainThreadDispatcher _dispatcher = new();
+
+    /// <summary>Runs the software renderer's bands in parallel.</summary>
+    internal Gpui.Scheduler.BackgroundExecutor RenderExecutor => _renderExecutor ??= new Gpui.Scheduler.BackgroundExecutor(_dispatcher);
+
+    private Gpui.Scheduler.BackgroundExecutor? _renderExecutor;
     private readonly Dictionary<nint, WaylandWindow> _windows = [];
     private readonly List<WaylandOutput> _outputs = [];
     private readonly Queue<PendingEvent> _pending = new();
@@ -179,6 +187,52 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     internal nint KdeBlurManager { get; private set; }
     internal nint BackgroundEffectManager { get; private set; }
 
+    /// <summary>xdg_system_bell_v1, when the compositor has it (Rust's <c>play_system_bell</c>).</summary>
+    internal nint SystemBell { get; private set; }
+
+    /// <summary>zxdg_exporter_v2: handles for our toplevels that other clients (the portal) can parent dialogs to.</summary>
+    internal nint XdgExporter { get; private set; }
+
+    internal nint PointerGestures { get; private set; }
+
+    private nint _pinchGesture;
+
+    /// <summary>The pinch gesture object on the current pointer (tests).</summary>
+    internal nint PinchGesture => _pinchGesture;
+
+    private double _pinchScale = 1;
+
+    private void EnsurePinchGesture()
+    {
+        if (_pinchGesture == 0 && PointerGestures != 0 && _pointer != 0)
+        {
+            _pinchGesture = Proxy.Create(PointerGestures, Op.PointerGesturesGetPinchGesture, Protocol.PointerGesturePinch, WlArgument.NewId, WlArgument.Ptr(_pointer));
+            Proxy.AddListener(_pinchGesture, Listeners.PointerGesturePinch, SelfHandle);
+        }
+    }
+
+    /// <summary>
+    /// A pinch step on the focused window (Rust's zwp_pointer_gesture_pinch_v1 handling): the protocol
+    /// reports the absolute scale since the gesture began, GPUI wants the change since the last step.
+    /// </summary>
+    internal void OnPinch(TouchPhase phase, double scale)
+    {
+        float delta = 0;
+        if (phase == TouchPhase.Moved)
+        {
+            delta = (float)(scale - _pinchScale);
+            _pinchScale = scale;
+        }
+        else
+        {
+            _pinchScale = 1;
+        }
+        if (_pointerWindow is { } window)
+        {
+            EnqueueInput(window, new PinchEvent(_pointerPosition, delta, _modifiers, phase));
+        }
+    }
+
     /// <summary>ext_background_effect_manager_v1.capabilities (bit 0: blur).</summary>
     internal uint BackgroundEffectCapabilities { get; set; }
 
@@ -257,7 +311,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     private async Task WatchAppearanceAsync()
     {
-        IDisposable? watch = await Portal.FollowAppearanceAsync(_dispatcher, SetAppearance).ConfigureAwait(false);
+        IDisposable? watch = await Portal.FollowSettingsAsync(_dispatcher, new Gpui.Platform.Linux.DBus.DesktopSettingsHandlers(
+            Appearance: SetAppearance, CursorTheme: SetCursorTheme, CursorSize: SetCursorSize, ButtonLayout: SetButtonLayout, TextScaleFactor: SetTextScaleFactor)).ConfigureAwait(false);
         _dispatcher.DispatchOnMainThread(new Runnable(_ =>
         {
             if (_disposed)
@@ -269,6 +324,82 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 _appearanceWatch = watch;
             }
         }, null), Priority.High);
+    }
+
+    private WindowButtonLayout? _buttonLayout;
+    private Action? _buttonLayoutChanged;
+
+    /// <summary>The desktop's titlebar button layout from the portal (GNOME's <c>button-layout</c>), or null until it answers.</summary>
+    public WindowButtonLayout? ButtonLayout => _buttonLayout;
+
+    public void OnButtonLayoutChange(Action callback) => _buttonLayoutChanged = callback;
+
+    /// <summary>Applies a <c>button-layout</c> string; unparseable ones fall back to the Linux default, as in Rust.</summary>
+    internal void SetButtonLayout(string layout)
+    {
+        WindowButtonLayout parsed = WindowButtonLayout.TryParse(layout, out WindowButtonLayout result) ? result : WindowButtonLayout.LinuxDefault;
+        if (_disposed || parsed.Equals(_buttonLayout))
+        {
+            return;
+        }
+        _buttonLayout = parsed;
+        _buttonLayoutChanged?.Invoke();
+    }
+
+    private float _textScaleFactor = 1f;
+    private Action? _textScaleFactorChanged;
+
+    /// <summary>GNOME's <c>text-scaling-factor</c> from the portal (1 until it answers).</summary>
+    public float TextScaleFactor => _textScaleFactor;
+
+    public void OnTextScaleFactorChange(Action callback) => _textScaleFactorChanged = callback;
+
+    internal void SetTextScaleFactor(float factor)
+    {
+        if (_disposed || factor == _textScaleFactor)
+        {
+            return;
+        }
+        _textScaleFactor = factor;
+        _textScaleFactorChanged?.Invoke();
+    }
+
+    private string? _cursorThemeName = Environment.GetEnvironmentVariable("XCURSOR_THEME");
+    private int _cursorSize = int.TryParse(Environment.GetEnvironmentVariable("XCURSOR_SIZE"), out int size) && size > 0 ? size : 24;
+
+    /// <summary>The cursor theme and size used when the compositor has no cursor-shape-v1 (portal, else XCURSOR_*).</summary>
+    internal (string? Theme, int Size) CursorThemeSettings => (_cursorThemeName, _cursorSize);
+
+    internal void SetCursorTheme(string theme)
+    {
+        if (!_disposed && theme != _cursorThemeName)
+        {
+            _cursorThemeName = theme;
+            ReloadCursorTheme();
+        }
+    }
+
+    internal void SetCursorSize(int size)
+    {
+        if (!_disposed && size > 0 && size != _cursorSize)
+        {
+            _cursorSize = size;
+            ReloadCursorTheme();
+        }
+    }
+
+    /// <summary>Drops the loaded theme so the next cursor loads the new one, and redraws the current cursor (Rust's <c>Cursor::set_theme</c>).</summary>
+    private void ReloadCursorTheme()
+    {
+        if (_cursorTheme != 0)
+        {
+            WlCursorLib.wl_cursor_theme_destroy(_cursorTheme);
+            _cursorTheme = 0;
+        }
+        if (_pointerWindow is { } window)
+        {
+            ApplyCursor(window);
+        }
     }
 
     private void SetAppearance(WindowAppearance appearance)
@@ -480,6 +611,14 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     /// <summary>Delivers what listeners recorded to GPUI's window callbacks.</summary>
     internal void ProcessPendingEvents()
     {
+        // Commits whose done hasn't arrived apply anyway (Rust applies them on arrival).
+        FlushHeldCommits();
+        if (_keyboardLayoutChangePending)
+        {
+            _keyboardLayoutChangePending = false;
+            KeyboardLayoutChanges++;
+            _keyboardLayoutChanged?.Invoke();
+        }
         foreach (WaylandWindow window in _windows.Values)
         {
             window.UpdateScale();
@@ -510,6 +649,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 case PendingEventKind.HoverChanged:
                     window.IsHovered = pending.Flag;
                     window.Callbacks.HoverStatusChange?.Invoke(pending.Flag);
+                    break;
+                case PendingEventKind.AppearanceChanged:
+                    window.Callbacks.AppearanceChanged?.Invoke();
                     break;
                 case PendingEventKind.CloseRequested:
                     if (window.Callbacks.ShouldClose?.Invoke() ?? true)
@@ -627,6 +769,16 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 break;
             case "org_kde_kwin_blur_manager":
                 KdeBlurManager = Bind(name, Protocol.KdeBlurManager, version, Protocol.KdeBlurManagerVersion);
+                break;
+            case "xdg_system_bell_v1":
+                SystemBell = Bind(name, Protocol.SystemBell, version, Protocol.SystemBellVersion);
+                break;
+            case "zxdg_exporter_v2":
+                XdgExporter = Bind(name, Protocol.XdgExporter, version, Protocol.XdgExporterVersion);
+                break;
+            case "zwp_pointer_gestures_v1":
+                PointerGestures = Bind(name, Protocol.PointerGestures, version, Protocol.PointerGesturesVersion);
+                EnsurePinchGesture();
                 break;
             case "ext_background_effect_manager_v1":
                 BackgroundEffectManager = Bind(name, Protocol.BackgroundEffectManager, version, Protocol.BackgroundEffectManagerVersion);
@@ -751,9 +903,15 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             _pointer = Proxy.Create(Seat, Op.SeatGetPointer, Protocol.Pointer, WlArgument.NewId);
             Proxy.AddListener(_pointer, Listeners.Pointer, SelfHandle);
             EnsureCursorShapeDevice();
+            EnsurePinchGesture();
         }
         else if (!hasPointer && _pointer != 0)
         {
+            if (_pinchGesture != 0)
+            {
+                Proxy.Destroy(_pinchGesture, Op.PointerGesturePinchDestroy);
+                _pinchGesture = 0;
+            }
             if (_cursorShapeDevice != 0)
             {
                 Proxy.Destroy(_cursorShapeDevice, Op.CursorShapeDeviceDestroy);
@@ -991,7 +1149,11 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         Proxy.Send(_cursorSurface, Op.SurfaceCommit);
         Proxy.Send(_pointer, Op.PointerSetCursor, WlArgument.UInt(_pointerEnterSerial), WlArgument.Ptr(_cursorSurface),
             WlArgument.Int((int)(image->HotspotX / scale)), WlArgument.Int((int)(image->HotspotY / scale)));
+        LastCursorImageSize = (image->Width, image->Height);
     }
+
+    /// <summary>The size of the last themed cursor image set on the pointer (tests).</summary>
+    internal (uint Width, uint Height) LastCursorImageSize { get; private set; }
 
     private WlCursorImage* LoadCursorImage(CursorStyle style, int scale)
     {
@@ -1001,8 +1163,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             {
                 WlCursorLib.wl_cursor_theme_destroy(_cursorTheme);
             }
-            int size = int.TryParse(Environment.GetEnvironmentVariable("XCURSOR_SIZE"), out int s) && s > 0 ? s : 24;
-            string? themeName = Environment.GetEnvironmentVariable("XCURSOR_THEME");
+            int size = _cursorSize;
+            string? themeName = _cursorThemeName;
             byte[]? nameBytes = themeName is null ? null : Encoding.UTF8.GetBytes(themeName + "\0");
             fixed (byte* p = nameBytes)
             {
@@ -1259,13 +1421,24 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         }
     }
 
-    /// <summary>Rust's <c>handle_keyboard_layout_change</c>, without a GPUI callback to call yet.</summary>
+    private Action? _keyboardLayoutChanged;
+    private bool _keyboardLayoutChangePending;
+
+    public void OnKeyboardLayoutChange(Action callback) => _keyboardLayoutChanged = callback;
+
+    /// <summary>Times GPUI was told the layout changed (tests).</summary>
+    internal int KeyboardLayoutChanges { get; private set; }
+
+    /// <summary>Rust's <c>handle_keyboard_layout_change</c>: GPUI hears about it after dispatch returns.</summary>
     private void UpdateKeyboardLayout()
     {
         string name = _keyboard.HasKeymap ? _keyboard.LayoutName : KeyboardLayout.Unknown.Name;
         if (name != _keyboardLayout.Name)
         {
+            bool first = _keyboardLayout == KeyboardLayout.Unknown;
             _keyboardLayout = name == KeyboardLayout.Unknown.Name ? KeyboardLayout.Unknown : new KeyboardLayout(name, name);
+            // The first keymap isn't a change: the layout was just unknown until the seat sent it.
+            _keyboardLayoutChangePending |= !first;
         }
     }
 
@@ -1301,22 +1474,24 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             return;
         }
-        if (Encoding.UTF8.GetByteCount(text) == 1)
-        {
-            EnqueueInput(window, new KeyDownEvent(new Keystroke(Modifiers.None, text, text)));
-        }
-        else
-        {
-            _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.InsertText, text)));
-        }
+        _imeChangedText = true;
+        // Held until done (or the end of this dispatch), so a delete_surrounding_text of the same batch
+        // applies first, as text-input-v3 orders them.
+        _heldCommits.Add(Encoding.UTF8.GetByteCount(text) == 1
+            ? new PendingEvent(window, PendingEventKind.Input, new KeyDownEvent(new Keystroke(Modifiers.None, text, text)))
+            : new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.InsertText, text)));
     }
 
     internal void OnTextInputDone(uint serial)
     {
         if (_keyboardWindow is not { } window)
         {
+            _pendingDelete = null;
+            FlushHeldCommits();
             return;
         }
+        ApplyDeleteSurrounding(window);
+        FlushHeldCommits();
         if (_imePreedit is { } text)
         {
             Range? range = _imePreeditRange;
@@ -1335,6 +1510,106 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     }
 
     private bool _imeRectanglePending;
+
+    /// <summary>What we last sent with set_surrounding_text: the text, where it starts in the document (UTF-16) and the cursor (UTF-8 bytes).</summary>
+    private (string Text, int Base, int CursorBytes)? _lastSurrounding;
+    private (uint Before, uint After)? _pendingDelete;
+    private readonly List<PendingEvent> _heldCommits = [];
+    private bool _imeChangedText;
+
+    private void FlushHeldCommits()
+    {
+        foreach (PendingEvent commit in _heldCommits)
+        {
+            _pending.Enqueue(commit);
+        }
+        _heldCommits.Clear();
+    }
+
+    /// <summary>The surrounding text last sent to the input method (tests).</summary>
+    internal (string Text, int Cursor, int Anchor)? LastSurroundingText { get; private set; }
+
+    internal void OnTextInputDeleteSurrounding(uint before, uint after) => _pendingDelete = (before, after);
+
+    /// <summary>
+    /// delete_surrounding_text, in bytes around the cursor of the surrounding text we sent; applied before
+    /// the batch's commit. The part after the cursor goes first so the part before keeps its offsets.
+    /// </summary>
+    private void ApplyDeleteSurrounding(WaylandWindow window)
+    {
+        (uint Before, uint After)? pending = _pendingDelete;
+        _pendingDelete = null;
+        if (pending is not { } delete || _lastSurrounding is not { } snapshot)
+        {
+            return;
+        }
+        int cursorBytes = snapshot.CursorBytes;
+        if (Utf8ByteRangeToUtf16(snapshot.Text, Math.Max(0, cursorBytes - (int)delete.Before), cursorBytes) is { } before
+            && Utf8ByteRangeToUtf16(snapshot.Text, cursorBytes, cursorBytes + (int)delete.After) is { } after)
+        {
+            _imeChangedText = true;
+            if (after.End.Value > after.Start.Value)
+            {
+                var range = new Range(snapshot.Base + after.Start.Value, snapshot.Base + after.End.Value);
+                _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.DeleteSurrounding, "", range)));
+            }
+            if (before.End.Value > before.Start.Value)
+            {
+                var range = new Range(snapshot.Base + before.Start.Value, snapshot.Base + before.End.Value);
+                _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.DeleteSurrounding, "", range)));
+            }
+        }
+    }
+
+    /// <summary>How much text around the selection set_surrounding_text carries (the protocol caps it at 4000 bytes).</summary>
+    private const int SurroundingContext = 500;
+
+    /// <summary>
+    /// The text around the caret for set_surrounding_text: up to <see cref="SurroundingContext"/> UTF-16 units each
+    /// side of the selection, with the cursor and anchor as UTF-8 byte offsets. Null without a selection.
+    /// </summary>
+    internal static (string Text, int Base, int Cursor, int Anchor)? SurroundingText(IPlatformInputHandler handler)
+    {
+        if (handler.SelectedTextRange() is not { } selection)
+        {
+            return null;
+        }
+        int start = selection.Range.Start.Value, end = selection.Range.End.Value;
+        string? text = handler.TextForRange(new Range(Math.Max(0, start - SurroundingContext), end + SurroundingContext), out Range adjusted);
+        if (text is null)
+        {
+            return null;
+        }
+        int origin = adjusted.Start.Value;
+        int cursor = Math.Clamp((selection.Reversed ? start : end) - origin, 0, text.Length);
+        int anchor = Math.Clamp((selection.Reversed ? end : start) - origin, 0, text.Length);
+        if (Encoding.UTF8.GetByteCount(text) >= 4000)
+        {
+            return null;
+        }
+        return (text, origin, Encoding.UTF8.GetByteCount(text.AsSpan(0, cursor)), Encoding.UTF8.GetByteCount(text.AsSpan(0, anchor)));
+    }
+
+    /// <summary>Sends set_surrounding_text (and the cause of the change) when it differs from the last; true if sent.</summary>
+    private bool SendSurroundingText(WaylandWindow window)
+    {
+        if (window.InputHandler is not { } handler || SurroundingText(handler) is not { } surrounding)
+        {
+            return false;
+        }
+        var value = (surrounding.Text, surrounding.Cursor, surrounding.Anchor);
+        if (LastSurroundingText == value && _lastSurrounding?.Base == surrounding.Base)
+        {
+            return false;
+        }
+        LastSurroundingText = value;
+        _lastSurrounding = (surrounding.Text, surrounding.Base, surrounding.Cursor);
+        Proxy.SendString(_textInput, Op.TextInputSetSurroundingText, surrounding.Text, WlArgument.Int(surrounding.Cursor), WlArgument.Int(surrounding.Anchor));
+        // 0: the input method changed it; 1: something else did.
+        Proxy.Send(_textInput, Op.TextInputSetTextChangeCause, WlArgument.UInt(_imeChangedText ? 0u : 1u));
+        _imeChangedText = false;
+        return true;
+    }
 
     /// <summary>UTF-8 byte offsets (text-input-v3) → a UTF-16 range (GPUI); null when they don't fall on characters.</summary>
     internal static Range? Utf8ByteRangeToUtf16(string text, int begin, int end)
@@ -1402,6 +1677,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             {
                 SendCursorRectangle(area);
             }
+            LastSurroundingText = null;
+            _lastSurrounding = null;
+            if (_keyboardWindow is { } focused)
+            {
+                SendSurroundingText(focused);
+            }
         }
         else
         {
@@ -1435,14 +1716,20 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             return;
         }
         UpdateIme();
-        if (!_imeEnabled || _composePreedit is not null || window.ImeCandidateBounds() is not { } area)
+        if (!_imeEnabled || _composePreedit is not null)
         {
             return;
         }
-        if (_imeRectanglePending || _lastImeRectangle != area)
+        // The surrounding text doesn't change while composing (marked text isn't part of it).
+        bool changed = !_composing && SendSurroundingText(window);
+        if (window.ImeCandidateBounds() is { } area && (_imeRectanglePending || _lastImeRectangle != area))
         {
             _imeRectanglePending = false;
             SendCursorRectangle(area);
+            changed = true;
+        }
+        if (changed)
+        {
             CommitTextInput();
         }
     }
@@ -1501,14 +1788,22 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
     public void OpenUrl(string url) =>
-        _ = LinuxFileDialogs.OpenUri(url, "", Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
-    // TODO(port): pass an xdg-foreign handle ("wayland:<handle>") as the dialog's parent window.
+    public void RevealPath(string path) =>
+        _ = LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+
+    public void OpenWithSystem(string path) =>
+        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+
+    /// <summary>The portal's identifier for the focused window (its xdg-foreign handle), or "" (Rust passes none on Wayland).</summary>
+    internal string PortalParentWindow => (_keyboardWindow ?? _windows.Values.FirstOrDefault())?.PortalParentWindow ?? "";
+
     public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) =>
-        LinuxFileDialogs.PromptForPaths(options, "", LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
+        LinuxFileDialogs.PromptForPaths(options, PortalParentWindow, LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
 
     public Task<string?> PromptForNewPath(string directory, string? suggestedName) =>
-        LinuxFileDialogs.PromptForNewPath(directory, suggestedName, "", LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
+        LinuxFileDialogs.PromptForNewPath(directory, suggestedName, PortalParentWindow, LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
 
     public void Dispose()
     {
@@ -1556,6 +1851,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         Proxy.Destroy(CursorShapeManager, Op.CursorShapeManagerDestroy);
         Proxy.Destroy(PrimarySelectionDeviceManager, Op.PrimarySelectionDeviceManagerDestroy);
         Proxy.Destroy(BackgroundEffectManager, Op.BackgroundEffectManagerDestroy);
+        Proxy.Destroy(SystemBell, Op.SystemBellDestroy);
+        Proxy.Destroy(XdgExporter, Op.XdgExporterDestroy);
+        if (PointerGestures != 0)
+        {
+            Wl.wl_proxy_destroy(PointerGestures);
+        }
         foreach (nint global in new[] { Compositor, Shm, DataDeviceManager, KdeBlurManager, _registry })
         {
             if (global != 0)

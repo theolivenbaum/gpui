@@ -14,19 +14,61 @@ public interface IAsset<TSource, TOutput> where TSource : notnull
     static abstract Task<TOutput> Load(TSource source, App cx);
 }
 
+/// <summary>The cancellation of the asset load being started, for loaders that do I/O (e.g. HTTP image requests).</summary>
+public static class AssetLoad
+{
+    [ThreadStatic] private static CancellationToken t_cancellation;
+
+    /// <summary>
+    /// Cancelled when the cache drops the load being started. Valid during the synchronous part of
+    /// <see cref="IAsset{TSource, TOutput}.Load"/>: read it before the first await.
+    /// </summary>
+    public static CancellationToken CancellationToken => t_cancellation;
+
+    internal static Task<T> Start<T>(Func<Task<T>> start, CancellationToken cancellation)
+    {
+        CancellationToken previous = t_cancellation;
+        t_cancellation = cancellation;
+        try
+        {
+            return start();
+        }
+        finally
+        {
+            t_cancellation = previous;
+        }
+    }
+}
+
 /// <summary>A load that runs once and remembers its result and the views waiting for it.</summary>
 internal sealed class CachedLoad<T> : ICachedLoad
 {
+    private readonly CancellationTokenSource _cancellation = new();
     private HashSet<EntityId>? _waiting = [];
     private T? _result;
     private bool _loaded;
 
     public CachedLoad(Task<T> load, App cx)
+        : this(() => load, cx)
     {
+    }
+
+    /// <summary>Starts <paramref name="start"/> with <see cref="AssetLoad.CancellationToken"/> set to this load's cancellation.</summary>
+    public CachedLoad(Func<Task<T>> start, App cx)
+    {
+        Task<T> load = AssetLoad.Start(start, _cancellation.Token);
         WeakReference<CachedLoad<T>> self = new(this);
         Task = cx.Spawn(async async =>
         {
-            T result = await load;
+            T result;
+            try
+            {
+                result = await load;
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
             if (!self.TryGetTarget(out CachedLoad<T>? target))
             {
                 return;
@@ -78,9 +120,16 @@ internal sealed class CachedLoad<T> : ICachedLoad
         return false;
     }
 
+    /// <summary>Whether the load was cancelled (its cache entry was dropped before it finished).</summary>
+    public bool IsCancelled => _cancellation.IsCancellationRequested;
+
     public void MarkRemoved(App? cx)
     {
         Removed = true;
+        if (!_loaded)
+        {
+            _cancellation.Cancel();
+        }
         if (_waiting is { Count: > 0 } views && cx is not null)
         {
             foreach (EntityId view in views)
@@ -106,7 +155,7 @@ public sealed class AssetCache : IGlobal
         {
             return (CachedLoad<TOutput>)existing;
         }
-        var load = new CachedLoad<TOutput>(TAsset.Load(source, cx), cx);
+        var load = new CachedLoad<TOutput>(() => TAsset.Load(source, cx), cx);
         _loads[key] = load;
         return load;
     }
@@ -140,11 +189,43 @@ public static class AssetCacheExtensions
     public static AssetCache AssetCache(this AppContextBase cx) => cx.DefaultGlobal<AssetCache>();
 }
 
-/// <summary>Loads and decodes images from resources: asset paths, files and <c>file://</c> URIs.</summary>
+/// <summary>Loads and decodes images from resources: asset paths, files, <c>file://</c> and <c>http(s)://</c> URIs.</summary>
 public sealed class ImageResourceLoader : IAsset<Resource, ImageResult>
 {
+    /// <summary>Remote images larger than this fail (Rust's <c>MAX_REMOTE_IMAGE_BYTES</c>).</summary>
+    public const long MaxRemoteImageBytes = 32 * 1024 * 1024;
+
+    private const int MaxErrorBodyBytes = 1024;
+
     public static Task<ImageResult> Load(Resource source, App cx)
     {
+        if (source is Resource.Uri remote && System.Uri.TryCreate(remote.Value, UriKind.Absolute, out System.Uri? web)
+            && web.Scheme is "http" or "https")
+        {
+            System.Net.Http.HttpClient client = cx.HttpClient;
+            CancellationToken cancellation = AssetLoad.CancellationToken;
+            return cx.BackgroundExecutor.Spawn(async () =>
+            {
+                try
+                {
+                    byte[] bytes = await FetchAsync(client, web, cancellation).ConfigureAwait(false);
+                    return ImageLoading.Decode(bytes, null);
+                }
+                catch (ImageCacheException e)
+                {
+                    return ImageResult.Fail(e);
+                }
+                catch (OperationCanceledException e) when (cancellation.IsCancellationRequested)
+                {
+                    return ImageResult.Fail(new ImageCacheException(ImageCacheErrorKind.Cancelled, $"Loading {web} was cancelled.", e));
+                }
+                catch (Exception e) when (e is System.Net.Http.HttpRequestException or IOException or OperationCanceledException)
+                {
+                    // A timeout surfaces as a cancellation that isn't ours.
+                    return ImageResult.Fail(new ImageCacheException(ImageCacheErrorKind.Network, $"Loading {web} failed: {e.Message}", e));
+                }
+            });
+        }
         IAssetSource assets = cx.AssetSource();
         return cx.BackgroundExecutor.Run(() =>
         {
@@ -157,7 +238,7 @@ public sealed class ImageResourceLoader : IAsset<Resource, ImageResult>
                     Resource.FilePath p => File.Exists(p.Value) ? File.ReadAllBytes(p.Value) : null,
                     Resource.Uri u => System.Uri.TryCreate(u.Value, UriKind.Absolute, out System.Uri? uri) && uri.IsFile
                         ? (File.Exists(uri.LocalPath) ? File.ReadAllBytes(uri.LocalPath) : null)
-                        : throw new ImageCacheException(ImageCacheErrorKind.Unsupported, $"No HTTP client to load {u.Value}."),
+                        : throw new ImageCacheException(ImageCacheErrorKind.Unsupported, $"Unsupported URI scheme: {u.Value}."),
                     _ => throw new System.Diagnostics.UnreachableException(),
                 };
             }
@@ -179,6 +260,54 @@ public sealed class ImageResourceLoader : IAsset<Resource, ImageResult>
             }
             return ImageLoading.Decode(bytes, null);
         });
+    }
+
+    /// <summary>
+    /// GETs <paramref name="uri"/> following redirects (Rust's <c>fetch_remote_image</c>): a non-success status
+    /// fails with the first line of its body; bodies over <see cref="MaxRemoteImageBytes"/> fail, whatever the
+    /// Content-Length says.
+    /// </summary>
+    internal static async Task<byte[]> FetchAsync(System.Net.Http.HttpClient client, System.Uri uri, CancellationToken cancellation)
+    {
+        using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, uri);
+        using System.Net.Http.HttpResponseMessage response = await client.SendAsync(request, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cancellation).ConfigureAwait(false);
+        await using Stream body = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+        {
+            byte[] start = new byte[MaxErrorBodyBytes];
+            int read = await body.ReadAtLeastAsync(start, start.Length, throwOnEndOfStream: false, cancellation).ConfigureAwait(false);
+            string text = System.Text.Encoding.UTF8.GetString(start, 0, read);
+            int newline = text.IndexOfAny(['\r', '\n']);
+            string firstLine = (newline < 0 ? text : text[..newline]).TrimEnd();
+            throw new ImageCacheException(ImageCacheErrorKind.BadStatus, $"Unexpected HTTP status for {uri}: {(int)response.StatusCode}, body: {firstLine}")
+            {
+                StatusCode = response.StatusCode,
+                Body = firstLine,
+            };
+        }
+        if (response.Content.Headers.ContentLength is > MaxRemoteImageBytes)
+        {
+            throw new ImageCacheException(ImageCacheErrorKind.Network, $"The image at {uri} exceeds the limit of {MaxRemoteImageBytes} bytes.");
+        }
+        using var buffer = new MemoryStream();
+        byte[] chunk = System.Buffers.ArrayPool<byte>.Shared.Rent(81920);
+        try
+        {
+            int n;
+            while ((n = await body.ReadAsync(chunk, cancellation).ConfigureAwait(false)) > 0)
+            {
+                if (buffer.Length + n > MaxRemoteImageBytes)
+                {
+                    throw new ImageCacheException(ImageCacheErrorKind.Network, $"The image at {uri} exceeds the limit of {MaxRemoteImageBytes} bytes.");
+                }
+                buffer.Write(chunk, 0, n);
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(chunk);
+        }
+        return buffer.ToArray();
     }
 }
 

@@ -24,7 +24,7 @@ public sealed class RetainAllImageCache : IImageCache
     {
         if (!_loads.TryGetValue(resource, out CachedLoad<ImageResult>? load))
         {
-            load = new CachedLoad<ImageResult>(ImageResourceLoader.Load(resource, cx), cx);
+            load = new CachedLoad<ImageResult>(() => ImageResourceLoader.Load(resource, cx), cx);
             _loads[resource] = load;
         }
         return load.TryUse(window.CurrentView, out ImageResult result) ? result : null;

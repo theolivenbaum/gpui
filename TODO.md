@@ -106,8 +106,12 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Elements: `Img` (asset/file/`file://`/`RenderImage`/`Image`/custom sources, `ObjectFit`, rounded corners, grayscale,
   loading (200 ms delay)/fallback, animated GIFs via `RequestAnimationFrame`, `RetainAllImageCache` entities) and
   `SvgElement` (`Elements.Svg()`: asset path/file/bytes, text-color tint, `Transformation`), `Window.PaintImage`/`PaintSvg`/
-  `UseAsset`/`GetAsset` (`Window.Images.cs`). Tests: `ImageTests`. ⬜ `ImageCacheElement` (cache for a subtree),
-  HTTP image loading (no HTTP client), re-rasterizing SVG images at paint size.
+  `UseAsset`/`GetAsset` (`Window.Images.cs`). Tests: `ImageTests`. ✅ HTTP(S) images: `App.HttpClient` (Rust's
+  `http_client`; a shared redirect-following client by default), `ImageResourceLoader.FetchAsync` (Rust's
+  `fetch_remote_image`: `BadStatus` with the body's first line, 32 MiB cap from Content-Length or the body, network
+  errors/timeouts), cached per URI like every resource, and cancelled when the cache entry goes (`AssetLoad.CancellationToken`,
+  `AssetCache.Remove`, `RetainAllImageCache.Remove/Clear`). Tests: `HttpImageTests` (fake handler, deterministic).
+  ⬜ `ImageCacheElement` (cache for a subtree), re-rasterizing SVG images at paint size.
 - ✅ Animations (`Elements/Animation.cs`, `Elements/Spring.cs`): `WithSpring` (`SpringAnimation.New(config).To(...)`,
   analytic `SpringConfig.Step/StepRamp/SettleTime/SampledEasing`, `SpringPlayback` running/paused/stopped/completed/
   cancelled, `AnimationPhase` interpolation incl. shortest-hue `Hsla`), `Animation.RepeatSynced()` (phase from
@@ -153,8 +157,7 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Asset system: `IAssetSource` (filesystem, embedded resources, composite), `cx.SetAssetSource`, `AssetCache` global
   (`IAsset<TSource, TOutput>`, one shared load per source, waiting views notified on completion), `RetainAllImageCache`.
 - ✅ Added for the examples: `Div.OnMouseDownOut/OnMouseUpOut/WhenSome/Map/TabStop`, `App.ObserveKeystrokes`
-  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ✅ Wayland from the xkb keymap's effective group, X11 (XKB group name); ⬜ Windows/macOS,
-  layout-change notifications),
+  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ✅ Wayland from the xkb keymap's effective group, X11 (XKB group name); ⬜ Windows/macOS),
   `Window.LineHeight()`, `StyleRefinement : IStyled` (fluent `.Hover(s => s.Bg(...))`), `TextOverflow`/`TextDecoration*`
   helpers, `StyledText(...).WithHighlights(...)`, `ContainerQuery`, `Canvas<TState>(prepaint, paint)`,
   `ListState.MeasureAll/MaxOffsetForScrollbar/ScrollPxOffsetForScrollbar/ViewportBounds`,
@@ -162,7 +165,12 @@ Last updated: 2026-12-19 (Linux container session).
   (strokes via `Gpui.Svg`'s stroker), `TestWindowHandle.SimulateInput(string)`. Fixes: `Div` pushes its text style during
   prepaint too (custom elements shaping text there saw the parent's size); fill paths close their last contour implicitly; element pools are per thread (parallel test apps raced on the shared stacks); a key the window typed as text is reported as handled, so X11 (which types unhandled keys itself, as in Rust) no longer inserts it twice.
 - ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
-- ⬜ Gestures (pinch, touch, long press).
+- 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
+  back gesture.
+- ✅ Platform settings and shell hooks (`App.PlatformSettings.cs`): `App.OnKeyboardLayoutChange` (`IPlatform.OnKeyboardLayoutChange`),
+  `TextScaleFactor`/`OnTextScaleFactorChange`, `ButtonLayout`/`OnButtonLayoutChange` (`WindowButtonLayout.TryParse`, GNOME
+  syntax, ported tests), `RevealPath`/`OpenWithSystem`, `Window.SetInputRegion`/`PlaySystemBell`, `ClipboardItem.Image`.
+  Backends: see Platforms (Linux); ⬜ Windows/macOS.
 - ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.
 - ⬜ `SharedString`/`SharedUri` decision: currently plain `string`.
 - 🟡 `AppContext` name collides with `System.AppContext` (use `System.AppContext` explicitly in apps); consider renaming.
@@ -305,7 +313,9 @@ Last updated: 2026-12-19 (Linux container session).
     INCR both directions (1 MB / 6 MB), SelectionClear, unresponsive owner, events during a read.
     ✅ MULTIPLE (ATOM_PAIR list, unconvertible targets replaced with None) and the clipboard-manager handover on exit
     (ConvertSelection CLIPBOARD_MANAGER→SAVE_TARGETS, serve its requests until it reports back, 100 ms like Rust),
-    both E2E (`ClipboardProtocolTests`, with an in-test clipboard manager). ⬜ images.
+    both E2E (`ClipboardProtocolTests`, with an in-test clipboard manager). ✅ Images (`ClipboardItem.Image`): offered under
+    their MIME type (TARGETS lists text only when there is some), read before text when TARGETS advertises png/jpeg/webp/
+    gif/bmp/svg (as Rust); E2E both directions with xclip, binary-exact.
   - ✅ EWMH: Zoom/ToggleFullscreen via _NET_WM_STATE (property edit before mapping), WindowBounds with restore bounds,
     Minimize (WM_CHANGE_STATE), Activate (_NET_ACTIVE_WINDOW, XSetInputFocus without a WM), _NET_WM_NAME/WM_NAME, WM_CLASS
     from AppId, _NET_WM_PID, WM_NORMAL_HINTS (min size in device px, fixed size when not resizable), window types
@@ -320,21 +330,28 @@ Last updated: 2026-12-19 (Linux container session).
     `_NET_WM_SYNC_REQUEST` (XSync counter set after the configure, as Rust), `_NET_WM_ICON`, urgency (`WM_HINTS`
     XUrgencyHint, cleared on focus), `IsMaximized` now reaches the core. Openbox E2E: real interactive move and a
     sync-throttled resize, urgency → `_NET_WM_STATE_DEMANDS_ATTENTION`. 🧪 `_GTK_SHOW_WINDOW_MENU`/CSD against Mutter or
-    KWin (Openbox supports neither; only the protocol is tested). ⬜ input shape (`set_input_region`), `_NET_MOVERESIZE_WINDOW`.
+    KWin (Openbox supports neither; only the protocol is tested). ✅ Input shape (`SetInputRegion` via XShape's input kind;
+    E2E: clicks outside the region reach the root, `XShapeGetRectangles` checks), `SetBounds` (`_NET_MOVERESIZE_WINDOW` with
+    static gravity when the WM advertises it, else ConfigureWindow; Openbox E2E places the client area, not the frame),
+    `PlaySystemBell` (XBell).
   - ✅ Text input: XIM (IM server from XMODIFIERS, else Xlib's local compose method; LC_CTYPE switched to UTF-8 if needed),
     Xutf8LookupString, on-the-spot preedit callbacks → marked text (recorded in the callback, applied by the loop), spot
     location from SelectedTextRange/BoundsForRange, commit via input handler, unhandled KeyDown text → ReplaceTextInRange,
     keys named like Rust's keystroke_from_xkb, ModifiersChanged, IsHeld via detectable auto-repeat or release/press
     pairing (15 ms hold-back). E2E: typing, ctrl/named keys, Compose sequence, auto-repeat in both modes, preedit
     application. 🧪 preedit callbacks against a real IM server (IBus/Fcitx) — none under Xvfb. ⬜ XIM instantiate/destroy
-    callbacks (IM server restarts), keyboard layout change notifications.
+    callbacks (IM server restarts). ✅ Keyboard layout change notifications: XKB new-keyboard/map/state events (group changes)
+    → `IPlatform.OnKeyboardLayoutChange` when the layout name changes (E2E: setxkbmap two layouts + XkbLockGroup).
   - ✅ XInput 2.2 pointer events (core fallback; both E2E-tested), smooth-scroll valuators (🧪: Xvfb's XTest pointer has
     no scroll valuators, so only the wheel-button path is exercised), themed cursors via libXcursor, CursorStyle.None,
-    `HideCursorUntilMouseMoves`. ⬜ pinch gestures.
+    `HideCursorUntilMouseMoves`. ✅ Pinch gestures: XI 2.4 is announced, `XI_GesturePinchBegin/Update/End` selected
+    when the server has it, absolute scale → per-step `PinchEvent.Delta` (as Rust). Tested: the selection on Xvfb
+    (`XIGetSelectedEvents`) and the decoding from hand-built events (🧪 no touchpad gestures can be injected under Xvfb).
   - ✅ Displays from RandR 1.5 monitors (E2E with `xrandr --setmonitor`), scale from options → `GPUI_X11_SCALE_FACTOR`
     (number or `randr`) → Xft.dpi → RandR DPI. ✅ Per-monitor refresh rate (monitor output → CRTC → mode clock, Rust's
     `mode_refresh_rate`, 16 ms without a clock as under Xvfb); the loop paces frames at the fastest monitor with a
-    pending frame. ⬜ DisplayId placement of new windows.
+    pending frame. ✅ `WindowOptions.DisplayId` places new windows without bounds on that monitor (core centers the default
+    size on the requested display; E2E with two virtual RandR monitors).
   - ✅ XDND v5 drops → FileDropEvent (Entered/Pending/Submit/Exited), E2E with a protocol-level drag source.
   - ✅ MIT-SHM presents (XPutImage fallback, `GPUI_X11_NO_SHM=1`), Expose repaints the last frame without a new one.
   - ✅ XDG desktop portal over D-Bus, as Rust (shared with Wayland, see below): file dialogs (`FileChooser`
@@ -347,8 +364,15 @@ Last updated: 2026-12-19 (Linux container session).
   timeouts and error replies, signals with match rules, serving method calls (tests' fake services), `XdgDesktopPortal`
   (request handles from `handle_token`, responses that race the reply, pre-0.9 portals' own handle paths). Tests:
   byte-exact marshalling vectors (`DBusMarshallingTests`), a private `dbus-daemon` (`DBusConnectionTests`) and a fake
-  portal service (`PortalTests`, `X11PortalTests`). ⬜ unix fd passing (`h` is read only), `OpenURI.OpenFile`/`OpenDirectory`
-  (reveal path), cursor theme/size, button layout and text settings from the portal, GTK file filters.
+  portal service (`PortalTests`, `X11PortalTests`). ✅ Unix fd passing: `NEGOTIATE_UNIX_FD`, `DBusMessage.UnixFdHandles`
+  sent with SCM_RIGHTS (sendmsg) and received with recvmsg (`MSG_CMSG_CLOEXEC`, zero-byte reads wait for data) — tested
+  both ways between peers on dbus-daemon. ✅ `OpenURI.OpenFile`/`OpenDirectory` with an `O_PATH` descriptor:
+  `RevealPath` (OpenDirectory, else xdg-open on the folder, as Rust) and `OpenWithSystem` (xdg-open, else OpenFile);
+  the fake portal resolves the descriptor through /proc. ✅ Desktop settings (`FollowSettingsAsync`, Rust's
+  `XDPEventSource`): color-scheme, GNOME cursor-theme/cursor-size (Wayland's themed-cursor fallback reloads; E2E on Weston
+  with Adwaita), button-layout (`IPlatform.ButtonLayout`, both backends; X11 E2E against the fake portal; unparseable →
+  Linux default) and text-scaling-factor (clamped to [0.5, 3]; Wayland only — X11 folds it into Xft.dpi, as Rust).
+  ⬜ font antialiasing/rgba (text rendering mode), GTK file filters.
   - ✅ Fixed: `Div` kept the pending mouse-down in a per-frame closure, so a frame drawn between mouse down and up lost
     the click. It now lives in element state (`ClickAcrossFramesTests`).
 - Linux Wayland: 🟡 `src/Gpui.Platform.Linux/Wayland/`, pure P/Invoke to libwayland-client (protocol tables built in
@@ -374,13 +398,30 @@ Last updated: 2026-12-19 (Linux container session).
   Sway 1.9 (`apt-get install sway`; tests skip without it) for primary selection, xdg-activation, text-input-v3 with a test
   input method (`SeatClient`: input-method-v2 + virtual keyboard/pointer), xdg-decoration, fractional scale and cursor
   shapes. All mutation-checked.
-  ⬜ client-side decorations and resize edges when the compositor has no xdg-decoration, popups/layer-shell, touch, pointer
-  gestures, cursor animation, damage tracking, text-input surrounding
-  text/delete_surrounding_text, keyboard layout change callback (GPUI has no `on_keyboard_layout_change` yet), changing
-  the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog, system bell.
+  ✅ Client-side decorations when the compositor has no xdg-decoration (or picks client mode): `SetClientInset` keeps the
+  inset out of `xdg_surface.set_window_geometry` on untiled edges, floating configure sizes get it added back (Rust's
+  `inset_by_tiling`/`windowed_size`), restore size after unmaximize, ARGB buffers and no opaque region with CSD (opaque
+  region for opaque server-decorated windows), `WindowBounds` without the inset, decoration mode changes →
+  `AppearanceChanged`. E2E on Weston's desktop shell (`DesktopWeston`: maximize/restore; `DesktopSeatWeston`: an
+  interactive resize from the bottom-right edge with xdotool).
+  ✅ Damage tracking: the software path compares the new frame with the committed buffer (vectorized row compare) and
+  sends `damage_buffer` for the changed bounding box; identical frames attach nothing (a bare commit keeps frame pacing).
+  E2E: the damaged rectangle and a Weston screenshot after a partial repaint.
+  ✅ text-input-v3 surrounding text: up to 500 UTF-16 units around the selection (cursor/anchor as UTF-8 bytes,
+  `IPlatformInputHandler.TextForRange(range, out adjusted)` clamps), sent on enable and after frames when it changed,
+  with the change cause; `delete_surrounding_text` applies on done before the batch's commit (commits are held until
+  done or the end of dispatch). Sway E2E with the test input method, before and after the cursor.
+  ✅ Keyboard layout change callback (keymap or locked group changes the layout name → `OnKeyboardLayoutChange` after
+  dispatch; Sway E2E with a two-layout virtual keyboard).
+  ✅ `SetInputRegion` (wl_region, committed at once; Weston seat E2E: clicks outside pass through), `PlaySystemBell`
+  (xdg_system_bell_v1.ring; 🧪 neither Weston 13 nor Sway 1.9 has it), xdg-foreign v2 (each toplevel exported; the focused
+  window's `wayland:<handle>` is the portal dialogs' and OpenURI's parent; Sway E2E), pinch gestures
+  (zwp_pointer_gestures_v1 → `PinchEvent` deltas; Sway E2E for the binding, decoding fed by hand — a virtual pointer can't pinch).
+  ⬜ popups/layer-shell (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch (GPUI has
+  no touch events on Linux), cursor animation, changing the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog.
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
-  dialogs get no parent window yet — ⬜ xdg-foreign handle).
+  dialogs get the focused window's xdg-foreign handle as parent).
 - Linux accessibility (`src/Gpui.Platform.Linux/Accessibility/`, shared by X11 and Wayland): ✅ `AtSpiBridge`, a pure C#
   AT-SPI2 adapter on the D-Bus client (what `accesskit_unix` does for Rust). Lazy start: the first window asks the session
   bus's `org.a11y.Status` (IsEnabled/ScreenReaderEnabled, followed through `PropertiesChanged`, so a screen reader starting

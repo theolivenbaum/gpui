@@ -128,6 +128,20 @@ public sealed class OpenboxTests(OpenboxFixture fixture) : IClassFixture<Openbox
     }
 
     [Fact]
+    public void SetBoundsPlacesTheClientAreaNotTheFrame()
+    {
+        XvfbServer server = fixture.Server;
+        using X11TestApp app = X11TestApp.Start(server);
+        var window = app.OpenWindow(() => new FillView(0x335577), At(100, 100, 300, 200));
+        using var x = new XClient(server.Display!);
+        X11TestApp.Poll(() => x.CardinalProperty(window.XWindow, "_NET_FRAME_EXTENTS").Any(v => v != 0), "openbox decorates the window", TimeSpan.FromSeconds(30));
+        app.Invoke(a => window.Window(a).SetBounds(new Bounds<Pixels>(new Point<Pixels>(200, 150), new Size<Pixels>(320, 240))));
+        // _NET_MOVERESIZE_WINDOW with static gravity: (200, 150) is where the client area goes.
+        X11TestApp.Poll(() => x.RootPosition(window.XWindow) == (200, 150) && x.Attributes(window.XWindow).Width == 320, "openbox moved the client area");
+        app.WaitUntil(a => window.X11(a).Bounds == new Bounds<Pixels>(new Point<Pixels>(200, 150), new Size<Pixels>(320, 240)), "the app saw its new bounds");
+    }
+
+    [Fact]
     public void UrgencyMakesOpenboxDemandAttention()
     {
         XvfbServer server = fixture.Server;

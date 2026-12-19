@@ -33,7 +33,7 @@ public sealed partial class Window : IDisposable
         Id = id;
         Options = options;
         _app = app;
-        Bounds<Pixels> bounds = options.WindowBounds?.Bounds ?? CenteredDefaultBounds(app);
+        Bounds<Pixels> bounds = options.WindowBounds?.Bounds ?? CenteredDefaultBounds(app, options.DisplayId);
         PlatformWindow = app.PlatformCore.OpenWindow(id, new WindowParams(bounds, options));
         ScaleFactor = PlatformWindow.ScaleFactor;
         ViewportSize = PlatformWindow.ContentSize;
@@ -49,10 +49,12 @@ public sealed partial class Window : IDisposable
         InitA11y();
     }
 
-    private static Bounds<Pixels> CenteredDefaultBounds(App app)
+    /// <summary>The default size centered on the requested display (Rust's <c>default_bounds</c> picks it the same way), else the primary.</summary>
+    private static Bounds<Pixels> CenteredDefaultBounds(App app, DisplayId? displayId)
     {
         var size = new Size<Pixels>(1024, 700);
-        if (app.PlatformCore.PrimaryDisplay is { } display)
+        IPlatformDisplay? requested = displayId is { } id ? app.PlatformCore.Displays.FirstOrDefault(d => d.Id == id) : null;
+        if ((requested ?? app.PlatformCore.PrimaryDisplay) is { } display)
         {
             return Bounds<Pixels>.CenteredAt(display.VisibleBounds.Center, size);
         }
@@ -111,6 +113,9 @@ public sealed partial class Window : IDisposable
     public void ToggleFullscreen() => PlatformWindow.ToggleFullscreen();
 
     public void Resize(Size<Pixels> size) => PlatformWindow.Resize(size);
+
+    /// <summary>Requests new bounds (origin and size), in the terms of <see cref="IPlatformWindow.Bounds"/> (Rust's <c>set_bounds</c>).</summary>
+    public void SetBounds(Bounds<Pixels> bounds, DisplayId? displayId = null) => PlatformWindow.SetBounds(bounds, displayId);
 
     /// <summary>Closes the window after the current effect cycle.</summary>
     public void Close() => _app.DeferCore(app => app.RemoveWindow(Id));

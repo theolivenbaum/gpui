@@ -173,6 +173,45 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
     }
 
     [Fact]
+    public void SurroundingTextReachesTheInputMethodWhichCanDeleteAroundTheCursor()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        OnSeat(platform, () =>
+        {
+            seat.AddKeyboard();
+            seat.AddInputMethod();
+        });
+        WaylandWindow window = PresentedWindow(platform);
+        var handler = new RecordingInputHandler { Text = "héllo wörld", Caret = 11 };
+        window.SetInputHandler(handler);
+        RunUntil(platform, () => platform.ImeEnabled, describe: sway.ReadLog);
+        // Offsets are UTF-8 bytes: "héllo wörld" is 13 bytes.
+        Assert.Equal(("héllo wörld", 13, 13), platform.LastSurroundingText);
+        OnSeat(platform, () => Assert.True(seat.WaitFor(s => s.Active && s.Surrounding is not null), "no surrounding text arrived"));
+        Assert.Equal(("héllo wörld", 13u, 13u), seat.Surrounding);
+
+        // "wörld" is 6 bytes before the cursor: the input method replaces it.
+        OnSeat(platform, () => seat.DeleteSurroundingAndCommit(6, 0, "there"));
+        RunUntil(platform, () => handler.Text == "héllo there", describe: () => handler.Text + " / " + string.Join("; ", handler.Calls));
+        Assert.Contains("replace 6..11 \"\"", handler.Calls);
+
+        // After the change the next frame sends the new surrounding text.
+        window.RequestFrame();
+        RunUntil(platform, () => platform.LastSurroundingText == ("héllo there", 12, 12), describe: () => $"{platform.LastSurroundingText} enabled {platform.ImeEnabled} caret {handler.Caret}");
+        OnSeat(platform, () => Assert.True(seat.WaitFor(s => s.Surrounding == ("héllo there", 12u, 12u)), "the update didn't arrive"));
+
+        // Text after the cursor: with the caret at the start, "héllo" (6 bytes) goes and "Hi" is typed there.
+        handler.Caret = 0;
+        window.RequestFrame();
+        RunUntil(platform, () => platform.LastSurroundingText == ("héllo there", 0, 0));
+        OnSeat(platform, () => Assert.True(seat.WaitFor(s => s.Surrounding == ("héllo there", 0u, 0u)), "the moved caret didn't arrive"));
+        OnSeat(platform, () => seat.DeleteSurroundingAndCommit(0, 6, "Hi"));
+        RunUntil(platform, () => handler.Text == "Hi there", describe: () => handler.Text + " / " + string.Join("; ", handler.Calls));
+        Assert.Equal(2, handler.Caret);
+    }
+
+    [Fact]
     public void DeadKeysComposeThroughTheInputHandler()
     {
         using WaylandPlatform platform = Connect(sway);
@@ -205,6 +244,85 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
         window.RequestDecorations(WindowDecorations.Client);
         RunUntil(platform, () => !window.ServerSideDecorations, describe: sway.ReadLog);
         Assert.Equal(WindowDecorations.Client, window.Decorations.Kind);
+    }
+
+    [Fact]
+    public void KeyboardLayoutSwitchesNotifyGpui()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        int notified = 0;
+        platform.OnKeyboardLayoutChange(() => notified++);
+        OnSeat(platform, () => seat.AddKeyboard("us,de"));
+        WaylandWindow window = PresentedWindow(platform);
+        RunUntil(platform, () => window.IsActive && platform.Keyboard.HasKeymap, describe: sway.ReadLog);
+        Assert.Contains("English", platform.KeyboardLayout.Name, StringComparison.Ordinal);
+        // The first keymap only makes the layout known.
+        Assert.Equal(0, notified);
+        // Locking the second group switches to German.
+        OnSeat(platform, () => seat.SetModifiers(0, 0, 0, 1));
+        RunUntil(platform, () => notified == 1, describe: () => platform.KeyboardLayout.Name);
+        Assert.Contains("German", platform.KeyboardLayout.Name, StringComparison.Ordinal);
+        // Modifiers alone don't count.
+        OnSeat(platform, () => seat.SetModifiers(1, 0, 0, 1));
+        platform.Roundtrip();
+        platform.ProcessPendingEvents();
+        Assert.Equal(1, notified);
+    }
+
+    [Fact]
+    public void ToplevelsAreExportedForPortalDialogs()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        Assert.SkipWhen(platform.XdgExporter == 0, "This compositor has no zxdg_exporter_v2.");
+        WaylandWindow window = PresentedWindow(platform);
+        RunUntil(platform, () => window.ExportedHandle is not null, describe: sway.ReadLog);
+        Assert.NotEmpty(window.ExportedHandle!);
+        // FileChooser/OpenURI get "wayland:<handle>" as their parent_window.
+        Assert.Equal("wayland:" + window.ExportedHandle, platform.PortalParentWindow);
+        window.Dispose();
+        platform.Roundtrip();
+    }
+
+    [Fact]
+    public void PinchGesturesBecomePinchEventsWithScaleDeltas()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        Assert.SkipWhen(platform.PointerGestures == 0, "This compositor has no zwp_pointer_gestures_v1.");
+        using SeatClient seat = Seat(sway, platform);
+        var pinches = new List<PinchEvent>();
+        WaylandWindow window = PresentedWindow(platform);
+        window.Callbacks.Input = input =>
+        {
+            if (input is PinchEvent pinch)
+            {
+                pinches.Add(pinch);
+            }
+            return new DispatchEventResult(true, false);
+        };
+        OnSeat(platform, () => seat.AddPointer(100, 100, SwayFixture.OutputWidth, SwayFixture.OutputHeight));
+        RunUntil(platform, () => platform.HasPointer && platform.PinchGesture != 0, describe: sway.ReadLog);
+        // A virtual pointer can't pinch: feed the decoded events the listener produces.
+        platform.OnPointerEnter(0, window.Surface, 30, 40);
+        platform.OnPinch(TouchPhase.Started, 1);
+        platform.OnPinch(TouchPhase.Moved, 1.25);
+        platform.OnPinch(TouchPhase.Moved, 1.5);
+        platform.OnPinch(TouchPhase.Ended, 1);
+        platform.ProcessPendingEvents();
+        Assert.Equal([TouchPhase.Started, TouchPhase.Moved, TouchPhase.Moved, TouchPhase.Ended], pinches.Select(p => p.Phase));
+        Assert.Equal([0f, 0.25f, 0.25f, 0f], pinches.Select(p => p.Delta));
+        Assert.Equal(new Point<Pixels>(30, 40), pinches[0].Position);
+        platform.Roundtrip();
+    }
+
+    [Fact]
+    public void SystemBellRingsWhenTheCompositorHasOne()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        WaylandWindow window = PresentedWindow(platform);
+        window.PlaySystemBell();
+        Assert.Equal(platform.SystemBell != 0 ? 1 : 0, window.BellsRung);
+        platform.Roundtrip();
     }
 
     [Fact]

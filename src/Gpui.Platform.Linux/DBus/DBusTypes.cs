@@ -45,7 +45,7 @@ public readonly record struct DBusSignature(string Value)
     public override string ToString() => Value;
 }
 
-/// <summary>An index into the message's unix file descriptors (<c>h</c>). File descriptor passing isn't implemented, so these are only read.</summary>
+/// <summary>An index into the message's unix file descriptors (<c>h</c>), <see cref="DBusMessage.UnixFdHandles"/>.</summary>
 public readonly record struct DBusUnixFd(uint Index);
 
 /// <summary>A variant (<c>v</c>): a value with its own single complete type signature.</summary>

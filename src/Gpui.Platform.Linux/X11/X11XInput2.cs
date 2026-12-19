@@ -15,15 +15,22 @@ internal sealed unsafe class X11XInput2
     private readonly X11Platform _platform;
     private readonly Dictionary<int, PointerDevice> _devices = [];
 
-    private X11XInput2(X11Platform platform, int opcode)
+    private X11XInput2(X11Platform platform, int opcode, bool supportsGestures)
     {
         _platform = platform;
         Opcode = opcode;
+        SupportsGestures = supportsGestures;
         RefreshDevices();
     }
 
     /// <summary>The extension's major opcode, which generic event cookies carry.</summary>
     public int Opcode { get; }
+
+    /// <summary>XI 2.4: the server reports touchpad gestures (pinch), as Rust selects them.</summary>
+    public bool SupportsGestures { get; }
+
+    /// <summary>The absolute scale of the pinch in progress (1 when none), to turn XI's absolute scale into deltas.</summary>
+    private double _pinchScale = 1;
 
     /// <summary>The master pointer of the last button press (the device holding the implicit grab).</summary>
     internal int LastPressDevice { get; private set; } = 2;
@@ -38,7 +45,7 @@ internal sealed unsafe class X11XInput2
     public static X11XInput2? TryCreate(X11Platform platform)
     {
         nint display = platform.Display;
-        int opcode, eventBase, errorBase;
+        int opcode, eventBase, errorBase, major, minor;
         try
         {
             fixed (byte* name = "XInputExtension\0"u8)
@@ -49,7 +56,9 @@ internal sealed unsafe class X11XInput2
                     return null;
                 }
             }
-            int major = 2, minor = 2;
+            // Announce 2.4 (gesture events); the server answers with what it supports.
+            major = 2;
+            minor = 4;
             // SAFETY: XIQueryVersion reads our requested version and writes the server's.
             if (XInput2.XIQueryVersion(display, &major, &minor) != 0 || major < 2 || (major == 2 && minor < 2))
             {
@@ -60,7 +69,7 @@ internal sealed unsafe class X11XInput2
         {
             return null;
         }
-        var xi = new X11XInput2(platform, opcode);
+        var xi = new X11XInput2(platform, opcode, major > 2 || minor >= 4);
         // Device hierarchy changes (pointers plugged in or out) refresh the scroll valuators.
         byte* mask = stackalloc byte[4];
         new Span<byte>(mask, 4).Clear();
@@ -86,15 +95,76 @@ internal sealed unsafe class X11XInput2
         SetBit(mask, XInput2.XI_Motion);
         SetBit(mask, XInput2.XI_Enter);
         SetBit(mask, XInput2.XI_Leave);
+        if (SupportsGestures)
+        {
+            SetBit(mask, XInput2.XI_GesturePinchBegin);
+            SetBit(mask, XInput2.XI_GesturePinchUpdate);
+            SetBit(mask, XInput2.XI_GesturePinchEnd);
+        }
         var eventMask = new XIEventMask { DeviceId = XInput2.XIAllMasterDevices, MaskLength = 4, Mask = mask };
         // SAFETY: eventMask and its mask live on the stack for the call, which copies them.
         XInput2.XISelectEvents(_platform.Display, window, &eventMask, 1);
+    }
+
+    /// <summary>Whether this connection selected pinch gestures on <paramref name="window"/> (tests).</summary>
+    internal bool SelectsPinchGestures(nuint window)
+    {
+        int count;
+        // SAFETY: the result is count masks in one allocation, freed with XFree.
+        XIEventMask* masks = XInput2.XIGetSelectedEvents(_platform.Display, window, &count);
+        bool selected = false;
+        for (int i = 0; i < count; i++)
+        {
+            selected |= IsBitSet(masks[i].Mask, masks[i].MaskLength, XInput2.XI_GesturePinchUpdate);
+        }
+        if (masks != null)
+        {
+            Xlib.XFree((nint)masks);
+        }
+        return selected;
+    }
+
+    /// <summary>
+    /// A pinch step (Rust's <c>XinputGesturePinch*</c> handling): XI reports the absolute scale since
+    /// the gesture began, GPUI wants the change since the last event.
+    /// </summary>
+    internal void HandlePinch(int evType, XIGesturePinchEvent* evt)
+    {
+        if (_platform.FindWindow(evt->EventWindow) is not { } window)
+        {
+            return;
+        }
+        TouchPhase phase;
+        float delta = 0;
+        switch (evType)
+        {
+            case XInput2.XI_GesturePinchBegin:
+                _pinchScale = 1;
+                phase = TouchPhase.Started;
+                break;
+            case XInput2.XI_GesturePinchUpdate:
+                delta = (float)(evt->Scale - _pinchScale);
+                _pinchScale = evt->Scale;
+                phase = TouchPhase.Moved;
+                break;
+            default:
+                _pinchScale = 1;
+                phase = TouchPhase.Ended;
+                break;
+        }
+        window.HandlePinch(evt->EventX, evt->EventY, delta, X11Keys.FromState((uint)evt->ModsEffective), phase);
     }
 
     public void HandleEvent(int evType, nint data)
     {
         switch (evType)
         {
+            case XInput2.XI_GesturePinchBegin:
+            case XInput2.XI_GesturePinchUpdate:
+            case XInput2.XI_GesturePinchEnd:
+                // SAFETY: the cookie's data is an XIGesturePinchEvent for these types, valid until freed after this call.
+                HandlePinch(evType, (XIGesturePinchEvent*)data);
+                return;
             case XInput2.XI_HierarchyChanged:
             case XInput2.XI_DeviceChanged:
                 RefreshDevices();
