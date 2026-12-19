@@ -19,7 +19,7 @@ namespace Gpui.Testing;
 /// <para>Lambdas with two parameters need explicit parameter types to pick an overload, e.g.
 /// <c>GpuiTest.Run((TestAppContext cx, Random rng) =&gt; ...)</c>.</para>
 /// </remarks>
-public static class GpuiTest
+public static partial class GpuiTest
 {
     public static void Run(Action<TestAppContext> test, int iterations = 1, ulong[]? seeds = null, int maxRetries = 0, [CallerMemberName] string name = "") =>
         RunTest(iterations, seeds ?? [], maxRetries, (dispatcher, _) => WithContexts(dispatcher, name, 1, false, cxs =>
@@ -79,7 +79,10 @@ public static class GpuiTest
                 }
                 try
                 {
-                    test(new TestDispatcher(seed), seed);
+                    var dispatcher = new TestDispatcher(seed);
+                    test(dispatcher, seed);
+                    // Report work queued from other threads (Rust's `end_test`).
+                    dispatcher.EndTest();
                     break;
                 }
                 catch (Exception error) when (attempt < maxRetries)

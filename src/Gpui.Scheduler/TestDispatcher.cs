@@ -1,24 +1,52 @@
+using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 
 namespace Gpui.Scheduler;
 
 /// <summary>
-/// A deterministic dispatcher for tests. All work, foreground and background, runs on the
-/// test thread, in an order chosen by a seeded RNG, against a virtual clock. Reproduce a
-/// failing interleaving with the <c>SEED</c> environment variable.
+/// A deterministic dispatcher for tests (port of gpui_scheduler's <c>TestScheduler</c>). All work, foreground
+/// and background, runs on the test thread, in an order chosen by a seeded RNG, against a virtual clock.
+/// Reproduce a failing interleaving with the <c>SEED</c> environment variable.
 /// </summary>
+/// <remarks>
+/// <para>Ordering: every foreground executor is a session (<see cref="AllocateSessionId"/>) whose tasks run in
+/// the order they were queued; sessions and background tasks interleave. Each step picks among the first task
+/// of every session that isn't blocked (see <see cref="ForegroundExecutor.BlockOn(Task)"/>) and every background
+/// task, weighted by priority (<see cref="PriorityExtensions.Weight"/>). A new task lands at a random position
+/// (after its session's last task), as in Rust.</para>
+/// <para>Determinism checks: queuing work from a thread other than the test thread (an outside system waking a
+/// task) is recorded and reported by <see cref="EndTest"/> ("Your test is not deterministic"), unless parking
+/// was allowed at some point or the thread is a blocking worker (<see cref="AllowBlockingThreads"/>).</para>
+/// <para>Pending traces: with <c>PENDING_TRACES=1</c> (or <see cref="CapturePendingTraces"/>) the executors record
+/// where each task was spawned, and "Parking forbidden" lists the tasks still pending.</para>
+/// </remarks>
 public sealed class TestDispatcher : IDispatcher
 {
+    private const string PendingTracesVarName = "PENDING_TRACES";
+
     private readonly Lock _lock = new();
-    private readonly List<Runnable> _foreground = [];
-    private readonly List<(Runnable Runnable, Priority Priority)> _background = [];
+    private readonly List<ScheduledRunnable> _runnables = [];
+    private readonly List<SessionId> _blockedSessions = [];
     private readonly PriorityQueue<Runnable, (TimeSpan Due, long Sequence)> _delayed = new();
+    private readonly Dictionary<int, PendingTrace> _pendingTraces = [];
+    private readonly HashSet<int> _blockingWorkers = [];
+    private readonly List<int> _candidates = [];
     private readonly Random _random;
     private readonly ManualResetEventSlim _wake = new(false);
     private long _sequence;
     private TimeSpan _now;
-    private int _runningThread;
+    private readonly int _runningThread;
     private bool _allowParking;
+    private bool _parkingAllowedOnce;
+    private bool _isMainThread = true;
+    private ulong _nextSessionId;
+    private bool _blockingEnabled;
+    private int _blockingPending;
+    private bool _blockingCompletedSincePoll;
+    private (string Message, StackTrace Trace)? _nonDeterminismError;
+    private bool _finished;
+    private (int Min, int Max) _timeoutTicks = (1, 1000);
 
     /// <summary>How long <see cref="RunUntil(Task)"/> may park waiting for outside work before it fails.</summary>
     public static TimeSpan ParkingTimeout { get; set; } = TimeSpan.FromSeconds(15);
@@ -28,6 +56,8 @@ public sealed class TestDispatcher : IDispatcher
         Seed = seed;
         _random = new Random(unchecked((int)seed ^ (int)(seed >> 32)));
         _runningThread = Environment.CurrentManagedThreadId;
+        string? traces = Environment.GetEnvironmentVariable(PendingTracesVarName);
+        CapturePendingTraces = traces is "1" or "true";
     }
 
     /// <summary>Creates a dispatcher seeded from <c>SEED</c>, or 0.</summary>
@@ -36,7 +66,24 @@ public sealed class TestDispatcher : IDispatcher
 
     public ulong Seed { get; }
 
-    public bool IsMainThread => Environment.CurrentManagedThreadId == _runningThread;
+    /// <summary>
+    /// True on the test thread, except while a background task runs there (gpui_scheduler's
+    /// <c>is_main_thread</c>), so code checking for the main thread behaves as it would in production.
+    /// </summary>
+    public bool IsMainThread
+    {
+        get
+        {
+            if (Environment.CurrentManagedThreadId != _runningThread)
+            {
+                return false;
+            }
+            lock (_lock)
+            {
+                return _isMainThread;
+            }
+        }
+    }
 
     public bool IsTest => true;
 
@@ -51,25 +98,74 @@ public sealed class TestDispatcher : IDispatcher
         }
     }
 
-    /// <summary>When true, the next runnable is chosen at random rather than FIFO.</summary>
+    /// <summary>When true (the default), the next runnable is chosen at random rather than in queue order (Rust's <c>randomize_order</c>).</summary>
     public bool Randomize { get; set; } = true;
+
+    /// <summary>
+    /// Whether the executors record where pending tasks were spawned, for the "Parking forbidden" report
+    /// (Rust's <c>capture_pending_traces</c>; defaults to <c>PENDING_TRACES=1</c>).
+    /// </summary>
+    public bool CapturePendingTraces { get; set; }
+
+    /// <summary>
+    /// How many scheduler ticks <see cref="ForegroundExecutor.BlockWithTimeout(TimeSpan, Task)"/> may take before it
+    /// gives up, chosen at random in this inclusive range (Rust's <c>timeout_ticks</c>, default 1..=1000).
+    /// </summary>
+    public void SetTimeoutTicks(int min, int max)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(min);
+        ArgumentOutOfRangeException.ThrowIfLessThan(max, min);
+        lock (_lock)
+        {
+            _timeoutTicks = (min, max);
+        }
+    }
+
+    public SessionId AllocateSessionId()
+    {
+        lock (_lock)
+        {
+            return new SessionId(++_nextSessionId);
+        }
+    }
 
     public void Dispatch(Runnable runnable, Priority priority)
     {
+        AssertCorrectThread();
         lock (_lock)
         {
-            _background.Add((runnable, priority));
+            int index = Randomize ? _random.Next(_runnables.Count + 1) : _runnables.Count;
+            _runnables.Insert(index, new ScheduledRunnable(runnable, null, priority));
         }
-        WakeIfParking();
+        Unpark();
     }
 
-    public void DispatchOnMainThread(Runnable runnable, Priority priority)
+    public void DispatchOnMainThread(Runnable runnable, Priority priority) =>
+        DispatchOnMainThread(runnable, priority, SessionId.Default);
+
+    public void DispatchOnMainThread(Runnable runnable, Priority priority, SessionId session)
     {
+        AssertCorrectThread();
         lock (_lock)
         {
-            _foreground.Add(runnable);
+            int index = _runnables.Count;
+            if (Randomize)
+            {
+                int start = 0;
+                for (int i = _runnables.Count - 1; i >= 0; i--)
+                {
+                    if (_runnables[i].Session == session)
+                    {
+                        start = i + 1;
+                        break;
+                    }
+                }
+                index = _random.Next(start, _runnables.Count + 1);
+            }
+            // Local runnables get the default priority, as in Rust.
+            _runnables.Insert(index, new ScheduledRunnable(runnable, session, Priority.Medium));
         }
-        WakeIfParking();
+        Unpark();
     }
 
     public void DispatchAfter(TimeSpan delay, Runnable runnable)
@@ -78,38 +174,160 @@ public sealed class TestDispatcher : IDispatcher
         {
             _delayed.Enqueue(runnable, (_now + delay, _sequence++));
         }
-        WakeIfParking();
+        Unpark();
     }
 
-    private void WakeIfParking()
+    /// <summary>
+    /// Runs blocking work (Rust's <c>schedule_blocking</c>): as a background task on the test thread by default,
+    /// or on a real worker thread after <see cref="AllowBlockingThreads"/>, in which case the dispatcher may park
+    /// waiting for it and the worker may queue work without tripping the determinism check.
+    /// </summary>
+    public void DispatchBlocking(Runnable runnable)
     {
-        if (Volatile.Read(ref _allowParking))
+        bool threaded;
+        lock (_lock)
         {
-            _wake.Set();
+            threaded = _blockingEnabled;
+            if (threaded)
+            {
+                _blockingPending++;
+            }
+        }
+        if (!threaded)
+        {
+            Dispatch(runnable, Priority.Medium);
+            return;
+        }
+        // A dedicated worker thread, like GPUI's native blocking pool.
+        Task.Factory.StartNew(static state =>
+        {
+            var (self, work) = ((TestDispatcher, Runnable))state!;
+            int id = Environment.CurrentManagedThreadId;
+            lock (self._lock)
+            {
+                self._blockingWorkers.Add(id);
+            }
+            try
+            {
+                work.Run();
+            }
+            finally
+            {
+                lock (self._lock)
+                {
+                    self._blockingWorkers.Remove(id);
+                    self._blockingPending--;
+                    self._blockingCompletedSincePoll = true;
+                }
+                self._wake.Set();
+            }
+        }, (this, runnable), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    /// <summary>Runs later blocking work (<see cref="BackgroundExecutor.SpawnBlocking{T}"/>) on real worker threads (Rust's <c>allow_blocking_threads</c>).</summary>
+    public void AllowBlockingThreads()
+    {
+        lock (_lock)
+        {
+            _blockingEnabled = true;
+        }
+    }
+
+    /// <summary>Returns later blocking work to the test queue; work already on a worker is unaffected (Rust's <c>forbid_blocking_threads</c>).</summary>
+    public void ForbidBlockingThreads()
+    {
+        lock (_lock)
+        {
+            _blockingEnabled = false;
+        }
+    }
+
+    private void Unpark() => _wake.Set();
+
+    private void AssertCorrectThread()
+    {
+        int current = Environment.CurrentManagedThreadId;
+        if (current == _runningThread)
+        {
+            return;
+        }
+        string message;
+        lock (_lock)
+        {
+            if (_parkingAllowedOnce || _blockingWorkers.Contains(current))
+            {
+                return;
+            }
+            message = $"Detected activity on thread {Thread.CurrentThread.Name ?? "<unnamed>"} {current}, but test scheduler is running on thread {_runningThread}. Your test is not deterministic.";
+            if (!_finished)
+            {
+                _nonDeterminismError = (message, new StackTrace(1, true));
+                return;
+            }
+        }
+        throw new InvalidOperationException(message);
+    }
+
+    /// <summary>
+    /// Ends the test (Rust's <c>end_test</c>, called by <c>GpuiTest</c> after a passing body): throws the first
+    /// non-determinism detected, and from now on throws as soon as another thread queues work.
+    /// </summary>
+    public void EndTest()
+    {
+        lock (_lock)
+        {
+            if (_nonDeterminismError is { } error)
+            {
+                throw new InvalidOperationException($"{error.Message}\n{error.Trace}");
+            }
+            _finished = true;
         }
     }
 
     /// <summary>
     /// Lets <see cref="RunUntil(Task)"/> park the test thread, waiting for work from outside the
     /// dispatcher (another thread, real I/O) instead of failing when nothing is runnable (GPUI's
-    /// <c>allow_parking</c>). While parked the virtual clock advances by the real time waited.
+    /// <c>allow_parking</c>). While parked the virtual clock advances by the real time waited. Once parking has
+    /// been allowed, work queued from other threads no longer counts as non-determinism.
     /// </summary>
-    public void AllowParking() => Volatile.Write(ref _allowParking, true);
+    public void AllowParking()
+    {
+        lock (_lock)
+        {
+            _allowParking = true;
+            _parkingAllowedOnce = true;
+        }
+    }
 
     /// <summary>Makes parking fail again (GPUI's <c>forbid_parking</c>), the default.</summary>
-    public void ForbidParking() => Volatile.Write(ref _allowParking, false);
+    public void ForbidParking()
+    {
+        lock (_lock)
+        {
+            _allowParking = false;
+        }
+    }
 
     /// <summary>Whether <see cref="RunUntil(Task)"/> may park (see <see cref="AllowParking"/>).</summary>
-    public bool ParkingAllowed => Volatile.Read(ref _allowParking);
+    public bool ParkingAllowed
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _allowParking;
+            }
+        }
+    }
 
     /// <summary>Drops every queued runnable and timer without running them (GPUI's <c>drain_tasks</c>, at the end of a test).</summary>
     public void DrainTasks()
     {
         lock (_lock)
         {
-            _foreground.Clear();
-            _background.Clear();
+            _runnables.Clear();
             _delayed.Clear();
+            _pendingTraces.Clear();
         }
     }
 
@@ -119,7 +337,7 @@ public sealed class TestDispatcher : IDispatcher
         {
             lock (_lock)
             {
-                return _foreground.Count > 0 || _background.Count > 0;
+                return _runnables.Count > 0;
             }
         }
     }
@@ -135,40 +353,178 @@ public sealed class TestDispatcher : IDispatcher
         }
     }
 
-    /// <summary>Runs one queued runnable. Returns false when nothing is runnable.</summary>
-    public bool Tick()
+    /// <summary>Queued tasks, timers, or blocking work still running (Rust's <c>has_pending_tasks</c>).</summary>
+    public bool HasPendingTasks
     {
-        Runnable next;
+        get
+        {
+            lock (_lock)
+            {
+                return _runnables.Count > 0 || _delayed.Count > 0 || _blockingPending > 0;
+            }
+        }
+    }
+
+    /// <summary>Queued foreground (session) and background tasks (Rust's <c>pending_task_counts</c>).</summary>
+    public (int Foreground, int Background) PendingTaskCounts
+    {
+        get
+        {
+            lock (_lock)
+            {
+                int foreground = 0;
+                foreach (ScheduledRunnable runnable in _runnables)
+                {
+                    if (runnable.Session is not null)
+                    {
+                        foreground++;
+                    }
+                }
+                return (foreground, _runnables.Count - foreground);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs one step: fires every timer that is due, or else runs one queued runnable (Rust's <c>tick</c>).
+    /// Returns false when nothing could run.
+    /// </summary>
+    public bool Tick() => Step(StepFilter.All);
+
+    /// <summary>Like <see cref="Tick"/>, but never runs foreground (session) tasks (Rust's <c>tick_background_only</c>).</summary>
+    public bool TickBackgroundOnly() => Step(StepFilter.BackgroundOnly);
+
+    private bool Step(StepFilter filter)
+    {
+        if (FireDueTimers())
+        {
+            return true;
+        }
+        ScheduledRunnable next;
         lock (_lock)
         {
-            int total = _foreground.Count + _background.Count;
-            if (total == 0)
+            _candidates.Clear();
+            for (int i = 0; i < _runnables.Count; i++)
+            {
+                ScheduledRunnable runnable = _runnables[i];
+                if (runnable.Session is { } session)
+                {
+                    if (filter == StepFilter.BackgroundOnly || _blockedSessions.Contains(session) || HasEarlierTask(i, session))
+                    {
+                        continue;
+                    }
+                }
+                _candidates.Add(i);
+            }
+            if (_candidates.Count == 0)
             {
                 return false;
             }
-            int index = Randomize ? _random.Next(total) : 0;
-            if (index < _foreground.Count)
+            int chosen = _candidates[0];
+            if (Randomize)
             {
-                // Foreground work keeps FIFO order, as on a real main thread.
-                next = _foreground[0];
-                _foreground.RemoveAt(0);
+                int total = 0;
+                foreach (int i in _candidates)
+                {
+                    total += _runnables[i].Priority.Weight();
+                }
+                int target = _random.Next(total);
+                foreach (int i in _candidates)
+                {
+                    int weight = _runnables[i].Priority.Weight();
+                    if (target < weight)
+                    {
+                        chosen = i;
+                        break;
+                    }
+                    target -= weight;
+                }
             }
-            else
+            next = _runnables[chosen];
+            _runnables.RemoveAt(chosen);
+        }
+        bool wasMainThread;
+        lock (_lock)
+        {
+            wasMainThread = _isMainThread;
+            _isMainThread = next.Session is not null;
+        }
+        try
+        {
+            next.Runnable.Run();
+        }
+        finally
+        {
+            lock (_lock)
             {
-                index -= _foreground.Count;
-                next = _background[index].Runnable;
-                _background.RemoveAt(index);
+                _isMainThread = wasMainThread;
             }
         }
-        next.Run();
         return true;
     }
 
-    /// <summary>Runs until no work is runnable without advancing the clock.</summary>
+    private bool HasEarlierTask(int index, SessionId session)
+    {
+        for (int i = 0; i < index; i++)
+        {
+            if (_runnables[i].Session == session)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Fires every timer due at the current time, in deadline order, without advancing the clock.</summary>
+    private bool FireDueTimers()
+    {
+        bool fired = false;
+        while (true)
+        {
+            Runnable timer;
+            lock (_lock)
+            {
+                if (!_delayed.TryPeek(out timer, out var key) || key.Due > _now)
+                {
+                    return fired;
+                }
+                _delayed.Dequeue();
+            }
+            timer.Run();
+            fired = true;
+        }
+    }
+
+    /// <summary>Runs until no work is runnable without advancing the clock (Rust's <c>run</c>).</summary>
     public void RunUntilParked()
     {
         while (Tick())
         {
+        }
+    }
+
+    /// <summary>Runs until no work is runnable and no timer is pending, advancing the clock to each timer (Rust's <c>run_with_clock_advancement</c>).</summary>
+    public void RunWithClockAdvancement()
+    {
+        while (Tick() || AdvanceClockToNextTimer())
+        {
+        }
+    }
+
+    /// <summary>Moves the clock to the next timer's deadline, if there is one (Rust's <c>advance_clock_to_next_timer</c>). Doesn't fire it.</summary>
+    public bool AdvanceClockToNextTimer()
+    {
+        lock (_lock)
+        {
+            if (!_delayed.TryPeek(out _, out var key))
+            {
+                return false;
+            }
+            if (key.Due > _now)
+            {
+                _now = key.Due;
+            }
+            return true;
         }
     }
 
@@ -183,41 +539,45 @@ public sealed class TestDispatcher : IDispatcher
         while (true)
         {
             RunUntilParked();
-            Runnable timer;
             lock (_lock)
             {
-                if (!_delayed.TryPeek(out timer, out var key) || key.Due > target)
+                if (!_delayed.TryPeek(out _, out var key) || key.Due > target)
                 {
                     _now = target;
                     break;
-                }
-                _delayed.Dequeue();
-                _now = key.Due;
-            }
-            timer.Run();
-        }
-        RunUntilParked();
-    }
-
-    /// <summary>Fires every pending timer, advancing the clock as far as needed.</summary>
-    public void RunTimersToCompletion()
-    {
-        while (true)
-        {
-            RunUntilParked();
-            Runnable timer;
-            lock (_lock)
-            {
-                if (!_delayed.TryDequeue(out timer, out var key))
-                {
-                    return;
                 }
                 if (key.Due > _now)
                 {
                     _now = key.Due;
                 }
             }
-            timer.Run();
+        }
+        RunUntilParked();
+    }
+
+    /// <summary>Fires every pending timer, advancing the clock as far as needed.</summary>
+    public void RunTimersToCompletion() => RunWithClockAdvancement();
+
+    /// <summary>A future that yields to the scheduler a random number of times (Rust's <c>yield_random</c>).</summary>
+    public async Task YieldRandom()
+    {
+        int count;
+        lock (_lock)
+        {
+            count = _random.NextDouble() < 0.1 ? _random.Next(10, 20) : _random.Next(0, 2);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            await Task.Yield();
+        }
+    }
+
+    /// <summary>A random integer in <c>[min, max)</c> from the dispatcher's seeded RNG (Rust's <c>rng().random_range</c>).</summary>
+    public int NextRandom(int min, int max)
+    {
+        lock (_lock)
+        {
+            return _random.Next(min, max);
         }
     }
 
@@ -233,78 +593,211 @@ public sealed class TestDispatcher : IDispatcher
 
     public void RunUntil(Task task)
     {
-        while (!task.IsCompleted)
-        {
-            if (Tick() || RunDueTimer())
-            {
-                continue;
-            }
-            if (ParkingAllowed)
-            {
-                Park();
-                continue;
-            }
-            Runnable timer;
-            lock (_lock)
-            {
-                if (!_delayed.TryDequeue(out timer, out var key))
-                {
-                    throw new InvalidOperationException(
-                        $"Parking forbidden (SEED={Seed}): a pending task is waiting on something that never happens. " +
-                        "Mock the outside system, or call AllowParking() if the test really waits on another thread.");
-                }
-                if (key.Due > _now)
-                {
-                    _now = key.Due;
-                }
-            }
-            timer.Run();
-        }
+        BlockUntil(task, null, null);
         task.GetAwaiter().GetResult();
     }
 
-    /// <summary>Runs one timer that is already due, without advancing the clock.</summary>
-    private bool RunDueTimer()
+    /// <summary>
+    /// Rust's <c>block_until</c>: runs random numbers of steps between checks of <paramref name="task"/>, never
+    /// running tasks of <paramref name="blockedSession"/>, and parks (or fails) when nothing can run. With a
+    /// timeout, gives up after a random number of ticks or when parking reaches the deadline.
+    /// </summary>
+    internal bool BlockUntil(Task task, SessionId? blockedSession, TimeSpan? timeout)
     {
-        Runnable timer;
+        if (blockedSession is { } blocked)
+        {
+            lock (_lock)
+            {
+                _blockedSessions.Add(blocked);
+            }
+        }
+        try
+        {
+            long? deadline = timeout is { } t ? Stopwatch.GetTimestamp() + (long)(t.TotalSeconds * Stopwatch.Frequency) : null;
+            long maxTicks = long.MaxValue;
+            if (timeout is not null)
+            {
+                lock (_lock)
+                {
+                    maxTicks = _random.Next(_timeoutTicks.Min, _timeoutTicks.Max + 1);
+                }
+            }
+            for (long tick = 0; tick < maxTicks; tick++)
+            {
+                if (task.IsCompleted)
+                {
+                    return true;
+                }
+                bool? stepped = null;
+                while (NextBool())
+                {
+                    stepped ??= false;
+                    if (Tick())
+                    {
+                        stepped = true;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+                if (stepped == false && !Park(deadline))
+                {
+                    break;
+                }
+            }
+            return task.IsCompleted;
+        }
+        finally
+        {
+            if (blockedSession is not null)
+            {
+                lock (_lock)
+                {
+                    _blockedSessions.RemoveAt(_blockedSessions.Count - 1);
+                }
+            }
+        }
+    }
+
+    private bool NextBool()
+    {
         lock (_lock)
         {
-            if (!_delayed.TryPeek(out timer, out var key) || key.Due > _now)
-            {
-                return false;
-            }
-            _delayed.Dequeue();
+            return _random.Next(2) == 0;
         }
-        timer.Run();
-        return true;
     }
 
     /// <summary>
-    /// Blocks until another thread queues work or a timer comes due, advancing the virtual clock by the real
-    /// time waited (GPUI's <c>TestScheduler::park</c>). Fails after <see cref="ParkingTimeout"/>.
+    /// Rust's <c>park</c>: with parking allowed (or blocking work outstanding) waits for another thread to queue
+    /// work or a timer to come due, advancing the virtual clock by the real time waited; otherwise jumps the clock
+    /// to the next timer, gives up at a deadline, or fails with "Parking forbidden".
     /// </summary>
-    private void Park()
+    private bool Park(long? deadline)
     {
-        long start = System.Diagnostics.Stopwatch.GetTimestamp();
-        TimeSpan interval = TimeSpan.FromMilliseconds(100);
-        while (true)
+        bool parkingAllowed;
+        lock (_lock)
         {
-            long before = System.Diagnostics.Stopwatch.GetTimestamp();
-            bool woken = _wake.Wait(interval);
-            _wake.Reset();
-            TimeSpan elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(before);
-            lock (_lock)
+            if (_blockingCompletedSincePoll)
             {
-                _now += elapsed;
-                if (woken || _foreground.Count > 0 || _background.Count > 0 || (_delayed.TryPeek(out _, out var key) && key.Due <= _now))
+                _blockingCompletedSincePoll = false;
+                return true;
+            }
+            parkingAllowed = _allowParking || _blockingPending > 0;
+        }
+        if (parkingAllowed)
+        {
+            long start = Stopwatch.GetTimestamp();
+            long hardDeadline = start + (long)(ParkingTimeout.TotalSeconds * Stopwatch.Frequency);
+            long effectiveDeadline = deadline is { } d ? Math.Min(d, hardDeadline) : hardDeadline;
+            long interval = Stopwatch.Frequency / 10;
+            while (true)
+            {
+                long now = Stopwatch.GetTimestamp();
+                if (now >= effectiveDeadline)
                 {
-                    return;
+                    if (now >= hardDeadline)
+                    {
+                        throw new TimeoutException($"Test timed out after {ParkingTimeout.TotalSeconds:0} seconds while parking (SEED={Seed}). This may indicate a deadlock or missing wakeup.");
+                    }
+                    return false;
+                }
+                long wait = Math.Min(effectiveDeadline - now, interval);
+                bool woken = _wake.Wait(TimeSpan.FromSeconds((double)wait / Stopwatch.Frequency));
+                _wake.Reset();
+                TimeSpan elapsed = Stopwatch.GetElapsedTime(now);
+                lock (_lock)
+                {
+                    _now += elapsed;
+                    if (_delayed.TryPeek(out _, out var key) && key.Due <= _now)
+                    {
+                        return true;
+                    }
+                    if (woken || _runnables.Count > 0 || _blockingCompletedSincePoll)
+                    {
+                        _blockingCompletedSincePoll = false;
+                        return true;
+                    }
                 }
             }
-            if (System.Diagnostics.Stopwatch.GetElapsedTime(start) >= ParkingTimeout)
+        }
+        if (AdvanceClockToNextTimer())
+        {
+            return true;
+        }
+        if (deadline is not null)
+        {
+            return false;
+        }
+        throw new InvalidOperationException(ParkingForbiddenMessage());
+    }
+
+    private string ParkingForbiddenMessage()
+    {
+        var message = new StringBuilder();
+        message.Append(CultureInfo.InvariantCulture, $"Parking forbidden (SEED={Seed}): a pending task is waiting on something that never happens. ");
+        message.Append("Mock the outside system, or call AllowParking() if the test really waits on another thread.");
+        if (!CapturePendingTraces)
+        {
+            message.Append(CultureInfo.InvariantCulture, $" Re-run with {PendingTracesVarName}=1 to show pending traces");
+            return message.ToString();
+        }
+        message.Append(" Pending traces:\n");
+        lock (_lock)
+        {
+            foreach (PendingTrace trace in _pendingTraces.Values.OrderBy(t => t.Sequence))
             {
-                throw new TimeoutException($"Test timed out after {ParkingTimeout.TotalSeconds:0} seconds while parking (SEED={Seed}). This may indicate a deadlock or missing wakeup.");
+                if (!trace.Task.IsCompleted)
+                {
+                    message.Append(CultureInfo.InvariantCulture, $"task {trace.Task.Id} spawned at:\n{trace.Trace}\n");
+                }
+            }
+            _pendingTraces.Clear();
+        }
+        return message.ToString();
+    }
+
+    /// <summary>Records where <paramref name="task"/> was spawned until it completes (pending traces).</summary>
+    internal void TrackPending(Task task, StackTrace trace)
+    {
+        lock (_lock)
+        {
+            _pendingTraces[task.Id] = new PendingTrace(task, trace, _sequence++);
+        }
+        task.ContinueWith(
+            static (completed, state) =>
+            {
+                var self = (TestDispatcher)state!;
+                lock (self._lock)
+                {
+                    self._pendingTraces.Remove(completed.Id);
+                }
+            },
+            this,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    /// <summary>Stack traces of spawned tasks still pending (empty unless <see cref="CapturePendingTraces"/>).</summary>
+    public IReadOnlyList<string> PendingTraces
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return [.. _pendingTraces.Values.Where(t => !t.Task.IsCompleted).OrderBy(t => t.Sequence).Select(t => t.Trace.ToString())];
             }
         }
+    }
+
+    private readonly record struct ScheduledRunnable(Runnable Runnable, SessionId? Session, Priority Priority);
+
+    private readonly record struct PendingTrace(Task Task, StackTrace Trace, long Sequence);
+
+    private enum StepFilter : byte
+    {
+        All,
+        BackgroundOnly,
     }
 }

@@ -95,9 +95,19 @@ public abstract class Element : IIntoElement
     private ElementPhase _phase;
     private LayoutId _layoutId;
     private GlobalElementId? _globalId;
+    private InspectorElementId? _inspectorId;
 
     /// <summary>The element's id among its siblings, if it has state worth keeping.</summary>
     public virtual ElementId? Id => null;
+
+    /// <summary>
+    /// Where this element was constructed, to tell elements apart in the inspector and navigate to their code
+    /// (GPUI's <c>Element::source_location</c>). Elements built with caller information (e.g. <c>Div()</c>) report it.
+    /// </summary>
+    public virtual SourceLocation? SourceLocation => null;
+
+    /// <summary>This frame's inspector id, while the window's inspector is open and the element has a <see cref="SourceLocation"/>.</summary>
+    protected InspectorElementId? InspectorId => _inspectorId;
 
     public Element IntoElement() => this;
 
@@ -148,6 +158,9 @@ public abstract class Element : IIntoElement
         try
         {
             _globalId = id is null ? null : window.CurrentGlobalId;
+            _inspectorId = window.IsInspectorOpen && SourceLocation is { } source
+                ? window.BuildInspectorElementId(new InspectorElementPath(window.CurrentGlobalId, source))
+                : null;
             _layoutId = RequestLayout(_globalId, window, cx);
         }
         finally
@@ -211,6 +224,7 @@ public abstract class Element : IIntoElement
         _phase = ElementPhase.Start;
         _layoutId = default;
         _globalId = null;
+        _inspectorId = null;
         _bounds = default;
     }
 
@@ -383,7 +397,50 @@ internal sealed class ViewElement : Element
 
     private Element RenderView(Window window, App cx) => _renderer!.Render(_entity, window, cx).IntoElement();
 
+    // Each phase is timed for the profiler (GPUI's `begin_view`/`end_view` around the view phases).
     protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
+    {
+        WindowProfiler profiler = window.Profiler;
+        TimeSpan start = profiler.BeginView();
+        try
+        {
+            return RequestLayoutView(window, cx);
+        }
+        finally
+        {
+            profiler.EndView(start, _entity.EntityType.Name, ViewPhase.RequestLayout);
+        }
+    }
+
+    protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        WindowProfiler profiler = window.Profiler;
+        TimeSpan start = profiler.BeginView();
+        try
+        {
+            PrepaintView(id, bounds, window, cx);
+        }
+        finally
+        {
+            profiler.EndView(start, _entity.EntityType.Name, ViewPhase.Prepaint);
+        }
+    }
+
+    protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        WindowProfiler profiler = window.Profiler;
+        TimeSpan start = profiler.BeginView();
+        try
+        {
+            PaintView(id, window, cx);
+        }
+        finally
+        {
+            profiler.EndView(start, _entity.EntityType.Name, ViewPhase.Paint);
+        }
+    }
+
+    private LayoutId RequestLayoutView(Window window, App cx)
     {
         EntityId entity = _entity.Id;
         window.RecordRenderedView(entity);
@@ -406,7 +463,7 @@ internal sealed class ViewElement : Element
         return _child.RequestLayoutInternal(window, cx);
     }
 
-    protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    private void PrepaintView(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
         EntityId entity = _entity.Id;
         window.PushRenderingView(entity);
@@ -459,7 +516,7 @@ internal sealed class ViewElement : Element
         }
     }
 
-    protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    private void PaintView(GlobalElementId? id, Window window, App cx)
     {
         window.PushRenderingView(_entity.Id);
         try
