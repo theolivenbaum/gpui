@@ -132,4 +132,43 @@ public sealed class SvgImageRasterTests
         Assert.Equal((int)sprite.Bounds.Size.Width.Value, sprite.Tile.Bounds.Size.Width.Value);
         Assert.Equal((int)sprite.Bounds.Size.Height.Value, sprite.Tile.Bounds.Size.Height.Value);
     }
+
+    private const string Gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+
+    private static int Alpha(byte[] bgra) => bgra.Where((_, i) => i % 4 == 3).Max();
+
+    [Fact]
+    public void SvgImagesOnlyResolveInlineDataByDefault()
+    {
+        // Rust's svg_images_only_resolve_inline_data: parse_svg ignores file references.
+        string Document(string href) => $"""<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="{href}" width="10" height="10"/></svg>""";
+        string file = Path.Combine(Path.GetTempPath(), $"gpui-svg-{Guid.NewGuid():N}.gif");
+        File.WriteAllBytes(file, Convert.FromBase64String(Gif[(Gif.IndexOf(',') + 1)..]));
+        try
+        {
+            Assert.True(Alpha(SvgDocument.Parse(Document(Gif)).RenderBgra(10, 10)) > 0);
+            Assert.Equal(0, Alpha(SvgDocument.Parse(Document(file)).RenderBgra(10, 10)));
+            // Loaded from a path, relative files resolve next to the document (Rust's load_svg).
+            var options = new SvgOptions { ImageResolver = new SvgFileImages(Path.GetDirectoryName(file)!) };
+            Assert.True(Alpha(SvgDocument.Parse(Document(Path.GetFileName(file)), options).RenderBgra(10, 10)) > 0);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Theory]
+    [InlineData($"""<g opacity=".8"><image width="8" height="8" href="{Gif}"/></g>""")]
+    [InlineData($"""<defs><mask id="c"><image width="8" height="8" href="{Gif}"/></mask></defs><rect width="8" height="8" mask="url(#c)"/>""")]
+    public void SvgWithEmbeddedBitmapReusesTheLoadedFrame(string content)
+    {
+        RenderImage image = ImageLoading.RenderSvg(SvgDocument.Parse($"""<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">{content}</svg>"""), 1);
+        Assert.Null(image.Svg);
+        TestWindowHandle<FuncView> window = Open(() => Images(image, 32, 64));
+        PolychromeSprite[] sprites = window.Scene.PolychromeSprites.AsSpan().ToArray();
+        Assert.Equal(2, sprites.Length);
+        Assert.Equal(image.Size(0), sprites[0].Tile.Bounds.Size);
+        Assert.Equal(sprites[0].Tile, sprites[1].Tile);
+    }
 }

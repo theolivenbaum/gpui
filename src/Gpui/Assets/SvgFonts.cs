@@ -67,3 +67,48 @@ public sealed class SvgFonts(IPlatformTextSystem platform) : ISvgFontResolver
     public SvgFontData? Load(SvgFontKey key) =>
         platform.FontData(new FontId((uint)key.Value)) is { } data ? new SvgFontData(data.Data, data.Index) : null;
 }
+
+/// <summary>
+/// Files referenced by an SVG loaded from a path (Rust's <c>prepare_svg</c>): relative paths resolve
+/// against the document's directory; up to 64 distinct paths, 128 MiB in all; missing, denied or
+/// oversized files are omitted; URLs other than paths are ignored.
+/// </summary>
+public sealed class SvgFileImages(string directory) : ISvgImageResolver
+{
+    private const int MaxReferences = 64;
+    private const long MaxReferencedBytes = 128L * 1024 * 1024;
+    private readonly HashSet<string> _paths = new(StringComparer.Ordinal);
+    private long _remaining = MaxReferencedBytes;
+
+    public byte[]? Load(string href)
+    {
+        if (href.Length == 0 || href.StartsWith('#') || (!Path.IsPathRooted(href) && Uri.TryCreate(href, UriKind.Absolute, out _)))
+        {
+            return null;
+        }
+        string path = Path.Combine(directory, href);
+        if (!_paths.Contains(path))
+        {
+            if (_paths.Count >= MaxReferences)
+            {
+                return null;
+            }
+            _paths.Add(path);
+        }
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length > _remaining)
+            {
+                return null;
+            }
+            byte[] data = File.ReadAllBytes(path);
+            _remaining -= data.Length;
+            return data;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+}

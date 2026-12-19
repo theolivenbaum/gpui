@@ -282,7 +282,7 @@ internal sealed class SvgRenderer : IDisposable
     // ---- Tree walk -------------------------------------------------------------------------
 
     private static bool IsNeverRendered(string name) => name is "defs" or "symbol" or "clipPath" or "mask" or "linearGradient"
-        or "radialGradient" or "pattern" or "marker" or "style" or "title" or "desc" or "metadata" or "image"
+        or "radialGradient" or "pattern" or "marker" or "style" or "title" or "desc" or "metadata"
         or "filter" or "script" or "foreignObject" or "stop" or "font" or "font-face" or "cursor" or "view";
 
     private void RenderChildrenIsolated(SvgNode node, SvgTransform ctm, RenderState state, Layer target)
@@ -394,6 +394,9 @@ internal sealed class SvgRenderer : IDisposable
             case "text":
                 RenderText(node, ctm, state, target);
                 break;
+            case "image":
+                RenderImageElement(node, ctm, state, target);
+                break;
             default:
                 if (Shapes.Build(node, _viewport) is { } path && state.Visible)
                 {
@@ -466,6 +469,137 @@ internal sealed class SvgRenderer : IDisposable
         {
             _active.Remove(referenced);
         }
+    }
+
+    // ---- Images ----------------------------------------------------------------------------
+
+    /// <summary>Renders the document's content into <paramref name="target"/> with <paramref name="ctm"/> (a nested SVG image).</summary>
+    private void RenderRootInto(Layer target, SvgTransform ctm)
+    {
+        SvgNode root = _doc.Root;
+        var viewBox = _doc.ViewBox;
+        _viewport = viewBox is { } vb ? (vb.W, vb.H) : (_doc.Width, _doc.Height);
+        _viewportDiagonal = MathF.Sqrt(((_viewport.W * _viewport.W) + (_viewport.H * _viewport.H)) / 2);
+        SvgTransform inner = ctm.Then(ViewBoxTransform(viewBox, _doc.Width, _doc.Height, root.Attr("preserveAspectRatio")));
+        RenderChildrenIsolated(root, inner, RenderState.Initial.Derive(root, _viewportDiagonal), target);
+    }
+
+    /// <summary>An <c>image</c> element: a raster sampled bilinearly, or a nested document, clipped as usvg clips it.</summary>
+    private void RenderImageElement(SvgNode node, SvgTransform ctm, RenderState state, Layer target)
+    {
+        if (!state.Visible || _doc.ImageContent(node) is not { } content || SvgImageContent.Place(node, content, _viewport) is not { } place)
+        {
+            return;
+        }
+        SvgTransform t = ctm.Then(place.ImageTransform);
+        if (!t.IsInvertible)
+        {
+            return;
+        }
+        using var layer = new Layer(_width, _height, target.Channels);
+        if (content.Nested is { } nested)
+        {
+            using var renderer = new SvgRenderer(nested, _width, _height);
+            // Not clipped to its own viewport: resvg draws a nested document's overflow too, except
+            // that a group layer (opacity, clip, mask, filter) is only as large as the image's box.
+            renderer.RenderRootInto(layer, t);
+            if (node.Prop("opacity") is not null || node.Prop("clip-path") is not null || node.Prop("mask") is not null || node.Prop("filter") is not null)
+            {
+                ClipToRect(layer, t, Vector2.Zero, new Vector2(nested.Width, nested.Height));
+            }
+        }
+        else
+        {
+            bool smooth = node.FindProp("image-rendering") is not ("optimizeSpeed" or "pixelated" or "crisp-edges");
+            DrawRaster(layer, content, t, smooth);
+            ClipToRect(layer, t, Vector2.Zero, new Vector2(content.Width, content.Height));
+        }
+        if (place.Slice)
+        {
+            ClipToRect(layer, ctm, place.RectMin, place.RectSize);
+        }
+        CompositeLayer(layer, target, 1);
+    }
+
+    /// <summary>Multiplies the layer by the coverage of a rectangle in the user space of <paramref name="t"/>.</summary>
+    private void ClipToRect(Layer layer, SvgTransform t, Vector2 min, Vector2 size)
+    {
+        var rect = new SvgPath();
+        rect.MoveTo(min);
+        rect.LineTo(min + new Vector2(size.X, 0));
+        rect.LineTo(min + size);
+        rect.LineTo(min + new Vector2(0, size.Y));
+        rect.Close();
+        foreach (Polyline line in rect.Flatten(t, Tolerance))
+        {
+            _raster.AddPolygon(line.Points, SvgTransform.Identity);
+        }
+        Array.Clear(_coverage, 0, _width * _height);
+        _raster.Resolve(SvgFillRule.NonZero, _coverage);
+        MultiplyLayer(layer, _coverage);
+    }
+
+    /// <summary>Samples a premultiplied BGRA raster through the inverse of <paramref name="t"/> at each pixel center.</summary>
+    private void DrawRaster(Layer layer, SvgImageContent image, SvgTransform t, bool smooth)
+    {
+        SvgTransform inverse = t.Invert();
+        int iw = image.Width, ih = image.Height;
+        byte[] src = image.Bgra!;
+        Vector2[] corners = [t.Apply(Vector2.Zero), t.Apply(new Vector2(iw, 0)), t.Apply(new Vector2(iw, ih)), t.Apply(new Vector2(0, ih))];
+        float minX = corners.Min(c => c.X), maxX = corners.Max(c => c.X), minY = corners.Min(c => c.Y), maxY = corners.Max(c => c.Y);
+        int x0 = Math.Max(0, (int)MathF.Floor(minX)), x1 = Math.Min(_width - 1, (int)MathF.Ceiling(maxX));
+        int y0 = Math.Max(0, (int)MathF.Floor(minY)), y1 = Math.Min(_height - 1, (int)MathF.Ceiling(maxY));
+        float[] d = layer.Data;
+        for (int y = y0; y <= y1; y++)
+        {
+            for (int x = x0; x <= x1; x++)
+            {
+                Vector2 p = inverse.Apply(new Vector2(x + 0.5f, y + 0.5f));
+                // Pixels the image only partly covers sample the padded edge; the caller clips by coverage.
+                Vector4 c = smooth ? Bicubic(src, iw, ih, p.X, p.Y) : Texel(src, iw, Math.Clamp((int)MathF.Floor(p.X), 0, iw - 1), Math.Clamp((int)MathF.Floor(p.Y), 0, ih - 1));
+                int i = (y * _width) + x;
+                if (layer.Channels == 1)
+                {
+                    d[i] = c.W;
+                }
+                else
+                {
+                    d[(i * 4) + 0] = c.X;
+                    d[(i * 4) + 1] = c.Y;
+                    d[(i * 4) + 2] = c.Z;
+                    d[(i * 4) + 3] = c.W;
+                }
+            }
+        }
+    }
+
+    /// <summary>A texel as premultiplied RGBA in 0..1.</summary>
+    private static Vector4 Texel(byte[] bgra, int width, int x, int y)
+    {
+        int i = ((y * width) + x) * 4;
+        return new Vector4(bgra[i + 2], bgra[i + 1], bgra[i], bgra[i + 3]) / 255f;
+    }
+
+    /// <summary>tiny-skia's bicubic sampler (resvg's quality for <c>optimizeQuality</c> images), edges padded.</summary>
+    private static Vector4 Bicubic(byte[] bgra, int width, int height, float x, float y)
+    {
+        static float Near(float t) => (((((-21f / 18) * t) + (27f / 18)) * t) + (9f / 18)) * t + (1f / 18);
+        static float Far(float t) => t * t * (((7f / 18) * t) - (6f / 18));
+        float fx = (x + 0.5f) - MathF.Floor(x + 0.5f), fy = (y + 0.5f) - MathF.Floor(y + 0.5f);
+        Span<float> wx = [Far(1 - fx), Near(1 - fx), Near(fx), Far(fx)];
+        Span<float> wy = [Far(1 - fy), Near(1 - fy), Near(fy), Far(fy)];
+        Vector4 sum = Vector4.Zero;
+        for (int j = 0; j < 4; j++)
+        {
+            int ty = Math.Clamp((int)MathF.Floor(y - 1.5f + j), 0, height - 1);
+            for (int i = 0; i < 4; i++)
+            {
+                int tx = Math.Clamp((int)MathF.Floor(x - 1.5f + i), 0, width - 1);
+                sum += Texel(bgra, width, tx, ty) * (wx[i] * wy[j]);
+            }
+        }
+        float a = Math.Clamp(sum.W, 0, 1);
+        return new Vector4(Math.Clamp(sum.X, 0, a), Math.Clamp(sum.Y, 0, a), Math.Clamp(sum.Z, 0, a), a);
     }
 
     // ---- Text ------------------------------------------------------------------------------
@@ -727,6 +861,12 @@ internal sealed class SvgRenderer : IDisposable
             return null;
         }
         SvgPath? shape = Shapes.Build(node, _viewport);
+        if (node.Name == "image" && _doc.ImageContent(node) is { } image && SvgImageContent.Place(node, image, _viewport) is { } place)
+        {
+            shape = new SvgPath();
+            shape.MoveTo(place.RectMin);
+            shape.LineTo(place.RectMin + place.RectSize);
+        }
         if (node.Name == "text")
         {
             if (_doc.LaidOut(node, _viewport)?.Bounds is not { } tb)

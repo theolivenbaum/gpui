@@ -46,6 +46,7 @@ public sealed class SvgDocument
     {
         Root = root;
         Options = options ?? SvgOptions.Default;
+        LoadImages(root);
         Index(root);
         (Width, Height, ViewBox) = ComputeSize(root);
     }
@@ -104,6 +105,27 @@ public sealed class SvgDocument
         }
         return Parse(text, options);
     }
+
+    private readonly Dictionary<SvgNode, SvgImageContent> _images = [];
+
+    /// <summary>Resolves and decodes every <c>image</c> element up front, as usvg does while parsing.</summary>
+    private void LoadImages(SvgNode node)
+    {
+        foreach (SvgNode child in node.Children)
+        {
+            if (child.Name == "image" && child.Attr("href") is { Length: > 0 } href && SvgImageContent.Load(href, Options) is { } content)
+            {
+                _images[child] = content;
+                ContainsRasterImage |= content.Bgra is not null || content.Nested?.ContainsRasterImage == true;
+            }
+            if (!child.IsTextNode)
+            {
+                LoadImages(child);
+            }
+        }
+    }
+
+    internal SvgImageContent? ImageContent(SvgNode node) => _images.GetValueOrDefault(node);
 
     /// <summary>The text element laid out as paths (cached: layout doesn't depend on the raster size).</summary>
     internal LaidOutText? LaidOut(SvgNode text, (float W, float H) viewport)

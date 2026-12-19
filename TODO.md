@@ -696,6 +696,13 @@ Last updated: 2026-12-19 (Linux container session).
   `FallbackFont`/`GenericFontFamily`. `sprites` 1.11% → 0.17%. Fixtures `text_*.svg` match resvg 0.51 renders
   (`Fixtures/gen_resvg.sh`, with the repository's fonts); `SvgTextTests` port Rust's font tests. Not ported:
   `textPath` (skipped), vertical writing modes, `textLength`/`lengthAdjust`, color/bitmap glyphs in SVG text.
+  ✅ SVG `<image>` (`ImageElement.cs`, usvg's placement: intrinsic/one-sided sizes, `preserveAspectRatio` with the
+  slice clip): data URLs by MIME type (or sniffed for text/plain), raster images decoded with Gpui.Imaging and
+  sampled with tiny-skia's bicubic filter (nearest for `optimizeSpeed`/`pixelated`), nested SVGs drawn unclipped
+  (clipped to their box under a group layer, as resvg's layer bounds do). Paths go through `ISvgImageResolver`:
+  none by default (Rust's `parse_svg`); SVG files loaded from paths get `SvgFileImages` (Rust's `load_svg`: next to
+  the document, ≤ 64 files, ≤ 128 MiB). `SvgDocument.ContainsRasterImage` keeps such SVG images as bitmaps.
+  Fixture `image.svg` matches resvg; tests in `SvgImageRasterTests`.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
@@ -764,5 +771,5 @@ Last updated: 2026-12-19 (Linux container session).
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
   every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
 - ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
-  CMYK JPEG ICC handling. SVG: `<image>`, filters, patterns, markers,
+  CMYK JPEG ICC handling. SVG: filters, patterns, markers,
   `@media`/attribute/pseudo-class selectors.

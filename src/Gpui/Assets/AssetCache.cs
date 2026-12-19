@@ -260,7 +260,17 @@ public sealed class ImageResourceLoader : IAsset<Resource, ImageResult>
             {
                 return ImageResult.Fail(new ImageCacheException(ImageCacheErrorKind.NotFound, $"Image not found: {source}"));
             }
-            return ImageLoading.Decode(bytes, null, svgOptions);
+            // SVG files may reference images next to them (Rust's `load_svg`).
+            string? file = source switch
+            {
+                Resource.FilePath p => p.Value,
+                Resource.Uri u when System.Uri.TryCreate(u.Value, UriKind.Absolute, out System.Uri? fileUri) && fileUri.IsFile => fileUri.LocalPath,
+                _ => null,
+            };
+            SvgOptions options = file is not null && Path.GetDirectoryName(Path.GetFullPath(file)) is { } directory
+                ? svgOptions with { ImageResolver = new SvgFileImages(directory) }
+                : svgOptions;
+            return ImageLoading.Decode(bytes, null, options);
         });
     }
 
