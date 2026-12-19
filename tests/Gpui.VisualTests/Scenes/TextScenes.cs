@@ -153,7 +153,8 @@ public static class TextScenes
         (palette, _) => (_, _) =>
         {
             const string ligatures = "=> != === -> <= >= :: |> www <!-- -->";
-            Font noLigatures = Font.Create(MonoFont) with { Features = new FontFeatures([("calt", 0), ("liga", 0)]) };
+            // Rust: FontFeatures::disable_ligatures(), which is calt=0.
+            Font noLigatures = Font.Create(MonoFont) with { Features = new FontFeatures([("calt", 0)]) };
             (string Name, IIntoElement Element)[] rows =
             [
                 ("ligatures", Div().FontFamily(MonoFont).TextSize(Px(18)).Child(ligatures)),

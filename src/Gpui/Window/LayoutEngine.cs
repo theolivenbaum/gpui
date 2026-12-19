@@ -44,6 +44,13 @@ public readonly record struct AvailableSpace(AvailableSpaceKind Kind, Pixels Val
 public interface IMeasurable
 {
     Size<Pixels> Measure(SizeOf<Pixels?> knownDimensions, SizeOf<AvailableSpace> availableSpace, Window window, App cx);
+
+    /// <summary>
+    /// The distance from the top of the content measured last to its first baseline, such as that of the first line
+    /// of text; flex items aligned with <c>ItemsBaseline</c> line up on it (Rust's <c>LeafMeasurement::first_baseline</c>).
+    /// Null when the content has none.
+    /// </summary>
+    Pixels? FirstBaseline => null;
 }
 
 /// <summary>
@@ -512,7 +519,10 @@ public sealed class LayoutEngine
             engine.MeasureCalls++;
             try
             {
-                return new L.LeafMeasurement(Measure(knownDimensions, availableSpace));
+                L.Size<float> size = Measure(knownDimensions, availableSpace);
+                // Rust: round_to_device_pixel(baseline); the tree adds the node's top padding and border.
+                float? baseline = Target?.FirstBaseline is { } first ? RoundHalfTowardZero(first.Value * ScaleFactor) : null;
+                return new L.LeafMeasurement(size, baseline);
             }
             finally
             {

@@ -240,6 +240,11 @@ public sealed class TextElement : Element, IKeyedMeasurable
         return new Size<Pixels>(width, _lineHeight * lineCount);
     }
 
+    /// <summary>The first line's baseline (Rust's <c>first_baseline</c>: the unwrapped layout's baseline offset).</summary>
+    public Pixels? FirstBaseline => _lines is [{ } first, ..]
+        ? ((_lineHeight - first.Layout.Ascent - first.Layout.Descent) / 2f) + first.Layout.Ascent
+        : null;
+
     // Layout probes text at several widths (min-content, max-content, final); keep the last few.
     private (ShapeKey Key, WrappedLine[] Lines) _probe0, _probe1, _probe2;
     private (ShapeKey Key, WrappedLine[]? Lines) _final;

@@ -32,11 +32,11 @@ public static class OriginalBudgets
         ["states.hover@1x-light"] = 0.42, // the card's outer border and dot, not text
         ["states.normal@1x-light"] = 0.00,
         ["subpixel_position@1x-light"] = 0.00,
-        ["text_baselines@1x-light"] = 0.30, // baseline alignment of mixed sizes
+        ["text_baselines@1x-light"] = 0.00,
         ["text_contrast@1x-light"] = 0.00,
         ["text_decorations@1x-light"] = 0.01,
         ["text_scripts@1x-light"] = 0.57, // Rust wraps right-to-left paragraphs at visual positions; the CJK fallback rows sit a pixel lower
-        ["text_shaping@1x-light"] = 0.72, // no font-feature toggling, color glyph placement, GpuiTestFallback-Bold's "x" (the port falls back to another font)
+        ["text_shaping@1x-light"] = 0.07, // color glyph edges in the color glyph and face fallback rows
         ["text_sizes@1x-light"] = 0.00,
         ["text_subpixel@1x-light"] = 0.00,
         ["text_wrap@1x-light"] = 0.07,

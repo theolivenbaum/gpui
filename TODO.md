@@ -581,6 +581,17 @@ Last updated: 2026-12-19 (Linux container session).
   30 scenes now differ from the original in under 0.01% of pixels (sum of shares 13.2% → 2.6%); what remains is layout
   and shaping (RTL wrap positions, baseline alignment, no feature toggling, color-glyph placement), state styling,
   and the unhinted test/tofu fonts.
+- ✅ Font features, face fallback and text baselines (found through `OriginalParityTests`' text_shaping and
+  text_baselines scenes):
+  - `Font.Features` reach shaping: a FontId is a face plus its features (Rust's LoadedFont), user fallback families
+    shape with the font's features and collection fallbacks with none, as `load_family(fallback, features)` does.
+    `FontFeatureAndFaceFallbackTests.DisablingCaltKeepsLilexArrowsApart`.
+  - Fallback families are searched face by face (matching style first, then nearest weight, Rust's
+    `fallback_chain_for_face`): GpuiTestFallback's Bold face lends "x" to a regular-weight request.
+  - Text reports its first line's baseline to layout (`IMeasurable.FirstBaseline`, Rust's
+    `LeafMeasurement::first_baseline`, rounded to a device pixel; the tree adds top padding and border), so
+    `ItemsBaseline` aligns text of different sizes (`BaselineAlignmentTests`).
+  - Parity: text_baselines 0.29% → 0.00%, text_shaping 0.72% → 0.07% (color glyph edges remain).
 - ✅ Autohinting (HarfBuzz.Net 0.1.0-preview.8): TrueType fonts without instructions (the tofu font, the
   test fonts, many Noto fonts) are hinted by a port of skrifa's automatic hinter, as swash's `Engine::AutoFallback`
   does; `OpenTypeTextSystem` needs no change (`GlyphHinting.Smooth` picks the engine). Outlines are point-for-point

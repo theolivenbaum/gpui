@@ -19,7 +19,11 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     private readonly Lock _lock = new();
     private readonly FontCollection _collection;
     private readonly List<FontFace> _faces = [];
-    private readonly Dictionary<FontFace, FontId> _ids = new(ReferenceEqualityComparer.Instance);
+    // A FontId is a face plus the OpenType features it shapes with (Rust's LoadedFont keeps both).
+    private readonly List<OT.FontFeature[]> _faceFeatures = [];
+    private readonly Dictionary<(FontFace Face, FeatureKey Features), FontId> _ids = [];
+    // Every face of a family, for fallback chains (Rust's fallback_chain_for_face lists them all).
+    private readonly Dictionary<string, FontDescriptor[]> _familyFaces = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(FontId, int), FontId?> _fallbacks = [];
     // The font's fallback families, tried in order before the collection-wide fallback (Rust's
     // `user_fallback_chain`). Keyed by the primary face, so the last chain requested for it wins.
@@ -110,7 +114,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             {
                 throw new InvalidOperationException("No fonts are available. Install fonts or call TextSystem.AddFonts.");
             }
-            FontId id = IdFor(Instance(face, font.Weight.Value));
+            FontId id = IdFor(Instance(face, font.Weight.Value), ToFeatures(font.Features));
             RecordFallbackChain(id, font.Fallbacks);
             return id;
         }
@@ -132,7 +136,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             {
                 return null;
             }
-            FontId id = IdFor(Instance(face, font.Weight.Value));
+            FontId id = IdFor(Instance(face, font.Weight.Value), ToFeatures(font.Features));
             if (font.Fallbacks is not null)
             {
                 RecordFallbackChain(id, font.Fallbacks);
@@ -158,16 +162,10 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 faces.Add(_faces[(int)id.Value]);
             }
             // The font's own fallback families first (Rust's user fallback chain), then the collection.
-            if (_fallbackChains.TryGetValue(baseFont, out string[]? chain))
+            if (_fallbackChains.TryGetValue(baseFont, out string[]? chain)
+                && ChainFace(chain, face, codepoint, faces) is { } candidate)
             {
-                foreach (string family in chain)
-                {
-                    FontFace? candidate = _collection.MatchFace(new FontQuery(family, face.Weight, face.Style, FontStretch.Normal));
-                    if (candidate is not null && !faces.Contains(candidate) && candidate.HasGlyph(codepoint))
-                    {
-                        return IdFor(candidate);
-                    }
-                }
+                return IdFor(candidate, _faceFeatures[(int)baseFont.Value]);
             }
             return _collection.FindFallback(codepoint, face.Weight, face.Style, faces) is { } fallback ? IdFor(fallback) : null;
         }
@@ -249,15 +247,91 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         }
     }
 
-    private FontId IdFor(FontFace face)
+    private FontId IdFor(FontFace face, OT.FontFeature[]? features = null)
     {
-        if (!_ids.TryGetValue(face, out FontId id))
+        features ??= [];
+        if (!_ids.TryGetValue((face, new FeatureKey(features)), out FontId id))
         {
             id = new FontId((uint)_faces.Count);
             _faces.Add(face);
-            _ids.Add(face, id);
+            _faceFeatures.Add(features);
+            _ids.Add((face, new FeatureKey(features)), id);
         }
         return id;
+    }
+
+    private OT.FontFeature[] FeaturesOf(FontId id)
+    {
+        lock (_lock)
+        {
+            return _faceFeatures[(int)id.Value];
+        }
+    }
+
+    private static OT.FontFeature[] ToFeatures(FontFeatures features)
+    {
+        if (features.Settings.Count == 0)
+        {
+            return [];
+        }
+        var result = new OT.FontFeature[features.Settings.Count];
+        for (int i = 0; i < result.Length; i++)
+        {
+            (string tag, uint value) = features.Settings[i];
+            result[i] = new OT.FontFeature(OT.Tag.Create(tag), value);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The first face of the fallback families, in order, that maps <paramref name="codepoint"/>: each family's faces
+    /// with <paramref name="primary"/>'s style first, then by distance from its weight (Rust's
+    /// <c>fallback_chain_for_face</c>).
+    /// </summary>
+    private FontFace? ChainFace(string[] chain, FontFace primary, int codepoint, IReadOnlyCollection<FontFace> excluded)
+    {
+        foreach (string family in chain)
+        {
+            if (!_familyFaces.TryGetValue(family, out FontDescriptor[]? descriptors))
+            {
+                descriptors = [.. _collection.Descriptors.Where(d =>
+                    string.Equals(d.FamilyName, family, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(d.LegacyFamilyName, family, StringComparison.OrdinalIgnoreCase))];
+                _familyFaces[family] = descriptors;
+            }
+            FontDescriptor[] ordered = [.. descriptors
+                .OrderBy(d => d.Style != primary.Style)
+                .ThenBy(d => Math.Abs(d.Weight.Value - primary.Weight.Value))];
+            foreach (FontDescriptor descriptor in ordered)
+            {
+                FontFace candidate = _collection.LoadFace(descriptor);
+                if (!excluded.Contains(candidate) && candidate.HasGlyph(codepoint))
+                {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Feature lists compared by value, for <see cref="_ids"/>.</summary>
+    private readonly struct FeatureKey(OT.FontFeature[] features) : IEquatable<FeatureKey>
+    {
+        private readonly OT.FontFeature[] _features = features;
+
+        public bool Equals(FeatureKey other) => _features.AsSpan().SequenceEqual(other._features);
+
+        public override bool Equals(object? obj) => obj is FeatureKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (OT.FontFeature feature in _features)
+            {
+                hash.Add(feature);
+            }
+            return hash.ToHashCode();
+        }
     }
 
     private FontFace Face(FontId id)
@@ -557,7 +631,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         // script changes. Clusters come back relative to the segment start. Copy: the shaper's
         // span is reused by the fallback shaping below.
         OT.Shaping.ShapedGlyph[] primary = TextShaper.Shared.Shape(text, segment.Start, segment.End - segment.Start, face, fontSize.Value, direction,
-            segment.Script, OT.Language.Invalid).ToArray();
+            segment.Script, OT.Language.Invalid, FeaturesOf(segment.Font)).ToArray();
         for (int i = 0; i < primary.Length; i++)
         {
             primary[i] = primary[i] with { Cluster = primary[i].Cluster - segment.Start };
@@ -736,7 +810,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             pieceFont = fallbackId;
         }
         foreach (OT.Shaping.ShapedGlyph g in TextShaper.Shared.Shape(text, runStart, run.Length, face, fontSize.Value, direction, segment.Script,
-            OT.Language.Invalid))
+            OT.Language.Invalid, FeaturesOf(fallbackId)))
         {
             glyphs.Add(new PendingGlyph(new Gpui.GlyphId(g.Glyph.Value), g.XOffset, g.YOffset, g.XAdvance, g.Cluster));
         }
@@ -833,21 +907,17 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             }
             FontFace face = _faces[(int)primary.Value];
             FontFace? fallback = emoji ? ColorEmojiFace(codepoint) : null;
-            if (fallback is null && _fallbackChains.TryGetValue(primary, out string[]? chain))
+            // The font's own fallback families first (they shape with the font's features, as Rust's
+            // load_family(fallback, features) does); then the collection, with none.
+            OT.FontFeature[] features = [];
+            if (fallback is null && _fallbackChains.TryGetValue(primary, out string[]? chain)
+                && ChainFace(chain, face, codepoint, [face]) is { } candidate)
             {
-                // The font's own fallback families first, in order, at the primary face's weight and style.
-                foreach (string family in chain)
-                {
-                    FontFace? candidate = _collection.MatchFace(new FontQuery(family, face.Weight, face.Style, FontStretch.Normal));
-                    if (candidate is not null && !ReferenceEquals(candidate, face) && candidate.HasGlyph(codepoint))
-                    {
-                        fallback = candidate;
-                        break;
-                    }
-                }
+                fallback = candidate;
+                features = _faceFeatures[(int)primary.Value];
             }
             fallback ??= _collection.FindFallback(codepoint, face.Weight, face.Style, [face]);
-            FontId? id = fallback is null ? null : IdFor(fallback);
+            FontId? id = fallback is null ? null : IdFor(fallback, features);
             _fallbacks[(primary, key)] = id;
             return id;
         }
