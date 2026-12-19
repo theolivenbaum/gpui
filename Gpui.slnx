@@ -32,6 +32,8 @@
   </Folder>
   <Folder Name="/examples/">
     <Project Path="examples/HelloWorld/HelloWorld.csproj" />
+    <Project Path="examples/ViewExample/ViewExample.csproj" />
+    <Project Path="examples/Testing/Testing.csproj" />
     <Project Path="examples/Painting/Painting.csproj" />
     <Project Path="examples/WindowShadow/WindowShadow.csproj" />
     <Project Path="examples/Text/Text.csproj" />

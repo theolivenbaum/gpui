@@ -2,6 +2,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
     <ProjectReference Include="../../examples/Input/Input.csproj" />
+    <ProjectReference Include="../../examples/ViewExample/ViewExample.csproj" />
+    <ProjectReference Include="../../examples/Testing/Testing.csproj" />
     <ProjectReference Include="../../examples/Painting/Painting.csproj" />
     <ProjectReference Include="../../examples/WindowShadow/WindowShadow.csproj" />
     <ProjectReference Include="../../examples/Text/Text.csproj" />

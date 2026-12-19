@@ -560,7 +560,14 @@ Last updated: 2026-12-19 (Linux container session).
   Pattern, Painting, Text, TextWrapper, TextLayout, Tree, DataTable, FocusVisible, WindowDemo (window.rs), WindowShadow,
   GridLayout, Animation (springs: click-to-retarget knob, damping slider, phase-morphing bar, bouncing spinner),
   SvgAnimation (100 timed-transformation spinners + 100 pulses, toggles to `WithAnimation` + `RepeatSynced`), GifViewer,
-  ActiveStateBug (tests in `AnimationExampleTests`). Known differences: SvgAnimation's render counter climbs in timed
+  ActiveStateBug (tests in `AnimationExampleTests`), ViewExample (view_example/: `Editor` entity with cursor, 500 ms blink,
+  focus/blur, keyboard actions, IME handler and its own line renderer, composed into `Input`/`TextArea` `IView`s from a
+  string entity (`StringBuilder` for Rust's `String`) or an editor, with `CursorReadout` beside; the four Rust tests plus
+  blink timing on the dispatcher clock, blur, graphemes, the input handler and clicking/typing in the composed window, in
+  `ViewExampleTests`; typing/clicking verified on X11 under Xvfb; offsets are UTF-16, so the Rust "clamp to a char
+  boundary" test is adapted), Testing (testing.rs: the counter app and its whole testing walkthrough (basic, window,
+  async, allow_parking, iterations, distributed apps on a shared dispatcher, random interleaving) via `GpuiTest`, in
+  `TestingExampleTests`; keys and buttons verified on X11). Known differences: SvgAnimation's render counter climbs in timed
   mode too (no retained-scene sprite animation); Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
   `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
   changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
@@ -573,8 +580,7 @@ Last updated: 2026-12-19 (Linux container session).
   menu bar on Linux).
   ⬜ Skipped: image_gallery/image_loading (HTTP image loading), a11y, native_view, native_view_appkit_field,
   system_notifications, layer_shell, mouse_pressure (pressure events), window_movable (`is_movable` and window
-  dragging are backend work), toggle_headless (switching platforms at runtime), paths_bench, testing,
-  view_example (an editor/text-area demo; candidates for a later pass).
+  dragging are backend work), toggle_headless (switching platforms at runtime), paths_bench.
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all
   intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),
