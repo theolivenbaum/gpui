@@ -405,6 +405,14 @@ public sealed partial class LayoutTree
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private NodeId ChildAt(NodeId id, int index) => _children[_nodes[id.Index].ChildStart + index];
 
+    /// <summary>The children of <paramref name="id"/> during a layout, which does not change the tree.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ReadOnlySpan<NodeId> ChildrenOf(NodeId id)
+    {
+        ref readonly var node = ref _nodes[id.Index];
+        return new ReadOnlySpan<NodeId>(_children, node.ChildStart, node.ChildCount);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void SetUnroundedLayout(NodeId id, in NodeLayout layout) => _nodes[id.Index].UnroundedLayout = layout;
 

@@ -257,9 +257,10 @@ public sealed partial class LayoutTree
             var absolutePositionArea = constants.ContainerSize.Sub(constants.PaddingBoxInset.SumAxes());
             var absolutePositionOffset = new Point<float>(constants.PaddingBoxInset.Left, constants.PaddingBoxInset.Top);
 
-            for (var order = 0; order < childCount; order++)
+            var children = ChildrenOf(node);
+            for (var order = 0; order < children.Length; order++)
             {
-                var child = ChildAt(node, order);
+                var child = children[order];
                 if (StyleOf(child).Display == Display.None)
                 {
                     SetUnroundedLayout(child, NodeLayout.WithOrder(order));
@@ -418,10 +419,10 @@ public sealed partial class LayoutTree
         }
 
         var count = 0;
-        var childCount = ChildCountOf(node);
-        for (var index = 0; index < childCount; index++)
+        var children = ChildrenOf(node);
+        for (var index = 0; index < children.Length; index++)
         {
-            var child = ChildAt(node, index);
+            var child = children[index];
             ref readonly var childStyle = ref StyleOf(child);
             if (childStyle.Position == Position.Absolute || childStyle.Display == Display.None)
             {
@@ -1664,10 +1665,10 @@ public sealed partial class LayoutTree
             _ => throw new InvalidOperationException("invalid justify-content"),
         };
 
-        var childCount = ChildCountOf(node);
-        for (var order = 0; order < childCount; order++)
+        var children = ChildrenOf(node);
+        for (var order = 0; order < children.Length; order++)
         {
-            var child = ChildAt(node, order);
+            var child = children[order];
             ref readonly var childStyle = ref StyleOf(child);
             if (childStyle.Display == Display.None || childStyle.Position != Position.Absolute)
             {
