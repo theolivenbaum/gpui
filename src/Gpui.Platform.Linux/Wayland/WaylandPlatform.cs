@@ -35,6 +35,8 @@ internal enum ImeInputKind : byte
 
     /// <summary>Removes the marked text.</summary>
     DeleteText,
+    /// <summary>delete_surrounding_text: remove <see cref="ImeInput.Selection"/> from the document.</summary>
+    DeleteSurrounding,
 }
 
 internal readonly record struct ImeInput(ImeInputKind Kind, string Text = "", Range? Selection = null);
@@ -601,6 +603,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     /// <summary>Delivers what listeners recorded to GPUI's window callbacks.</summary>
     internal void ProcessPendingEvents()
     {
+        // Commits whose done hasn't arrived apply anyway (Rust applies them on arrival).
+        FlushHeldCommits();
         if (_keyboardLayoutChangePending)
         {
             _keyboardLayoutChangePending = false;
@@ -1461,22 +1465,24 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             return;
         }
-        if (Encoding.UTF8.GetByteCount(text) == 1)
-        {
-            EnqueueInput(window, new KeyDownEvent(new Keystroke(Modifiers.None, text, text)));
-        }
-        else
-        {
-            _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.InsertText, text)));
-        }
+        _imeChangedText = true;
+        // Held until done (or the end of this dispatch), so a delete_surrounding_text of the same batch
+        // applies first, as text-input-v3 orders them.
+        _heldCommits.Add(Encoding.UTF8.GetByteCount(text) == 1
+            ? new PendingEvent(window, PendingEventKind.Input, new KeyDownEvent(new Keystroke(Modifiers.None, text, text)))
+            : new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.InsertText, text)));
     }
 
     internal void OnTextInputDone(uint serial)
     {
         if (_keyboardWindow is not { } window)
         {
+            _pendingDelete = null;
+            FlushHeldCommits();
             return;
         }
+        ApplyDeleteSurrounding(window);
+        FlushHeldCommits();
         if (_imePreedit is { } text)
         {
             Range? range = _imePreeditRange;
@@ -1495,6 +1501,106 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     }
 
     private bool _imeRectanglePending;
+
+    /// <summary>What we last sent with set_surrounding_text: the text, where it starts in the document (UTF-16) and the cursor (UTF-8 bytes).</summary>
+    private (string Text, int Base, int CursorBytes)? _lastSurrounding;
+    private (uint Before, uint After)? _pendingDelete;
+    private readonly List<PendingEvent> _heldCommits = [];
+    private bool _imeChangedText;
+
+    private void FlushHeldCommits()
+    {
+        foreach (PendingEvent commit in _heldCommits)
+        {
+            _pending.Enqueue(commit);
+        }
+        _heldCommits.Clear();
+    }
+
+    /// <summary>The surrounding text last sent to the input method (tests).</summary>
+    internal (string Text, int Cursor, int Anchor)? LastSurroundingText { get; private set; }
+
+    internal void OnTextInputDeleteSurrounding(uint before, uint after) => _pendingDelete = (before, after);
+
+    /// <summary>
+    /// delete_surrounding_text, in bytes around the cursor of the surrounding text we sent; applied before
+    /// the batch's commit. The part after the cursor goes first so the part before keeps its offsets.
+    /// </summary>
+    private void ApplyDeleteSurrounding(WaylandWindow window)
+    {
+        (uint Before, uint After)? pending = _pendingDelete;
+        _pendingDelete = null;
+        if (pending is not { } delete || _lastSurrounding is not { } snapshot)
+        {
+            return;
+        }
+        int cursorBytes = snapshot.CursorBytes;
+        if (Utf8ByteRangeToUtf16(snapshot.Text, Math.Max(0, cursorBytes - (int)delete.Before), cursorBytes) is { } before
+            && Utf8ByteRangeToUtf16(snapshot.Text, cursorBytes, cursorBytes + (int)delete.After) is { } after)
+        {
+            _imeChangedText = true;
+            if (after.End.Value > after.Start.Value)
+            {
+                var range = new Range(snapshot.Base + after.Start.Value, snapshot.Base + after.End.Value);
+                _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.DeleteSurrounding, "", range)));
+            }
+            if (before.End.Value > before.Start.Value)
+            {
+                var range = new Range(snapshot.Base + before.Start.Value, snapshot.Base + before.End.Value);
+                _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.DeleteSurrounding, "", range)));
+            }
+        }
+    }
+
+    /// <summary>How much text around the selection set_surrounding_text carries (the protocol caps it at 4000 bytes).</summary>
+    private const int SurroundingContext = 500;
+
+    /// <summary>
+    /// The text around the caret for set_surrounding_text: up to <see cref="SurroundingContext"/> UTF-16 units each
+    /// side of the selection, with the cursor and anchor as UTF-8 byte offsets. Null without a selection.
+    /// </summary>
+    internal static (string Text, int Base, int Cursor, int Anchor)? SurroundingText(IPlatformInputHandler handler)
+    {
+        if (handler.SelectedTextRange() is not { } selection)
+        {
+            return null;
+        }
+        int start = selection.Range.Start.Value, end = selection.Range.End.Value;
+        string? text = handler.TextForRange(new Range(Math.Max(0, start - SurroundingContext), end + SurroundingContext), out Range adjusted);
+        if (text is null)
+        {
+            return null;
+        }
+        int origin = adjusted.Start.Value;
+        int cursor = Math.Clamp((selection.Reversed ? start : end) - origin, 0, text.Length);
+        int anchor = Math.Clamp((selection.Reversed ? end : start) - origin, 0, text.Length);
+        if (Encoding.UTF8.GetByteCount(text) >= 4000)
+        {
+            return null;
+        }
+        return (text, origin, Encoding.UTF8.GetByteCount(text.AsSpan(0, cursor)), Encoding.UTF8.GetByteCount(text.AsSpan(0, anchor)));
+    }
+
+    /// <summary>Sends set_surrounding_text (and the cause of the change) when it differs from the last; true if sent.</summary>
+    private bool SendSurroundingText(WaylandWindow window)
+    {
+        if (window.InputHandler is not { } handler || SurroundingText(handler) is not { } surrounding)
+        {
+            return false;
+        }
+        var value = (surrounding.Text, surrounding.Cursor, surrounding.Anchor);
+        if (LastSurroundingText == value && _lastSurrounding?.Base == surrounding.Base)
+        {
+            return false;
+        }
+        LastSurroundingText = value;
+        _lastSurrounding = (surrounding.Text, surrounding.Base, surrounding.Cursor);
+        Proxy.SendString(_textInput, Op.TextInputSetSurroundingText, surrounding.Text, WlArgument.Int(surrounding.Cursor), WlArgument.Int(surrounding.Anchor));
+        // 0: the input method changed it; 1: something else did.
+        Proxy.Send(_textInput, Op.TextInputSetTextChangeCause, WlArgument.UInt(_imeChangedText ? 0u : 1u));
+        _imeChangedText = false;
+        return true;
+    }
 
     /// <summary>UTF-8 byte offsets (text-input-v3) → a UTF-16 range (GPUI); null when they don't fall on characters.</summary>
     internal static Range? Utf8ByteRangeToUtf16(string text, int begin, int end)
@@ -1562,6 +1668,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             {
                 SendCursorRectangle(area);
             }
+            LastSurroundingText = null;
+            _lastSurrounding = null;
+            if (_keyboardWindow is { } focused)
+            {
+                SendSurroundingText(focused);
+            }
         }
         else
         {
@@ -1595,14 +1707,20 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             return;
         }
         UpdateIme();
-        if (!_imeEnabled || _composePreedit is not null || window.ImeCandidateBounds() is not { } area)
+        if (!_imeEnabled || _composePreedit is not null)
         {
             return;
         }
-        if (_imeRectanglePending || _lastImeRectangle != area)
+        // The surrounding text doesn't change while composing (marked text isn't part of it).
+        bool changed = !_composing && SendSurroundingText(window);
+        if (window.ImeCandidateBounds() is { } area && (_imeRectanglePending || _lastImeRectangle != area))
         {
             _imeRectanglePending = false;
             SendCursorRectangle(area);
+            changed = true;
+        }
+        if (changed)
+        {
             CommitTextInput();
         }
     }

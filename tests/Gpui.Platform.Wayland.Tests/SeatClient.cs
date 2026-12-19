@@ -70,6 +70,19 @@ internal sealed unsafe partial class SeatClient : IDisposable
 
     public bool Unavailable { get; private set; }
 
+    private (string Text, uint Cursor, uint Anchor)? _pendingSurrounding;
+
+    /// <summary>The surrounding text from the last applied done (text, cursor and anchor in bytes).</summary>
+    public (string Text, uint Cursor, uint Anchor)? Surrounding { get; private set; }
+
+    /// <summary>Deletes <paramref name="before"/>/<paramref name="after"/> bytes around the cursor and commits <paramref name="text"/> with it.</summary>
+    public void DeleteSurroundingAndCommit(uint before, uint after, string text)
+    {
+        Proxy.Send(_inputMethod, 2, WlArgument.UInt(before), WlArgument.UInt(after));
+        SendString(0, text);
+        Commit();
+    }
+
     public SeatClient(CompositorFixture fixture)
     {
         _self = GCHandle.Alloc(this);
@@ -324,9 +337,8 @@ internal sealed unsafe partial class SeatClient : IDisposable
     private static void OnDeactivate(nint data, nint im) => Target(data)._pendingActive = false;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void OnSurroundingText(nint data, nint im, byte* text, uint cursor, uint anchor)
-    {
-    }
+    private static void OnSurroundingText(nint data, nint im, byte* text, uint cursor, uint anchor) =>
+        Target(data)._pendingSurrounding = (Proxy.String(text) ?? "", cursor, anchor);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnTextChangeCause(nint data, nint im, uint cause)
@@ -341,6 +353,10 @@ internal sealed unsafe partial class SeatClient : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnDone(nint data, nint im)
     {
+        if (Target(data)._pendingSurrounding is { } surrounding)
+        {
+            Target(data).Surrounding = surrounding;
+        }
         SeatClient self = Target(data);
         self.DoneCount++;
         self.Active = self._pendingActive;

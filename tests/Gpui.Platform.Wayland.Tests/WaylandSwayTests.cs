@@ -173,6 +173,45 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
     }
 
     [Fact]
+    public void SurroundingTextReachesTheInputMethodWhichCanDeleteAroundTheCursor()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        OnSeat(platform, () =>
+        {
+            seat.AddKeyboard();
+            seat.AddInputMethod();
+        });
+        WaylandWindow window = PresentedWindow(platform);
+        var handler = new RecordingInputHandler { Text = "héllo wörld", Caret = 11 };
+        window.SetInputHandler(handler);
+        RunUntil(platform, () => platform.ImeEnabled, describe: sway.ReadLog);
+        // Offsets are UTF-8 bytes: "héllo wörld" is 13 bytes.
+        Assert.Equal(("héllo wörld", 13, 13), platform.LastSurroundingText);
+        OnSeat(platform, () => Assert.True(seat.WaitFor(s => s.Active && s.Surrounding is not null), "no surrounding text arrived"));
+        Assert.Equal(("héllo wörld", 13u, 13u), seat.Surrounding);
+
+        // "wörld" is 6 bytes before the cursor: the input method replaces it.
+        OnSeat(platform, () => seat.DeleteSurroundingAndCommit(6, 0, "there"));
+        RunUntil(platform, () => handler.Text == "héllo there", describe: () => handler.Text + " / " + string.Join("; ", handler.Calls));
+        Assert.Contains("replace 6..11 \"\"", handler.Calls);
+
+        // After the change the next frame sends the new surrounding text.
+        window.RequestFrame();
+        RunUntil(platform, () => platform.LastSurroundingText == ("héllo there", 12, 12), describe: () => $"{platform.LastSurroundingText} enabled {platform.ImeEnabled} caret {handler.Caret}");
+        OnSeat(platform, () => Assert.True(seat.WaitFor(s => s.Surrounding == ("héllo there", 12u, 12u)), "the update didn't arrive"));
+
+        // Text after the cursor: with the caret at the start, "héllo" (6 bytes) goes and "Hi" is typed there.
+        handler.Caret = 0;
+        window.RequestFrame();
+        RunUntil(platform, () => platform.LastSurroundingText == ("héllo there", 0, 0));
+        OnSeat(platform, () => Assert.True(seat.WaitFor(s => s.Surrounding == ("héllo there", 0u, 0u)), "the moved caret didn't arrive"));
+        OnSeat(platform, () => seat.DeleteSurroundingAndCommit(0, 6, "Hi"));
+        RunUntil(platform, () => handler.Text == "Hi there", describe: () => handler.Text + " / " + string.Join("; ", handler.Calls));
+        Assert.Equal(2, handler.Caret);
+    }
+
+    [Fact]
     public void DeadKeysComposeThroughTheInputHandler()
     {
         using WaylandPlatform platform = Connect(sway);

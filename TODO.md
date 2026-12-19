@@ -354,6 +354,10 @@ Last updated: 2026-12-19 (Linux container session).
   ✅ Damage tracking: the software path compares the new frame with the committed buffer (vectorized row compare) and
   sends `damage_buffer` for the changed bounding box; identical frames attach nothing (a bare commit keeps frame pacing).
   E2E: the damaged rectangle and a Weston screenshot after a partial repaint.
+  ✅ text-input-v3 surrounding text: up to 500 UTF-16 units around the selection (cursor/anchor as UTF-8 bytes,
+  `IPlatformInputHandler.TextForRange(range, out adjusted)` clamps), sent on enable and after frames when it changed,
+  with the change cause; `delete_surrounding_text` applies on done before the batch's commit (commits are held until
+  done or the end of dispatch). Sway E2E with the test input method, before and after the cursor.
   ✅ Keyboard layout change callback (keymap or locked group changes the layout name → `OnKeyboardLayoutChange` after
   dispatch; Sway E2E with a two-layout virtual keyboard).
   ✅ `SetInputRegion` (wl_region, committed at once; Weston seat E2E: clicks outside pass through), `PlaySystemBell`
@@ -361,7 +365,7 @@ Last updated: 2026-12-19 (Linux container session).
   window's `wayland:<handle>` is the portal dialogs' and OpenURI's parent; Sway E2E), pinch gestures
   (zwp_pointer_gestures_v1 → `PinchEvent` deltas; Sway E2E for the binding, decoding fed by hand — a virtual pointer can't pinch).
   ⬜ popups/layer-shell (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch (GPUI has
-  no touch events on Linux), cursor animation, text-input surrounding text/delete_surrounding_text, changing the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog.
+  no touch events on Linux), cursor animation, changing the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog.
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
   dialogs get the focused window's xdg-foreign handle as parent).

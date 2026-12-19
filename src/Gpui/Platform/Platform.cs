@@ -268,6 +268,13 @@ public interface IPlatformInputHandler
 
     string? TextForRange(Range range);
 
+    /// <summary>The text in <paramref name="range"/> clamped to the document, and the range it actually covers.</summary>
+    string? TextForRange(Range range, out Range adjustedRange)
+    {
+        adjustedRange = range;
+        return TextForRange(range);
+    }
+
     int? CharacterIndexForPoint(Point<Pixels> point);
 }
 

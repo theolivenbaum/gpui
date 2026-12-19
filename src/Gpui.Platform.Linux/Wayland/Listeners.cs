@@ -603,6 +603,8 @@ internal static unsafe class Listeners
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void TextInputDeleteSurroundingText(nint data, nint textInput, uint before, uint after)
     {
+        try { Target<WaylandPlatform>(data).OnTextInputDeleteSurrounding(before, after); }
+        catch (Exception e) { Capture(e); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

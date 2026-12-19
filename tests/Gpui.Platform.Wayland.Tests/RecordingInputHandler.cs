@@ -52,5 +52,12 @@ internal sealed class RecordingInputHandler : IPlatformInputHandler
 
     public string? TextForRange(Range range) => Text[range];
 
+    public string? TextForRange(Range range, out Range adjustedRange)
+    {
+        int start = Math.Clamp(range.Start.Value, 0, Text.Length), end = Math.Clamp(range.End.Value, start, Text.Length);
+        adjustedRange = new Range(start, end);
+        return Text[start..end];
+    }
+
     public int? CharacterIndexForPoint(Point<Pixels> point) => null;
 }

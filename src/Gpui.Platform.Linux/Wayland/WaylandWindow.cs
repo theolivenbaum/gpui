@@ -628,6 +628,12 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             case ImeInputKind.UnmarkText:
                 handler.UnmarkText();
                 break;
+            case ImeInputKind.DeleteSurrounding:
+                if (ime.Selection is { } surrounding)
+                {
+                    handler.ReplaceTextInRange(surrounding, "");
+                }
+                break;
             case ImeInputKind.DeleteText:
                 if (handler.MarkedTextRange() is { } marked)
                 {
