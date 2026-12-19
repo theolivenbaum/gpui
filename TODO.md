@@ -281,14 +281,21 @@ Last updated: 2026-12-19 (Linux container session).
   (checked `style.rs`/`styled.rs`), so there is nothing to expose. GPUI also doesn't map justify-items/justify-self
   (the layout engine supports them).
 - ⬜ Content-box fixture variants: the generator translates only Taffy's `__border_box` tests (GPUI is border-box only).
-- ⬜ Cross-frame layout reuse (GPUI's `taffy.rs` `LayoutCache`): GPUI keeps Taffy nodes alive across frames, keyed by
-  element-id path scope + request order (`acquire_node`), re-sets style/children only when they differ, keeps a
-  keyed measure's cached sizes when its key says the measure is unchanged (`request_keyed_measure`), evicts nodes no
-  element requested (`evict_unrequested`, scoped when cached views keep theirs) and clears on scale changes. The port
-  rebuilds the tree every frame (`LayoutEngine.Clear`). Needs in `Gpui.Layout`: `SetChildren` with child-range
-  reallocation, node removal + free list; in core: scope hashes from the element id stack, a reuse key on
-  `IMeasurable` (text/image measures), eviction that respects reused cached views. Not started: perf only, and
-  risky to do halfway.
+- 🟡 Cross-frame layout reuse (GPUI's `taffy.rs` `LayoutCache`), layout-tree half: `LayoutTree` keeps nodes across
+  layouts like `TaffyTree` (`SetChildren`/`RemoveChild` with Taffy's detach-from-old-parent semantics and child-range
+  reallocation with compaction, `Remove` with a free list, `ReplaceMeasure` for keyed measures that keep their cached
+  sizes). Three changes make a kept tree lay out exactly like a fresh one (`IncrementalLayoutTests`: 300 random trees ×
+  40 steps of style/measure/children/move/add/remove mutations and available-space changes, compared node by node
+  with a fresh tree; 1000 seeds pass): (1) the node cache is Taffy **0.16**'s (exact keys, cache mode, axis bits,
+  second-chance replacement), as 0.9.2's approximate matching serves stale results across frames — except that
+  measurements compare the whole parent size, not just its width, because the 0.9.2 algorithms resolve percentage
+  heights against it while measuring; (2) 0.9.2's block algorithm lays its children out while only being sized
+  (0.16 defers that), so a miss on a node with children drops the final-layout entries of the node (when sizing) and
+  of its ancestors up to the first one performing its final layout; (3) invalidation walks on through nodes whose
+  last layout was hidden (hidden layout empties a `display: none` subtree's caches while the parent keeps its own).
+  Cost: the exact cache makes fresh layouts slower (`layout/nested_wrap` 3.5 → ~16 ms, `flex_grid` 1.05 → ~1.2 ms in
+  this container); Rust's 0.16 algorithms are tuned for it. A Rust port of the harness against Taffy 0.16 (scratch
+  program, not committed) was consistent too, except after moving subtrees between parents (not investigated).
 - ⚠️ **Behavior divergence from GPUI:** the port is Taffy 0.9.2, GPUI ships Taffy 0.16.1, and they lay out nested
   `flex-wrap` + `space-between` trees differently (`benchmarks/`, `GPUI_BENCH_CHECK=1`). Chromium agrees with the port
   in the sized case. Decide whether to port 0.16.1 (match GPUI) or keep CSS-correct behavior, and report the 0.16.1

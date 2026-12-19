@@ -90,7 +90,8 @@ public sealed class LayoutTreeTests
         var root = tree.NewWithChildren(new LayoutStyle(), [text]);
         tree.ComputeLayout(root, LayoutSize.MaxContent);
         var afterFirst = measure.Count;
-        Assert.InRange(afterFirst, 1, 4);
+        // Exact cache keys (Taffy 0.16) measure each distinct probe once.
+        Assert.InRange(afterFirst, 1, 8);
 
         // Same inputs: every result comes from the cache.
         tree.ComputeLayout(root, LayoutSize.MaxContent);

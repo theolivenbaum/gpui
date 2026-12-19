@@ -106,18 +106,58 @@ public sealed partial class LayoutTree
             return ComputeHiddenLayout(node);
         }
 
-        if (_nodes[node.Index].Cache.TryGet(inputs.KnownDimensions, inputs.AvailableSpace, inputs.RunMode, out var cached))
+        if (_nodes[node.Index].Cache.TryGet(inputs, out var cached))
         {
             return cached;
         }
 
+        ref var entry = ref _nodes[node.Index];
+        if (entry.ChildCount > 0)
+        {
+            InvalidateFinalLayoutsAbove(node, inputs.RunMode);
+        }
+
+        var previousMode = entry.ActiveMode;
+        entry.ActiveMode = inputs.RunMode == RunMode.PerformLayout ? ActiveRunMode.PerformLayout : ActiveRunMode.ComputeSize;
         var output = ComputeUncachedLayout(node, inputs);
-        _nodes[node.Index].Cache.Store(inputs.KnownDimensions, inputs.AvailableSpace, inputs.RunMode, output);
+        entry = ref _nodes[node.Index];
+        entry.ActiveMode = previousMode;
+        entry.Cache.Store(inputs, output);
         return output;
+    }
+
+    /// <summary>
+    /// Laying out a node with children writes the layouts of its subtree. Unlike Taffy 0.16, whose algorithms
+    /// defer child layouts while only sizing a node, the 0.9.2 algorithms ported here also write them while
+    /// sizing (block containers lay their children out to measure them). A final layout cached for the node, or
+    /// for an ancestor that is only being sized, would then be served without laying the subtree out again,
+    /// leaving those layouts behind; this drops those entries. Ancestors that are performing their final layout
+    /// place the subtree again themselves, and so do theirs.
+    /// </summary>
+    private void InvalidateFinalLayoutsAbove(NodeId node, RunMode runMode)
+    {
+        if (runMode == RunMode.ComputeSize)
+        {
+            _nodes[node.Index].Cache.ClearFinalLayout();
+        }
+
+        var index = _nodes[node.Index].Parent;
+        while (index != NoParent)
+        {
+            ref var ancestor = ref _nodes[index];
+            if (ancestor.ActiveMode == ActiveRunMode.PerformLayout)
+            {
+                break;
+            }
+
+            ancestor.Cache.ClearFinalLayout();
+            index = ancestor.Parent;
+        }
     }
 
     private LayoutOutput ComputeUncachedLayout(NodeId node, in LayoutInput inputs)
     {
+        _nodes[node.Index].HiddenLayout = false;
         var display = StyleOf(node).Display;
         var hasChildren = ChildCountOf(node) > 0;
         if (!hasChildren)
@@ -143,6 +183,7 @@ public sealed partial class LayoutTree
     private LayoutOutput ComputeHiddenLayout(NodeId node)
     {
         _nodes[node.Index].Cache.Clear();
+        _nodes[node.Index].HiddenLayout = true;
         SetUnroundedLayout(node, NodeLayout.WithOrder(0));
         var count = ChildCountOf(node);
         for (var i = 0; i < count; i++)

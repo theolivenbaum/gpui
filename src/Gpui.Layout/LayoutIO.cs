@@ -83,12 +83,64 @@ internal readonly record struct LayoutOutput(
     public static LayoutOutput FromOuterSize(Size<float> size) => new(size, default, default, default, default, false);
 }
 
-/// <summary>One cached measurement.</summary>
+/// <summary>
+/// The exact inputs of a cache entry, packed as Taffy 0.16's <c>CacheKey</c> (GPUI's Taffy): known dimensions or
+/// available space per axis, and the parent size with the requested axis in its sign bits. Unlike 0.16, which
+/// only compares the parent's width for measurements, the whole parent size is compared: the 0.9.2 algorithms
+/// ported here also resolve percentage heights against it while measuring.
+/// </summary>
+internal readonly record struct LayoutCacheKey(ulong KnownOrAvailable, ulong ParentSize)
+{
+    private const uint InfinityBits = 0x7F800000u;
+    private const uint NegativeInfinityBits = 0xFF800000u;
+    private const ulong SignBit1 = 1ul << 63;
+    private const ulong SignBit2 = 1ul << 31;
+    private const ulong BothSignBits = SignBit1 | SignBit2;
+    private const ulong NonSignBits = ~BothSignBits;
+
+    public static LayoutCacheKey From(in LayoutInput input)
+    {
+        var axisBits = input.Axis switch
+        {
+            RequestedAxis.Horizontal => SignBit1,
+            RequestedAxis.Vertical => SignBit2,
+            RequestedAxis.Both => BothSignBits,
+        };
+        var mixed = ((ulong)Mixed(input.KnownDimensions.Width, input.AvailableSpace.Width) << 32) | Mixed(input.KnownDimensions.Height, input.AvailableSpace.Height);
+        var parent = ((ulong)OptionBits(input.ParentSize.Width) << 32) | OptionBits(input.ParentSize.Height);
+        return new LayoutCacheKey(mixed, (parent & NonSignBits) | axisBits);
+    }
+
+    /// <summary>The parent size without the requested-axis bits.</summary>
+    public const ulong ParentSizeBits = NonSignBits;
+
+    /// <summary>
+    /// Whether an entry with this key holds a valid size for the axis <paramref name="other"/> requests: a size
+    /// computed for one axis may hold garbage in the other.
+    /// </summary>
+    public bool SizeIsValidFor(in LayoutCacheKey other)
+    {
+        var axis = ParentSize & BothSignBits;
+        return axis == BothSignBits || axis == (other.ParentSize & BothSignBits);
+    }
+
+    private static uint OptionBits(float? value) => value is { } v ? BitConverter.SingleToUInt32Bits(v) : InfinityBits;
+
+    private static uint Mixed(float? known, AvailableSpace available) => known is { } k
+        ? BitConverter.SingleToUInt32Bits(k)
+        : available.Kind switch
+        {
+            AvailableSpaceKind.Definite => BitConverter.SingleToUInt32Bits(-available.Value),
+            AvailableSpaceKind.MinContent => NegativeInfinityBits,
+            AvailableSpaceKind.MaxContent => InfinityBits,
+        };
+}
+
+/// <summary>One cached result.</summary>
 internal struct CacheEntry<T>
 {
     public bool HasValue;
-    public Size<float?> KnownDimensions;
-    public Size<AvailableSpace> AvailableSpace;
+    public LayoutCacheKey Key;
     public T Content;
 }
 
@@ -99,8 +151,12 @@ internal struct MeasureEntries
 }
 
 /// <summary>
-/// Per-node cache of layout results within (and, while the node lives, across) layout passes.
-/// Port of <c>taffy::Cache</c>: one final-layout entry and nine size-only entries keyed by constraint kind.
+/// Per-node cache of layout results within and, while the node lives, across layout passes. Port of Taffy 0.16's
+/// <c>Cache</c>, the version GPUI ships: one final-layout entry and nine size-only entries with exact keys, all
+/// computed with one <see cref="SizingMode"/> and margin collapsibility (the cache's mode), replaced in
+/// second-chance order. Taffy 0.9.2's cache, which the algorithms here come from, matched entries approximately
+/// (a result also applied when told the size it computed, or roughly the same available space): consistent
+/// enough within one pass, but a tree kept across frames then lays out differently from a fresh one.
 /// </summary>
 internal struct LayoutCache
 {
@@ -108,6 +164,9 @@ internal struct LayoutCache
 
     private CacheEntry<LayoutOutput> _finalLayout;
     private MeasureEntries _measures;
+    private ushort _recentlyUsed;
+    private byte _nextMeasure;
+    private byte _mode;
     private bool _isEmpty;
 
     public LayoutCache()
@@ -115,114 +174,117 @@ internal struct LayoutCache
         _isEmpty = true;
     }
 
-    private static int ComputeSlot(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace)
+    /// <summary>The inputs that are not part of the key: they only change with the parent's algorithm or the node's style.</summary>
+    private static byte ModeOf(in LayoutInput input) => (byte)(
+        (input.SizingMode == SizingMode.InherentSize ? 1 : 0)
+        | (input.VerticalMarginsAreCollapsible.Start ? 2 : 0)
+        | (input.VerticalMarginsAreCollapsible.End ? 4 : 0));
+
+    public bool TryGet(in LayoutInput input, out LayoutOutput output)
     {
-        var hasWidth = knownDimensions.Width.HasValue;
-        var hasHeight = knownDimensions.Height.HasValue;
-        if (hasWidth && hasHeight)
+        output = default;
+        if (_mode != ModeOf(input))
         {
-            return 0;
+            return false;
         }
 
-        if (hasWidth)
-        {
-            return 1 + (availableSpace.Height.Kind == AvailableSpaceKind.MinContent ? 1 : 0);
-        }
-
-        if (hasHeight)
-        {
-            return 3 + (availableSpace.Width.Kind == AvailableSpaceKind.MinContent ? 1 : 0);
-        }
-
-        var widthMin = availableSpace.Width.Kind == AvailableSpaceKind.MinContent;
-        var heightMin = availableSpace.Height.Kind == AvailableSpaceKind.MinContent;
-        return (widthMin, heightMin) switch
-        {
-            (false, false) => 5,
-            (false, true) => 6,
-            (true, false) => 7,
-            (true, true) => 8,
-        };
-    }
-
-    private static bool Matches(
-        Size<float?> known,
-        Size<AvailableSpace> available,
-        Size<float?> entryKnown,
-        Size<AvailableSpace> entryAvailable,
-        Size<float> cachedSize)
-    {
-        return (known.Width == entryKnown.Width || known.Width == cachedSize.Width)
-            && (known.Height == entryKnown.Height || known.Height == cachedSize.Height)
-            && (known.Width.HasValue || entryAvailable.Width.IsRoughlyEqual(available.Width))
-            && (known.Height.HasValue || entryAvailable.Height.IsRoughlyEqual(available.Height));
-    }
-
-    public readonly bool TryGet(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace, RunMode runMode, out LayoutOutput output)
-    {
-        switch (runMode)
+        var key = LayoutCacheKey.From(input);
+        switch (input.RunMode)
         {
             case RunMode.PerformLayout:
-                if (_finalLayout.HasValue
-                    && Matches(knownDimensions, availableSpace, _finalLayout.KnownDimensions, _finalLayout.AvailableSpace, _finalLayout.Content.Size))
+                if (_finalLayout.HasValue && _finalLayout.Key == key)
                 {
                     output = _finalLayout.Content;
                     return true;
                 }
 
-                break;
+                return false;
             case RunMode.ComputeSize:
                 for (var i = 0; i < MeasureSlots; i++)
                 {
                     ref readonly var entry = ref _measures[i];
-                    if (entry.HasValue && Matches(knownDimensions, availableSpace, entry.KnownDimensions, entry.AvailableSpace, entry.Content))
+                    // Taffy 0.16 compares only the parent's width here; see LayoutCacheKey.
+                    if (entry.HasValue
+                        && entry.Key.KnownOrAvailable == key.KnownOrAvailable
+                        && (entry.Key.ParentSize & LayoutCacheKey.ParentSizeBits) == (key.ParentSize & LayoutCacheKey.ParentSizeBits)
+                        && entry.Key.SizeIsValidFor(key))
                     {
+                        _recentlyUsed |= (ushort)(1 << i);
                         output = LayoutOutput.FromOuterSize(entry.Content);
                         return true;
                     }
                 }
 
-                break;
+                return false;
             case RunMode.PerformHiddenLayout:
-                break;
+                return false;
             default:
-                throw new ArgumentOutOfRangeException(nameof(runMode));
+                throw new ArgumentOutOfRangeException(nameof(input));
         }
-
-        output = default;
-        return false;
     }
 
-    public void Store(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace, RunMode runMode, in LayoutOutput output)
+    public void Store(in LayoutInput input, in LayoutOutput output)
     {
-        switch (runMode)
+        if (input.RunMode == RunMode.PerformHiddenLayout)
+        {
+            return;
+        }
+
+        var mode = ModeOf(input);
+        if (_mode != mode)
+        {
+            Clear();
+            _mode = mode;
+        }
+
+        var key = LayoutCacheKey.From(input);
+        switch (input.RunMode)
         {
             case RunMode.PerformLayout:
                 _isEmpty = false;
-                _finalLayout = new CacheEntry<LayoutOutput>
-                {
-                    HasValue = true,
-                    KnownDimensions = knownDimensions,
-                    AvailableSpace = availableSpace,
-                    Content = output,
-                };
+                _finalLayout = new CacheEntry<LayoutOutput> { HasValue = true, Key = key, Content = output };
                 break;
             case RunMode.ComputeSize:
-                _isEmpty = false;
-                _measures[ComputeSlot(knownDimensions, availableSpace)] = new CacheEntry<Size<float>>
+                // A measure entry keeps only the size, and a hit is rebuilt without margin-collapse metadata, so
+                // results that carry it are not cached.
+                if (output.MarginsCanCollapseThrough || output.TopMargin != CollapsibleMarginSet.Zero || output.BottomMargin != CollapsibleMarginSet.Zero)
                 {
-                    HasValue = true,
-                    KnownDimensions = knownDimensions,
-                    AvailableSpace = availableSpace,
-                    Content = output.Size,
-                };
-                break;
-            case RunMode.PerformHiddenLayout:
+                    return;
+                }
+
+                _isEmpty = false;
+                for (var i = 0; i < MeasureSlots; i++)
+                {
+                    ref var entry = ref _measures[i];
+                    if (entry.HasValue && entry.Key == key)
+                    {
+                        entry.Content = output.Size;
+                        _recentlyUsed |= (ushort)(1 << i);
+                        return;
+                    }
+                }
+
+                while ((_recentlyUsed & (1 << _nextMeasure)) != 0)
+                {
+                    _recentlyUsed &= (ushort)~(1 << _nextMeasure);
+                    _nextMeasure = (byte)((_nextMeasure + 1) % MeasureSlots);
+                }
+
+                int index = _nextMeasure;
+                _measures[index] = new CacheEntry<Size<float>> { HasValue = true, Key = key, Content = output.Size };
+                _recentlyUsed |= (ushort)(1 << index);
+                _nextMeasure = (byte)((_nextMeasure + 1) % MeasureSlots);
                 break;
             default:
-                throw new ArgumentOutOfRangeException(nameof(runMode));
+                throw new ArgumentOutOfRangeException(nameof(input));
         }
     }
+
+    /// <summary>
+    /// Drops the final-layout entry, keeping the measurements. The cache still counts as non-empty, so
+    /// invalidating the node keeps walking up to its ancestors.
+    /// </summary>
+    public void ClearFinalLayout() => _finalLayout = default;
 
     /// <summary>Drops every entry. Returns false when the cache was already empty.</summary>
     public bool Clear()
@@ -235,6 +297,8 @@ internal struct LayoutCache
         _isEmpty = true;
         _finalLayout = default;
         _measures = default;
+        _recentlyUsed = 0;
+        _nextMeasure = 0;
         return true;
     }
 }
