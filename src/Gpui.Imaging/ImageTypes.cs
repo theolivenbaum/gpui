@@ -103,7 +103,7 @@ public sealed class DecodedImage(ImageFormat format, IReadOnlyList<ImageFrame> f
     public int Height => Frames.Count > 0 ? Frames[0].Height : 0;
 }
 
-/// <summary>Detects and decodes PNG, JPEG, GIF, BMP and lossless WebP into premultiplied BGRA.</summary>
+/// <summary>Detects and decodes PNG, JPEG, GIF, BMP and WebP (lossless, lossy, alpha, animated) into premultiplied BGRA.</summary>
 public static class ImageDecoder
 {
     /// <summary>File extensions (no dot) of the raster formats this decoder reads.</summary>

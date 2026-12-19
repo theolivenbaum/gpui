@@ -1,6 +1,6 @@
 """Generates the decoder fixtures. Run from this directory with Pillow installed:
 
-    python -I generate.py
+    python -I generate.py        (WebP fixtures: python -I generate_webp.py)
 
 Each fixture `name.ext` gets a reference `name.rgba.z`: zlib-compressed straight RGBA8 frames
 (width, height and frame count as little-endian uint32 header). PNG references come from the

@@ -45,7 +45,7 @@ Last updated: 2026-12-19 (Linux container session).
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
-| `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP → premultiplied BGRA, SIMD conversions) | 🟡 WebP ⬜ |
+| `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
 | `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA) | 🟡 text/filters/patterns ⬜ |
 | `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
@@ -291,6 +291,12 @@ Last updated: 2026-12-19 (Linux container session).
   native_view_appkit_field, set_menus (native menus), system_notifications, layer_shell, mouse_pressure (pressure
   events), window_positioning, window_movable, move_entity_between_windows, toggle_headless, on_window_close_quit
   (needs `App.OnWindowClosed`), ownership_post, paths_bench, testing, view_example.
-- ⬜ Imaging: WebP (lossless VP8L, then lossy VP8 + alpha + animation), APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
+- ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
+  uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all
+  intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),
+  animation (`ANIM`/`ANMF`, offsets, blend/no-blend, dispose to transparent). Fixtures from Pillow/libwebp
+  (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
+  every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
+- ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
   CMYK JPEG ICC handling. SVG: `<text>` (via HarfBuzz.Net outlines), `<image>`, filters, patterns, markers,
   `@media`/attribute/pseudo-class selectors.
