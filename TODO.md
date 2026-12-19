@@ -34,7 +34,7 @@ Last updated: 2026-12-19 (Linux container session).
 |---|---|---|
 | `gpui_util`, `gpui_shared_string` | `Gpui.Util` (pooled collections, FxHash); strings are `string` | 🟡 |
 | `gpui_scheduler` | `Gpui.Scheduler` (executors, `TestDispatcher`, `MainThreadDispatcher`, pooled timers) | 🟡 |
-| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/grid/leaf; 1022 fixture tests) | 🟡 named grid lines/areas missing |
+| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/grid/leaf; 1022 fixture tests) | 🟡 cross-frame node reuse missing (named grid lines/areas: n/a, GPUI doesn't expose them) |
 | `gpui` | `Gpui` | 🟡 see below |
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
@@ -208,11 +208,19 @@ Last updated: 2026-12-19 (Linux container session).
   absolutely positioned children with grid-line insets, first-baseline. 280 Taffy grid fixtures (grid, blockgrid, gridflex,
   border-box variants) pass; zero steady-state allocations. GPUI's `GridCols`/`GridRows`(`MinContent`/`MaxContent`) map to
   `repeat(N, minmax(...))` (track lists cached per template), `ColSpan`/`ColStart`/`RowSpan`/... to `grid-row`/`grid-column`.
-- ⬜ Grid: named lines and `grid-template-areas` (Taffy's `NamedLineResolver`), `item_is_replaced`, calc(). GPUI doesn't
-  expose them, so the port stops at line numbers and spans. GPUI also doesn't map justify-items/justify-self (the layout
-  engine supports them).
+- n/a Grid named lines and `grid-template-areas` (Taffy's `NamedLineResolver`), `item_is_replaced`, calc(): GPUI's
+  `Style` only has `grid_cols`/`grid_rows` (`GridTemplate { repeat, min_size }`) and `GridLocation` lines/spans
+  (checked `style.rs`/`styled.rs`), so there is nothing to expose. GPUI also doesn't map justify-items/justify-self
+  (the layout engine supports them).
 - ⬜ Content-box fixture variants: the generator translates only Taffy's `__border_box` tests (GPUI is border-box only).
-- ⬜ Cross-frame layout reuse (GPUI's `LayoutCache`).
+- ⬜ Cross-frame layout reuse (GPUI's `taffy.rs` `LayoutCache`): GPUI keeps Taffy nodes alive across frames, keyed by
+  element-id path scope + request order (`acquire_node`), re-sets style/children only when they differ, keeps a
+  keyed measure's cached sizes when its key says the measure is unchanged (`request_keyed_measure`), evicts nodes no
+  element requested (`evict_unrequested`, scoped when cached views keep theirs) and clears on scale changes. The port
+  rebuilds the tree every frame (`LayoutEngine.Clear`). Needs in `Gpui.Layout`: `SetChildren` with child-range
+  reallocation, node removal + free list; in core: scope hashes from the element id stack, a reuse key on
+  `IMeasurable` (text/image measures), eviction that respects reused cached views. Not started: perf only, and
+  risky to do halfway.
 - ⚠️ **Behavior divergence from GPUI:** the port is Taffy 0.9.2, GPUI ships Taffy 0.16.1, and they lay out nested
   `flex-wrap` + `space-between` trees differently (`benchmarks/`, `GPUI_BENCH_CHECK=1`). Chromium agrees with the port
   in the sized case. Decide whether to port 0.16.1 (match GPUI) or keep CSS-correct behavior, and report the 0.16.1
