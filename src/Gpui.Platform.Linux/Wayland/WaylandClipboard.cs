@@ -20,9 +20,9 @@ internal enum WaylandSelection : byte
 /// Selections and drag and drop: the CLIPBOARD selection through wl_data_device, PRIMARY through
 /// zwp_primary_selection_device_v1, incoming drags of <c>text/uri-list</c> as
 /// <see cref="FileDropEvent"/>s, and outgoing file drags. Port of <c>wayland/clipboard.rs</c> and the
-/// data-device parts of <c>wayland/client.rs</c>, text only.
+/// data-device parts of <c>wayland/client.rs</c>: text both ways, and CLIPBOARD images (offered under their MIME type;
+/// read when no text is offered, ranked by <see cref="ImagePreferences"/>), as Rust.
 /// </summary>
-/// <remarks>TODO(port): images and file lists on the clipboard.</remarks>
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
 {
@@ -33,6 +33,30 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
     internal const string FileListMimeType = "text/uri-list";
 
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(1);
+
+    /// <summary>Most image representations tried before giving up (Rust's <c>MAX_IMAGE_READ_ATTEMPTS</c>).</summary>
+    private const int MaxImageReadAttempts = 9;
+
+    /// <summary>How reads rank the image formats a source offers (Rust's <c>ClipboardImagePreferences</c>).</summary>
+    internal ClipboardImagePreferences ImagePreferences { get; set; } = ClipboardImagePreferences.Default;
+
+    /// <summary>
+    /// The MIME types offered for <paramref name="item"/> (Rust's <c>Clipboard::mime_types</c>): its image's, then text
+    /// unless it is an image alone. PRIMARY carries text only.
+    /// </summary>
+    internal static List<string> OfferedMimeTypes(WaylandSelection kind, ClipboardItem item)
+    {
+        var types = new List<string>();
+        if (kind == WaylandSelection.Clipboard && item.Image is { } image)
+        {
+            types.Add(image.Format.MimeType);
+        }
+        if (kind == WaylandSelection.Primary || item.Text.Length > 0 || item.Image is null)
+        {
+            types.AddRange(TextMimeTypes);
+        }
+        return types;
+    }
 
     /// <summary>How long an incoming drag's file list may take to arrive (Rust's <c>PIPE_READ_TIMEOUT</c>).</summary>
     private static readonly TimeSpan DragReadTimeout = TimeSpan.FromSeconds(4);
@@ -371,6 +395,10 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         {
             bytes = _dragSourceBytes;
         }
+        else if (source != 0 && source == _clipboard.Source && _clipboard.SourceItem?.Image is { } image && image.Format.MimeType == mimeType)
+        {
+            bytes = image.Bytes;
+        }
         else if (Array.IndexOf(TextMimeTypes, mimeType) >= 0)
         {
             if (source != 0 && source == _clipboard.Source)
@@ -440,7 +468,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         {
             source = Proxy.Create(_platform.PrimarySelectionDeviceManager, Op.PrimarySelectionDeviceManagerCreateSource, Protocol.PrimarySelectionSource, WlArgument.NewId);
             Proxy.AddListener(source, Listeners.PrimarySelectionSource, _platform.SelfHandle);
-            foreach (string mime in TextMimeTypes)
+            foreach (string mime in OfferedMimeTypes(kind, item))
             {
                 Proxy.SendString(source, Op.PrimarySelectionSourceOffer, mime);
             }
@@ -451,7 +479,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         {
             source = Proxy.Create(_platform.DataDeviceManager, Op.DataDeviceManagerCreateDataSource, Protocol.DataSource, WlArgument.NewId);
             Proxy.AddListener(source, Listeners.DataSource, _platform.SelfHandle);
-            foreach (string mime in TextMimeTypes)
+            foreach (string mime in OfferedMimeTypes(kind, item))
             {
                 Proxy.SendString(source, Op.DataSourceOffer, mime);
             }
@@ -485,7 +513,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
             }
             nint offer = state.Offer;
             ClipboardItem? item = ReadOffer(offer);
-            if (item is { Text.Length: > 0 } || attempt == 1)
+            if (item is { Text.Length: > 0 } or { Image: not null } || attempt == 1)
             {
                 return item;
             }
@@ -497,17 +525,38 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         }
     }
 
+    /// <summary>Rust's <c>read_text().or_else(read_image)</c>: text when offered, else the best image that arrives non-empty.</summary>
     private ClipboardItem? ReadOffer(nint offer)
     {
         if (offer == 0 || !_offers.TryGetValue(offer, out Offer? info))
         {
             return null;
         }
-        string? mime = TextMimeTypes.FirstOrDefault(info.MimeTypes.Contains);
-        if (mime is null)
+        if (TextMimeTypes.FirstOrDefault(info.MimeTypes.Contains) is { } textMime)
+        {
+            return ReceiveOffer(offer, info, textMime) is { } text ? new ClipboardItem(Encoding.UTF8.GetString(text)) : null;
+        }
+        if (info.Kind != WaylandSelection.Clipboard)
         {
             return null;
         }
+        int attempts = 0;
+        foreach ((ImageFormat format, string mime) in ImagePreferences.Candidates(info.MimeTypes))
+        {
+            if (attempts++ >= MaxImageReadAttempts)
+            {
+                break;
+            }
+            if (ReceiveOffer(offer, info, mime) is { Length: > 0 } bytes)
+            {
+                return ClipboardItem.FromImage(new Image(format, bytes));
+            }
+        }
+        return null;
+    }
+
+    private byte[]? ReceiveOffer(nint offer, Offer info, string mime)
+    {
         int* fds = stackalloc int[2];
         // SAFETY: pipe2 writes two descriptors into the stack array.
         if (Posix.pipe2(fds, Posix.O_CLOEXEC) != 0)
@@ -520,7 +569,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         _platform.Flush();
         byte[]? bytes = ReadAll(fds[0], ReadTimeout);
         Posix.close(fds[0]);
-        return bytes is null ? null : new ClipboardItem(Encoding.UTF8.GetString(bytes));
+        return bytes;
     }
 
     private static void WriteAll(int fd, byte[] bytes)

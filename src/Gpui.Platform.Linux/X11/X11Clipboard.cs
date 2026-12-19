@@ -134,24 +134,14 @@ internal sealed unsafe class X11Clipboard : IDisposable
         return null;
     }
 
-    /// <summary>Image MIME types GPUI decodes, in the order reads prefer them (plus the image/jpg alias Rust accepts).</summary>
-    internal static readonly (string Mime, ImageFormat Format)[] ImageMimeTypes =
-    [
-        ("image/png", ImageFormat.Png), ("image/jpeg", ImageFormat.Jpeg), ("image/webp", ImageFormat.WebP),
-        ("image/gif", ImageFormat.Gif), ("image/bmp", ImageFormat.Bmp), ("image/svg+xml", ImageFormat.Svg),
-        ("image/jpg", ImageFormat.Jpeg),
-    ];
+    /// <summary>How reads rank the image formats an owner offers (Rust's <c>ClipboardImagePreferences</c>).</summary>
+    internal ClipboardImagePreferences ImagePreferences { get; set; } = ClipboardImagePreferences.Default;
 
-    /// <summary>The MIME type an image is offered under.</summary>
-    internal static string MimeType(ImageFormat format) => format switch
-    {
-        ImageFormat.Png => "image/png",
-        ImageFormat.Jpeg => "image/jpeg",
-        ImageFormat.Gif => "image/gif",
-        ImageFormat.Bmp => "image/bmp",
-        ImageFormat.WebP => "image/webp",
-        ImageFormat.Svg => "image/svg+xml",
-    };
+    /// <summary>Most target names looked up to find image types (Rust's <c>MAX_UNKNOWN_TARGET_NAMES</c>).</summary>
+    private const int MaxTargetNames = 256;
+
+    /// <summary>Most image representations tried before giving up (as the Wayland reader).</summary>
+    private const int MaxImageReadAttempts = 9;
 
     private static nuint[] ParseAtoms(byte[] bytes)
     {
@@ -161,16 +151,38 @@ internal sealed unsafe class X11Clipboard : IDisposable
         return atoms;
     }
 
+    /// <summary>
+    /// Rust's <c>advertised_images</c> + <c>read_representations</c>: every advertised target whose name is a concrete
+    /// image MIME type is a candidate, ranked by <see cref="ImagePreferences"/> (ties keep the owner's order); the
+    /// first one that converts to non-empty data wins.
+    /// </summary>
     private Image? ReadImage(nuint selection, nuint[] targets)
     {
-        foreach ((string mime, ImageFormat format) in ImageMimeTypes)
+        var names = new List<string>();
+        var atoms = new Dictionary<string, nuint>();
+        foreach (nuint target in targets)
         {
-            nuint atom = _platform.Atom(mime);
-            if (Array.IndexOf(targets, atom) < 0)
+            if (names.Count >= MaxTargetNames)
+            {
+                break;
+            }
+            if (target == Atoms.Targets || target == Atoms.Utf8String || target == Xlib.XA_STRING || target == 0)
             {
                 continue;
             }
-            switch (ReadTarget(selection, atom, out byte[]? data, out _))
+            if (_platform.AtomName(target) is { } name && atoms.TryAdd(name, target))
+            {
+                names.Add(name);
+            }
+        }
+        int attempts = 0;
+        foreach ((ImageFormat format, string mime) in ImagePreferences.Candidates(names))
+        {
+            if (attempts++ >= MaxImageReadAttempts)
+            {
+                break;
+            }
+            switch (ReadTarget(selection, atoms[mime], out byte[]? data, out _))
             {
                 case ReadResult.Success when data is { Length: > 0 }:
                     return new Image(format, data);
@@ -309,7 +321,7 @@ internal sealed unsafe class X11Clipboard : IDisposable
         bool ok = false;
         // Text is offered when there is some, or when there's nothing else (as Rust's set).
         bool hasText = item.Text.Length > 0 || item.Image is null;
-        nuint imageAtom = item.Image is { } offered ? _platform.Atom(MimeType(offered.Format)) : 0;
+        nuint imageAtom = item.Image is { } offered ? _platform.Atom(offered.Format.MimeType) : 0;
         if (target == Atoms.Targets)
         {
             List<nuint> targets = [Atoms.Targets, Atoms.Multiple, Atoms.SaveTargets, Atoms.Timestamp];

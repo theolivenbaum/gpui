@@ -393,12 +393,17 @@ Last updated: 2026-12-19 (Linux container session).
   (Wayland: the ext-background-effect blur region is the inset window area with rounded corners, a port of
   `add_rounded_rect` and its tests; 🧪 no compositor here has the protocol), `App.PlatformInfo` (`OperatingSystemKind`,
   `PlatformTarget`), `App.PathForAuxiliaryExecutable` (Rust's `sibling_executable`). n/a on Linux: `add_recent_document`
-  (no-op there), `on_reopen` (stored, never called off macOS). ⬜ `set_clipboard_image_preferences`: upstream's
-  open-ended `ImageFormat` (TIFF/ICO/PNM, any MIME type) with `ClipboardImagePreferences` ranking the offered formats;
-  the port's `ImageFormat` is the older closed enum, so this needs that redesign first.
-  ⬜ still missing, core: schemas for actions, `drop_image`; window: virtual keyboard,
-  native tabs (macOS); elements: `text_ellipsis_middle`, pressure/touch/back gestures, uniform child bounds for
-  `UniformList` scroll handles.
+  (no-op there), `on_reopen` (stored, never called off macOS). ✅ `App.SetClipboardImagePreferences`: `ImageFormat` is
+  upstream's open-ended MIME type (`readonly record struct`: built-ins incl. TIFF/ICO/PNM, `FromMimeType` with aliases and
+  RFC 6838 checks), `ClipboardImagePreferences` ranks offered formats (unlisted ones stay eligible); Linux keeps them
+  across connections and both backends rank by them (ported `image_format.rs` tests in `ImageFormatTests`; X11
+  `ImageReadsFollowTheClipboardImagePreferences` against a fake multi-format owner, mutation-checked). ⬜ Windows/macOS
+  clipboards ignore them (`IPlatform` default).
+  ✅ `Window.DropImage`, `TextEllipsisMiddle` (`TextOverflow.TruncateMiddle`). ⬜ still missing, core: schemas for
+  actions (Rust's `schemars` JSON schemas); window: virtual keyboard, native tabs (macOS); elements: pressure/touch/back
+  gestures (only the macOS, iOS and web backends produce them; none on Linux), uniform child bounds for `UniformList` scroll
+  handles (Rust's `ScrollHandle::set_uniform_children`: the base handle answers `bounds_for_item`/logical top and
+  bottom for unrendered rows; cross-platform core, not a Linux backend item).
 - ✅ **Inspector** (GPUI's `inspector` feature; `Inspector/Inspector.cs`, `Window/Window.Inspector.cs`): `SourceLocation`
   (`[CallerFilePath]/[CallerLineNumber]` on `Elements.Div()`, Rust's `#[track_caller]`), `Element.SourceLocation`/
   `InspectorId`, `InspectorElementPath` (nearest id'd ancestor's global id + source location) and `InspectorElementId`
@@ -433,7 +438,7 @@ Last updated: 2026-12-19 (Linux container session).
 - ⬜ Complex-UI test bed: Zed's `ui` crate was considered but is GPL-3.0-or-later (removed from `.references` pending
   the owner's decision). Don't fetch or port it without that decision.
 - 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
-  back gesture.
+  back gesture (Rust's come from the iOS and web backends only; n/a on Linux, which has no touch events).
 - ✅ Platform settings and shell hooks (`App.PlatformSettings.cs`): `App.OnKeyboardLayoutChange` (`IPlatform.OnKeyboardLayoutChange`),
   `TextScaleFactor`/`OnTextScaleFactorChange`, `ButtonLayout`/`OnButtonLayoutChange` (`WindowButtonLayout.TryParse`, GNOME
   syntax, ported tests), `RevealPath`/`OpenWithSystem`, `Window.SetInputRegion`/`PlaySystemBell`, `ClipboardItem.Image`.
@@ -658,8 +663,9 @@ Last updated: 2026-12-19 (Linux container session).
     ✅ MULTIPLE (ATOM_PAIR list, unconvertible targets replaced with None) and the clipboard-manager handover on exit
     (ConvertSelection CLIPBOARD_MANAGER→SAVE_TARGETS, serve its requests until it reports back, 100 ms like Rust),
     both E2E (`ClipboardProtocolTests`, with an in-test clipboard manager). ✅ Images (`ClipboardItem.Image`): offered under
-    their MIME type (TARGETS lists text only when there is some), read before text when TARGETS advertises png/jpeg/webp/
-    gif/bmp/svg (as Rust); E2E both directions with xclip, binary-exact.
+    their MIME type (TARGETS lists text only when there is some), read before text when TARGETS advertises any concrete
+    `image/*` type (target names looked up, at most 256), ranked by the clipboard image preferences, empty ones skipped
+    (as Rust); E2E both directions with xclip, binary-exact.
   - ✅ EWMH: Zoom/ToggleFullscreen via _NET_WM_STATE (property edit before mapping), WindowBounds with restore bounds,
     Minimize (WM_CHANGE_STATE), Activate (_NET_ACTIVE_WINDOW, XSetInputFocus without a WM), _NET_WM_NAME/WM_NAME, WM_CLASS
     from AppId, _NET_WM_PID, WM_NORMAL_HINTS (min size in device px, fixed size when not resizable), window types
@@ -735,7 +741,8 @@ Last updated: 2026-12-19 (Linux container session).
   handler (Rust's `handle_input`), dead keys/Compose through `xkb_compose` (marked text while composing, cancel/leave/
   pointer-press handling as in Rust), `KeyboardLayout` from the keymap's effective group, cursor-shape-v1 (themed
   libwayland-cursor fallback), CLIPBOARD via wl_data_device and PRIMARY via zwp_primary_selection (`WriteToPrimary`/
-  `ReadFromPrimary`, both directions, text), incoming drag and drop of `text/uri-list` → `FileDropEvent`
+  `ReadFromPrimary`, both directions, text), CLIPBOARD images as Rust (offered under their MIME type, alone for an
+  image-only item; read when no text is offered, best-ranked first, empty ones skipped; wl-copy/wl-paste E2E both ways), incoming drag and drop of `text/uri-list` → `FileDropEvent`
   (Entered/Pending/Submit/Exited; list read off the main thread, superseded reads dropped), outgoing file drags
   (`WaylandClipboard.StartDrag`, Rust's `start_external_drag`, reached through `IPlatformWindow.StartExternalDrag`),
   activation tokens for launched programs (`OpenUrl`/`RevealPath` after a press ask for a token for it and hand it

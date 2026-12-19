@@ -1957,6 +1957,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     public ClipboardItem? ReadFromClipboard() => Clipboard.Read();
 
+    public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => Clipboard.ImagePreferences = preferences;
+
     /// <summary>Sets the PRIMARY selection (middle-click paste), like Rust's <c>write_to_primary</c>.</summary>
     public void WriteToPrimary(ClipboardItem item) => Clipboard.Write(WaylandSelection.Primary, item);
 

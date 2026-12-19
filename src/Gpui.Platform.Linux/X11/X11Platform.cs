@@ -1484,6 +1484,8 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     /// <summary>Reads CLIPBOARD, pumping only selection traffic while it waits (at most a few seconds).</summary>
     public ClipboardItem? ReadFromClipboard() => Clipboard.Read(X11Selection.Clipboard);
 
+    public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => Clipboard.ImagePreferences = preferences;
+
     /// <summary>Owns the PRIMARY selection (middle-click paste) with <paramref name="item"/>.</summary>
     public void WriteToPrimary(ClipboardItem item) => Clipboard.Write(X11Selection.Primary, item);
 

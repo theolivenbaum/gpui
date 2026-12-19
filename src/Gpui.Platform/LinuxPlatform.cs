@@ -199,9 +199,15 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
             : environment.WaylandDisplay;
 
     /// <summary>Makes <paramref name="connection"/> current and hands it the app's callbacks.</summary>
+    private ClipboardImagePreferences? _clipboardImagePreferences;
+
     private void Install(IPlatform connection, GraphicalEnvironment? environment)
     {
         _connection = connection;
+        if (_clipboardImagePreferences is { } preferences)
+        {
+            connection.SetClipboardImagePreferences(preferences);
+        }
         // Programs the connection launches (xdg-open) run in its session, as Rust's `apply_to`.
         switch (connection)
         {
@@ -365,6 +371,13 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
     public void WriteToClipboard(ClipboardItem item) => Current.WriteToClipboard(item);
 
     public ClipboardItem? ReadFromClipboard() => Current.ReadFromClipboard();
+
+    /// <summary>Kept across connections, as Rust's <c>LinuxPlatform</c> keeps them.</summary>
+    public void SetClipboardImagePreferences(ClipboardImagePreferences preferences)
+    {
+        _clipboardImagePreferences = preferences;
+        _connection?.SetClipboardImagePreferences(preferences);
+    }
 
     public void OpenUrl(string url) => Current.OpenUrl(url);
 

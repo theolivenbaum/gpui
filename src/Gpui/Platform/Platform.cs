@@ -411,6 +411,14 @@ public partial interface IPlatform
 
     ClipboardItem? ReadFromClipboard();
 
+    /// <summary>
+    /// How clipboard reads rank the image representations a source offers (Rust's
+    /// <c>set_clipboard_image_preferences</c>); unlisted formats stay eligible after the listed ones.
+    /// </summary>
+    void SetClipboardImagePreferences(ClipboardImagePreferences preferences)
+    {
+    }
+
     void OpenUrl(string url);
 
     /// <summary>Shows an open dialog. Returns null if cancelled.</summary>

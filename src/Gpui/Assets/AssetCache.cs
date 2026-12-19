@@ -346,11 +346,11 @@ public static class ImageLoading
     {
         try
         {
-            if (format is not ImageFormat.Svg && ImageDecoder.TryDecode(bytes) is { } decoded)
+            if (format != ImageFormat.Svg && ImageDecoder.TryDecode(bytes) is { } decoded)
             {
                 return ImageResult.Ok(RenderImage.From(decoded));
             }
-            if (format is ImageFormat.Svg or null && SvgDocument.LooksLikeSvg(bytes))
+            if ((format is null || format == ImageFormat.Svg) && SvgDocument.LooksLikeSvg(bytes))
             {
                 return ImageResult.Ok(RenderSvg(SvgDocument.Parse(bytes, svgOptions), SvgImageScale));
             }
