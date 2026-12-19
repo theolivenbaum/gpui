@@ -38,7 +38,8 @@ sealed class Hello : IRender<Hello>
   API names follow Rust in PascalCase (`cx.Notify()`, `cx.Observe(...)`).
 - **Layout:** a full port of [Taffy](https://github.com/DioxusLabs/taffy) 0.16.1, the version GPUI uses, covering
   flexbox, block and CSS grid. It passes all 1,449 of Taffy's fixture tests.
-- **Text:** shaping, font fallback, bidirectional text, color emoji and variable fonts. These come from
+- **Text:** shaping (OpenType and Apple AAT), font fallback, bidirectional text, color emoji, variable fonts, and
+  hinted glyphs like GPUI's swash rasterizer. These come from
   [HarfBuzz.Net](https://github.com/curiosity-ai/harfbuzz), a pure C# port of HarfBuzz.
 - **Images and SVG:** PNG, APNG, JPEG, GIF, BMP and WebP decoders, and an SVG renderer, all in C#. Images can also
   load over HTTP.
@@ -62,8 +63,8 @@ sealed class Hello : IRender<Hello>
 ## Faithfulness and performance
 
 - **Benchmarks:** [`benchmarks/`](benchmarks) runs the same workloads, through the same timing harness, against the
-  original Rust GPUI. Frame building and text shaping are on par with the original or faster. Layout is within about
-  1.3× and still being tuned. Steady-state frames allocate only a few kilobytes. The latest numbers are in
+  original Rust GPUI. Every benchmark (frames, layout, text shaping, glyph rasterization) is on par with the original
+  or faster. Steady-state frames allocate only a few kilobytes. The latest numbers are in
   [benchmarks/README.md](benchmarks/README.md).
 - **Visual tests:** the original's own visual-test scenes are rendered with Rust GPUI and committed. The port's
   renderings are held to a per-scene limit against them (`tests/Gpui.VisualTests`).
