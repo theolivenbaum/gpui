@@ -179,7 +179,8 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
                 Assert.Equal(1, requests);
                 Assert.Equal(1, window.CommittedFrames);
             }
-            return window.CommittedFrames >= 2;
+            // The second (identical) frame commits no new buffer but is still paced by a frame callback.
+            return window.CommittedFrames + window.SkippedFrames >= 2;
         });
         Assert.Equal(2, requests);
         // The first buffer is busy (or was just released): double buffering keeps at most a few.
