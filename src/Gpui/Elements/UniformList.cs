@@ -19,7 +19,21 @@ public enum ListSizingBehavior : byte
 /// <summary>Shared scroll state for a <see cref="UniformList"/>; keep it in your view.</summary>
 public sealed class UniformListScrollHandle
 {
-    internal Pixels ScrollTop;
+    /// <summary>
+    /// The list's scroll state as a plain <see cref="ScrollHandle"/> (Rust's <c>base_handle</c>): after each prepaint it
+    /// has the list's bounds, offset and maximum offset, and answers <see cref="ScrollHandle.BoundsForItem"/>,
+    /// <see cref="ScrollHandle.LogicalScrollTop"/>/<see cref="ScrollHandle.LogicalScrollBottom"/> for every row, rendered
+    /// or not. Its <see cref="ScrollHandle.ScrollToItem"/>/<see cref="ScrollHandle.ScrollToTopOfItem"/> apply at the
+    /// next prepaint.
+    /// </summary>
+    public ScrollHandle BaseHandle { get; } = new();
+
+    /// <summary>How far the list is scrolled down; kept in <see cref="BaseHandle"/>'s offset.</summary>
+    internal Pixels ScrollTop
+    {
+        get => -BaseHandle.Offset.Y;
+        set => BaseHandle.Update(new Point<Pixels>(BaseHandle.Offset.X, -value));
+    }
     internal Pixels ItemHeight;
     internal Pixels ViewportHeight;
     internal int ItemCount;
@@ -30,9 +44,13 @@ public sealed class UniformListScrollHandle
 
     public void ScrollToBottom() => _deferredScroll = (int.MaxValue, ScrollStrategy.Bottom);
 
-    public int LogicalScrollTopIndex => ItemHeight.Value > 0 ? (int)(ScrollTop / ItemHeight) : 0;
+    /// <summary>The pending scroll target, else the topmost visible row (Rust's <c>logical_scroll_top_index</c>).</summary>
+    public int LogicalScrollTopIndex => _deferredScroll?.Index ?? BaseHandle.LogicalScrollTop.Item;
 
     public bool IsScrollable => ItemHeight * ItemCount > ViewportHeight;
+
+    /// <summary>Whether the list is scrolled to its end, or null when it can't scroll (Rust's <c>is_scrolled_to_end</c>).</summary>
+    public bool? IsScrolledToEnd => BaseHandle.IsScrolledToEnd;
 
     public Pixels ScrollOffset => ScrollTop;
 
@@ -166,6 +184,17 @@ public sealed class UniformList : Element, IStyled
         state.ViewportHeight = padded.Size.Height;
         state.ApplyDeferredScroll();
         state.Clamp();
+        // The base handle describes every row without listing them (Rust's set_uniform_children), then applies its
+        // own scroll requests like a tracked div's handle.
+        ScrollHandle baseHandle = state.BaseHandle;
+        baseHandle.SetUniformChildren(new UniformChildBounds(new Bounds<Pixels>(padded.Origin, new Size<Pixels>(padded.Size.Width, state.ItemHeight)),
+            _itemCount, padding.Top, padded.Size.Height));
+        baseHandle.Bounds = bounds;
+        baseHandle.Overflow = new PointOf<Overflow>(style.Overflow.X, style.Overflow.Y);
+        baseHandle.ScrollToActiveItem();
+        state.Clamp();
+        baseHandle.MaxOffset = new Size<Pixels>(Pixels.Zero, Pixels.Max(Pixels.Zero, (state.ItemHeight * _itemCount) - state.ViewportHeight));
+        baseHandle.Update(new Point<Pixels>(Pixels.Zero, -state.ScrollTop));
 
         int first = Math.Max(0, (int)MathF.Floor((state.ScrollTop - padding.Top) / state.ItemHeight));
         int last = Math.Min(_itemCount, (int)MathF.Ceiling((state.ScrollTop + padded.Size.Height) / state.ItemHeight));

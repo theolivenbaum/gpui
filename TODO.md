@@ -422,9 +422,13 @@ Last updated: 2026-12-19 (Linux container session).
   clipboards ignore them (`IPlatform` default).
   ✅ `Window.DropImage`, `TextEllipsisMiddle` (`TextOverflow.TruncateMiddle`), action JSON schemas (above). ⬜ still
   missing, core: window: virtual keyboard, native tabs (macOS); elements: pressure/touch/back
-  gestures (only the macOS, iOS and web backends produce them; none on Linux), uniform child bounds for `UniformList` scroll
-  handles (Rust's `ScrollHandle::set_uniform_children`: the base handle answers `bounds_for_item`/logical top and
-  bottom for unrendered rows; cross-platform core, not a Linux backend item).
+  gestures (only the macOS, iOS and web backends produce them; none on Linux). ✅ Uniform child bounds for `UniformList`
+  scroll handles (Rust's `ScrollHandle::set_uniform_children`): `UniformListScrollHandle.BaseHandle` is a `ScrollHandle`
+  holding the list's offset, bounds and max offset, whose `BoundsForItem`/`ChildrenCount`/`LogicalScrollTop`/`Bottom`
+  answer for every row (rendered or not) from the first row's bounds, and whose `ScrollToItem`/`ScrollToTopOfItem`
+  apply at the next prepaint; `LogicalScrollTopIndex` and `IsScrolledToEnd` follow Rust. Test: port of the
+  `scroll_handle_matches_uniform_list` property test (`AUniformListsBaseHandleMatchesAScrollingColumn`,
+  mutation-checked). Not ported: y-flipped uniform lists (the port's `UniformList` has no flip).
 - ✅ **Inspector** (GPUI's `inspector` feature; `Inspector/Inspector.cs`, `Window/Window.Inspector.cs`): `SourceLocation`
   (`[CallerFilePath]/[CallerLineNumber]` on `Elements.Div()`, Rust's `#[track_caller]`), `Element.SourceLocation`/
   `InspectorId`, `InspectorElementPath` (nearest id'd ancestor's global id + source location) and `InspectorElementId`

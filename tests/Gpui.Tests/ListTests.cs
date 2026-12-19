@@ -158,4 +158,61 @@ public class ListTests
         Quad popup = window.Scene.Quads.AsSpan().ToArray().Single(q => q.Background.SolidColor == (Hsla)Rgb(0x0000ff));
         Assert.Equal((near.X.Value - 100, near.Y.Value - 50), (popup.Bounds.Origin.X.Value, popup.Bounds.Origin.Y.Value));
     }
+
+    private sealed class FuncView(Func<IIntoElement> render) : IRender<FuncView>
+    {
+        public IIntoElement Render(Window window, Context<FuncView> cx) => render();
+    }
+
+    // Port of interactivity.rs `scroll_handle_matches_uniform_list`: a uniform list's base handle answers like the handle
+    // of a scrolling column with the same rows (Rust's `ScrollHandle::set_uniform_children`).
+    [Fact]
+    public void AUniformListsBaseHandleMatchesAScrollingColumn()
+    {
+        GpuiTest.Property(Strategy.Tuple(Strategy.Range(1, 40), Strategy.Range(1, 40), Strategy.Range(1, 120), Strategy.Index),
+            (TestAppContext cx, (int Count, int Height, int Viewport, SampleIndex Target) input) =>
+            {
+                (int count, int height, int viewport, SampleIndex sample) = input;
+                var explicitHandle = new ScrollHandle();
+                var list = new UniformListScrollHandle();
+                ScrollHandle uniform = list.BaseHandle;
+                int target = sample.Index(count);
+                var size = new Size<Pixels>(100, viewport);
+                var column = cx.OpenWindow((_, app) => app.New(() => new FuncView(() =>
+                    Div().WithId("rows").SizeFull().Flex().FlexCol().OverflowYScroll().TrackScroll(explicitHandle)
+                        .Children(Enumerable.Range(0, count).Select(_ => (IIntoElement)Div().FlexNone().H(Px(height)).WFull())))), size);
+                var uniformWindow = cx.OpenWindow((_, app) => app.New(() => new FuncView(() =>
+                    UniformList("list", count, (range, _, _) => Enumerable.Range(range.Start.Value, range.End.Value - range.Start.Value)
+                        .Select(_ => (IIntoElement)Div().H(Px(height)).WFull())).TrackScroll(list).SizeFull())), size);
+
+                void Draw()
+                {
+                    column.Refresh();
+                    uniformWindow.Refresh();
+                    Assert.Equal(explicitHandle.Bounds, uniform.Bounds);
+                    Assert.Equal(explicitHandle.MaxOffset, uniform.MaxOffset);
+                    Assert.Equal(explicitHandle.Offset, uniform.Offset);
+                    Assert.Equal(explicitHandle.ChildrenCount, uniform.ChildrenCount);
+                    for (int index = 0; index <= count; index++)
+                    {
+                        Assert.Equal(explicitHandle.BoundsForItem(index), uniform.BoundsForItem(index));
+                    }
+                    Assert.Equal(explicitHandle.LogicalScrollTop, uniform.LogicalScrollTop);
+                    Assert.Equal(explicitHandle.LogicalScrollBottom, uniform.LogicalScrollBottom);
+                }
+
+                Draw();
+                foreach (ScrollHandle handle in new[] { explicitHandle, uniform })
+                {
+                    handle.ScrollToTopOfItem(target);
+                }
+                Draw();
+                foreach (ScrollHandle handle in new[] { explicitHandle, uniform })
+                {
+                    handle.ScrollToItem(count - 1 - target);
+                }
+                Draw();
+                Assert.Equal(-list.ScrollOffset, uniform.Offset.Y);
+            });
+    }
 }

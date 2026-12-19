@@ -8,6 +8,8 @@ namespace Gpui;
 public sealed class ScrollHandle
 {
     private readonly List<Bounds<Pixels>> _children = [];
+    // Set by a uniform list instead of _children (Rust's `ChildBounds::Uniform`): every row is the first row moved down.
+    private UniformChildBounds? _uniform;
     private (int Index, bool Top)? _activeItem;
     private bool _scrollToBottom;
 
@@ -32,16 +34,34 @@ public sealed class ScrollHandle
     internal void Update(Point<Pixels> offset) => Offset = offset;
 
     /// <summary>The number of children the tracked div had in its last prepaint (Rust's <c>children_count</c>).</summary>
-    public int ChildrenCount => _children.Count;
+    public int ChildrenCount => _uniform is { } uniform ? uniform.Count : _children.Count;
 
     /// <summary>A child's bounds from the last prepaint, before scrolling (Rust's <c>bounds_for_item</c>).</summary>
-    public Bounds<Pixels>? BoundsForItem(int index) => index >= 0 && index < _children.Count ? _children[index] : null;
+    public Bounds<Pixels>? BoundsForItem(int index)
+    {
+        if (_uniform is { } uniform)
+        {
+            return index >= 0 && index < uniform.Count ? uniform.Row(index) : null;
+        }
+        return index >= 0 && index < _children.Count ? _children[index] : null;
+    }
 
     internal void SetChildren(List<Bounds<Pixels>> children)
     {
+        _uniform = null;
         _children.Clear();
         _children.AddRange(children);
     }
+
+    /// <summary>Describes the rows of a uniform list without listing them (Rust's <c>set_uniform_children</c>).</summary>
+    internal void SetUniformChildren(UniformChildBounds children)
+    {
+        _children.Clear();
+        _uniform = children;
+    }
+
+    /// <summary>Whether the content is scrolled to its end, or null when it can't scroll (Rust's <c>is_scrolled_to_end</c>).</summary>
+    public bool? IsScrolledToEnd => MaxOffset.Height.Value > 0 ? -Offset.Y.Value >= MaxOffset.Height.Value : null;
 
     /// <summary>Scrolls the least amount that shows child <paramref name="index"/> whole, when the div is next prepainted (Rust's <c>scroll_to_item</c>).</summary>
     public void ScrollToItem(int index) => _activeItem = (index, false);
@@ -120,6 +140,18 @@ public sealed class ScrollHandle
     private (int Item, Pixels Offset) LogicalPosition(bool top)
     {
         float offset = Offset.Y.Value;
+        if (_uniform is { } uniform)
+        {
+            (int first, int last) = uniform.VisibleRows(offset);
+            if (last <= first)
+            {
+                return (0, Pixels.Zero);
+            }
+            (int row, int boundary) = top ? (first, first) : (last - 1, last);
+            float y = (uniform.First.Size.Height.Value * boundary) + offset;
+            float viewportEdge = top ? Bounds.Top.Value : Bounds.Bottom.Value;
+            return (row, new Pixels(uniform.First.Top.Value - viewportEdge + y));
+        }
         float viewportTop = Bounds.Top.Value - offset;
         float viewportBottom = Bounds.Bottom.Value - offset;
         // Children are in layout order, so the visible ones are a contiguous range.
@@ -155,6 +187,30 @@ public sealed class ScrollHandle
         float edge = top ? _children[index].Top.Value : _children[index].Bottom.Value;
         float viewport = top ? Bounds.Top.Value : Bounds.Bottom.Value;
         return (index, new Pixels(edge + offset - viewport));
+    }
+}
+
+/// <summary>
+/// The rows of a uniform list, all the size of the first (Rust's <c>UniformChildBounds</c>): <paramref name="First"/> in
+/// window coordinates before scrolling, <paramref name="Count"/> rows, the list's top padding and viewport height.
+/// </summary>
+internal readonly record struct UniformChildBounds(Bounds<Pixels> First, int Count, Pixels PaddingTop, Pixels ViewportHeight)
+{
+    public Bounds<Pixels> Row(int index) =>
+        new(new Point<Pixels>(First.Origin.X, new Pixels(First.Origin.Y.Value + (First.Size.Height.Value * index))), First.Size);
+
+    /// <summary>The rows the viewport shows at scroll <paramref name="offset"/> (Rust's <c>visible_rows</c>), end exclusive.</summary>
+    public (int Start, int End) VisibleRows(float offset)
+    {
+        float height = First.Size.Height.Value;
+        if (height <= 0)
+        {
+            return (0, 0);
+        }
+        float top = -offset;
+        int start = (int)Math.Max(0, MathF.Floor((top - PaddingTop.Value) / height));
+        int end = (int)Math.Max(0, MathF.Ceiling((top + ViewportHeight.Value) / height));
+        return (start, Math.Min(end, Count));
     }
 }
 
