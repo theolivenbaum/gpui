@@ -42,6 +42,9 @@ public sealed class OpenboxFixture : IDisposable
         }
     }
 
+    /// <summary>For failure messages: whether the Openbox process is still running.</summary>
+    public string OpenboxState => _state.Value.Openbox is { } openbox ? (openbox.HasExited ? $"exited with {openbox.ExitCode}" : "running") : "not started";
+
     public void Dispose()
     {
         if (!_state.IsValueCreated)
@@ -167,7 +170,21 @@ public sealed class OpenboxTests(OpenboxFixture fixture) : IClassFixture<Openbox
         var window = app.OpenWindow(() => new FillView(0x335577), At(10, 10, 200, 150) with { WindowDecorations = WindowDecorations.Client });
         Assert.Equal(Decorations.Server, app.Invoke(a => window.Window(a).WindowDecorations));
         using var x = new XClient(server.Display!);
-        X11TestApp.Poll(() => x.CardinalProperty(window.XWindow, "_NET_FRAME_EXTENTS").Any(v => v != 0), "openbox decorates the window", TimeSpan.FromSeconds(30));
+        try
+        {
+            X11TestApp.Poll(() => x.CardinalProperty(window.XWindow, "_NET_FRAME_EXTENTS").Any(v => v != 0), "openbox decorates the window", TimeSpan.FromSeconds(30));
+        }
+        catch (TimeoutException e)
+        {
+            // This has timed out a few times in full-suite runs and never alone; say what state Openbox left.
+            string extents = string.Join(",", x.CardinalProperty(window.XWindow, "_NET_FRAME_EXTENTS"));
+            string motif = string.Join(",", x.CardinalProperty(window.XWindow, "_MOTIF_WM_HINTS"));
+            bool managed = x.AtomProperty(x.Root, "_NET_CLIENT_LIST").Contains(window.XWindow);
+            string state = string.Join(",", x.AtomProperty(window.XWindow, "_NET_WM_STATE").Select(a => x.AtomName(a)));
+            throw new TimeoutException(
+                $"{e.Message} Openbox {fixture.OpenboxState}; managed: {managed}; viewable: {x.Attributes(window.XWindow).Viewable}; " +
+                $"_NET_FRAME_EXTENTS [{extents}]; _MOTIF_WM_HINTS [{motif}]; _NET_WM_STATE [{state}]", e);
+        }
     }
 
     [Fact]
