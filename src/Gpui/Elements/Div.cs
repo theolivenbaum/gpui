@@ -449,9 +449,13 @@ public partial class Div : Element, IStyled
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
         UpdateInspectorBounds(bounds, window);
-        // While the inspector picks, every div gets a hitbox so it can be picked (GPUI's `should_insert_hitbox`).
-        _hitbox = IsInteractive || IsScrollable || window.IsInspectorPicking
-            ? window.InsertHitbox(bounds, _occlude ? HitboxBehavior.BlockMouse : _blockMouseExceptScroll ? HitboxBehavior.BlockMouseExceptScroll : HitboxBehavior.Normal)
+        // GPUI's `should_insert_hitbox`: interactive and scrolling divs, divs with a group hover style, and every div
+        // while the inspector picks (so it can be picked).
+        bool ownHoverMatters = IsInteractive || IsScrollable || window.IsInspectorPicking;
+        _hitbox = ownHoverMatters || _groupHoverStyle is not null
+            ? window.InsertHitbox(bounds, _occlude ? HitboxBehavior.BlockMouse : _blockMouseExceptScroll ? HitboxBehavior.BlockMouseExceptScroll : HitboxBehavior.Normal,
+                // A group hover style follows the group's hitbox, not this one: entering or leaving it redraws nothing.
+                ownHoverMatters ? HitboxHoverRedraw.Owner : HitboxHoverRedraw.None)
             : null;
         if (_hitbox is { } inserted)
         {

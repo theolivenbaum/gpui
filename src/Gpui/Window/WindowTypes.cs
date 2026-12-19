@@ -2,6 +2,15 @@ namespace Gpui;
 
 public readonly record struct HitboxId(ulong Value);
 
+/// <summary>Whether entering or leaving a hitbox renders the view that inserted it again.</summary>
+internal enum HitboxHoverRedraw : byte
+{
+    /// <summary>The view's output depends on the hitbox's hover (hover styles, listeners): render it again.</summary>
+    Owner,
+    /// <summary>Nothing it paints depends on this hitbox's hover (a group hover style follows the group's hitbox).</summary>
+    None,
+}
+
 public enum HitboxBehavior : byte
 {
     /// <summary>Doesn't affect hitboxes below it.</summary>

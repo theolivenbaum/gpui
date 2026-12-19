@@ -700,13 +700,23 @@ public sealed partial class Window : IDisposable
     // ---- Hitboxes and mouse ---------------------------------------------------------------
 
     /// <summary>Registers a hitbox during prepaint. Its bounds are clipped to the current content mask.</summary>
-    public Hitbox InsertHitbox(Bounds<Pixels> bounds, HitboxBehavior behavior)
+    public Hitbox InsertHitbox(Bounds<Pixels> bounds, HitboxBehavior behavior) => InsertHitbox(bounds, behavior, HitboxHoverRedraw.Owner);
+
+    /// <summary>
+    /// <see cref="InsertHitbox(Bounds{Pixels}, HitboxBehavior)"/>, saying whether entering or leaving the hitbox renders
+    /// the view that inserted it again.
+    /// </summary>
+    internal Hitbox InsertHitbox(Bounds<Pixels> bounds, HitboxBehavior behavior, HitboxHoverRedraw redraw)
     {
         AssertPhase(DrawPhase.Prepaint, nameof(InsertHitbox));
         ContentMask<Pixels> mask = ContentMask;
         var hitbox = new Hitbox(new HitboxId(_nextHitboxId++), bounds.Intersect(mask.Bounds), mask, behavior);
         _nextFrame.Hitboxes.Add(hitbox);
-        _nextFrame.HitboxOwners.Add(CurrentView);
+        _nextFrame.HitboxOwners.Add(redraw switch
+        {
+            HitboxHoverRedraw.Owner => CurrentView,
+            HitboxHoverRedraw.None => null,
+        });
         return hitbox;
     }
 

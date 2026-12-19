@@ -661,8 +661,13 @@ Last updated: 2026-12-19 (Linux container session).
     advances equal real HarfBuzz's): a HarfBuzz.Net hinting difference for Noto Sans Devanagari, to fix there.
     paths (0.03%): single edge pixels ≤ 60 levels apart, wgpu's ray-weighted coverage vs exact area coverage.
     gradients (0.001%): pixel centers exactly on a diagonal hard stop.
-  - Seen while testing: giving every group-hover div a hitbox, as Rust's `should_insert_hitbox` does, made
-    `CachedGroupTests.CachedChildFollowsAnOuterGroupItDoesNotRender` render the cached child once more; not done.
+  - ✅ Group-hover divs get a hitbox, as Rust's `should_insert_hitbox` does. The earlier attempt rendered the cached
+    child of `CachedChildFollowsAnOuterGroupItDoesNotRender` once more because the port redraws the views owning
+    hitboxes whose hover changed (`MarkHoverChangedViews`, which Rust doesn't have: there only listeners notify). The
+    original, instrumented and run with cargo, renders that child 1× before the group appears and 2× after, as the
+    port's test asserts; the hitbox is now inserted without an owner to redraw (`HitboxHoverRedraw.None`: its own
+    hover changes nothing it paints). `CachedGroupTests.AGroupHoverDivGetsAHitboxWhoseHoverRendersNothing`
+    (mutation-checked).
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 
 ## Renderers

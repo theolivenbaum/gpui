@@ -216,4 +216,40 @@ public class CachedGroupTests
         window.DrawIfDirty();
         Assert.Equal(Red, ChildColor(window));
     }
+
+    private sealed class GroupHoverHost : IRender<GroupHoverHost>
+    {
+        public required Entity<ChildView> Child;
+
+        public IIntoElement Render(Window window, Context<GroupHoverHost> cx) =>
+            Div().Size(Px(100)).Child(Child.Cached(new StyleRefinement().Size(Px(20))));
+    }
+
+    // Rust's `should_insert_hitbox` gives a div with a group hover style a hitbox, group or not. Its own hover doesn't
+    // change what it paints, so entering or leaving it doesn't render its (cached) view again: Rust notifies only from
+    // listeners, and the group's listener isn't there without a group.
+    [Fact]
+    public void AGroupHoverDivGetsAHitboxWhoseHoverRendersNothing()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new GroupHoverHost { Child = app.New(() => new ChildView()) }));
+        Assert.Equal(1, window.Window.RenderedHitboxCount);
+        Entity<ChildView> child = cx.Update(app => window.RootView.Read(app).Child);
+        int renders = cx.Update(app => child.Read(app).Renders);
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        window.SimulateMouseMove(new Point<Pixels>(50, 50));
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        Assert.Equal(renders, cx.Update(app => child.Read(app).Renders));
+        Assert.Equal(Red, ChildColorIn(window.Scene));
+    }
+
+    private static uint ChildColorIn(Scene scene)
+    {
+        foreach (Quad quad in scene.Quads.AsSpan())
+        {
+            Hsla color = quad.Background.SolidColor;
+            return color == (Hsla)Rgb(Blue) ? Blue : color == (Hsla)Rgb(Red) ? Red : 0;
+        }
+        return 0;
+    }
 }
