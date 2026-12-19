@@ -63,8 +63,8 @@ sealed class Hello : IRender<Hello>
 ## Faithfulness and performance
 
 - **Benchmarks:** [`benchmarks/`](benchmarks) runs the same workloads, through the same timing harness, against the
-  original Rust GPUI. Every benchmark (frames, layout, text shaping, glyph rasterization) is on par with the original
-  or faster. Steady-state frames allocate only a few kilobytes. The latest numbers are in
+  original Rust GPUI. Frames, layout, text shaping and glyph rasterization are within 10% of the original or faster.
+  Steady-state frames allocate only a few kilobytes. The latest numbers are in
   [benchmarks/README.md](benchmarks/README.md).
 - **Visual tests:** the original's own visual-test scenes are rendered with Rust GPUI and committed. The port's
   renderings are held to a per-scene limit against them (`tests/Gpui.VisualTests`).
