@@ -42,7 +42,7 @@ struct Underline {
     vec4 bounds;
     vec4 clip;
     vec4 color;
-    vec4 params;        // thickness, wavy (0/1), unused, unused
+    vec4 params;        // thickness, wavy (0/1), wave thickness, unused
 };
 
 struct MonoSprite {

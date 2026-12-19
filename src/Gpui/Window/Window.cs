@@ -477,16 +477,25 @@ public sealed partial class Window : IDisposable
 
     // ---- Layout ----------------------------------------------------------------------------
 
-    public LayoutId RequestLayout(in Style style, ReadOnlySpan<LayoutId> children) => LayoutEngine.RequestLayout(style, RemSize, children);
+    public LayoutId RequestLayout(in Style style, ReadOnlySpan<LayoutId> children) => LayoutEngine.RequestLayout(style, RemSize, ScaleFactor, children);
 
-    public LayoutId RequestMeasuredLayout(in Style style, IMeasurable measurable) => LayoutEngine.RequestMeasuredLayout(style, RemSize, measurable);
+    public LayoutId RequestMeasuredLayout(in Style style, IMeasurable measurable) => LayoutEngine.RequestMeasuredLayout(style, RemSize, ScaleFactor, measurable);
 
     /// <summary>The element's bounds in window coordinates, including any element offset (e.g. scrolling).</summary>
     public Bounds<Pixels> LayoutBounds(LayoutId id)
     {
-        Bounds<Pixels> bounds = LayoutEngine.LayoutBounds(id);
-        return bounds with { Origin = bounds.Origin + ElementOffset };
+        Bounds<Pixels> bounds = LayoutEngine.LayoutBounds(id, ScaleFactor);
+        return bounds with { Origin = bounds.Origin + PixelSnapPoint(ElementOffset) };
     }
+
+    /// <summary>The resolved padding of a laid-out element (Rust's <c>Window::element_padding</c> for the element being prepainted).</summary>
+    public Edges<Pixels> LayoutPadding(LayoutId id) => LayoutEngine.Padding(id, ScaleFactor);
+
+    /// <summary>Rounds a logical length to the nearest device pixel, half toward zero (Rust's <c>pixel_snap</c>).</summary>
+    public Pixels PixelSnap(Pixels value) => LayoutEngine.Snap(value.Value, ScaleFactor);
+
+    /// <summary>Snaps both coordinates to device pixels (Rust's <c>pixel_snap_point</c>).</summary>
+    public Point<Pixels> PixelSnapPoint(Point<Pixels> point) => new(PixelSnap(point.X), PixelSnap(point.Y));
 
     public Point<Pixels> ElementOffset => _elementOffsetStack.Count > 0 ? _elementOffsetStack[^1] : default;
 
@@ -686,10 +695,11 @@ public sealed partial class Window : IDisposable
     private Bounds<ScaledPixels> SnapBounds(Bounds<Pixels> bounds)
     {
         float s = ScaleFactor;
-        float left = MathF.Round(bounds.Left.Value * s);
-        float top = MathF.Round(bounds.Top.Value * s);
-        float right = MathF.Round(bounds.Right.Value * s);
-        float bottom = MathF.Round(bounds.Bottom.Value * s);
+        // Rust's `snap_bounds`: each edge rounded half toward zero, never inverted.
+        float left = RoundHalfTowardZero(bounds.Left.Value * s);
+        float top = RoundHalfTowardZero(bounds.Top.Value * s);
+        float right = MathF.Max(RoundHalfTowardZero(bounds.Right.Value * s), left);
+        float bottom = MathF.Max(RoundHalfTowardZero(bounds.Bottom.Value * s), top);
         return new Bounds<ScaledPixels>(new(new(left), new(top)), new(new(right - left), new(bottom - top)));
     }
 
@@ -713,8 +723,21 @@ public sealed partial class Window : IDisposable
     private Edges<ScaledPixels> SnapBorderWidths(Edges<Pixels> widths)
     {
         float s = ScaleFactor;
-        static float Snap(float v) => v <= 0 ? 0 : MathF.Max(1, MathF.Round(v));
+        static float Snap(float v) => v <= 0 ? 0 : MathF.Max(1, RoundHalfTowardZero(v));
         return new(new(Snap(widths.Top.Value * s)), new(Snap(widths.Right.Value * s)), new(Snap(widths.Bottom.Value * s)), new(Snap(widths.Left.Value * s)));
+    }
+
+    /// <summary>
+    /// Rust's <c>snap_corner_radii</c>: radii that fit the logical size are clamped to the snapped
+    /// size; larger radii are kept, since <c>paint_quad</c> allows radii past the bounds.
+    /// </summary>
+    private Corners<ScaledPixels> SnapCornerRadii(Corners<Pixels> radii, Size<Pixels> size, Size<ScaledPixels> snapped)
+    {
+        float s = ScaleFactor;
+        float max = MathF.Min(size.Width.Value, size.Height.Value) / 2f;
+        float snappedMax = MathF.Min(snapped.Width.Value, snapped.Height.Value) / 2f;
+        ScaledPixels Snap(Pixels radius) => new(radius.Value <= max ? MathF.Min(radius.Value * s, snappedMax) : radius.Value * s);
+        return new(Snap(radii.TopLeft), Snap(radii.TopRight), Snap(radii.BottomRight), Snap(radii.BottomLeft));
     }
 
     public void PaintQuad(PaintQuad quad)
@@ -728,7 +751,7 @@ public sealed partial class Window : IDisposable
             ContentMask = ScaledContentMask(),
             Background = quad.Background.Opacity(opacity),
             BorderColor = quad.BorderColor.Opacity(opacity),
-            CornerRadii = quad.CornerRadii.Scale(ScaleFactor).ClampRadiiForQuadSize(bounds.Size),
+            CornerRadii = SnapCornerRadii(quad.CornerRadii, quad.Bounds.Size, bounds.Size),
             BorderWidths = SnapBorderWidths(quad.BorderWidths),
         };
         bool hasBackground = !scaled.Background.IsTransparent;
@@ -802,19 +825,46 @@ public sealed partial class Window : IDisposable
 
     public void PaintUnderline(Point<Pixels> origin, Pixels width, UnderlineStyle style)
     {
+        // Rust's `underline`/`underline_bounds`: the origin and width snap to device pixels and a
+        // straight underline's thickness to whole device pixels (at least one); a wavy one is three
+        // times its unrounded thickness tall, so its wave scales with the requested thickness.
         float s = ScaleFactor;
-        float height = style.Wavy ? style.Thickness.Value * 3f : style.Thickness.Value;
-        var bounds = new Bounds<Pixels>(origin, new Size<Pixels>(width, height));
+        float waveThickness = MathF.Max(style.Thickness.Value, 0) * s;
+        float stroke = SnapStroke(style.Thickness.Value * s);
+        float height = style.Wavy ? waveThickness * 3f : stroke;
         Scene.Insert(new Underline
         {
-            Bounds = bounds.Scale(s),
+            Bounds = new Bounds<ScaledPixels>(
+                new Point<ScaledPixels>(new(RoundHalfTowardZero(origin.X.Value * s)), new(RoundHalfTowardZero(origin.Y.Value * s))),
+                new Size<ScaledPixels>(new(SnapStroke(width.Value * s)), new(height))),
             ContentMask = ScaledContentMask(),
-            Color = (style.Color ?? Hsla.Black).Opacity(ElementOpacity),
-            Thickness = style.Thickness.Scale(s),
-            WaveThickness = style.Thickness.Scale(s),
+            Color = (style.Color ?? default).Opacity(ElementOpacity),
+            Thickness = new(stroke),
+            WaveThickness = new(waveThickness),
             Wavy = style.Wavy,
         });
     }
+
+    /// <summary>Paints a strikethrough as Rust does: an underline primitive snapped to device pixels.</summary>
+    public void PaintStrikethrough(Point<Pixels> origin, Pixels width, StrikethroughStyle style)
+    {
+        float s = ScaleFactor;
+        float stroke = SnapStroke(style.Thickness.Value * s);
+        Scene.Insert(new Underline
+        {
+            Bounds = new Bounds<ScaledPixels>(
+                new Point<ScaledPixels>(new(RoundHalfTowardZero(origin.X.Value * s)), new(RoundHalfTowardZero(origin.Y.Value * s))),
+                new Size<ScaledPixels>(new(SnapStroke(width.Value * s)), new(stroke))),
+            ContentMask = ScaledContentMask(),
+            Color = (style.Color ?? default).Opacity(ElementOpacity),
+            Thickness = new(stroke),
+            WaveThickness = new(MathF.Max(style.Thickness.Value, 0) * s),
+            Wavy = false,
+        });
+    }
+
+    /// <summary>Rust's <c>round_stroke_to_device_pixel</c> on a device length: zero stays zero, anything else is at least 1.</summary>
+    private static float SnapStroke(float device) => device == 0 ? 0 : MathF.Max(RoundHalfTowardZero(MathF.Max(device, 0)), 1);
 
     /// <summary>Paints a glyph whose baseline origin is <paramref name="origin"/>.</summary>
     public void PaintGlyph(Point<Pixels> origin, FontId fontId, GlyphId glyphId, Pixels fontSize, Hsla color)

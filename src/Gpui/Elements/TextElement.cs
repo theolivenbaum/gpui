@@ -44,8 +44,9 @@ public sealed class TextElement : Element, IMeasurable
         _style = null;
         _lines = null;
         _lineHeight = default;
-        _wrapWidth = null;
+        _key = default;
         _probe0 = _probe1 = _probe2 = default;
+        _final = default;
         _nextProbe = 0;
         _highlights = null;
         _singleRun[0] = default;
@@ -60,7 +61,10 @@ public sealed class TextElement : Element, IMeasurable
     private TextStyle? _style;
     private WrappedLine[]? _lines;
     private Pixels _lineHeight;
-    private Pixels? _wrapWidth;
+    private ShapeKey _key;
+
+    /// <summary>What a shaping depends on besides the text and style: the wrap width and the truncation width.</summary>
+    private readonly record struct ShapeKey(Pixels? Wrap, Pixels? Truncate);
 
     public string Text { get; private set; }
 
@@ -130,17 +134,23 @@ public sealed class TextElement : Element, IMeasurable
     public Size<Pixels> Measure(SizeOf<Pixels?> knownDimensions, SizeOf<AvailableSpace> availableSpace, Window window, App cx)
     {
         TextStyle style = _style!;
+        // Rust's `TextMeasure::measure`: intrinsic probes don't wrap, so text's min-content width
+        // is its max-content width.
+        Pixels? available = availableSpace.Width.Kind == AvailableSpaceKind.Definite ? availableSpace.Width.Value : null;
+        Pixels? constraint = knownDimensions.Width ?? available;
         Pixels? wrapWidth = style.WhiteSpace switch
         {
-            WhiteSpace.Normal => knownDimensions.Width ?? (availableSpace.Width.Kind switch
-            {
-                AvailableSpaceKind.Definite => availableSpace.Width.Value,
-                AvailableSpaceKind.MinContent => Pixels.Zero,
-                AvailableSpaceKind.MaxContent => null,
-            }),
+            WhiteSpace.Normal => constraint,
             WhiteSpace.Nowrap => null,
         };
-        Shape(style, wrapWidth, window);
+        Pixels? truncateWidth = style.TextOverflow is null ? null
+            : knownDimensions.Width is null && style.LineClamp is { } rows ? available * rows
+            : constraint;
+        Shape(style, new ShapeKey(wrapWidth, truncateWidth), window);
+        if (window.LayoutEngine.IsFinalMeasure)
+        {
+            _final = (_key, _lines);
+        }
         Pixels width = Pixels.Zero;
         int lineCount = 0;
         foreach (WrappedLine line in _lines!)
@@ -152,26 +162,30 @@ public sealed class TextElement : Element, IMeasurable
         {
             lineCount = Math.Min(lineCount, clamp);
         }
-        return new Size<Pixels>(width.Ceil(), _lineHeight * lineCount);
+        // Unrounded, like Rust: the layout engine gives the leaf whole device pixels.
+        return new Size<Pixels>(width, _lineHeight * lineCount);
     }
 
     // Layout probes text at several widths (min-content, max-content, final); keep the last few.
-    private (Pixels? Width, WrappedLine[] Lines) _probe0, _probe1, _probe2;
+    private (ShapeKey Key, WrappedLine[] Lines) _probe0, _probe1, _probe2;
+    private (ShapeKey Key, WrappedLine[]? Lines) _final;
     private int _nextProbe;
     private readonly TextRun[] _singleRun = new TextRun[1];
 
-    private void Shape(TextStyle style, Pixels? wrapWidth, Window window)
+    private void Shape(TextStyle style, ShapeKey key, Window window)
     {
-        if (_lines is not null && _wrapWidth == wrapWidth)
+        if (_lines is not null && _key == key)
         {
             return;
         }
-        _wrapWidth = wrapWidth;
-        if (_probe0.Lines is not null && _probe0.Width == wrapWidth) { _lines = _probe0.Lines; return; }
-        if (_probe1.Lines is not null && _probe1.Width == wrapWidth) { _lines = _probe1.Lines; return; }
-        if (_probe2.Lines is not null && _probe2.Width == wrapWidth) { _lines = _probe2.Lines; return; }
+        _key = key;
+        if (_probe0.Lines is not null && _probe0.Key == key) { _lines = _probe0.Lines; return; }
+        if (_probe1.Lines is not null && _probe1.Key == key) { _lines = _probe1.Lines; return; }
+        if (_probe2.Lines is not null && _probe2.Key == key) { _lines = _probe2.Lines; return; }
         Pixels fontSize = style.FontSize.ToPixels(window.RemSize);
-        _lineHeight = style.LineHeightInPixels(window.RemSize);
+        // Rust's text measure snaps the line height to device pixels (`pixel_snap`), unlike
+        // `line_height_in_pixels`, which rounds it to logical pixels.
+        _lineHeight = window.PixelSnap(style.LineHeight.ToPixels(style.FontSize, window.RemSize));
         ReadOnlySpan<TextRun> runs;
         if (_highlights is null)
         {
@@ -183,20 +197,57 @@ public sealed class TextElement : Element, IMeasurable
         {
             runs = HighlightedRuns(style);
         }
-        _lines = window.App.TextSystem.ShapeText(Text, fontSize, runs, wrapWidth, style.LineClamp);
+        string text = Text;
+        if (key.Truncate is { } truncateWidth && style.TextOverflow is { } overflow)
+        {
+            (text, TextRun[] truncatedRuns) = Truncate(style, overflow, key.Wrap, truncateWidth, fontSize, runs.ToArray(), window);
+            runs = truncatedRuns;
+        }
+        _lines = window.App.TextSystem.ShapeText(text, fontSize, runs, key.Wrap, style.LineClamp);
         switch (_nextProbe++ % 3)
         {
-            case 0: _probe0 = (wrapWidth, _lines); break;
-            case 1: _probe1 = (wrapWidth, _lines); break;
-            default: _probe2 = (wrapWidth, _lines); break;
+            case 0: _probe0 = (key, _lines); break;
+            case 1: _probe1 = (key, _lines); break;
+            default: _probe2 = (key, _lines); break;
         }
+    }
+
+    /// <summary>Shortens the text with the overflow's ellipsis, as Rust's text measure does.</summary>
+    private (string Text, TextRun[] Runs) Truncate(TextStyle style, TextOverflow overflow, Pixels? wrapWidth, Pixels truncateWidth, Pixels fontSize, TextRun[] runs, Window window)
+    {
+        TextSystem system = window.App.TextSystem;
+        if (style.LineClamp == 0)
+        {
+            return (string.Empty, []);
+        }
+        var truncation = new TextTruncation(system, system.ResolveFont(style.Font), fontSize);
+        if (style.LineClamp is { } maxLines && wrapWidth is { } wrap)
+        {
+            return truncation.TruncateWrappedLine(Text, wrap.Value, maxLines, overflow.Ellipsis, runs, overflow.Side,
+                text => system.ShapeText(text, fontSize, runs, wrap));
+        }
+        // Rust skips truncation when the honestly shaped text fits (per-character widths ignore kerning).
+        WrappedLine[] unclipped = system.ShapeText(Text, fontSize, runs, null);
+        if (unclipped.All(line => line.Width <= truncateWidth))
+        {
+            return (Text, runs);
+        }
+        return truncation.TruncateLine(Text, truncateWidth.Value, overflow.Ellipsis, runs, overflow.Side);
     }
 
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
-        if (_lines is null || (_style!.WhiteSpace == WhiteSpace.Normal && _wrapWidth != bounds.Size.Width && bounds.Size.Width < (_wrapWidth ?? Pixels.MaxValue)))
+        // Paint the lines of the final layout measurement, as Rust does: the snapped bounds can be a
+        // fraction of a pixel narrower than the width they were wrapped at.
+        if (_final.Lines is { } finalLines)
         {
-            Shape(_style!, _style!.WhiteSpace == WhiteSpace.Normal ? bounds.Size.Width : null, window);
+            _lines = finalLines;
+            _key = _final.Key;
+        }
+        else if (_lines is null || (_style!.WhiteSpace == WhiteSpace.Normal && _key.Wrap != bounds.Size.Width && bounds.Size.Width < (_key.Wrap ?? Pixels.MaxValue)))
+        {
+            Pixels? wrap = _style!.WhiteSpace == WhiteSpace.Normal ? bounds.Size.Width : null;
+            Shape(_style!, new ShapeKey(wrap, _style!.TextOverflow is null ? null : bounds.Size.Width), window);
         }
     }
 

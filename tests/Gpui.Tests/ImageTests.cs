@@ -98,7 +98,7 @@ public class ImageTests
     [InlineData(ObjectFit.Fill, 0, 0, 100, 50)]
     [InlineData(ObjectFit.Contain, 25, 0, 50, 50)]
     [InlineData(ObjectFit.Cover, 0, -25, 100, 100)]
-    [InlineData(ObjectFit.None, 40, 15, 20, 20)]
+    [InlineData(ObjectFit.None, 0, 0, 20, 20)] // Rust keeps the unscaled image at the top left
     [InlineData(ObjectFit.ScaleDown, 40, 15, 20, 20)]
     public void ObjectFitPlacesTheImage(ObjectFit fit, float x, float y, float w, float h)
     {

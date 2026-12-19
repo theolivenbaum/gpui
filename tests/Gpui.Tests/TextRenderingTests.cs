@@ -15,6 +15,45 @@ public class TextRenderingTests
         return new OpenTypeTextSystem(fonts);
     }
 
+    private static OpenTypeTextSystem AbcPlexAndTofu()
+    {
+        var fonts = new FontCollection();
+        foreach (string name in new[] { "NotoSans-VF.abc.ttf", "IBMPlexSans-Regular.ttf", "GpuiVisualTofu.ttf", "NotoSansHebrew-Regular.ttf" })
+        {
+            fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", name));
+        }
+        return new OpenTypeTextSystem(fonts);
+    }
+
+    private static Font FontWithFallbacks(string family, params string[] fallbacks) => new(family, FontFeatures.Default, FontWeight.Normal, FontStyle.Normal, fallbacks);
+
+    // Rust tries a font's fallback families in order before any other font: a character the primary
+    // font lacks comes from the first listed family that has it.
+    [Theory]
+    [InlineData("IBM Plex Sans", "GpuiVisualTofu")]
+    [InlineData("GpuiVisualTofu", "IBM Plex Sans")]
+    public void FallbackFamiliesAreTriedInOrder(string first, string second)
+    {
+        OpenTypeTextSystem system = AbcPlexAndTofu();
+        FontId primary = system.FontId(FontWithFallbacks("Noto Sans", first, second));
+        LineLayout layout = system.LayoutLine("x", Px(16), [new FontRun(1, primary)]);
+        Assert.Equal(system.FontId(FontWithFallbacks(first)), Assert.Single(layout.Runs).FontId);
+    }
+
+    // Rust's line metrics come from the requested fonts only, not from fallback faces: Hebrew from
+    // Noto Sans Hebrew (ascent 1.068 em) keeps IBM Plex Sans's ascent (1.025 em).
+    [Fact]
+    public void FallbackFacesDontChangeTheLinesAscent()
+    {
+        OpenTypeTextSystem system = AbcPlexAndTofu();
+        FontId primary = system.FontId(FontWithFallbacks("IBM Plex Sans", "Noto Sans Hebrew"));
+        LineLayout covered = system.LayoutLine("a", Px(16), [new FontRun(1, primary)]);
+        LineLayout fallback = system.LayoutLine("a\u05E9", Px(16), [new FontRun(2, primary)]);
+        Assert.Equal(2, fallback.Runs.Length);
+        Assert.Equal(covered.Ascent, fallback.Ascent);
+        Assert.Equal(covered.Descent, fallback.Descent);
+    }
+
     private sealed class Label : IRender<Label>
     {
         public IIntoElement Render(Window window, Context<Label> cx) =>

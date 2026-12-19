@@ -431,12 +431,14 @@ internal static class TextPainter
             }
             if (run.Underline is { } underline)
             {
-                window.PaintUnderline(new Point<Pixels>(x0, baseline + (layout.Descent * 0.5f)), x1 - x0, underline with { Color = underline.Color ?? run.Color });
+                // Rust's `underline_y_offset`: the baseline plus 0.618 of the descent.
+                window.PaintUnderline(new Point<Pixels>(x0, baseline + (layout.Descent * 0.618f)), x1 - x0, underline with { Color = underline.Color ?? run.Color });
             }
             if (run.Strikethrough is { } strike)
             {
-                Pixels y = baseline - (layout.Ascent * 0.35f);
-                window.PaintQuad(PaintQuad.Fill(new Bounds<Pixels>(new(x0, y), new(x1 - x0, strike.Thickness)), strike.Color ?? run.Color));
+                // Rust: halfway between the baseline and half the ascent above the line's top padding.
+                Pixels y = origin.Y + (((layout.Ascent * 0.5f) + (baseline - origin.Y)) * 0.5f);
+                window.PaintStrikethrough(new Point<Pixels>(x0, y), x1 - x0, strike with { Color = strike.Color ?? run.Color });
             }
         }
     }

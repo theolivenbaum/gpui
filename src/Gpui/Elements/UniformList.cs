@@ -152,15 +152,23 @@ public sealed class UniformList : Element, IStyled
         {
             return;
         }
-        // The first item's height defines every row.
-        Size<Pixels> item = MeasureItem(bounds.Size.Width, new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.MinContent), window, cx);
+        // Items are laid out inside the padding and border, like Rust's `padded_bounds`.
+        Style style = Gpui.Style.Default;
+        style.Refine(Style);
+        Pixels rem = window.RemSize;
+        Edges<Pixels> padding = window.LayoutPadding(LayoutId);
+        Bounds<Pixels> padded = Bounds<Pixels>.FromCorners(
+            bounds.Origin + new Point<Pixels>(style.BorderWidths.Left.ToPixels(rem) + padding.Left, style.BorderWidths.Top.ToPixels(rem) + padding.Top),
+            bounds.BottomRight - new Point<Pixels>(style.BorderWidths.Right.ToPixels(rem) + padding.Right, style.BorderWidths.Bottom.ToPixels(rem) + padding.Bottom));
+        // The first item's height, measured at max-content width, defines every row.
+        Size<Pixels> item = MeasureItem(null, new SizeOf<AvailableSpace>(AvailableSpace.MaxContent, AvailableSpace.MinContent), window, cx);
         state.ItemHeight = Pixels.Max(item.Height, new Pixels(1));
-        state.ViewportHeight = bounds.Size.Height;
+        state.ViewportHeight = padded.Size.Height;
         state.ApplyDeferredScroll();
         state.Clamp();
 
-        int first = (int)MathF.Floor(state.ScrollTop / state.ItemHeight);
-        int last = Math.Min(_itemCount, (int)MathF.Ceiling((state.ScrollTop + bounds.Size.Height) / state.ItemHeight));
+        int first = Math.Max(0, (int)MathF.Floor((state.ScrollTop - padding.Top) / state.ItemHeight));
+        int last = Math.Min(_itemCount, (int)MathF.Ceiling((state.ScrollTop + padded.Size.Height) / state.ItemHeight));
         if (last <= first)
         {
             return;
@@ -172,8 +180,8 @@ public sealed class UniformList : Element, IStyled
             foreach (IIntoElement into in _renderItems(new Range(first, last), window, cx))
             {
                 Element element = into.IntoElement();
-                var origin = new Point<Pixels>(bounds.Origin.X, bounds.Origin.Y + (state.ItemHeight * index) - state.ScrollTop);
-                element.LayoutAsRoot(new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.Definite(state.ItemHeight)), window, cx);
+                var origin = new Point<Pixels>(padded.Origin.X, padded.Origin.Y + (state.ItemHeight * index) - state.ScrollTop);
+                element.LayoutAsRoot(new SizeOf<AvailableSpace>(AvailableSpace.Definite(padded.Size.Width), AvailableSpace.Definite(state.ItemHeight)), window, cx);
                 element.PrepaintAt(origin, window, cx);
                 _items.Add((element, index));
                 index++;

@@ -129,6 +129,26 @@ Last updated: 2026-12-19 (Linux container session).
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
   flip), drag & drop (`OnDrag`/`OnDrop`/`DragOver`/`CanDrop`, 2 px threshold, preview overlay), `Group`/`GroupHover`/
   `GroupActive` (innermost-group stack, paint-time style like GPUI). Tests: `ListTests`, `InteractionTests`.
+  ✅ `List` keeps a logical scroll top (item + offset, Rust's `logical_scroll_top`, adjusted by `Splice`), so
+  `ScrollTo` stays on its item when measured heights replace estimates; `List`/`UniformList` lay items out inside
+  their padding and border (`Window.LayoutPadding`), and `UniformList` measures its item at max-content width like
+  Rust. `TextElement`: min-content probes don't wrap (Rust measures intrinsic sizes unwrapped), and prepaint keeps
+  the final layout's lines (Rust's `final_layout`) instead of re-wrapping at the snapped bounds, and its line
+  height is snapped to device pixels (`pixel_snap`, not `line_height_in_pixels`). Decorations as in Rust:
+  underlines at baseline + 0.618 × descent, origin/width/stroke snapped, the current wave shader (`fs_underline`:
+  amplitude 0.8 × wave thickness); strikethroughs are snapped underline primitives (`paint_strikethrough`).
+  Tests: `OriginalParityTests`, `RendererTests.WavyUnderlinesFollowTheOriginalsWave`.
+  ✅ `PaintQuad` snaps corner radii like Rust's `snap_corner_radii`: radii larger than half the quad are kept
+  (a diamond or lens), the rest clamped to the snapped size.
+  ✅ Text overflow like Rust: `TextOverflow` truncation at the end, start and middle (`TextEllipsisMiddle`) with
+  `truncate_line`'s per-character widths, `line_clamp` + ellipsis (`truncate_wrapped_line`, end truncation cuts the
+  last row from the unclamped wrapping), `line_clamp` alone keeps the rest of the text on the last row; tabs advance
+  to stops every 4 space advances (cosmic-text). Measured text widths are no longer ceiled (device snapping does it).
+  ✅ `ScrollHandle` + `Div.TrackScroll` (offset set from outside, clamped at prepaint, `Bounds`/`MaxOffset` reported;
+  the rest of GPUI's `ScrollHandle` — child bounds, `scroll_to_item`, logical top — isn't ported). A cached view
+  shown twice in one frame without distinguishing ids repaints its first occurrence when the second paints, as
+  GPUI's shared frame record does (the original's `opacity_blend` shows it). Tests: `OriginalParityTests`,
+  `CachedViewTests.AViewCachedTwiceInAFramePaintsItsFirstOccurrenceTwice`.
 - ✅ Elements: `Img` (asset/file/`file://`/`RenderImage`/`Image`/custom sources, `ObjectFit`, rounded corners, grayscale,
   loading (200 ms delay)/fallback, animated GIFs via `RequestAnimationFrame`, `RetainAllImageCache` entities) and
   `SvgElement` (`Elements.Svg()`: asset path/file/bytes, text-color tint, `Transformation`), `Window.PaintImage`/`PaintSvg`/
@@ -273,6 +293,14 @@ Last updated: 2026-12-19 (Linux container session).
   `flex-wrap` + `space-between` trees differently (`benchmarks/`, `GPUI_BENCH_CHECK=1`). Chromium agrees with the port
   in the sized case. Decide whether to port 0.16.1 (match GPUI) or keep CSS-correct behavior, and report the 0.16.1
   difference to Taffy upstream if it's a regression.
+  ✅ Backported from 0.16.1 (found by comparing the visual scenes with the original's renders): percentage padding
+  and borders resolve against the containing block's width everywhere (block items no longer resolve top/bottom
+  against the parent's height, and a block box's own content inset uses its parent's width, not its own).
+- ✅ Device-pixel layout like GPUI's `taffy.rs`: authored lengths are rounded to whole device pixels before layout
+  (borders keep ≥ 1 dp), the tree is computed in device pixels, measured leaves get whole device pixels
+  (`logical_measurement_limit`/`snap_measured_size_to_device_pixels`), and element bounds are the absolute edges
+  rounded half toward zero (`Window.LayoutBounds`, `LayoutPadding` = `snapped_padding`, element offsets via
+  `PixelSnapPoint`). Quad/shadow/border snapping rounds half toward zero too (it rounded half to even).
 
 ## Text (`HarfBuzz.Net` package, `src/Gpui.Text`)
 - Shaping/parsing/rasterization moved to the HarfBuzz.Net repository (curiosity-ai/harfbuzz), a full C# port of
@@ -295,6 +323,9 @@ Last updated: 2026-12-19 (Linux container session).
   `tests/Gpui.Tests/WrappedBidiTextTests.cs`. Rust GPUI has no paragraph-direction option (it wraps at
   visual positions, "a workaround for the lack of complete UAX #9 support"), so the paragraph
   direction stays first-strong (`LineLayout.ParagraphDirection`) and alignment stays left/center/right.
+- ✅ Font fallback as in Rust's text systems: a font's `Fallbacks` families are tried in order before the
+  collection-wide fallback (they were ignored), and fallback faces don't change the line's ascent/descent.
+  The chain is remembered per primary face (the last chain requested for a face wins). Tests: `TextRenderingTests`.
 - ✅ Pre/post context across font runs and fallback runs (`TextShaper.Shape(text, offset, length, …)`,
   `hb_buffer_add_utf16`'s context): Arabic joining survives a font change inside a word.
 - ✅ Color glyphs: COLRv0/v1 + CPAL, sbix and CBDT painted by HarfBuzz.Net (`Font.PaintGlyph`,
@@ -320,6 +351,12 @@ Last updated: 2026-12-19 (Linux container session).
   underlines (straight/wavy), monochrome/polychrome sprites, paths (signed-area accumulation), SIMD row blending, PNG output.
 - ✅ Software: monochrome sprites scale (box filter) when the tile size differs from the bounds (2× SVG masks).
 - ✅ Software: monochrome sprite transformations (inverse-mapped pixel centers, bilinear tile sampling, like the Vulkan shader).
+- ✅ Software + Vulkan: monochrome sprite coverage gets GPUI's contrast and gamma correction
+  (`apply_contrast_and_gamma_correction`, Windows Terminal's DirectWrite ratios for gamma 1.8, grayscale enhanced
+  contrast 1; a per-color 256-entry table in the software renderer). The `GPUI_FONTS_GAMMA`/`..._ENHANCED_CONTRAST`
+  overrides aren't read.
+- ✅ Software + Vulkan: polychrome sprites (images) sample bilinearly at pixel centers, clamped to the tile's outer texel
+  centers, like the original's linear atlas sampler (`fs_poly_sprite`); they sampled nearest-neighbor. No mipmaps, as in Rust.
 - ✅ Software: the frame is drawn in horizontal bands (`BandHeight`, default 32 rows; primitives counting-sorted into
   the bands they touch, paint order kept). With a `BackgroundExecutor` (`new SoftwareRenderer(atlas, executor)`), bands are
   shared between the caller and up to `MaxParallelism − 1` workers dispatched on it; the caller claims bands too and
@@ -540,8 +577,13 @@ Last updated: 2026-12-19 (Linux container session).
   platform with the bundled fonts, software-rendered and compared with `References/*.png` (±2 per channel);
   `GPUI_UPDATE_VISUAL_REFERENCES=1` rewrites them. Each scene is also Vulkan-rendered (lavapipe) and compared with
   the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
-  invariants (only "render twice → identical"), the comparison site. Known differences the references record:
-  CJK as `.notdef` (no Noto CJK), no SVG `<text>`, no font-feature toggling, completions popover detail text wrapping in `kitchen_sink`.
+  invariants (only "render twice → identical"), the comparison site. Fonts as in Rust, including `GpuiVisualTofu`
+  and Noto Sans CJK SC (gitignored download, `fetch-cjk-font.sh`, run by CI; `text_scripts` skips without it).
+  Known differences the references record: no SVG `<text>`, no font-feature toggling.
+  ✅ Cross-implementation check: `Original/` has the Rust renders at 1x light (`scripts/render-original-scenes.sh`);
+  `OriginalParityTests` fails when a scene's share of pixels differing by > 32 grows 0.1% beyond `OriginalBudgets`
+  (all scenes now ≤ 1.9%, most < 0.6%; what remains is mostly glyph rasterization). ⬜ Left: SVG `<text>` (sprites),
+  Rust's visual-order wrapping of right-to-left paragraphs (text_scripts' wrapped Arabic card), `MiterClip`.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
@@ -570,8 +612,7 @@ Last updated: 2026-12-19 (Linux container session).
   `TestingExampleTests`; keys and buttons verified on X11). Known differences: SvgAnimation's render counter climbs in timed
   mode too (no retained-scene sprite animation); Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
   `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
-  changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
-  implemented by `TextElement` yet); Text's emoji/CJK fall back to tofu without system fonts.
+  changes (no observer yet); Text's emoji/CJK fall back to tofu without system fonts.
   ✅ Also ported (tests in `WindowingExampleTests`): OnWindowCloseQuit (`App.OnWindowClosed`), OwnershipPost (also
   opens a window showing the counts, so the screenshot harness has a frame; the check runs after the launch update
   because the port's launch callback is itself an update), MoveEntityBetweenWindows (`SpawnIn`/`SubscribeIn`/

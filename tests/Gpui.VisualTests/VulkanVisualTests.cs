@@ -49,6 +49,7 @@ public sealed class VulkanVisualTests(VulkanDeviceFixture fixture, ITestOutputHe
         Assert.SkipWhen(fixture.Device is null, $"No Vulkan device: {fixture.Error}");
         Assert.SkipWhen(ReferenceImages.Updating, "updating references from the software renderer");
         SceneSpec spec = Catalog.Find(scene);
+        Assert.SkipWhen(spec.NeedsCjkFont && !SceneRenderer.HasCjkFont, SceneRenderer.MissingCjkFont);
         List<RenderedImage> images;
         lock (fixture.Lock)
         {

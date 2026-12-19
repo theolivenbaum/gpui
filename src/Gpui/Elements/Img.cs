@@ -250,7 +250,8 @@ public static class ObjectFitExtensions
                 return Centered(w, h);
             }
             case ObjectFit.None:
-                return Centered(iw, ih);
+                // At the top left corner, unscaled, as in Rust (not centered like CSS `object-fit: none`).
+                return new Bounds<Pixels>(bounds.Origin, new Size<Pixels>(iw, ih));
         }
         return bounds;
     }

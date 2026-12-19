@@ -252,13 +252,13 @@ public abstract class Element : IIntoElement
     {
         LayoutId layoutId = RequestLayoutInternal(window, cx);
         window.LayoutEngine.ComputeLayout(layoutId, availableSpace, window, cx);
-        return window.LayoutEngine.LayoutBounds(layoutId).Size;
+        return window.LayoutEngine.LayoutBounds(layoutId, window.ScaleFactor).Size;
     }
 
     /// <summary>Prepaints with this element's layout origin moved to <paramref name="origin"/>.</summary>
     public void PrepaintAt(Point<Pixels> origin, Window window, App cx)
     {
-        Bounds<Pixels> layoutBounds = window.LayoutEngine.LayoutBounds(_layoutId);
+        Bounds<Pixels> layoutBounds = window.LayoutEngine.LayoutBounds(_layoutId, window.ScaleFactor);
         window.WithElementOffset(origin - layoutBounds.Origin, () => PrepaintInternal(window, cx));
     }
 
@@ -477,6 +477,14 @@ internal sealed class ViewElement : Element
             PaintIndex start = window.CurrentPaintIndex();
             if (_child is { } child)
             {
+                if (state.PaintDraw == window.DrawGeneration)
+                {
+                    // Another element with this global id (the same view shown twice without ids
+                    // telling them apart) painted earlier in this frame. GPUI records both into one
+                    // shared frame record and flattens that record again here, so the earlier
+                    // occurrence's output is painted a second time; reproduce that.
+                    window.RepaintCurrentFrameRange(state.PaintStart, state.PaintEnd);
+                }
                 child.PaintInternal(window, cx);
                 state.PaintOpacity = window.ElementOpacity;
             }

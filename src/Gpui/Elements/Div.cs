@@ -17,6 +17,26 @@ internal sealed class InteractiveState
 }
 
 /// <summary>
+/// Shares a scrollable <see cref="Div"/>'s scroll offset with code outside it (GPUI's <c>ScrollHandle</c>):
+/// set the offset before the div is drawn, read where it scrolled to after. Attach with <see cref="Div.TrackScroll"/>.
+/// </summary>
+public sealed class ScrollHandle
+{
+    /// <summary>The scroll offset: negative <c>Y</c> scrolls down. Clamped to the content when the div is next prepainted.</summary>
+    public Point<Pixels> Offset { get; private set; }
+
+    /// <summary>The tracked div's bounds from its last prepaint.</summary>
+    public Bounds<Pixels> Bounds { get; internal set; }
+
+    /// <summary>How far the content can scroll (positive), from the last prepaint.</summary>
+    public Size<Pixels> MaxOffset { get; internal set; }
+
+    public void SetOffset(Point<Pixels> offset) => Offset = offset;
+
+    internal void Update(Point<Pixels> offset) => Offset = offset;
+}
+
+/// <summary>
 /// The workhorse container: a styled flexbox/block box with children, mouse and keyboard
 /// handlers, hover/active styles, focus and scrolling. Create with <see cref="Elements.Div"/>.
 /// </summary>
@@ -70,9 +90,19 @@ public partial class Div : Element, IStyled
     public Div ImageCache<TCache>(Entity<TCache> cache) where TCache : class, IImageCache =>
         ImageCache(new EntityImageCacheProvider<TCache>(cache));
 
+    private ScrollHandle? _scrollHandle;
+
+    /// <summary>Shares this div's scroll offset with <paramref name="handle"/> (GPUI's <c>track_scroll</c>). The div needs an id.</summary>
+    public Div TrackScroll(ScrollHandle handle)
+    {
+        _scrollHandle = handle;
+        return this;
+    }
+
     protected override void Reset()
     {
         base.Reset();
+        _scrollHandle = null;
         _children.Clear();
         _childLayouts.Clear();
         _id = null;
@@ -353,14 +383,24 @@ public partial class Div : Element, IStyled
             : null;
 
         ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
+        if (_state is not null && _scrollHandle is { } handle)
+        {
+            _state.ScrollOffset = handle.Offset;
+        }
         Point<Pixels> scroll = _state?.ScrollOffset ?? default;
         if (_state is not null && IsScrollable)
         {
-            _state.ContentSize = window.LayoutEngine.ContentSize(LayoutId);
+            _state.ContentSize = window.LayoutEngine.ContentSize(LayoutId, window.ScaleFactor);
             // Clamp in case content shrank.
             Point<Pixels> max = MaxScroll(bounds);
             scroll = scroll.Clamp(new Point<Pixels>(-max.X, -max.Y), default);
             _state.ScrollOffset = scroll;
+            if (_scrollHandle is { } tracked)
+            {
+                tracked.Update(scroll);
+                tracked.Bounds = bounds;
+                tracked.MaxOffset = new Size<Pixels>(max.X, max.Y);
+            }
         }
         bool pushedMask = window.PushContentMask(mask);
         bool pushedOffset = window.PushElementOffset(scroll);
@@ -714,6 +754,7 @@ public partial class Div : Element, IStyled
 
         List<Action<ScrollWheelEvent, Window, App>>? scrolls = _scrollListeners;
         bool scrollable = IsScrollable && state is not null;
+        ScrollHandle? trackedScroll = _scrollHandle;
         if (scrolls is not null || scrollable)
         {
             bool scrollX = Style.OverflowX == Overflow.Scroll;
@@ -742,6 +783,7 @@ public partial class Div : Element, IStyled
                     if (next != old)
                     {
                         state.ScrollOffset = next;
+                        trackedScroll?.Update(next);
                         w.Refresh();
                         w.StopPropagation();
                     }

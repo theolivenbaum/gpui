@@ -49,6 +49,65 @@ public class RendererTests
         Assert.Equal(0xFFFFFFFFu, fb.GetPixel(49, 20)); // past its right edge
     }
 
+    // The original samples images through a linear sampler (no mipmaps), clamped to the tile's outer
+    // texel centers: magnified images blend between texels instead of showing hard blocks.
+    [Fact]
+    public void MagnifiedImagesAreSampledBilinearly()
+    {
+        var renderer = new SoftwareRenderer { ClearColor = 0xFFFFFFFF };
+        AtlasTile tile = renderer.Atlas.GetOrInsertWith(AtlasKey.ForImage(1, 0), _ =>
+            new RasterizedTile(new(new(2), new(1)), [0, 0, 0, 255, 255, 255, 255, 255]))!.Value;
+        var scene = new Scene();
+        scene.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(0, 0, 8, 1), ContentMask = Mask(), Opacity = 1 });
+        scene.Finish();
+        var fb = new Framebuffer();
+        fb.Resize(8, 1);
+        renderer.Draw(scene, fb);
+        Assert.Equal(0xFF000000u, fb.GetPixel(0, 0)); // clamped to the first texel center
+        Assert.Equal(0xFF606060u, fb.GetPixel(3, 0)); // 37.5% of the way to white
+        Assert.Equal(0xFF9F9F9Fu, fb.GetPixel(4, 0)); // 62.5%
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(7, 0)); // clamped to the last texel center
+    }
+
+    // The original's wave: amplitude 0.8 × the wave thickness, two half-periods per wave thickness
+    // of height. A 2 px wave in a 6 px box crests 1.6 px below the middle at x = 4.5.
+    [Fact]
+    public void WavyUnderlinesFollowTheOriginalsWave()
+    {
+        Framebuffer fb = Render(s => s.Insert(new Underline
+        {
+            Bounds = Rect(0, 0, 40, 6),
+            ContentMask = Mask(),
+            Color = Rgb(0x000000),
+            Thickness = new(2),
+            WaveThickness = new(2),
+            Wavy = true,
+        }), 40, 6);
+        Assert.Equal(0xFF000000u, fb.GetPixel(4, 4)); // on the crest
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(4, 1)); // above it
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(13, 4)); // the trough is above the middle there
+    }
+
+    // The original corrects monochrome sprite coverage for contrast and gamma like DirectWrite
+    // (`apply_contrast_and_gamma_correction`, gamma 1.8): half coverage draws black at 118/255 and
+    // white at 178/255.
+    [Theory]
+    [InlineData(0x000000u, 0xFFFFFFFFu, 0xFF898989u)]
+    [InlineData(0xFFFFFFu, 0xFF000000u, 0xFFB2B2B2u)]
+    public void GlyphCoverageIsGammaCorrected(uint color, uint background, uint expected)
+    {
+        var renderer = new SoftwareRenderer { ClearColor = background };
+        AtlasTile tile = renderer.Atlas.GetOrInsertWith(AtlasKey.ForSvg(7, new(new(2), new(1))), _ =>
+            new RasterizedTile(new(new(2), new(1)), [128, 128]))!.Value;
+        var scene = new Scene();
+        scene.Insert(new MonochromeSprite { Tile = tile, Bounds = Rect(0, 0, 2, 1), ContentMask = Mask(), Color = Rgb(color), Transformation = TransformationMatrix.Unit });
+        scene.Finish();
+        var fb = new Framebuffer();
+        fb.Resize(2, 1);
+        renderer.Draw(scene, fb);
+        Assert.Equal(expected, fb.GetPixel(0, 0));
+    }
+
     [Fact]
     public void SolidQuadFillsExactPixels()
     {

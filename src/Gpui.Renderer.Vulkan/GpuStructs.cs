@@ -193,7 +193,7 @@ internal static class GpuConvert
         gpu.Bounds = Rect(underline.Bounds);
         gpu.Clip = Rect(underline.ContentMask.Bounds);
         gpu.Color = Color(underline.Color);
-        gpu.Params = new(underline.Thickness.Value, underline.Wavy ? 1 : 0, 0, 0);
+        gpu.Params = new(underline.Thickness.Value, underline.Wavy ? 1 : 0, underline.WaveThickness.Value, 0);
     }
 
     public static void Write(in Bounds<ScaledPixels> bounds, in ContentMask<ScaledPixels> mask, Hsla color, in AtlasTile tile, in TransformationMatrix t, ref GpuMonoSprite gpu)

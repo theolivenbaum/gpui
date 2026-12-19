@@ -387,13 +387,11 @@ public sealed class Scene
     /// Re-inserts paint operations <paramref name="start"/>..<paramref name="end"/> of
     /// <paramref name="previous"/> (the last frame's scene) into this scene, assigning fresh draw
     /// orders. Port of GPUI's <c>Scene::replay</c>, used when a cached view reuses its paint.
+    /// <paramref name="previous"/> may be this scene: a range painted earlier in the frame is re-inserted.
     /// </summary>
     public void Replay(Scene previous, int start, int end)
     {
-        if (ReferenceEquals(previous, this))
-        {
-            throw new ArgumentException("A scene can't replay its own operations.", nameof(previous));
-        }
+        bool own = ReferenceEquals(previous, this);
         for (int i = start; i < end; i++)
         {
             (PaintOperationKind kind, int index) = previous._operations[i];
@@ -407,11 +405,18 @@ public sealed class Scene
                 case PaintOperationKind.PolychromeSprite: Insert(previous._opPolychromeSprites[index]); break;
                 case PaintOperationKind.Path:
                 {
-                    ref PaintedPath path = ref previous._opPaths[index];
-                    InsertPath(
-                        previous.PathVertices.AsReadOnlySpan().Slice(path.VertexStart, path.VertexCount),
-                        previous.PathContourEnds.AsReadOnlySpan().Slice(path.ContourStart, path.ContourCount),
-                        path.Color, path.FillRule, path.ContentMask);
+                    PaintedPath path = previous._opPaths[index];
+                    ReadOnlySpan<Vector2> vertices = previous.PathVertices.AsReadOnlySpan().Slice(path.VertexStart, path.VertexCount);
+                    ReadOnlySpan<int> contours = previous.PathContourEnds.AsReadOnlySpan().Slice(path.ContourStart, path.ContourCount);
+                    if (own)
+                    {
+                        // Inserting appends to the lists the spans point into.
+                        InsertPath(vertices.ToArray(), contours.ToArray(), path.Color, path.FillRule, path.ContentMask);
+                    }
+                    else
+                    {
+                        InsertPath(vertices, contours, path.Color, path.FillRule, path.ContentMask);
+                    }
                     break;
                 }
                 case PaintOperationKind.PushLayer: PushLayer(); break;

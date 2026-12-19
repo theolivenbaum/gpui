@@ -11,12 +11,22 @@ void main() {
     PolySprite sprite = poly_sprites[v_instance];
     vec2 p = gl_FragCoord.xy;
     vec2 pixel = floor(p);
-    // Nearest-neighbor sampling scaled from bounds to tile, as the software renderer.
+    // Bilinear sampling at the pixel center, clamped to the tile's outermost texel centers (the
+    // original's linear sampler in `fs_poly_sprite`), with the software renderer's math.
     ivec2 tile_size = ivec2(sprite.tile.zw);
-    int sx = clamp(int((p.x - sprite.bounds.x) * sprite.tile.z / sprite.bounds.z), 0, tile_size.x - 1);
-    int sy = clamp(int((p.y - sprite.bounds.y) * sprite.tile.w / sprite.bounds.w), 0, tile_size.y - 1);
+    vec2 f = clamp((p - sprite.bounds.xy) * sprite.tile.zw / sprite.bounds.zw - 0.5, vec2(0.0), vec2(tile_size - 1));
+    ivec2 t0 = ivec2(f);
+    ivec2 t1 = min(t0 + 1, tile_size - 1);
+    vec2 w = f - vec2(t0);
+    ivec2 origin = ivec2(sprite.tile.xy);
     // Premultiplied texels.
-    uvec4 src = uvec4(round(texelFetch(atlas, ivec2(sprite.tile.xy) + ivec2(sx, sy), 0) * 255.0));
+    vec4 c00 = round(texelFetch(atlas, origin + t0, 0) * 255.0);
+    vec4 c10 = round(texelFetch(atlas, origin + ivec2(t1.x, t0.y), 0) * 255.0);
+    vec4 c01 = round(texelFetch(atlas, origin + ivec2(t0.x, t1.y), 0) * 255.0);
+    vec4 c11 = round(texelFetch(atlas, origin + t1, 0) * 255.0);
+    vec4 top = c00 + (c10 - c00) * w.x;
+    vec4 bottom = c01 + (c11 - c01) * w.x;
+    uvec4 src = uvec4(clamp(round(top + (bottom - top) * w.y), 0.0, 255.0));
     float factor = sprite.params.x * mask_coverage(sprite.clip, pixel);
     if (sprite.params.z != 0.0) {
         factor *= saturate(0.5 - quad_sdf(p, sprite.bounds, sprite.radii));

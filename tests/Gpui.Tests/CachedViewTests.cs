@@ -489,4 +489,30 @@ public class CachedViewTests
         Assert.True(cx.Update(app => animated.Read(app).Renders) >= renders + 2);
         Assert.Equal(stillRenders, cx.Update(app => still.Read(app).Renders));
     }
+
+    private sealed class SquareView : IRender<SquareView>
+    {
+        public IIntoElement Render(Window window, Context<SquareView> cx) => Div().SizeFull().Bg(Rgb(0x2563eb));
+    }
+
+    private sealed class TwiceView(Entity<SquareView> square) : IRender<TwiceView>
+    {
+        public IIntoElement Render(Window window, Context<TwiceView> cx) =>
+            Div().Flex()
+                .Child(Div().Opacity(0.5f).Size(Px(40)).Child(square.Cached(new StyleRefinement().SizeFull())))
+                .Child(Div().Opacity(0.2f).Size(Px(40)).Child(square.Cached(new StyleRefinement().SizeFull())));
+    }
+
+    // One cached view shown twice in a frame without ids telling the two apart shares one recording
+    // in GPUI, which is flattened again when the second paints: the first occurrence is painted
+    // twice (the original's opacity_blend scene shows its 0.5 square at 0.75). The port matches.
+    [Fact]
+    public void AViewCachedTwiceInAFramePaintsItsFirstOccurrenceTwice()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new TwiceView(app.New(() => new SquareView()))));
+        window.Refresh();
+        float[] opacities = [.. window.Scene.Quads.AsSpan().ToArray().Select(q => MathF.Round(q.Background.SolidColor.A, 2)).Order()];
+        Assert.Equal([0.2f, 0.5f, 0.5f], opacities);
+    }
 }

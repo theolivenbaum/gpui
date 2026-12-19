@@ -6,6 +6,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Fonts/**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.references/gpui/crates/gpui_visual_tests/fonts/GpuiVisualTofu.ttf;../../.references/gpui/crates/gpui_visual_tests/fonts/noto/NotoSansHebrew-Regular.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Assets/**" />
   </ItemGroup>
 </Project>

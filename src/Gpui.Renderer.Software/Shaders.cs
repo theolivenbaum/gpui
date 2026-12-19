@@ -14,6 +14,39 @@ internal static class Shaders
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static float Saturate(float v) => Math.Clamp(v, 0f, 1f);
 
+    /// <summary>
+    /// GPUI's text gamma ratios for its default gamma 1.8 (<c>get_gamma_correction_ratios(1.8)</c>,
+    /// adapted from Windows Terminal's DirectWrite renderer).
+    /// </summary>
+    public static readonly Vector4 TextGammaRatios = new(
+        0.1469f / 4 * Norm13, -0.8911f / 4 * Norm24, 1.4644f / 4 * Norm13, -0.3234f / 4 * Norm24);
+
+    private const float Norm13 = (float)(0x10000 / (255.0 * 255.0) * 4.0);
+    private const float Norm24 = (float)(0x100 / 255.0 * 4.0);
+
+    /// <summary>GPUI's default grayscale enhanced contrast (<c>GPUI_FONTS_GRAYSCALE_ENHANCED_CONTRAST</c>).</summary>
+    public const float TextEnhancedContrast = 1f;
+
+    /// <summary>
+    /// Fills <paramref name="lut"/> with GPUI's contrast and gamma correction of a monochrome sprite's
+    /// coverage for <paramref name="color"/> (<c>apply_contrast_and_gamma_correction</c> in its
+    /// shaders): dark text is thickened, light text left as is.
+    /// </summary>
+    public static void TextCoverageCorrection(Span<byte> lut, float r, float g, float b)
+    {
+        float brightness = (0.30f * r) + (0.59f * g) + (0.11f * b);
+        float k = TextEnhancedContrast * Saturate(4f * (0.75f - brightness));
+        Vector4 ratios = TextGammaRatios;
+        for (int i = 0; i < 256; i++)
+        {
+            float a = i / 255f;
+            float contrasted = a * (k + 1f) / ((a * k) + 1f);
+            float correction = (((ratios.X * brightness) + ratios.Y) * contrasted) + ((ratios.Z * brightness) + ratios.W);
+            float corrected = contrasted + (contrasted * (1f - contrasted) * correction);
+            lut[i] = (byte)Math.Clamp((int)MathF.Round(corrected * 255f), 0, 255);
+        }
+    }
+
     public static float PickCornerRadius(Vector2 centerToPoint, in Corners<ScaledPixels> radii) =>
         centerToPoint.X < 0
             ? (centerToPoint.Y < 0 ? radii.TopLeft.Value : radii.BottomLeft.Value)

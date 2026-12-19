@@ -589,15 +589,19 @@ public sealed class SoftwareRenderer
                 float alpha;
                 if (underline.Wavy)
                 {
-                    // Distance to a sine wave centered in the bounds, as the shader does.
-                    float half = underline.Bounds.Size.Height.Value / 2f;
-                    float px = x + 0.5f - underline.Bounds.Origin.X.Value;
-                    float py = y + 0.5f - underline.Bounds.Origin.Y.Value - half;
-                    float frequency = MathF.PI * 3f * thickness / 8f;
-                    float amplitude = 1f / (2f * thickness);
-                    float sine = MathF.Sin(px * frequency * (1f / thickness)) * amplitude * thickness;
-                    float distance = MathF.Abs(py - sine) - (thickness / 2f);
-                    alpha = Shaders.Saturate(0.5f - distance);
+                    // The original's `fs_underline`: distance to a sine wave across the bounds' middle.
+                    const float WaveFrequency = 2f, WaveHeightRatio = 0.8f;
+                    float waveThickness = underline.WaveThickness.Value;
+                    float height = underline.Bounds.Size.Height.Value;
+                    float stx = (x + 0.5f - underline.Bounds.Origin.X.Value) / height;
+                    float sty = ((y + 0.5f - underline.Bounds.Origin.Y.Value) / height) - 0.5f;
+                    float frequency = MathF.PI * WaveFrequency * waveThickness / height;
+                    float amplitude = waveThickness * WaveHeightRatio / height;
+                    float sine = MathF.Sin(stx * frequency) * amplitude;
+                    float dSine = MathF.Cos(stx * frequency) * amplitude * frequency;
+                    float distance = (sty - sine) / MathF.Sqrt(1f + (dSine * dSine)) * height;
+                    float half = thickness * 0.5f;
+                    alpha = Shaders.Saturate(0.5f - MathF.Max(-(distance + half), distance - half));
                 }
                 else
                 {
@@ -650,11 +654,38 @@ public sealed class SoftwareRenderer
         {
             return;
         }
+        byte[] lut = CoverageCorrection(color);
+        int width = x1 - x0;
+        byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(width);
+        Span<byte> corrected = rented.AsSpan(0, width);
         for (int y = y0; y < y1; y++)
         {
-            ReadOnlySpan<byte> coverage = alpha.AsSpan(((ty + y - oy) * texture.Size) + tx + (x0 - ox), x1 - x0);
-            Blend.OverRowWithCoverage(target.Row(y).Slice(x0, x1 - x0), coverage, color);
+            ReadOnlySpan<byte> coverage = alpha.AsSpan(((ty + y - oy) * texture.Size) + tx + (x0 - ox), width);
+            for (int i = 0; i < width; i++)
+            {
+                corrected[i] = lut[coverage[i]];
+            }
+            Blend.OverRowWithCoverage(target.Row(y).Slice(x0, width), corrected, color);
         }
+        System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+    }
+
+    [ThreadStatic] private static byte[]? t_correction;
+    [ThreadStatic] private static ColorF t_correctionColor;
+
+    /// <summary>
+    /// GPUI's contrast and gamma correction of monochrome sprite coverage for a color, as a lookup
+    /// table; the last table is kept per thread, since consecutive glyphs mostly share a color.
+    /// </summary>
+    private static byte[] CoverageCorrection(ColorF color)
+    {
+        if (t_correction is not { } lut || t_correctionColor != color)
+        {
+            lut = t_correction ??= new byte[256];
+            Shaders.TextCoverageCorrection(lut, color.R, color.G, color.B);
+            t_correctionColor = color;
+        }
+        return lut;
     }
 
     /// <summary>
@@ -685,6 +716,7 @@ public sealed class SoftwareRenderer
         float sx = tw / bw, sy = th / bh;
         int stride = texture.Size;
         ColorF color = ColorF.From(sprite.Color);
+        byte[] lut = CoverageCorrection(color);
         int width = x1 - x0;
         byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(width);
         Span<byte> coverage = rented.AsSpan(0, width);
@@ -713,7 +745,7 @@ public sealed class SoftwareRenderer
                     int r0 = ((ty + v0) * stride) + tx, r1 = ((ty + v1) * stride) + tx;
                     float top = alpha[r0 + u0] + ((alpha[r0 + u1] - alpha[r0 + u0]) * au);
                     float bottom = alpha[r1 + u0] + ((alpha[r1 + u1] - alpha[r1 + u0]) * au);
-                    float sample = (top + ((bottom - top) * av)) * MaskCoverage(sprite.ContentMask, x, y);
+                    float sample = lut[(int)Math.Clamp(MathF.Round(top + ((bottom - top) * av)), 0, 255)] * MaskCoverage(sprite.ContentMask, x, y);
                     coverage[x - x0] = (byte)Math.Clamp((int)MathF.Round(sample), 0, 255);
                     any = true;
                 }
@@ -745,6 +777,7 @@ public sealed class SoftwareRenderer
         int tw = sprite.Tile.Bounds.Size.Width.Value, th = sprite.Tile.Bounds.Size.Height.Value;
         float sx = tw / bw, sy = th / bh;
         int width = x1 - x0;
+        byte[] lut = CoverageCorrection(color);
         byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(width);
         Span<byte> coverage = rented.AsSpan(0, width);
         try
@@ -766,7 +799,7 @@ public sealed class SoftwareRenderer
                             sum += alpha[row + u];
                         }
                     }
-                    coverage[x - x0] = (byte)(sum / ((v1 - v0) * (u1 - u0)));
+                    coverage[x - x0] = lut[sum / ((v1 - v0) * (u1 - u0))];
                 }
                 Blend.OverRowWithCoverage(target.Row(y).Slice(x0, width), coverage, color);
             }
@@ -796,15 +829,27 @@ public sealed class SoftwareRenderer
         int tw = sprite.Tile.Bounds.Size.Width.Value;
         int th = sprite.Tile.Bounds.Size.Height.Value;
         bool rounded = sprite.CornerRadii != default;
+        int tx = sprite.Tile.Bounds.Origin.X.Value, ty = sprite.Tile.Bounds.Origin.Y.Value;
+        int stride = texture.Size;
+        float bx = sprite.Bounds.Origin.X.Value, by = sprite.Bounds.Origin.Y.Value;
+        float sx = tw / bw, sy = th / bh;
         for (int y = y0; y < y1; y++)
         {
             Span<uint> row = target.Row(y);
-            // Nearest-neighbor sampling scaled from bounds to tile.
-            int sy = Math.Clamp((int)((y + 0.5f - sprite.Bounds.Origin.Y.Value) * th / bh), 0, th - 1);
+            // Bilinear sampling at the pixel center, clamped to the tile's outermost texel centers, like
+            // the original's linear atlas sampler (`fs_poly_sprite`). No mipmaps: minified images alias.
+            float fv = Math.Clamp(((y + 0.5f - by) * sy) - 0.5f, 0, th - 1);
+            int v0 = (int)fv;
+            int v1 = Math.Min(v0 + 1, th - 1);
+            float av = fv - v0;
+            int r0 = ((ty + v0) * stride) + tx, r1 = ((ty + v1) * stride) + tx;
             for (int x = x0; x < x1; x++)
             {
-                int sx = Math.Clamp((int)((x + 0.5f - sprite.Bounds.Origin.X.Value) * tw / bw), 0, tw - 1);
-                uint src = pixels[((sprite.Tile.Bounds.Origin.Y.Value + sy) * texture.Size) + sprite.Tile.Bounds.Origin.X.Value + sx];
+                float fu = Math.Clamp(((x + 0.5f - bx) * sx) - 0.5f, 0, tw - 1);
+                int u0 = (int)fu;
+                int u1 = Math.Min(u0 + 1, tw - 1);
+                float au = fu - u0;
+                uint src = Bilinear(pixels[r0 + u0], pixels[r0 + u1], pixels[r1 + u0], pixels[r1 + u1], au, av);
                 float factor = sprite.Opacity * MaskCoverage(sprite.ContentMask, x, y);
                 if (rounded)
                 {
@@ -823,6 +868,25 @@ public sealed class SoftwareRenderer
                 row[x] = Blend.Over(src, row[x]);
             }
         }
+    }
+
+    /// <summary>Interpolates four premultiplied BGRA texels, rounding each channel to the nearest level.</summary>
+    private static uint Bilinear(uint c00, uint c10, uint c01, uint c11, float au, float av)
+    {
+        if (au == 0 && av == 0)
+        {
+            return c00;
+        }
+        uint result = 0;
+        for (int shift = 0; shift < 32; shift += 8)
+        {
+            float a = (c00 >> shift) & 0xFF, b = (c10 >> shift) & 0xFF, c = (c01 >> shift) & 0xFF, d = (c11 >> shift) & 0xFF;
+            float top = a + ((b - a) * au);
+            float bottom = c + ((d - c) * au);
+            uint value = (uint)Math.Clamp((int)MathF.Round(top + ((bottom - top) * av)), 0, 255);
+            result |= value << shift;
+        }
+        return result;
     }
 
     private static uint Scale(uint premultiplied, float factor)

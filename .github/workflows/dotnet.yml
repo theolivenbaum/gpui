@@ -60,6 +60,10 @@ jobs:
             openbox dbus imagemagick x11-xkb-utils \
             at-spi2-core python3-pyatspi
 
+      - name: Fetch the CJK font of the visual test scenes (gitignored, 16 MB)
+        shell: bash
+        run: bash .references/gpui/crates/gpui_visual_tests/fonts/fetch-cjk-font.sh
+
       - name: Restore
         run: dotnet restore Gpui.slnx
 

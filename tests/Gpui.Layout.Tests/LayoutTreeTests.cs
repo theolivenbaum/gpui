@@ -431,4 +431,19 @@ public sealed class LayoutTreeTests
             return default;
         }
     }
+
+    // Taffy 0.16 (GPUI's version): a 160 px box with 10% padding in a 200 px parent is inset by 20 px,
+    // not 10% of its own width.
+    [Fact]
+    public void BlockPercentagePaddingResolvesAgainstTheContainingBlockWidth()
+    {
+        var tree = new LayoutTree();
+        var leaf = tree.NewLeaf(new LayoutStyle { Display = Display.Block, Size = new Size<Dimension>(Dimension.Auto, Dimension.Length(24)) });
+        var p = LengthPercentage.Percent(0.1f);
+        var padded = tree.NewWithChildren(new LayoutStyle { Display = Display.Block, Size = new Size<Dimension>(Dimension.Length(160), Dimension.Length(64)), Padding = new Rect<LengthPercentage>(p, p, p, p) }, [leaf]);
+        var parent = tree.NewWithChildren(new LayoutStyle { Display = Display.Block, Position = Position.Relative, Size = new Size<Dimension>(Dimension.Length(200), Dimension.Auto) }, [padded]);
+        var root = tree.NewWithChildren(new LayoutStyle { Display = Display.Block, Size = new Size<Dimension>(Dimension.Length(400), Dimension.Length(400)) }, [parent]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        Assert.Equal(new Point<float>(20, 20), tree.GetLayout(leaf).Location);
+    }
 }

@@ -31,7 +31,7 @@ public static class Catalog
         TextScenes.TextShaping(),
         TextScenes.TextWrap(),
         TextScenes.TextDecorations(),
-        TextScenes.TextScripts(),
+        TextScenes.TextScripts().WithCjkText(),
         CompositeScenes.KitchenSink().WithVariants(Variants.Interface),
         CompositeScenes.Layout().WithVariants(Variants.LightInterface),
         CompositeScenes.ListsScrolled().WithVariants(Variants.LightInterface),
