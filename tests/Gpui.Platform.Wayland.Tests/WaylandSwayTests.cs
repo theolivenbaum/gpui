@@ -208,6 +208,61 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
     }
 
     [Fact]
+    public void ToplevelsAreExportedForPortalDialogs()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        Assert.SkipWhen(platform.XdgExporter == 0, "This compositor has no zxdg_exporter_v2.");
+        WaylandWindow window = PresentedWindow(platform);
+        RunUntil(platform, () => window.ExportedHandle is not null, describe: sway.ReadLog);
+        Assert.NotEmpty(window.ExportedHandle!);
+        // FileChooser/OpenURI get "wayland:<handle>" as their parent_window.
+        Assert.Equal("wayland:" + window.ExportedHandle, platform.PortalParentWindow);
+        window.Dispose();
+        platform.Roundtrip();
+    }
+
+    [Fact]
+    public void PinchGesturesBecomePinchEventsWithScaleDeltas()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        Assert.SkipWhen(platform.PointerGestures == 0, "This compositor has no zwp_pointer_gestures_v1.");
+        using SeatClient seat = Seat(sway, platform);
+        var pinches = new List<PinchEvent>();
+        WaylandWindow window = PresentedWindow(platform);
+        window.Callbacks.Input = input =>
+        {
+            if (input is PinchEvent pinch)
+            {
+                pinches.Add(pinch);
+            }
+            return new DispatchEventResult(true, false);
+        };
+        OnSeat(platform, () => seat.AddPointer(100, 100, SwayFixture.OutputWidth, SwayFixture.OutputHeight));
+        RunUntil(platform, () => platform.HasPointer && platform.PinchGesture != 0, describe: sway.ReadLog);
+        // A virtual pointer can't pinch: feed the decoded events the listener produces.
+        platform.OnPointerEnter(0, window.Surface, 30, 40);
+        platform.OnPinch(TouchPhase.Started, 1);
+        platform.OnPinch(TouchPhase.Moved, 1.25);
+        platform.OnPinch(TouchPhase.Moved, 1.5);
+        platform.OnPinch(TouchPhase.Ended, 1);
+        platform.ProcessPendingEvents();
+        Assert.Equal([TouchPhase.Started, TouchPhase.Moved, TouchPhase.Moved, TouchPhase.Ended], pinches.Select(p => p.Phase));
+        Assert.Equal([0f, 0.25f, 0.25f, 0f], pinches.Select(p => p.Delta));
+        Assert.Equal(new Point<Pixels>(30, 40), pinches[0].Position);
+        platform.Roundtrip();
+    }
+
+    [Fact]
+    public void SystemBellRingsWhenTheCompositorHasOne()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        WaylandWindow window = PresentedWindow(platform);
+        window.PlaySystemBell();
+        Assert.Equal(platform.SystemBell != 0 ? 1 : 0, window.BellsRung);
+        platform.Roundtrip();
+    }
+
+    [Fact]
     public void CursorShapesGoThroughTheCursorShapeProtocol()
     {
         using WaylandPlatform platform = Connect(sway);

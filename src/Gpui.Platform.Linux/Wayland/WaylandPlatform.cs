@@ -180,6 +180,52 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     internal nint KdeBlurManager { get; private set; }
     internal nint BackgroundEffectManager { get; private set; }
 
+    /// <summary>xdg_system_bell_v1, when the compositor has it (Rust's <c>play_system_bell</c>).</summary>
+    internal nint SystemBell { get; private set; }
+
+    /// <summary>zxdg_exporter_v2: handles for our toplevels that other clients (the portal) can parent dialogs to.</summary>
+    internal nint XdgExporter { get; private set; }
+
+    internal nint PointerGestures { get; private set; }
+
+    private nint _pinchGesture;
+
+    /// <summary>The pinch gesture object on the current pointer (tests).</summary>
+    internal nint PinchGesture => _pinchGesture;
+
+    private double _pinchScale = 1;
+
+    private void EnsurePinchGesture()
+    {
+        if (_pinchGesture == 0 && PointerGestures != 0 && _pointer != 0)
+        {
+            _pinchGesture = Proxy.Create(PointerGestures, Op.PointerGesturesGetPinchGesture, Protocol.PointerGesturePinch, WlArgument.NewId, WlArgument.Ptr(_pointer));
+            Proxy.AddListener(_pinchGesture, Listeners.PointerGesturePinch, SelfHandle);
+        }
+    }
+
+    /// <summary>
+    /// A pinch step on the focused window (Rust's zwp_pointer_gesture_pinch_v1 handling): the protocol
+    /// reports the absolute scale since the gesture began, GPUI wants the change since the last step.
+    /// </summary>
+    internal void OnPinch(TouchPhase phase, double scale)
+    {
+        float delta = 0;
+        if (phase == TouchPhase.Moved)
+        {
+            delta = (float)(scale - _pinchScale);
+            _pinchScale = scale;
+        }
+        else
+        {
+            _pinchScale = 1;
+        }
+        if (_pointerWindow is { } window)
+        {
+            EnqueueInput(window, new PinchEvent(_pointerPosition, delta, _modifiers, phase));
+        }
+    }
+
     /// <summary>ext_background_effect_manager_v1.capabilities (bit 0: blur).</summary>
     internal uint BackgroundEffectCapabilities { get; set; }
 
@@ -705,6 +751,16 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             case "org_kde_kwin_blur_manager":
                 KdeBlurManager = Bind(name, Protocol.KdeBlurManager, version, Protocol.KdeBlurManagerVersion);
                 break;
+            case "xdg_system_bell_v1":
+                SystemBell = Bind(name, Protocol.SystemBell, version, Protocol.SystemBellVersion);
+                break;
+            case "zxdg_exporter_v2":
+                XdgExporter = Bind(name, Protocol.XdgExporter, version, Protocol.XdgExporterVersion);
+                break;
+            case "zwp_pointer_gestures_v1":
+                PointerGestures = Bind(name, Protocol.PointerGestures, version, Protocol.PointerGesturesVersion);
+                EnsurePinchGesture();
+                break;
             case "ext_background_effect_manager_v1":
                 BackgroundEffectManager = Bind(name, Protocol.BackgroundEffectManager, version, Protocol.BackgroundEffectManagerVersion);
                 Proxy.AddListener(BackgroundEffectManager, Listeners.BackgroundEffectManager, SelfHandle);
@@ -828,9 +884,15 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             _pointer = Proxy.Create(Seat, Op.SeatGetPointer, Protocol.Pointer, WlArgument.NewId);
             Proxy.AddListener(_pointer, Listeners.Pointer, SelfHandle);
             EnsureCursorShapeDevice();
+            EnsurePinchGesture();
         }
         else if (!hasPointer && _pointer != 0)
         {
+            if (_pinchGesture != 0)
+            {
+                Proxy.Destroy(_pinchGesture, Op.PointerGesturePinchDestroy);
+                _pinchGesture = 0;
+            }
             if (_cursorShapeDevice != 0)
             {
                 Proxy.Destroy(_cursorShapeDevice, Op.CursorShapeDeviceDestroy);
@@ -1582,20 +1644,22 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
     public void OpenUrl(string url) =>
-        _ = LinuxFileDialogs.OpenUri(url, "", Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
     public void RevealPath(string path) =>
-        _ = LinuxFileDialogs.RevealPath(path, "", Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
     public void OpenWithSystem(string path) =>
-        _ = LinuxFileDialogs.OpenWithSystem(path, "", Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
-    // TODO(port): pass an xdg-foreign handle ("wayland:<handle>") as the dialog's parent window.
+    /// <summary>The portal's identifier for the focused window (its xdg-foreign handle), or "" (Rust passes none on Wayland).</summary>
+    internal string PortalParentWindow => (_keyboardWindow ?? _windows.Values.FirstOrDefault())?.PortalParentWindow ?? "";
+
     public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) =>
-        LinuxFileDialogs.PromptForPaths(options, "", LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
+        LinuxFileDialogs.PromptForPaths(options, PortalParentWindow, LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
 
     public Task<string?> PromptForNewPath(string directory, string? suggestedName) =>
-        LinuxFileDialogs.PromptForNewPath(directory, suggestedName, "", LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
+        LinuxFileDialogs.PromptForNewPath(directory, suggestedName, PortalParentWindow, LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
 
     public void Dispose()
     {
@@ -1642,6 +1706,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         Proxy.Destroy(CursorShapeManager, Op.CursorShapeManagerDestroy);
         Proxy.Destroy(PrimarySelectionDeviceManager, Op.PrimarySelectionDeviceManagerDestroy);
         Proxy.Destroy(BackgroundEffectManager, Op.BackgroundEffectManagerDestroy);
+        Proxy.Destroy(SystemBell, Op.SystemBellDestroy);
+        Proxy.Destroy(XdgExporter, Op.XdgExporterDestroy);
+        if (PointerGestures != 0)
+        {
+            Wl.wl_proxy_destroy(PointerGestures);
+        }
         foreach (nint global in new[] { Compositor, Shm, DataDeviceManager, KdeBlurManager, _registry })
         {
             if (global != 0)

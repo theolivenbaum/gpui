@@ -28,6 +28,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     private readonly List<ShmBuffer> _buffers = [];
     private readonly HashSet<nint> _outputs = [];
     private Pixels? _clientInset;
+    private nint _exported;
     private readonly bool _resizable;
     private nint _surface;
     private nint _xdgSurface;
@@ -119,6 +120,12 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
 
         UpdateBlur();
+        if (platform.XdgExporter != 0)
+        {
+            // xdg-foreign: a handle the portal can make its dialogs transient for.
+            _exported = Proxy.Create(platform.XdgExporter, Op.XdgExporterExportToplevel, Protocol.XdgExported, WlArgument.NewId, WlArgument.Ptr(_surface));
+            Proxy.AddListener(_exported, Listeners.XdgExported, _self);
+        }
         if (platform.UseVulkan)
         {
             _vulkan = WaylandVulkanPresenter.TryCreate(platform.Display, _surface);
@@ -143,6 +150,64 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     internal bool Configured { get; private set; }
 
     internal bool ServerSideDecorations { get; private set; }
+
+    /// <summary>The xdg-foreign handle of this toplevel, once the compositor sent it.</summary>
+    internal string? ExportedHandle { get; private set; }
+
+    internal void OnExportedHandle(string handle) => ExportedHandle = handle;
+
+    /// <summary>The portal's identifier for this window (<c>wayland:&lt;xdg-foreign handle&gt;</c>), or "" without one.</summary>
+    internal string PortalParentWindow => ExportedHandle is { } handle ? "wayland:" + handle : "";
+
+    /// <summary>The last input region set (null: the whole surface), in surface coordinates (tests).</summary>
+    internal IReadOnlyList<Bounds<Pixels>>? InputRegion { get; private set; }
+
+    /// <summary>
+    /// Limits pointer input to <paramref name="region"/> (Rust's <c>set_input_region</c>); committed
+    /// right away so the very next click can pass through.
+    /// </summary>
+    public void SetInputRegion(IReadOnlyList<Bounds<Pixels>>? region)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        InputRegion = region;
+        if (region is null)
+        {
+            Proxy.Send(_surface, Op.SurfaceSetInputRegion, WlArgument.Ptr(0));
+        }
+        else
+        {
+            nint wlRegion = Proxy.Create(_platform.Compositor, Op.CompositorCreateRegion, Protocol.Region, WlArgument.NewId);
+            foreach (Bounds<Pixels> rect in region)
+            {
+                Proxy.Send(wlRegion, Op.RegionAdd, WlArgument.Int((int)rect.Origin.X.Value), WlArgument.Int((int)rect.Origin.Y.Value),
+                    WlArgument.Int((int)rect.Size.Width.Value), WlArgument.Int((int)rect.Size.Height.Value));
+            }
+            Proxy.Send(_surface, Op.SurfaceSetInputRegion, WlArgument.Ptr(wlRegion));
+            Proxy.Destroy(wlRegion, Op.RegionDestroy);
+        }
+        if (Configured)
+        {
+            Proxy.Send(_surface, Op.SurfaceCommit);
+        }
+        _platform.Flush();
+    }
+
+    /// <summary>Times the bell was rung through xdg-system-bell (tests).</summary>
+    internal int BellsRung { get; private set; }
+
+    /// <summary>Rings the compositor's bell for this toplevel (xdg_system_bell_v1.ring), when it has one.</summary>
+    public void PlaySystemBell()
+    {
+        if (_platform.SystemBell != 0 && !_disposed)
+        {
+            Proxy.Send(_platform.SystemBell, Op.SystemBellRing, WlArgument.Ptr(_surface));
+            BellsRung++;
+            _platform.Flush();
+        }
+    }
 
     /// <summary>
     /// Client-side decorations draw shadows and rounded corners outside the window's geometry, so the
@@ -666,6 +731,23 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
         _renderer.Draw(scene, _framebuffer);
 
+        // Damage only what changed since the frame the compositor shows (computed before a buffer is
+        // reused, since the last committed one may be the free one).
+        (int X, int Y, int Width, int Height)? damage = LastCommittedBuffer is { } previous && previous.Width == width && previous.Height == height
+            && previous.Format == Format && _appliedBufferScale == (_viewport != 0 && _fractionalScale120 != 0 ? 1 : _bufferScale)
+            ? ChangedRegion(previous.Pixels, _framebuffer.Pixels, width, height)
+            : (0, 0, width, height);
+        if (damage is null && !_needsCommit)
+        {
+            // Nothing changed: keep the last buffer, but still pace the next frame on the compositor's
+            // frame callback (a commit without attach), so continuous redraws don't spin.
+            SkippedFrames++;
+            _frameCallback = Proxy.Create(_surface, Op.SurfaceFrame, Protocol.Callback, WlArgument.NewId);
+            Proxy.AddListener(_frameCallback, Listeners.FrameCallback, _self);
+            Proxy.Send(_surface, Op.SurfaceCommit);
+            return;
+        }
+
         ShmBuffer? buffer = AcquireBuffer(width, height);
         if (buffer is null)
         {
@@ -678,13 +760,17 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         ApplyBufferScale();
 
         Proxy.Send(_surface, Op.SurfaceAttach, WlArgument.Ptr(buffer.Proxy), WlArgument.Int(0), WlArgument.Int(0));
-        if (Wl.wl_proxy_get_version(_surface) >= 4)
+        LastDamage = damage ?? default;
+        if (damage is { } rect)
         {
-            Proxy.Send(_surface, Op.SurfaceDamageBuffer, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(width), WlArgument.Int(height));
-        }
-        else
-        {
-            Proxy.Send(_surface, Op.SurfaceDamage, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(int.MaxValue), WlArgument.Int(int.MaxValue));
+            if (Wl.wl_proxy_get_version(_surface) >= 4)
+            {
+                Proxy.Send(_surface, Op.SurfaceDamageBuffer, WlArgument.Int(rect.X), WlArgument.Int(rect.Y), WlArgument.Int(rect.Width), WlArgument.Int(rect.Height));
+            }
+            else
+            {
+                Proxy.Send(_surface, Op.SurfaceDamage, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(int.MaxValue), WlArgument.Int(int.MaxValue));
+            }
         }
         _frameCallback = Proxy.Create(_surface, Op.SurfaceFrame, Protocol.Callback, WlArgument.NewId);
         Proxy.AddListener(_frameCallback, Listeners.FrameCallback, _self);
@@ -693,6 +779,44 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         _needsCommit = false;
         LastCommittedBuffer = buffer;
         CommittedFrames++;
+    }
+
+    /// <summary>The buffer region damaged by the last commit (tests).</summary>
+    internal (int X, int Y, int Width, int Height) LastDamage { get; private set; }
+
+    /// <summary>Frames GPUI drew that matched the shown one, so nothing was committed (tests).</summary>
+    internal int SkippedFrames { get; private set; }
+
+    /// <summary>
+    /// The bounding box of the pixels that differ between two frames, or null if none do. Rows compare
+    /// with vectorized span equality; only differing rows are scanned for their first and last change.
+    /// </summary>
+    internal static (int X, int Y, int Width, int Height)? ChangedRegion(ReadOnlySpan<uint> before, ReadOnlySpan<uint> after, int width, int height)
+    {
+        int top = -1, bottom = -1, left = width, right = -1;
+        for (int y = 0; y < height; y++)
+        {
+            ReadOnlySpan<uint> a = before.Slice(y * width, width);
+            ReadOnlySpan<uint> b = after.Slice(y * width, width);
+            int first = a.CommonPrefixLength(b);
+            if (first == width)
+            {
+                continue;
+            }
+            int last = width - 1;
+            while (last > first && a[last] == b[last])
+            {
+                last--;
+            }
+            if (top < 0)
+            {
+                top = y;
+            }
+            bottom = y;
+            left = Math.Min(left, first);
+            right = Math.Max(right, last);
+        }
+        return top < 0 ? null : (left, top, right - left + 1, bottom - top + 1);
     }
 
     /// <summary>Sets the buffer scale (integer scale) or viewport destination (fractional) for the next commit.</summary>
@@ -918,6 +1042,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             Wl.wl_proxy_destroy(_frameCallback);
             _frameCallback = 0;
         }
+        Proxy.Destroy(_exported, Op.XdgExportedDestroy);
+        _exported = 0;
         Proxy.Destroy(_decoration, Op.ToplevelDecorationDestroy);
         Proxy.Destroy(_viewport, Op.ViewportDestroy);
         Proxy.Destroy(_fractional, Op.FractionalScaleDestroy);

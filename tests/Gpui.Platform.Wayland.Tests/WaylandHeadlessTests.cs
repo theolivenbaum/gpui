@@ -83,6 +83,75 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
         }
     }
 
+    private sealed class SquareView : IRender<SquareView>
+    {
+        public uint Color = 0x0000ff;
+
+        public IIntoElement Render(Window window, Context<SquareView> cx) =>
+            Div().SizeFull().Bg(Rgb(0xff0000)).Child(Div().Absolute().Left(Px(10)).Top(Px(10)).Size(Px(20)).Bg(Rgb(Color)));
+    }
+
+    [Fact]
+    public async Task OnlyTheChangedRegionIsDamaged()
+    {
+        using WaylandPlatform platform = Connect(weston);
+        var app = new App(platform);
+        SquareView? view = null;
+        RunUntil(platform,
+            () => platform.Windows.FirstOrDefault()?.CommittedFrames > 0,
+            () => app.Updating(() => app.OpenWindow(new WindowOptions(), (_, a) => a.New(() => view = new SquareView()))));
+        WaylandWindow window = Assert.Single(platform.Windows);
+        // The first frame damages everything.
+        Assert.Equal((0, 0, WestonFixture.OutputWidth, WestonFixture.OutputHeight), window.LastDamage);
+        int frames = window.CommittedFrames;
+        app.Updating(() =>
+        {
+            view!.Color = 0x00ff00;
+            app.Windows.Single().Refresh();
+        });
+        RunUntil(platform, () => window.CommittedFrames > frames);
+        Assert.Equal((10, 10, 20, 20), window.LastDamage);
+
+        // An identical frame commits no new buffer.
+        frames = window.CommittedFrames;
+        int skipped = window.SkippedFrames;
+        app.Updating(() => app.Windows.Single().Refresh());
+        RunUntil(platform, () => window.SkippedFrames > skipped);
+        Assert.Equal(frames, window.CommittedFrames);
+
+        // The compositor repainted the damaged square from the new buffer and kept the rest.
+        if (WestonFixture.FindOnPath("weston-screenshooter") is null || WestonFixture.FindOnPath("convert") is null)
+        {
+            return;
+        }
+        string shotDir = Directory.CreateTempSubdirectory("gpui-wl-shot-").FullName;
+        try
+        {
+            var (exit, _) = await weston.RunToolAsync("sh", ["-c", "cd \"$0\" && exec weston-screenshooter", shotDir]);
+            Assert.Equal(0, exit);
+            string png = Assert.Single(Directory.GetFiles(shotDir, "*.png"));
+            Assert.Equal(0x00FF00u, await PngPixelAsync(weston, png, 20, 20));
+            Assert.Equal(0xFF0000u, await PngPixelAsync(weston, png, 5, 5));
+        }
+        finally
+        {
+            Directory.Delete(shotDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ChangedRegionIsTheBoundingBoxOfDifferences()
+    {
+        uint[] a = new uint[8 * 4];
+        uint[] b = (uint[])a.Clone();
+        Assert.Null(WaylandWindow.ChangedRegion(a, b, 8, 4));
+        b[(1 * 8) + 2] = 1;
+        b[(2 * 8) + 6] = 1;
+        Assert.Equal((2, 1, 5, 2), WaylandWindow.ChangedRegion(a, b, 8, 4));
+        b[(3 * 8) + 7] = 1;
+        Assert.Equal((2, 1, 6, 3), WaylandWindow.ChangedRegion(a, b, 8, 4));
+    }
+
     [Fact]
     public void FramesWaitForTheCompositorsFrameCallback()
     {

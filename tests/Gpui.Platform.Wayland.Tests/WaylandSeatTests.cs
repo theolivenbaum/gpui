@@ -43,6 +43,37 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
     }
 
     [Fact]
+    public void InputRegionLetsClicksOutsideItThrough()
+    {
+        Require("xdotool");
+        using WaylandPlatform platform = Connect(weston);
+        WaylandWindow window = FocusedWindow(platform);
+        var downs = new List<MouseDownEvent>();
+        window.Callbacks.Input = input =>
+        {
+            if (input is MouseDownEvent down)
+            {
+                downs.Add(down);
+            }
+            return new DispatchEventResult(true, false);
+        };
+        window.SetInputRegion([new Bounds<Pixels>(new Point<Pixels>(0, 0), new Size<Pixels>(100, 100))]);
+        // Outside the region the press reaches no one; inside it reaches the window.
+        var (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousemove", "300", "300", "click", "1", "mousemove", "50", "60", "click", "1"]));
+        Assert.True(exit == 0, output);
+        RunUntil(platform, () => downs.Count >= 1);
+        platform.Roundtrip();
+        platform.ProcessPendingEvents();
+        Assert.Equal([new Point<Pixels>(50, 60)], downs.Select(d => d.Position));
+
+        window.SetInputRegion(null);
+        (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousemove", "300", "300", "click", "1"]));
+        Assert.True(exit == 0, output);
+        RunUntil(platform, () => downs.Count >= 2);
+        Assert.Equal(new Point<Pixels>(300, 300), downs[^1].Position);
+    }
+
+    [Fact]
     public void CursorThemeAndSizeFromThePortalReloadTheCursor()
     {
         Require("xdotool");
