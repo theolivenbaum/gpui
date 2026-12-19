@@ -4,5 +4,7 @@
     <RootNamespace>Gpui.Layout</RootNamespace>
     <!-- CA1517 misreports spans that are written through `foreach (ref var x in span)` as read-only. -->
     <NoWarn>$(NoWarn);CA1517</NoWarn>
+    <!-- Required by [module: SkipLocalsInit] (AssemblyAttributes.cs); the library has no unsafe code. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 </Project>

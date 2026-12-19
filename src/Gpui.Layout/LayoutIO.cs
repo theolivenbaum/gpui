@@ -103,9 +103,11 @@ internal readonly record struct LayoutOutput(
 {
     public static LayoutOutput Hidden => default;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static LayoutOutput FromSizesAndBaselines(Size<float> size, Baselines baselines) =>
         new(size, baselines, default, default, false, null);
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static LayoutOutput FromOuterSize(Size<float> size) => new(size, default, default, default, false, null);
 }
 

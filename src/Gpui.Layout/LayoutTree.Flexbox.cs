@@ -298,10 +298,13 @@ public sealed partial class LayoutTree
                 }
             }
 
-            return LayoutOutput.FromSizesAndBaselines(constants.ContainerSize, Baselines.FromFirst(firstVerticalBaseline)) with
-            {
-                OofPositioningArea = new OofPositioningArea(absolutePositionArea, absolutePositionOffset),
-            };
+            return new LayoutOutput(
+                constants.ContainerSize,
+                Baselines.FromFirst(firstVerticalBaseline),
+                default,
+                default,
+                false,
+                new OofPositioningArea(absolutePositionArea, absolutePositionOffset));
         }
         finally
         {
