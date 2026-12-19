@@ -475,9 +475,18 @@ internal static class TextPainter
         return width;
     }
 
+    /// <summary>
+    /// Paints backgrounds per span, and underlines and strikethroughs as Rust's <c>paint_line</c> does: one
+    /// keeps going across adjacent decoration runs while its style is unchanged, so it is snapped to
+    /// device pixels once. The style kept has its color resolved and the next run's style is compared
+    /// unresolved, so a decoration without a color of its own starts again at every run, as in Rust.
+    /// </summary>
     private struct DecorationPainter(Window window, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, Pixels baseline, LineLayout layout, TextPaintPass pass)
         : IDecorationSpanVisitor
     {
+        private (Pixels X0, Pixels X1, UnderlineStyle Style, int First, int Last)? _underline;
+        private (Pixels X0, Pixels X1, StrikethroughStyle Style)? _strikethrough;
+
         public void Span(int decoration, Pixels x0, Pixels x1)
         {
             DecorationRun run = decorations[decoration];
@@ -491,16 +500,63 @@ internal static class TextPainter
                 }
                 return;
             }
-            if (run.Underline is { } underline)
+            if (_underline is { } current)
+            {
+                if (run.Underline != current.Style || x0 != current.X1 || decoration < current.First - 1 || decoration > current.Last + 1)
+                {
+                    FinishUnderline();
+                }
+                else
+                {
+                    _underline = current with { X1 = x1, First = Math.Min(current.First, decoration), Last = Math.Max(current.Last, decoration) };
+                }
+            }
+            if (run.Underline is { } underline && _underline is null)
+            {
+                _underline = (x0, x1, underline with { Color = underline.Color ?? run.Color }, decoration, decoration);
+            }
+            if (_strikethrough is { } strikethrough)
+            {
+                if (run.Strikethrough != strikethrough.Style || x0 != strikethrough.X1)
+                {
+                    FinishStrikethrough();
+                }
+                else
+                {
+                    _strikethrough = strikethrough with { X1 = x1 };
+                }
+            }
+            if (run.Strikethrough is { } strike && _strikethrough is null)
+            {
+                _strikethrough = (x0, x1, strike with { Color = strike.Color ?? run.Color });
+            }
+        }
+
+        /// <summary>Paints the underline and strikethrough still going at the end of the row.</summary>
+        public void Finish()
+        {
+            FinishUnderline();
+            FinishStrikethrough();
+        }
+
+        private void FinishUnderline()
+        {
+            if (_underline is { } underline)
             {
                 // Rust's `underline_y_offset`: the baseline plus 0.618 of the descent.
-                window.PaintUnderline(new Point<Pixels>(x0, baseline + (layout.Descent * 0.618f)), x1 - x0, underline with { Color = underline.Color ?? run.Color });
+                window.PaintUnderline(new Point<Pixels>(underline.X0, baseline + (layout.Descent * 0.618f)), underline.X1 - underline.X0, underline.Style);
+                _underline = null;
             }
-            if (run.Strikethrough is { } strike)
+        }
+
+        private void FinishStrikethrough()
+        {
+            if (_strikethrough is { } strike)
             {
                 // Rust: halfway between the baseline and half the ascent above the line's top padding.
                 Pixels y = origin.Y + (((layout.Ascent * 0.5f) + (baseline - origin.Y)) * 0.5f);
-                window.PaintStrikethrough(new Point<Pixels>(x0, y), x1 - x0, strike with { Color = strike.Color ?? run.Color });
+                window.PaintStrikethrough(new Point<Pixels>(strike.X0, y), strike.X1 - strike.X0, strike.Style);
+                _strikethrough = null;
             }
         }
     }
@@ -517,6 +573,7 @@ internal static class TextPainter
         // Backgrounds, or underlines and strikethroughs, per visual span of a decoration run.
         var painter = new DecorationPainter(window, decorations, origin, lineHeight, baseline, layout, pass);
         ForEachDecorationSpan(layout, decorations, start, end, ref painter);
+        painter.Finish();
         if (pass == TextPaintPass.Background)
         {
             return;

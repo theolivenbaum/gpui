@@ -210,6 +210,48 @@ public class TextRenderingTests
         Assert.True(layout.Ascent.Value > 0 && layout.Descent.Value > 0);
     }
 
+    private static LineLayout Layout(OpenTypeTextSystem text, string family, string line) =>
+        text.LayoutLine(line, new Pixels(100), [new FontRun(line.Length, text.FontId(Font.Create(family)))]);
+
+    private static float[] GlyphXs(LineLayout layout) => [.. layout.Runs.SelectMany(run => run.Glyphs).Select(glyph => glyph.Position.X.Value)];
+
+    // cosmic-text, GPUI's Linux text system, shapes each word between UAX #14 break opportunities on
+    // its own. Plex kerns "…v", but a line may break after an ellipsis, so "v" comes after the
+    // ellipsis's full advance, as wide as an ellipsis that ends the text.
+    [Fact]
+    public void WordsAreShapedApartAtLineBreakOpportunities()
+    {
+        OpenTypeTextSystem text = PlexOnly();
+        float[] split = GlyphXs(Layout(text, "IBM Plex Sans", "f\u2026v"));
+        LineLayout alone = Layout(text, "IBM Plex Sans", "f\u2026");
+        Assert.Equal(3, split.Length);
+        Assert.Equal(alone.Width.Value, split[2], 3);
+        // Within a word, kerning applies: "AV" is narrower than "A" and "V" apart.
+        float[] av = GlyphXs(Layout(text, "IBM Plex Sans", "AV"));
+        Assert.True(av[1] < Layout(text, "IBM Plex Sans", "A").Width.Value);
+    }
+
+    private static OpenTypeTextSystem Lilex()
+    {
+        var fonts = new FontCollection();
+        fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", "Lilex-Regular.ttf"));
+        return new OpenTypeTextSystem(fonts);
+    }
+
+    // ...except where the break would split two ASCII punctuation characters that the font ligates or
+    // substitutes, which cosmic-text finds by shaping the pair on its own: "->" stays one arrow.
+    [Fact]
+    public void PunctuationPairsThatLigateAreNotSplit()
+    {
+        OpenTypeTextSystem text = Lilex();
+        LineLayout arrow = Layout(text, "Lilex", "a->b");
+        LineLayout plain = Layout(text, "Lilex", "a-b");
+        // Lilex draws "->" as two contextual alternates, unlike "-" and ">" shaped apart.
+        Gpui.GlyphId[] ids = [.. arrow.Runs.SelectMany(run => run.Glyphs).Select(glyph => glyph.Id)];
+        Gpui.GlyphId hyphen = plain.Runs.SelectMany(run => run.Glyphs).ElementAt(1).Id;
+        Assert.NotEqual(hyphen, ids[1]);
+    }
+
     private sealed class Rows : IRender<Rows>
     {
         public IIntoElement Render(Window window, Context<Rows> cx)

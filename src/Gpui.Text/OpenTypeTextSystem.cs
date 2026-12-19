@@ -510,8 +510,10 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         }
         float ascent = 0;
         float descent = 0;
-        var segments = new List<Segment>(runs.Length + 2);
-        byte paragraphLevel = Itemize(text, runs, segments);
+        var itemized = new List<Segment>(runs.Length + 2);
+        byte paragraphLevel = Itemize(text, runs, itemized);
+        var segments = new List<Segment>(itemized.Count + 8);
+        SplitWords(text, itemized, segments, fontSize);
 
         // Shape every segment in logical order into pieces (one per font) in visual order within the segment.
         var pieces = new List<Piece>(segments.Count);
@@ -621,6 +623,109 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             segments.Add(new Segment(0, 0, runs[0].FontId, OT.Script.Invalid, 0));
         }
         return paragraphLevel;
+    }
+
+    /// <summary>
+    /// Splits segments into the words cosmic-text (GPUI's Linux text system) shapes one at a time, so
+    /// nothing kerns or ligates across them (<c>ShapeSpan::build</c>): within each run of one bidi level,
+    /// a word ends at each UAX #14 break opportunity, and each whitespace character before a break is a
+    /// word of its own. A break between two ASCII punctuation characters that the font ligates or
+    /// substitutes when shaped on their own (coding ligatures such as "->") is skipped.
+    /// </summary>
+    private void SplitWords(ReadOnlySpan<char> text, List<Segment> segments, List<Segment> words, Pixels fontSize)
+    {
+        int first = 0;
+        while (first < segments.Count)
+        {
+            // A bidi run: segments of one level (cosmic-text's spans).
+            int last = first;
+            while (last + 1 < segments.Count && segments[last + 1].Level == segments[first].Level)
+            {
+                last++;
+            }
+            int spanStart = segments[first].Start;
+            int spanEnd = segments[last].End;
+            ReadOnlySpan<char> span = text[spanStart..spanEnd];
+            int segment = first;
+            int startWord = 0;
+            LineBreaks.Enumerator breaks = LineBreaks.Opportunities(span);
+            while (breaks.MoveNext())
+            {
+                int endBreak = breaks.Current;
+                if (endBreak > 0 && endBreak < span.Length && SplitsPunctuationLigature(span[endBreak - 1], span[endBreak], FontAt(segments, spanStart + endBreak), fontSize))
+                {
+                    continue;
+                }
+                int startBreak = endBreak;
+                while (startBreak > startWord && char.IsWhiteSpace(span[startBreak - 1]))
+                {
+                    startBreak--;
+                }
+                AddWord(segments, ref segment, spanStart + startWord, spanStart + startBreak, words);
+                for (int i = startBreak; i < endBreak; i++)
+                {
+                    AddWord(segments, ref segment, spanStart + i, spanStart + i + 1, words);
+                }
+                startWord = endBreak;
+            }
+            AddWord(segments, ref segment, spanStart + startWord, spanEnd, words);
+            first = last + 1;
+        }
+        if (words.Count == 0 && segments.Count > 0)
+        {
+            words.Add(segments[0]);
+        }
+
+        static FontId FontAt(List<Segment> segments, int index)
+        {
+            foreach (Segment s in segments)
+            {
+                if (index >= s.Start && index < s.End)
+                {
+                    return s.Font;
+                }
+            }
+            return segments[^1].Font;
+        }
+    }
+
+    /// <summary>Adds [start, end) as words, split where it crosses segments (cosmic-text splits words by attributes).</summary>
+    private static void AddWord(List<Segment> segments, ref int segment, int start, int end, List<Segment> words)
+    {
+        while (start < end)
+        {
+            while (segments[segment].End <= start)
+            {
+                segment++;
+            }
+            Segment s = segments[segment];
+            int wordEnd = Math.Min(end, s.End);
+            words.Add(s with { Start = start, End = wordEnd });
+            start = wordEnd;
+        }
+    }
+
+    /// <summary>
+    /// Whether a break between <paramref name="before"/> and <paramref name="after"/> would split a
+    /// ligature or contextual alternate: cosmic-text shapes the two ASCII punctuation characters alone
+    /// and keeps them together if that makes fewer glyphs or glyphs other than their cmap glyphs.
+    /// </summary>
+    private bool SplitsPunctuationLigature(char before, char after, FontId font, Pixels fontSize)
+    {
+        static bool IsAsciiPunctuation(char c) => c is > ' ' and < '\x7F' && !char.IsAsciiLetterOrDigit(c);
+        if (IsAsciiPunctuation(before) && IsAsciiPunctuation(after))
+        {
+            FontFace face = Face(font);
+            ReadOnlySpan<char> pair = [before, after];
+            ReadOnlySpan<OT.Shaping.ShapedGlyph> shaped = TextShaper.Shared.Shape(pair, 0, 2, face, fontSize.Value, OT.Direction.LeftToRight,
+                OT.Script.Common, OT.Language.Invalid, FeaturesOf(font));
+            if (shaped.Length < 2)
+            {
+                return true;
+            }
+            return shaped.Length == 2 && (shaped[0].Glyph != face.GetGlyphIndex(before) || shaped[1].Glyph != face.GetGlyphIndex(after));
+        }
+        return false;
     }
 
     private void ShapeSegment(ReadOnlySpan<char> text, int index, Segment segment, FontFace face, Pixels fontSize, List<PendingGlyph> glyphs,

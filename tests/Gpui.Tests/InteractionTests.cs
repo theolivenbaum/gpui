@@ -56,6 +56,42 @@ public class InteractionTests
         Assert.Single(QuadsWithColor(window, 0xff0000));
     }
 
+    private sealed class SelfGroupView : IRender<SelfGroupView>
+    {
+        public IIntoElement Render(Window window, Context<SelfGroupView> cx) =>
+            Div().Size(Px(200)).Child(
+                Div().WithId("card").Group("card").Size(Px(100)).Bg(Rgb(0x0000ff)).GroupHover("card", s => s.Background = Rgb(0xff0000))
+                    .Child(Div().WithId("button").Size(Px(40)).Hover(s => s.Background = Rgb(0x00ff00)))
+                    .Child(Div().Size(Px(10)).Bg(Rgb(0xffff00)).Invisible().GroupHover("card", s => s.Visible())));
+    }
+
+    [Fact]
+    public void AnIdentifiedGroupStylesItselfFromItsOwnHover()
+    {
+        // GPUI's compute_style_internal: an element's own group isn't pushed yet when it computes its
+        // style, so it falls back to the group hover its mouse listener recorded in its element state.
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new SelfGroupView()));
+        window.SimulateMouseMove(new Point<Pixels>(150, 150));
+        Assert.Single(QuadsWithColor(window, 0x0000ff));
+        window.SimulateMouseMove(new Point<Pixels>(20, 20)); // over the button inside the card
+        Assert.Single(QuadsWithColor(window, 0xff0000));
+        window.SimulateMouseMove(new Point<Pixels>(150, 150));
+        Assert.Single(QuadsWithColor(window, 0x0000ff));
+    }
+
+    [Fact]
+    public void GroupHoverCanMakeAnInvisibleChildVisible()
+    {
+        // GPUI's paint computes the style (group hover included) before it skips a hidden element.
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new SelfGroupView()));
+        window.SimulateMouseMove(new Point<Pixels>(150, 150));
+        Assert.Empty(QuadsWithColor(window, 0xffff00));
+        window.SimulateMouseMove(new Point<Pixels>(60, 60));
+        Assert.Single(QuadsWithColor(window, 0xffff00));
+    }
+
     // ---- Tooltips ------------------------------------------------------------------------------
 
     private sealed class TooltipView : IRender<TooltipView>
