@@ -122,6 +122,45 @@ internal static class LinuxFileDialogs
         return portal is not null && await portal.OpenUriAsync(parentWindow, uri).ConfigureAwait(false) == PortalOutcome.Success;
     }
 
+    /// <summary>
+    /// Shows <paramref name="path"/> in the file manager (Rust's <c>reveal_path</c>): the portal's
+    /// <c>OpenDirectory</c> with a descriptor for it, else the first of <paramref name="commands"/>
+    /// (default <c>xdg-open</c>) on its folder.
+    /// </summary>
+    public static async Task<bool> RevealPath(string path, string parentWindow, XdgDesktopPortal? portal, IReadOnlyList<string>? commands = null)
+    {
+        if (portal is not null && await portal.OpenDirectoryAsync(parentWindow, path).ConfigureAwait(false) == PortalOutcome.Success)
+        {
+            return true;
+        }
+        string directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path) ?? "";
+        foreach (string command in commands ?? ["xdg-open"])
+        {
+            if (await ExitCodeAsync(command, directory).ConfigureAwait(false) == 0)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Opens <paramref name="path"/> with its default application (Rust's <c>open_with_system</c>, which
+    /// runs xdg-open): the first of <paramref name="commands"/> that succeeds, else the portal's
+    /// <c>OpenFile</c> with a descriptor for it.
+    /// </summary>
+    public static async Task<bool> OpenWithSystem(string path, string parentWindow, XdgDesktopPortal? portal, IReadOnlyList<string>? commands = null)
+    {
+        foreach (string command in commands ?? ["xdg-open"])
+        {
+            if (await ExitCodeAsync(command, path).ConfigureAwait(false) == 0)
+            {
+                return true;
+            }
+        }
+        return portal is not null && await portal.OpenFileAsync(parentWindow, path).ConfigureAwait(false) == PortalOutcome.Success;
+    }
+
     public static async Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options, FileDialogTool? tool)
     {
         if (tool is null)

@@ -43,6 +43,12 @@ public sealed class DBusMessage
 
     public uint UnixFds { get; init; }
 
+    /// <summary>
+    /// The file descriptors that travel with the message (<c>h</c> values index into them). Sent ones
+    /// stay owned by the caller; received ones belong to the message's reader, who disposes them.
+    /// </summary>
+    public IReadOnlyList<Microsoft.Win32.SafeHandles.SafeFileHandle> UnixFdHandles { get; init; } = [];
+
     public IReadOnlyList<object> Body { get; init; } = [];
 
     public static DBusMessage MethodCall(string? destination, string path, string? iface, string member, string signature = "", params object[] body) => new()
@@ -125,7 +131,8 @@ public sealed class DBusMessage
         Add(FieldDestination, "s", Destination);
         Add(FieldSender, "s", Sender);
         Add(FieldSignature, "g", Signature.Length > 0 ? new DBusSignature(Signature) : null);
-        Add(FieldUnixFds, "u", UnixFds > 0 ? UnixFds : null);
+        uint fds = Math.Max(UnixFds, (uint)UnixFdHandles.Count);
+        Add(FieldUnixFds, "u", fds > 0 ? fds : null);
         header.WriteValue("a(yv)", fields);
         header.Align(8);
         int length = header.Length + body.Length;
@@ -191,7 +198,7 @@ public sealed class DBusMessage
     }
 
     /// <summary>Parses one whole message.</summary>
-    public static DBusMessage Parse(ReadOnlySpan<byte> data)
+    public static DBusMessage Parse(ReadOnlySpan<byte> data, IReadOnlyList<Microsoft.Win32.SafeHandles.SafeFileHandle>? unixFdHandles = null)
     {
         int total = MessageLength(data);
         if (data.Length != total)
@@ -253,6 +260,7 @@ public sealed class DBusMessage
             Sender = sender,
             Signature = signature,
             UnixFds = unixFds,
+            UnixFdHandles = unixFdHandles ?? [],
             Body = body,
         };
     }

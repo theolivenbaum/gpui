@@ -214,6 +214,67 @@ public sealed class DBusConnectionTests(DBusDaemonFixture fixture) : IClassFixtu
     }
 
     [Fact]
+    public async Task UnixFileDescriptorsTravelBothWays()
+    {
+        await using DBusConnection service = await DBusConnection.ConnectAsync(Bus);
+        await using DBusConnection client = await DBusConnection.ConnectAsync(Bus);
+        Assert.True(client.SupportsUnixFds);
+        string dir = Directory.CreateTempSubdirectory("gpui-fd").FullName;
+        try
+        {
+            string sent = Path.Combine(dir, "sent.txt");
+            File.WriteAllText(sent, "hello through SCM_RIGHTS");
+            string returned = Path.Combine(dir, "returned.txt");
+            File.WriteAllText(returned, "and back");
+            string? seen = null;
+            service.MethodCallHandler = async call =>
+            {
+                // Read the passed file, then answer with a descriptor of our own.
+                using (Microsoft.Win32.SafeHandles.SafeFileHandle fd = call.UnixFdHandles[(int)((DBusUnixFd)call.Body[1]).Index])
+                using (var stream = new FileStream(fd, FileAccess.Read))
+                using (var reader = new StreamReader(stream))
+                {
+                    seen = (string)call.Body[0] + ":" + reader.ReadToEnd();
+                }
+                using Microsoft.Win32.SafeHandles.SafeFileHandle back = File.OpenHandle(returned);
+                await service.SendAsync(new DBusMessage
+                {
+                    Type = DBusMessageType.MethodReturn,
+                    Flags = DBusMessageFlags.NoReplyExpected,
+                    ReplySerial = call.Serial,
+                    Destination = call.Sender,
+                    Signature = "h",
+                    Body = [new DBusUnixFd(0)],
+                    UnixFdHandles = [back],
+                });
+            };
+            using Microsoft.Win32.SafeHandles.SafeFileHandle handle = File.OpenHandle(sent);
+            DBusMessage reply = await client.CallAsync(new DBusMessage
+            {
+                Type = DBusMessageType.MethodCall,
+                Destination = service.UniqueName,
+                Path = "/test",
+                Interface = "org.example.Fds",
+                Member = "Take",
+                Signature = "sh",
+                Body = ["label", new DBusUnixFd(0)],
+                UnixFdHandles = [handle],
+            });
+            Assert.Equal("label:hello through SCM_RIGHTS", seen);
+            Assert.Equal(1u, reply.UnixFds);
+            using Microsoft.Win32.SafeHandles.SafeFileHandle received = Assert.Single(reply.UnixFdHandles);
+            using var back = new StreamReader(new FileStream(received, FileAccess.Read));
+            Assert.Equal("and back", back.ReadToEnd());
+            // The connection keeps working for plain messages afterwards.
+            Assert.Equal(32, ((string)(await client.CallAsync(DBusConnection.BusName, DBusConnection.BusPath, DBusConnection.BusInterface, "GetId")).Body[0]).Length);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task MethodCallsRepliesAndErrorsBetweenPeers()
     {
         await using DBusConnection service = await DBusConnection.ConnectAsync(Bus);

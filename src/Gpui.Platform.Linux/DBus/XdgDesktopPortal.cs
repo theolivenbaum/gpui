@@ -32,7 +32,7 @@ public readonly record struct PortalReply<T>(PortalOutcome Outcome, T? Value)
 /// xdg-open). Results complete on the thread pool.
 /// </remarks>
 [SupportedOSPlatform("linux")]
-public sealed class XdgDesktopPortal : IDisposable
+public sealed partial class XdgDesktopPortal : IDisposable
 {
     public const string ServiceName = "org.freedesktop.portal.Desktop";
     public const string ObjectPath = "/org/freedesktop/portal/desktop";
@@ -96,7 +96,8 @@ public sealed class XdgDesktopPortal : IDisposable
     /// Calls a request-style portal method (one returning a <c>Request</c> handle) and waits for its
     /// <c>Response</c> signal. <paramref name="options"/> gets a <c>handle_token</c>.
     /// </summary>
-    private async Task<PortalReply<Dictionary<object, object>>> RequestAsync(string iface, string member, string signature, object[] args, Dictionary<string, DBusVariant> options, CancellationToken cancellationToken)
+    private async Task<PortalReply<Dictionary<object, object>>> RequestAsync(string iface, string member, string signature, object[] args, Dictionary<string, DBusVariant> options, CancellationToken cancellationToken,
+        IReadOnlyList<Microsoft.Win32.SafeHandles.SafeFileHandle>? fds = null)
     {
         DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
         if (bus is null)
@@ -130,7 +131,22 @@ public sealed class XdgDesktopPortal : IDisposable
         try
         {
             subscription = await bus.SubscribeAsync(new DBusSignalMatch(ServiceName, null, RequestInterface, "Response"), OnResponse, cancellationToken).ConfigureAwait(false);
-            DBusMessage reply = await bus.CallAsync(DBusMessage.MethodCall(ServiceName, ObjectPath, iface, member, signature, [.. args, options]), cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (fds is { Count: > 0 } && !bus.SupportsUnixFds)
+            {
+                return PortalReply<Dictionary<object, object>>.Unavailable;
+            }
+            var call = new DBusMessage
+            {
+                Type = DBusMessageType.MethodCall,
+                Destination = ServiceName,
+                Path = ObjectPath,
+                Interface = iface,
+                Member = member,
+                Signature = signature,
+                Body = [.. args, options],
+                UnixFdHandles = fds ?? [],
+            };
+            DBusMessage reply = await bus.CallAsync(call, cancellationToken: cancellationToken).ConfigureAwait(false);
             lock (early)
             {
                 handle = ((DBusObjectPath)reply.Body[0]).Value;
@@ -230,6 +246,43 @@ public sealed class XdgDesktopPortal : IDisposable
         PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, "OpenURI", "ssa{sv}", [parentWindow, uri], [], cancellationToken).ConfigureAwait(false);
         return reply.Outcome;
     }
+
+    private const int OPath = 0x200000, OCloexec = 0x80000;
+
+    [System.Runtime.InteropServices.LibraryImport("libc", SetLastError = true, StringMarshalling = System.Runtime.InteropServices.StringMarshalling.Utf8)]
+    private static partial int open(string path, int flags);
+
+    /// <summary>An <c>O_PATH</c> descriptor for <paramref name="path"/> (what the portal's fd arguments accept), or null.</summary>
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle? OpenPathHandle(string path)
+    {
+        // SAFETY: open has no memory preconditions; a negative result is checked.
+        int fd = open(path, OPath | OCloexec);
+        return fd < 0 ? null : new Microsoft.Win32.SafeHandles.SafeFileHandle(fd, ownsHandle: true);
+    }
+
+    /// <summary>
+    /// <c>OpenURI.OpenFile</c>/<c>OpenDirectory</c>: hands the portal a descriptor for <paramref name="path"/>
+    /// (unix fd passing), so sandboxed apps can open files the portal can't see by name. OpenDirectory
+    /// shows the file in its folder (Rust's <c>reveal_path</c>).
+    /// </summary>
+    private async Task<PortalOutcome> OpenPathAsync(string member, string parentWindow, string path, CancellationToken cancellationToken)
+    {
+        using Microsoft.Win32.SafeHandles.SafeFileHandle? handle = OpenPathHandle(path);
+        if (handle is null)
+        {
+            return PortalOutcome.Failed;
+        }
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, member, "sha{sv}", [parentWindow, new DBusUnixFd(0)], [], cancellationToken, [handle]).ConfigureAwait(false);
+        return reply.Outcome;
+    }
+
+    /// <summary><c>OpenURI.OpenFile</c> with a descriptor for <paramref name="path"/>: opens it with the default application.</summary>
+    public Task<PortalOutcome> OpenFileAsync(string parentWindow, string path, CancellationToken cancellationToken = default) =>
+        OpenPathAsync("OpenFile", parentWindow, path, cancellationToken);
+
+    /// <summary><c>OpenURI.OpenDirectory</c> with a descriptor for <paramref name="path"/>: shows it in the file manager.</summary>
+    public Task<PortalOutcome> OpenDirectoryAsync(string parentWindow, string path, CancellationToken cancellationToken = default) =>
+        OpenPathAsync("OpenDirectory", parentWindow, path, cancellationToken);
 
     /// <summary>Maps the portal's <c>color-scheme</c> (0 no preference, 1 prefer dark, 2 prefer light) to an appearance, as Rust does.</summary>
     public static WindowAppearance AppearanceFromColorScheme(uint scheme) => scheme == 1 ? WindowAppearance.Dark : WindowAppearance.Light;

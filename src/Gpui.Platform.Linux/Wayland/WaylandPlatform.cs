@@ -1499,6 +1499,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     public void OpenUrl(string url) =>
         _ = LinuxFileDialogs.OpenUri(url, "", Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
+    public void RevealPath(string path) =>
+        _ = LinuxFileDialogs.RevealPath(path, "", Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+
+    public void OpenWithSystem(string path) =>
+        _ = LinuxFileDialogs.OpenWithSystem(path, "", Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+
     // TODO(port): pass an xdg-foreign handle ("wayland:<handle>") as the dialog's parent window.
     public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) =>
         LinuxFileDialogs.PromptForPaths(options, "", LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());

@@ -34,6 +34,9 @@ public sealed class FakePortal : IAsyncDisposable
 
     public ConcurrentQueue<DBusMessage> Calls { get; } = new();
 
+    /// <summary>For OpenFile/OpenDirectory: what the passed descriptor refers to (<c>/proc/self/fd</c>), per call.</summary>
+    public ConcurrentQueue<(string Member, string Path)> OpenedDescriptors { get; } = new();
+
     /// <summary>The Response code (0 success, 1 cancelled, 2 other) and results each request gets.</summary>
     public Func<DBusMessage, (uint Code, Dictionary<string, DBusVariant> Results)> Respond { get; set; } =
         _ => (0, new Dictionary<string, DBusVariant> { ["uris"] = new DBusVariant("as", PickedUris) });
@@ -61,6 +64,18 @@ public sealed class FakePortal : IAsyncDisposable
             await _bus.SendAsync(call.CreateError(DBusException.UnknownMethod, "No such interface"));
             return;
         }
+        if (call.Interface == XdgDesktopPortal.OpenUriInterface && call.Member is "OpenFile" or "OpenDirectory")
+        {
+            if (call.Signature != "sha{sv}" || call.UnixFdHandles.Count != 1)
+            {
+                await _bus.SendAsync(call.CreateError("org.freedesktop.DBus.Error.InvalidArgs", "expected a descriptor"));
+                return;
+            }
+            using (Microsoft.Win32.SafeHandles.SafeFileHandle fd = call.UnixFdHandles[(int)((DBusUnixFd)call.Body[1]).Index])
+            {
+                OpenedDescriptors.Enqueue((call.Member!, new FileInfo("/proc/self/fd/" + fd.DangerousGetHandle()).LinkTarget ?? ""));
+            }
+        }
         switch (call.Interface, call.Member)
         {
             case (XdgDesktopPortal.SettingsInterface, "ReadOne") when SettingsReadOne:
@@ -71,7 +86,7 @@ public sealed class FakePortal : IAsyncDisposable
                 await _bus.SendAsync(call.CreateReply("v", new DBusVariant("v", DBusVariant.UInt32(ColorScheme))));
                 return;
             case (XdgDesktopPortal.FileChooserInterface, "OpenFile" or "SaveFile"):
-            case (XdgDesktopPortal.OpenUriInterface, "OpenURI"):
+            case (XdgDesktopPortal.OpenUriInterface, "OpenURI" or "OpenFile" or "OpenDirectory"):
             {
                 var options = (Dictionary<object, object>)call.Body[2];
                 string token = options.TryGetValue("handle_token", out object? t) && !IgnoreHandleToken

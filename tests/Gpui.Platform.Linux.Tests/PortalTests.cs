@@ -127,6 +127,52 @@ public sealed class PortalTests(DBusDaemonFixture fixture) : IClassFixture<DBusD
         Assert.False(await LinuxFileDialogs.OpenUri("https://example.com/3", "", portal, ["false"]));
     }
 
+    [Fact]
+    public async Task RevealPathPassesADescriptorToOpenDirectory()
+    {
+        await using FakePortal fake = await FakePortal.StartAsync(Bus);
+        using var portal = new XdgDesktopPortal(Bus);
+        string file = Path.Combine(_dir, "reveal me.txt");
+        File.WriteAllText(file, "x");
+        Assert.True(await LinuxFileDialogs.RevealPath(file, "x11:7", portal, ["false"]));
+        DBusMessage call = fake.WaitForCall("OpenDirectory");
+        Assert.Equal("sha{sv}", call.Signature);
+        Assert.Equal("x11:7", (string)call.Body[0]);
+        Assert.Equal(("OpenDirectory", file), Assert.Single(fake.OpenedDescriptors));
+    }
+
+    [Fact]
+    public async Task OpenWithSystemFallsBackToOpenFileWithADescriptor()
+    {
+        await using FakePortal fake = await FakePortal.StartAsync(Bus);
+        using var portal = new XdgDesktopPortal(Bus);
+        string file = Path.Combine(_dir, "open me.txt");
+        File.WriteAllText(file, "x");
+        Assert.True(await LinuxFileDialogs.OpenWithSystem(file, "", portal, ["/nonexistent/xdg-open", "false"]));
+        Assert.Equal(("OpenFile", file), Assert.Single(fake.OpenedDescriptors));
+        // A command that opens it leaves the portal alone.
+        Assert.True(await LinuxFileDialogs.OpenWithSystem(file, "", portal, ["true"]));
+        Assert.Single(fake.OpenedDescriptors);
+        // Missing files can't be handed over.
+        Assert.False(await LinuxFileDialogs.OpenWithSystem(Path.Combine(_dir, "missing"), "", portal, ["false"]));
+    }
+
+    [Fact]
+    public async Task RevealPathFallsBackToOpeningTheFolder()
+    {
+        await using FakePortal fake = await FakePortal.StartAsync(Bus);
+        fake.Interfaces.Remove(XdgDesktopPortal.OpenUriInterface);
+        using var portal = new XdgDesktopPortal(Bus);
+        string file = Path.Combine(_dir, "a.txt");
+        File.WriteAllText(file, "x");
+        string log = Path.Combine(_dir, "opened");
+        string opener = Path.Combine(_dir, "opener");
+        File.WriteAllText(opener, $"#!/bin/sh\nprintf '%s' \"$1\" > \"{log}\"\n");
+        File.SetUnixFileMode(opener, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Assert.True(await LinuxFileDialogs.RevealPath(file, "", portal, [opener]));
+        Assert.Equal(_dir, File.ReadAllText(log));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

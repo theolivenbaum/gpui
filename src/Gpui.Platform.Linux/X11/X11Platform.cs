@@ -1316,6 +1316,12 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     /// The portal's file chooser, else zenity's or kdialog's; null when the user cancels or nothing can
     /// show a dialog.
     /// </summary>
+    public void RevealPath(string path) =>
+        _ = LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+
+    public void OpenWithSystem(string path) =>
+        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+
     public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) =>
         LinuxFileDialogs.PromptForPaths(options, PortalParentWindow, LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
 
