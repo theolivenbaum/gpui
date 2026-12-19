@@ -48,6 +48,11 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         {
             SetTitle(title);
         }
+        if (!options.Options.IsMovable)
+        {
+            // Rust: `setMovable:` also disables the Window menu's tiling items. TODO(port): AppOwnsTitlebarDrag.
+            ObjC.SendBool(_window, "setMovable:", false);
+        }
         if (options.Options.WindowBounds is null)
         {
             ObjC.Send(_window, "center");
@@ -208,7 +213,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         ObjC.AddMethod(view, "isFlipped", (delegate* unmanaged<nint, nint, byte>)&ReturnYes, "c@:");
         ObjC.AddMethod(view, "acceptsFirstResponder", (delegate* unmanaged<nint, nint, byte>)&ReturnYes, "c@:");
         ObjC.AddMethod(view, "acceptsFirstMouse:", (delegate* unmanaged<nint, nint, nint, byte>)&ReturnYesWithArg, "c@:@");
-        foreach (string selector in new[] { "mouseDown:", "mouseUp:", "rightMouseDown:", "rightMouseUp:", "otherMouseDown:", "otherMouseUp:", "mouseMoved:", "mouseDragged:", "rightMouseDragged:", "otherMouseDragged:", "mouseExited:", "scrollWheel:", "keyDown:", "keyUp:", "flagsChanged:" })
+        foreach (string selector in new[] { "mouseDown:", "mouseUp:", "rightMouseDown:", "rightMouseUp:", "otherMouseDown:", "otherMouseUp:", "mouseMoved:", "mouseDragged:", "rightMouseDragged:", "otherMouseDragged:", "mouseExited:", "scrollWheel:", "pressureChangeWithEvent:", "keyDown:", "keyUp:", "flagsChanged:" })
         {
             ObjC.AddMethod(view, selector, (delegate* unmanaged<nint, nint, nint, void>)&HandleViewEvent, "v@:@");
         }
@@ -355,6 +360,17 @@ internal sealed unsafe class MacWindow : IPlatformWindow
             case 12: // flags changed
                 DeferInput(new ModifiersChangedEvent(Modifiers));
                 break;
+            case 34: // NSEventTypePressure (Rust's events.rs)
+            {
+                PressureStage stage = ObjC.SendReturnLong(evt, "stage") switch
+                {
+                    1 => PressureStage.Normal,
+                    2 => PressureStage.Force,
+                    _ => PressureStage.Zero,
+                };
+                DeferInput(new MousePressureEvent(ObjC.SendReturnFloat(evt, "pressure"), stage, position, Modifiers));
+                break;
+            }
             default:
                 break;
         }

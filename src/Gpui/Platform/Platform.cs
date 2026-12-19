@@ -39,6 +39,14 @@ public enum WindowKind : byte
     PopUp,
     Floating,
     Dialog,
+
+    /// <summary>
+    /// A Wayland layer-shell surface (Rust's <c>WindowKind::LayerShell</c>), for docks, notifications, wallpapers;
+    /// set <see cref="WindowOptions.LayerShell"/>. Wayland only: compositors without <c>zwlr_layer_shell_v1</c>
+    /// fail with <see cref="Gpui.LayerShell.LayerShellNotSupportedException"/>; X11 and the other backends open a
+    /// normal window, as Rust's X11 backend does.
+    /// </summary>
+    LayerShell,
 }
 
 public enum WindowBoundsKind : byte
@@ -80,7 +88,22 @@ public sealed record WindowOptions
     public bool Focus { get; init; } = true;
     public bool Show { get; init; } = true;
     public WindowKind Kind { get; init; } = WindowKind.Normal;
+
+    /// <summary>The layer-shell options of a <see cref="WindowKind.LayerShell"/> window (defaults when null).</summary>
+    public Gpui.LayerShell.LayerShellOptions? LayerShell { get; init; }
+    /// <summary>
+    /// Whether the user can move the window (Rust's <c>is_movable</c>): on macOS <c>NSWindow.isMovable</c>, on Windows
+    /// the caption hit test, <c>SC_MOVE</c> and <see cref="IPlatformWindow.StartWindowMove"/>. Programmatic moves still
+    /// work. Ignored on Linux, as in Rust.
+    /// </summary>
     public bool IsMovable { get; init; } = true;
+
+    /// <summary>
+    /// Whether the app, rather than AppKit, drags its custom titlebar (Rust's <c>app_owns_titlebar_drag</c>): the
+    /// window moves only through <see cref="Window.StartWindowMove"/>. Independent of <see cref="IsMovable"/>. Only
+    /// has an effect on macOS.
+    /// </summary>
+    public bool AppOwnsTitlebarDrag { get; init; }
     public bool IsResizable { get; init; } = true;
     public bool IsMinimizable { get; init; } = true;
     public DisplayId? DisplayId { get; init; }
@@ -244,6 +267,43 @@ public interface IPlatformWindow : IDisposable
     {
     }
 
+    /// <summary>
+    /// Adds a platform view beneath the window's content, hidden until a drawn scene has a <see cref="PaintNativeView"/>
+    /// for it (Rust's <c>attach_native_view</c>); disposing the result removes it. Returns null where native views can't
+    /// be composited: every C# backend so far (Rust composites them on macOS only).
+    /// </summary>
+    IDisposable? AttachNativeView(NativeViewId id, nint view) => null;
+
+    /// <summary>Gives keyboard input to the native view, or back to the window's own content for null.</summary>
+    void SetFocusedNativeView(NativeViewId? id)
+    {
+    }
+
+    /// <summary>Registers the callback that decides whether a mouse event at a position belongs to a native view.</summary>
+    void OnHitTestNativeView(Func<Point<Pixels>, NativeViewId?> callback)
+    {
+    }
+
+    /// <summary>Registers the callback for the platform moving keyboard input to a native view (e.g. a click in it).</summary>
+    void OnNativeViewFocused(Action<NativeViewId> callback)
+    {
+    }
+
+    /// <summary>Registers the callback offered each key before the focused native view; it returns whether it used the key.</summary>
+    void OnKeyDownBeforeNativeView(Func<KeyDownEvent, bool> callback)
+    {
+    }
+
+    /// <summary>Changes a layer-shell surface's exclusive zone (Rust's <c>set_exclusive_zone</c>; Wayland layer-shell windows only).</summary>
+    void SetExclusiveZone(Pixels zone)
+    {
+    }
+
+    /// <summary>Changes which anchored edge a layer-shell surface's exclusive zone applies to (Rust's <c>set_exclusive_edge</c>).</summary>
+    void SetExclusiveEdge(Gpui.LayerShell.Anchor edge)
+    {
+    }
+
     /// <summary>Presents a finished scene.</summary>
     void Draw(Scene scene);
 
@@ -378,6 +438,39 @@ public interface IPlatform
 
     /// <summary>Called once at startup; the platform calls <paramref name="callback"/> on the main thread after <see cref="ButtonLayout"/> changes.</summary>
     void OnButtonLayoutChange(Action callback)
+    {
+    }
+
+    /// <summary>Sets the windowing mode the platform starts in; called before <see cref="Run"/> (Rust's <c>set_initial_windowing</c>).</summary>
+    void SetInitialWindowing(WindowingRequest request)
+    {
+    }
+
+    /// <summary>Switches a capable platform between headless and windowed modes (see <see cref="App.RequestWindowing"/>).</summary>
+    Task RequestWindowing(WindowingRequest request) =>
+        Task.FromException(new NotSupportedException("this platform cannot switch between headless and windowed modes"));
+
+    /// <summary>The environment of the display server a mode-switching platform is connected to; null while headless or when it can't switch.</summary>
+    GraphicalEnvironment? GraphicalEnvironment => null;
+
+    /// <summary>On Linux, the kind of display server in use; "" elsewhere.</summary>
+    string CompositorName => "";
+
+    /// <summary>Sets the app's identifier and user-visible name (Rust's <c>set_app_identity</c>).</summary>
+    void SetAppIdentity(string identifier, string name)
+    {
+    }
+
+    /// <summary>Posts a notification to the OS's notification center; a no-op where there is none.</summary>
+    void ShowSystemNotification(SystemNotification notification)
+    {
+    }
+
+    /// <summary>Removes the notification with this tag where the platform can. Completes once the platform calls return.</summary>
+    Task DismissSystemNotification(string tag) => Task.CompletedTask;
+
+    /// <summary>The platform calls <paramref name="callback"/> on the main thread when the user activates a notification.</summary>
+    void OnSystemNotificationResponse(Action<SystemNotificationResponse> callback)
     {
     }
 }

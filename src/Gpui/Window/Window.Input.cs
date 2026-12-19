@@ -82,6 +82,10 @@ public sealed partial class Window
         }
         switch (input)
         {
+            case MousePressureEvent pressure:
+                // As in Rust, pressure changes don't move the mouse or change the modifiers.
+                DispatchMouseEvent(pressure);
+                break;
             case MouseEvent mouse:
                 MousePosition = mouse.Position;
                 Modifiers = mouse.Modifiers;
@@ -187,6 +191,7 @@ public sealed partial class Window
         _focusedId = handle.Id;
         _focusedHandle = new WeakReference<FocusHandle>(handle);
         ResolveFocusPath(_renderedFrame);
+        SyncNativeViewFocus();
         Refresh();
     }
 
@@ -195,6 +200,7 @@ public sealed partial class Window
         _focusedId = null;
         _focusedHandle = null;
         _renderedFrame.FocusPath.Clear();
+        SyncNativeViewFocus();
         Refresh();
     }
 

@@ -190,6 +190,24 @@ public sealed record ScrollWheelEvent(Point<Pixels> Position, ScrollDelta Delta,
 /// </summary>
 public sealed record PinchEvent(Point<Pixels> Position, float Delta, Modifiers Modifiers, TouchPhase Phase) : MouseEvent(Position, Modifiers);
 
+/// <summary>The stage of a pressure click (Rust's <c>PressureStage</c>).</summary>
+public enum PressureStage : byte
+{
+    /// <summary>No pressure.</summary>
+    Zero,
+    /// <summary>Normal click pressure.</summary>
+    Normal,
+    /// <summary>High pressure, enough to trigger a force click.</summary>
+    Force,
+}
+
+/// <summary>
+/// A change in how hard a force-sensitive trackpad is pressed (Rust's <c>MousePressureEvent</c>). Only macOS reports
+/// these; on Linux and Windows, as in Rust, no backend produces them.
+/// </summary>
+/// <param name="Pressure">The pressure of the current stage, between 0 and 1.</param>
+public sealed record MousePressureEvent(float Pressure, PressureStage Stage, Point<Pixels> Position, Modifiers Modifiers) : MouseEvent(Position, Modifiers);
+
 public sealed record FileDropEvent(Point<Pixels> Position, IReadOnlyList<string> Paths, FileDropPhase Phase) : PlatformInput;
 
 public enum FileDropPhase : byte

@@ -3,7 +3,7 @@ using Gpui.Scheduler;
 namespace Gpui.Testing;
 
 /// <summary>A deterministic in-memory platform for tests: no OS windows, a fake text system, a virtual clock.</summary>
-public sealed class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem? textSystem = null) : IPlatform
+public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem? textSystem = null) : IPlatform
 {
     private ClipboardItem? _clipboard;
 
@@ -116,7 +116,7 @@ public sealed class TestDisplay : IPlatformDisplay
 }
 
 /// <summary>A window that records what it was asked to do and keeps the last scene.</summary>
-public sealed class TestWindow(WindowParams options) : IPlatformWindow
+public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
 {
     private Bounds<Pixels> _bounds = options.Bounds;
 

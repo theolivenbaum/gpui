@@ -117,6 +117,9 @@ public enum ImageCacheErrorKind : byte
 
     /// <summary>The load was cancelled because its cache entry was dropped.</summary>
     Cancelled,
+
+    /// <summary>Any other failure, e.g. from a custom loader (Rust's <c>ImageCacheError::Other</c>).</summary>
+    Other,
 }
 
 /// <summary>Why an image failed to load (Rust's <c>ImageCacheError</c>).</summary>

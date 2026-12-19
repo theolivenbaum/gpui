@@ -16,6 +16,9 @@ internal enum PendingEventKind : byte
     CloseRequested,
     Ime,
     AppearanceChanged,
+
+    /// <summary>The compositor closed the surface (a layer surface's <c>closed</c>): it closes without asking.</summary>
+    Closed,
 }
 
 /// <summary>Work recorded by a protocol listener, delivered to GPUI once dispatch has returned.</summary>
@@ -62,7 +65,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     private const float DoubleClickDistance = 5f;
     private const string ActivationTokenVariable = "XDG_ACTIVATION_TOKEN";
 
-    private readonly MainThreadDispatcher _dispatcher = new();
+    private readonly MainThreadDispatcher _dispatcher;
 
     /// <summary>Runs the software renderer's bands in parallel.</summary>
     internal Gpui.Scheduler.BackgroundExecutor RenderExecutor => _renderExecutor ??= new Gpui.Scheduler.BackgroundExecutor(_dispatcher);
@@ -121,12 +124,18 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     private Keystroke? _repeatKeystroke;
     private TimeSpan _repeatNext;
 
-    /// <summary>Connects to <paramref name="displayName"/>, or to <c>$WAYLAND_DISPLAY</c> when null.</summary>
-    public WaylandPlatform(IPlatformTextSystem textSystem, string? displayName = null)
+    /// <summary>
+    /// Connects to <paramref name="displayName"/>, or to <c>$WAYLAND_DISPLAY</c> when null. <paramref name="dispatcher"/>
+    /// is a main-thread queue to service instead of a new one (a platform that switches display servers keeps one).
+    /// </summary>
+    public WaylandPlatform(IPlatformTextSystem textSystem, string? displayName = null, MainThreadDispatcher? dispatcher = null)
     {
+        _dispatcher = dispatcher ?? new MainThreadDispatcher();
         TextSystem = textSystem;
+        DisplayName = displayName ?? Environment.GetEnvironmentVariable("WAYLAND_DISPLAY");
         SelfHandle = GCHandle.Alloc(this);
         Clipboard = new WaylandClipboard(this);
+        Notifications = new Gpui.Platform.Linux.DBus.FreedesktopNotifications(_dispatcher);
         byte[]? name = displayName is null ? null : Encoding.UTF8.GetBytes(displayName + "\0");
         fixed (byte* p = name)
         {
@@ -194,6 +203,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     internal nint XdgExporter { get; private set; }
 
     internal nint PointerGestures { get; private set; }
+
+    /// <summary>zwlr_layer_shell_v1, for <see cref="WindowKind.LayerShell"/> windows (wlroots compositors, KDE, …).</summary>
+    internal nint LayerShell { get; private set; }
 
     private nint _pinchGesture;
 
@@ -299,6 +311,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     /// <summary>The XDG desktop portal on the session bus (connected on first use), shared with X11's implementation.</summary>
     internal Gpui.Platform.Linux.DBus.XdgDesktopPortal Portal { get; } = new();
+
+    /// <summary>System notifications over <c>org.freedesktop.Notifications</c>.</summary>
+    internal Gpui.Platform.Linux.DBus.FreedesktopNotifications Notifications { get; }
 
     /// <summary>The AT-SPI bridge (connects to the accessibility bus only once assistive technology is enabled).</summary>
     internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; } = new();
@@ -487,6 +502,17 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     // ---- event loop --------------------------------------------------------------------------
 
+    /// <summary>The socket this platform connected to (a name relative to <c>XDG_RUNTIME_DIR</c>, or a path).</summary>
+    public string? DisplayName { get; }
+
+    public string CompositorName => "Wayland";
+
+    public GraphicalEnvironment? GraphicalEnvironment => new()
+    {
+        WaylandDisplay = DisplayName,
+        XdgRuntimeDir = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR"),
+    };
+
     public void Run(Action onFinishLaunching)
     {
         _quit = false;
@@ -659,9 +685,21 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                         window.Callbacks.Close?.Invoke();
                     }
                     break;
+                case PendingEventKind.Closed:
+                    window.Callbacks.Close?.Invoke();
+                    break;
             }
         }
     }
+
+    public void SetAppIdentity(string identifier, string name) => Notifications.AppName = name;
+
+    public void ShowSystemNotification(SystemNotification notification) => Notifications.Show(notification);
+
+    /// <summary>Does nothing, as in Rust: notifications age out of the shade.</summary>
+    public Task DismissSystemNotification(string tag) => Task.CompletedTask;
+
+    public void OnSystemNotificationResponse(Action<SystemNotificationResponse> callback) => Notifications.OnResponse(callback);
 
     public void Quit()
     {
@@ -775,6 +813,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 break;
             case "zxdg_exporter_v2":
                 XdgExporter = Bind(name, Protocol.XdgExporter, version, Protocol.XdgExporterVersion);
+                break;
+            case "zwlr_layer_shell_v1":
+                LayerShell = Bind(name, Protocol.LayerShell, version, Protocol.LayerShellVersion);
                 break;
             case "zwp_pointer_gestures_v1":
                 PointerGestures = Bind(name, Protocol.PointerGestures, version, Protocol.PointerGesturesVersion);
@@ -1812,6 +1853,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             return;
         }
         _disposed = true;
+        _dispatcher.Wake -= WakeLoop;
         foreach (WaylandWindow window in _windows.Values.ToArray())
         {
             window.Dispose();
@@ -1820,6 +1862,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         _appearanceWatch?.Dispose();
         Portal.Dispose();
         Accessibility.Dispose();
+        Notifications.Dispose();
         if (_cursorSurface != 0)
         {
             Proxy.Destroy(_cursorSurface, Op.SurfaceDestroy);

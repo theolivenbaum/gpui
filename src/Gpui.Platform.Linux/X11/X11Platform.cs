@@ -36,6 +36,12 @@ public sealed record X11PlatformOptions
 
     /// <summary>Tests: keep the server's release/press auto-repeat pairs to exercise their detection.</summary>
     internal bool DisableDetectableAutoRepeat { get; init; }
+
+    /// <summary>
+    /// The main-thread queue to service instead of a new one, so a platform that switches display servers keeps one
+    /// dispatcher (and the app its executors) across connections. Must belong to the thread that runs the platform.
+    /// </summary>
+    public MainThreadDispatcher? Dispatcher { get; init; }
 }
 
 /// <summary>How a window's frames reach the X server.</summary>
@@ -68,7 +74,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     [ThreadStatic] private static int t_errorCount;
     [ThreadStatic] private static byte t_lastErrorCode;
 
-    private readonly MainThreadDispatcher _dispatcher = new();
+    private readonly MainThreadDispatcher _dispatcher;
 
     /// <summary>Runs the software renderer's bands in parallel.</summary>
     internal Gpui.Scheduler.BackgroundExecutor RenderExecutor => _renderExecutor ??= new Gpui.Scheduler.BackgroundExecutor(_dispatcher);
@@ -99,7 +105,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     public X11Platform(IPlatformTextSystem textSystem, X11PlatformOptions options)
     {
         EnsureXlibInitialized();
+        _dispatcher = options.Dispatcher ?? new MainThreadDispatcher();
         TextSystem = textSystem;
+        DisplayName = options.DisplayName ?? Environment.GetEnvironmentVariable("DISPLAY");
         _options = new X11Options(options.DisableShm || Environment.GetEnvironmentVariable("GPUI_X11_NO_SHM") is "1",
             options.DisableXInput2 || Environment.GetEnvironmentVariable("GPUI_X11_NO_XINPUT2") is "1");
         if (options.DisplayName is { } name)
@@ -137,6 +145,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         Clipboard = new X11Clipboard(this);
         Portal = new XdgDesktopPortal(options.SessionBusAddress);
         Accessibility = new Gpui.Platform.Linux.Accessibility.AtSpiBridge(options.SessionBusAddress, options.Accessibility);
+        Notifications = new FreedesktopNotifications(_dispatcher, options.SessionBusAddress);
         _wakeFd = LibC.eventfd(0, LibC.EFD_NONBLOCK | LibC.EFD_CLOEXEC);
         _dispatcher.Wake += WakeLoop;
     }
@@ -159,6 +168,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     /// <summary>The XDG desktop portal (connected on first use).</summary>
     internal XdgDesktopPortal Portal { get; }
+
+    /// <summary>System notifications over <c>org.freedesktop.Notifications</c>.</summary>
+    internal FreedesktopNotifications Notifications { get; }
 
     /// <summary>The AT-SPI bridge (connects to the accessibility bus only once assistive technology is enabled).</summary>
     internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; }
@@ -841,8 +853,21 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         LibC.write(_wakeFd, &one, sizeof(ulong));
     }
 
+    /// <summary>The display this platform connected to.</summary>
+    public string? DisplayName { get; }
+
+    /// <summary>Whether the connection was closed (tests).</summary>
+    internal bool IsDisposed => _disposed;
+
+    public string CompositorName => "X11";
+
+    public GraphicalEnvironment? GraphicalEnvironment => new() { X11Display = DisplayName };
+
     public void Run(Action onFinishLaunching)
     {
+        // Run can follow a Quit (a platform that switches display servers stops this loop to switch, and resumes it
+        // when the switch fails).
+        _quit = false;
         _ = WatchAppearanceAsync();
         onFinishLaunching();
         var fds = stackalloc LibC.PollFd[2];
@@ -1160,6 +1185,15 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
     }
 
+    public void SetAppIdentity(string identifier, string name) => Notifications.AppName = name;
+
+    public void ShowSystemNotification(SystemNotification notification) => Notifications.Show(notification);
+
+    /// <summary>Does nothing, as in Rust: notifications age out of the shade.</summary>
+    public Task DismissSystemNotification(string tag) => Task.CompletedTask;
+
+    public void OnSystemNotificationResponse(Action<SystemNotificationResponse> callback) => Notifications.OnResponse(callback);
+
     public void Quit()
     {
         _quit = true;
@@ -1381,6 +1415,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         _appearanceWatch?.Dispose();
         Portal.Dispose();
         Accessibility.Dispose();
+        Notifications.Dispose();
         InputMethod?.Dispose();
         foreach (nuint cursor in _cursors.Values)
         {

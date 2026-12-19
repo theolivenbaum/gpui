@@ -8,8 +8,8 @@ Last updated: 2026-12-19 (Linux container session).
 
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
-| Linux (X11) | ✅ | ✅ all passing, incl. 117 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon, at-spi2-core) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
-| Linux (Wayland) | ✅ | ✅ 66 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
+| Linux (X11) | ✅ | ✅ all passing, incl. 154 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon, at-spi2-core) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
+| Linux (Wayland) | ✅ | ✅ 90 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
 | macOS | ✅ (cross-compiled) | ⬜ run them | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
@@ -535,11 +535,28 @@ Last updated: 2026-12-19 (Linux container session).
   (xdg_system_bell_v1.ring; 🧪 neither Weston 13 nor Sway 1.9 has it), xdg-foreign v2 (each toplevel exported; the focused
   window's `wayland:<handle>` is the portal dialogs' and OpenURI's parent; Sway E2E), pinch gestures
   (zwp_pointer_gestures_v1 → `PinchEvent` deltas; Sway E2E for the binding, decoding fed by hand — a virtual pointer can't pinch).
-  ⬜ popups/layer-shell (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch (GPUI has
+  ✅ Layer shell (`WindowKind.LayerShell` + `WindowOptions.LayerShell`, `Window.SetExclusiveZone/SetExclusiveEdge`, on
+  `zwlr_layer_shell_v1` v5: anchor, margin, exclusive zone/edge, keyboard interactivity, Rust's configured-size rule;
+  `LayerShellNotSupportedException` without the protocol; tested on headless Sway in `WaylandLayerShellTests`, X11 opens
+  such windows as normal ones as Rust's does). ⬜ Layer-surface popups (`get_popup`, for `AnchoredPopup`).
+  ⬜ popups (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch (GPUI has
   no touch events on Linux), cursor animation, changing the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog.
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
   dialogs get the focused window's xdg-foreign handle as parent).
+- Native views (core, `src/Gpui/Window/NativeView.cs`): ✅ `NativeView.TryCreate`/`ReserveAction`/`SetBackground`/
+  `Detach`, the element (hitbox + `Scene.NativeViews` paint record, first paint wins), focus sync, platform focus,
+  hit testing and Rust's reserved/pending key rule before the view; the `IPlatformWindow` seam defaults to "can't
+  composite" (Linux and Windows, as in Rust); the test window attaches them (`NativeViewTests`). ⬜ Replaying a native
+  view's paint record inside a reused cached view; ending IME composition before focusing a native view.
+- Linux windowing modes: ✅ `LinuxPlatform` (`src/Gpui.Platform/LinuxPlatform.cs`, `Application.Linux(WindowingModes)`,
+  `WithWindowing`, `WithQuitMode`), Rust's `LinuxPlatform`/`DisplayConnection`: one main-thread queue, and a headless,
+  X11 or Wayland connection whose loop runs in turn; `App.RequestWindowing`/`GraphicalEnvironment`/`CompositorName`
+  with Rust's refusals (already in the mode, windowed→windowed, open windows, mode not allowed, no/unreachable display
+  server — which leaves the current connection running). Tested in `WindowingModeTests` (headless⇄X11 under Xvfb) and
+  `WaylandWindowingModeTests` (headless⇄Weston); toggle_headless verified on X11 and Sway. ⬜ `Application.Create`
+  still picks one fixed backend (Rust's `application()` is a `LinuxPlatform` too); the session-independent parts
+  (notifications, power listener) are per connection here; XDG_ACTIVATION_TOKEN from `open` isn't passed to Wayland.
 - Linux accessibility (`src/Gpui.Platform.Linux/Accessibility/`, shared by X11 and Wayland): ✅ `AtSpiBridge`, a pure C#
   AT-SPI2 adapter on the D-Bus client (what `accesskit_unix` does for Rust). Lazy start: the first window asks the session
   bus's `org.a11y.Status` (IsEnabled/ScreenReaderEnabled, followed through `PropertiesChanged`, so a screen reader starting
@@ -559,9 +576,23 @@ Last updated: 2026-12-19 (Linux container session).
   registered-event filtering (`GetRegisteredEvents`), window screen position on Wayland (unknown to clients: reported as 0,0).
   🧪 against Orca itself (not installed here).
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
+  ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend
+  uses the `IPlatform` defaults, so nothing is shown). ⬜ `RequestWindowing` (Rust checks `GraphicalEnvironment.SessionId`
+  against the process's session).
+  🧪 `StartWindowMove` (caption drag via `WM_NCLBUTTONDOWN`/`HTCAPTION`) skipped when `IsMovable` is false. ⬜ the rest of
+  Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
   ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
   implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops today, so Windows windows never build a tree).
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
+  🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
+  `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
+  ⬜ Native views (Rust's `window/native_views.rs`): `AttachNativeView` (retain the `NSView` in a GPUI-owned container
+  under the content view), frames/visibility/order from the scene's `NativeViews`, `SetFocusedNativeView`
+  (first responder), hit testing through `OnHitTestNativeView`, `OnNativeViewFocused`, `OnKeyDownBeforeNativeView`
+  (key equivalents first), then create the `WKWebView`/`NSTextView` in the two native_view examples.
+  ⬜ System notifications (Rust: `UNUserNotificationCenter`, delivered only from an app bundle; the C# backend uses
+  the `IPlatform` defaults). ⬜ `RequestWindowing`/`WithWindowing` (Rust: headless = `Accessory` activation policy, no Dock
+  icon or menu bar; windowed = `Regular`).
   ⬜ Accessibility: NSAccessibility elements (an `NSAccessibilityElement` subclass per node under the content view,
   `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
 
@@ -619,9 +650,31 @@ Last updated: 2026-12-19 (Linux container session).
   `UpdateIn` follow the entity to its new window), WindowPositioning (nine pop-ups per display; X11/Wayland
   placement of pop-ups is up to the backends), SetMenus (menus are stored and re-installed on toggle; no visible
   menu bar on Linux).
-  ⬜ Skipped: image_gallery/image_loading (HTTP image loading), a11y, native_view, native_view_appkit_field,
-  system_notifications, layer_shell, mouse_pressure (pressure events), window_movable (`is_movable` and window
-  dragging are backend work), toggle_headless (switching platforms at runtime), paths_bench.
+  ✅ Also ported (tests in `PlatformExampleTests`): PathsBench (2,000 gradient stars repainted every frame),
+  WindowMovable (`WindowOptions.IsMovable`/`AppOwnsTitlebarDrag`; as in Rust both are ignored on Linux, verified on
+  X11 under Openbox), MousePressure (`MousePressureEvent`/`PressureStage`, `Div.OnMousePressure`/`CaptureMousePressure`;
+  only macOS produces pressure events, so on Linux the labels stay at Zero/0.00 as in Rust).
+  ImageGallery (`ImageCacheItem`, `App.DropImage`, `RetainAllImageCache.New`/`Clear(window, cx)` drop images from the
+  atlases, `ImageCaches.FromEntity`; the example's LRU cache and fake HTTP client; tests in `ImageExampleTests` also
+  load the gallery on the real-time headless platform from a loopback `HttpListener` through the default client;
+  verified on X11), ImageLoading (custom `IAsset` with loading/fallback elements, click to reload; needed GPUI's
+  redraw when a clickable element with an id is pressed/released, and `ImageCacheErrorKind.Other`; verified on X11).
+  SystemNotifications (`App.SetAppIdentity`/`ShowSystemNotification`/`DismissSystemNotification`/
+  `OnSystemNotificationResponse`, recorded by the test platform like Rust's; on Linux `FreedesktopNotifications` posts
+  to `org.freedesktop.Notifications` as notify-rust does — `default` + `gpui-action-N` actions, first
+  `ActionInvoked`/`NotificationClosed` wins, tags don't replace and dismiss is a no-op, as in Rust; tested against a
+  fake daemon on a private bus (`NotificationTests`, also through an X11 app), round trip verified on X11).
+  LayerShell (a clock on a transparent layer surface; verified on headless Sway with grim, see `WaylandLayerShellTests`).
+  ToggleHeadless (terminal-driven todos that switch between headless and X11/Wayland, see Linux windowing modes;
+  `--screenshot` shows the window with two todos on the headless platform; on macOS/Windows `open` fails until their
+  backends can switch).
+  NativeView, NativeViewAppKitField (tests in `NativeViewExampleTests`): the GPUI side of both runs everywhere; where
+  `NativeView.TryCreate` fails — Linux, Windows and headless as in Rust, and the C# macOS backend for now — the page
+  area says "Native views are only composited on macOS." (Rust prints that and exits off macOS). On the test platform,
+  which attaches native views like Rust's, the tests drive the palette, reserved key, divider and hit testing around a
+  fake view. Needed: deferred elements dispatch keys through the deferring element's ancestors (Rust's `parent_node`).
+  ⬜ Known difference: with nothing focused, C# key dispatch starts at the window's synthetic root node; Rust starts
+  at the root element's node (every Rust div pushes a dispatch node), so root-level `OnAction`s also get keys then.
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all
   intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),

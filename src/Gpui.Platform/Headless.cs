@@ -7,9 +7,9 @@ namespace Gpui.Platform;
 /// A real-time platform with no display: windows render with the software renderer into
 /// framebuffers, which can be saved as PNG. Useful on CI and for screenshots.
 /// </summary>
-public sealed class HeadlessPlatform(IPlatformTextSystem textSystem) : IPlatform
+public sealed class HeadlessPlatform(IPlatformTextSystem textSystem, MainThreadDispatcher? dispatcher = null) : IPlatform
 {
-    private readonly MainThreadDispatcher _dispatcher = new();
+    private readonly MainThreadDispatcher _dispatcher = dispatcher ?? new MainThreadDispatcher();
     private readonly List<HeadlessWindow> _windows = [];
     private ClipboardItem? _clipboard;
     private bool _quit;
@@ -26,8 +26,12 @@ public sealed class HeadlessPlatform(IPlatformTextSystem textSystem) : IPlatform
 
     public WindowAppearance WindowAppearance => WindowAppearance.Light;
 
+    public string CompositorName => "headless";
+
     public void Run(Action onFinishLaunching)
     {
+        // Run can follow a Quit (see LinuxPlatform).
+        _quit = false;
         onFinishLaunching();
         while (!_quit)
         {

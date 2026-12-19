@@ -703,6 +703,12 @@ public partial class Div : Element, IStyled
                 if (state is not null)
                 {
                     state.PendingClick = e;
+                    if (clicks is not null)
+                    {
+                        // GPUI redraws when a clickable element with an id is pressed and released (its
+                        // `window.refresh()` doesn't re-render cached views, so this is an invalidation here).
+                        w.Invalidate();
+                    }
                 }
                 else
                 {
@@ -738,6 +744,10 @@ public partial class Div : Element, IStyled
                 MouseDownEvent? pendingDown = state is not null ? state.PendingClick : localPending;
                 if (state is not null)
                 {
+                    if (state.PendingClick is not null && clicks is not null)
+                    {
+                        w.Invalidate();
+                    }
                     state.PendingClick = null;
                 }
                 localPending = null;

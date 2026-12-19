@@ -534,7 +534,22 @@ public sealed partial class Window
             PaintIndex start = CurrentPaintIndex();
             if (draw.Element is { } element)
             {
-                RestoreDeferredContext(draw.IdStack, draw.TextStyle, () => element.PaintInternal(this, _app));
+                bool hasParent = draw.ParentDispatchNode >= 0;
+                if (hasParent)
+                {
+                    _nextFrame.DispatchStack.Add(draw.ParentDispatchNode);
+                }
+                try
+                {
+                    RestoreDeferredContext(draw.IdStack, draw.TextStyle, () => element.PaintInternal(this, _app));
+                }
+                finally
+                {
+                    if (hasParent)
+                    {
+                        _nextFrame.DispatchStack.RemoveAt(_nextFrame.DispatchStack.Count - 1);
+                    }
+                }
             }
             else
             {

@@ -120,6 +120,12 @@ internal struct DeferredDraw
     public PrepaintIndex PrepaintEnd;
     public PaintIndex PaintStart;
     public PaintIndex PaintEnd;
+
+    /// <summary>
+    /// The dispatch node the deferring element was painted under, so the deferred element's key and action dispatch
+    /// bubbles through its ancestors (Rust's <c>parent_node</c>); -1 until then, which leaves the window's root node.
+    /// </summary>
+    public int ParentDispatchNode;
 }
 
 /// <summary>Everything one frame recorded: the scene plus what's needed to dispatch events to it.</summary>

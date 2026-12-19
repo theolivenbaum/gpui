@@ -105,6 +105,9 @@ internal static unsafe partial class ObjC
     public static long SendReturnLong(nint receiver, string selector) =>
         ((delegate* unmanaged<nint, nint, long>)s_msgSend)(receiver, Sel(selector));
 
+    public static float SendReturnFloat(nint receiver, string selector) =>
+        ((delegate* unmanaged<nint, nint, float>)s_msgSend)(receiver, Sel(selector));
+
     public static double SendReturnDouble(nint receiver, string selector) =>
         ((delegate* unmanaged<nint, nint, double>)s_msgSend)(receiver, Sel(selector));
 

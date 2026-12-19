@@ -36,4 +36,16 @@
     <ProjectReference Include="../../examples/OwnershipPost/OwnershipPost.csproj" />
     <ProjectReference Include="../../examples/OnWindowCloseQuit/OnWindowCloseQuit.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../examples/PathsBench/PathsBench.csproj" />
+    <ProjectReference Include="../../examples/WindowMovable/WindowMovable.csproj" />
+    <ProjectReference Include="../../examples/MousePressure/MousePressure.csproj" />
+    <ProjectReference Include="../../examples/ImageGallery/ImageGallery.csproj" />
+    <ProjectReference Include="../../examples/ImageLoading/ImageLoading.csproj" />
+    <ProjectReference Include="../../examples/SystemNotifications/SystemNotifications.csproj" />
+    <ProjectReference Include="../../examples/LayerShell/LayerShell.csproj" />
+    <ProjectReference Include="../../examples/ToggleHeadless/ToggleHeadless.csproj" />
+    <ProjectReference Include="../../examples/NativeView/NativeView.csproj" />
+    <ProjectReference Include="../../examples/NativeViewAppKitField/NativeViewAppKitField.csproj" />
+  </ItemGroup>
 </Project>

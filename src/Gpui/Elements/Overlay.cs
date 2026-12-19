@@ -220,6 +220,7 @@ public sealed class Deferred(IIntoElement child) : Element
 {
     private readonly Element _child = child.IntoElement();
     private int _priority;
+    private int _drawIndex = -1;
 
     public Deferred WithPriority(int priority)
     {
@@ -231,9 +232,9 @@ public sealed class Deferred(IIntoElement child) : Element
         _child.RequestLayoutInternal(window, cx);
 
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx) =>
-        window.DeferDraw(_child, _priority);
+        _drawIndex = window.DeferDrawCore(_child, _priority);
 
-    protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
-    {
-    }
+    // The child paints later; here the dispatch path to it is known (GPUI keeps the deferring node as its parent).
+    protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx) =>
+        window.SetDeferredDispatchParent(_drawIndex);
 }

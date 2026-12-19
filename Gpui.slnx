@@ -68,5 +68,15 @@
     <Project Path="examples/MoveEntityBetweenWindows/MoveEntityBetweenWindows.csproj" />
     <Project Path="examples/OwnershipPost/OwnershipPost.csproj" />
     <Project Path="examples/OnWindowCloseQuit/OnWindowCloseQuit.csproj" />
+    <Project Path="examples/PathsBench/PathsBench.csproj" />
+    <Project Path="examples/WindowMovable/WindowMovable.csproj" />
+    <Project Path="examples/MousePressure/MousePressure.csproj" />
+    <Project Path="examples/ImageGallery/ImageGallery.csproj" />
+    <Project Path="examples/ImageLoading/ImageLoading.csproj" />
+    <Project Path="examples/SystemNotifications/SystemNotifications.csproj" />
+    <Project Path="examples/LayerShell/LayerShell.csproj" />
+    <Project Path="examples/ToggleHeadless/ToggleHeadless.csproj" />
+    <Project Path="examples/NativeView/NativeView.csproj" />
+    <Project Path="examples/NativeViewAppKitField/NativeViewAppKitField.csproj" />
   </Folder>
 </Solution>
