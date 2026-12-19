@@ -128,7 +128,9 @@ public sealed unsafe class Win32Platform : IPlatform
     {
     }
 
-    public IPlatformWindow OpenWindow(WindowId id, WindowParams options) => new Win32Window(this, options);
+    // Rust's Windows backend rejects anchored popups too.
+    public IPlatformWindow OpenWindow(WindowId id, WindowParams options) =>
+        options.Options.Kind == WindowKind.AnchoredPopup ? throw new Gpui.Popup.PopupNotSupportedException() : new Win32Window(this, options);
 
     public void WriteToClipboard(ClipboardItem item)
     {

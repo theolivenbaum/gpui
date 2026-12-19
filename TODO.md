@@ -334,6 +334,15 @@ Last updated: 2026-12-19 (Linux container session).
   as in Rust). Tests: `ElementApiTests`, Wayland `WaylandSeatTests.DroppedFiles...` (now through `StartExternalDrag`).
   Deviation: incoming OS file drags stay `FileDropEvent`s for listeners (Rust turns them into an `ExternalPaths` drag);
   only a restored native drag is translated to mouse moves and a mouse up.
+  ✅ `WindowKind.AnchoredPopup` + `WindowOptions.Popup` (`Platform/Popup.cs`: `PopupOptions` parent/anchor rect/anchor/
+  gravity/constraint adjustment/offset/grab, `PopupNotSupportedException`): Wayland `xdg_popup` from an `xdg_positioner`
+  (anchor rect translated to the parent's window geometry and clamped inside it, as `build_popup_positioner`;
+  layer-shell parents adopt it with `get_popup`; grab with the latest press serial, none before any press; `popup_done`
+  closes it; resizing re-runs the positioner with `reposition` on xdg_popup v3+, a no-op before, as Rust; xdg-shell
+  is now bound at v6). X11, Windows and macOS reject it, as Rust does (the task suggested an override-redirect popup on
+  X11, but Rust's X11 backend returns `PopupNotSupportedError`, and the port follows Rust). Tests: Wayland
+  `WaylandPopupTests` (Sway: placement, clamping, layer-shell parent, unknown parent; its xdg_popup is v2, so the resize
+  case skips) and `WestonPopupTests` (placement and reposition), X11 `WindowPropertyTests.AnchoredPopupsAreNotSupportedOnX11`.
   ⬜ still missing, core: thermal/power/sleep notifications, schemas for actions, `drop_image`; window: virtual keyboard,
   native tabs (macOS); elements: `text_ellipsis_middle`, pressure/touch/back gestures, uniform child bounds for
   `UniformList` scroll handles.

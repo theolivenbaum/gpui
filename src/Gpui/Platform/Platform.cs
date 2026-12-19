@@ -37,6 +37,13 @@ public enum WindowKind : byte
 {
     Normal,
     PopUp,
+
+    /// <summary>
+    /// A parent-anchored, platform-native popup for menus, comboboxes, context menus and tooltips (Rust's
+    /// <c>WindowKind::AnchoredPopup</c>); set <see cref="WindowOptions.Popup"/>. Wayland only (<c>xdg_popup</c>): the other
+    /// platforms fail with <see cref="Gpui.Popup.PopupNotSupportedException"/>, as Rust's do.
+    /// </summary>
+    AnchoredPopup,
     Floating,
     Dialog,
 
@@ -88,6 +95,9 @@ public sealed record WindowOptions
     public bool Focus { get; init; } = true;
     public bool Show { get; init; } = true;
     public WindowKind Kind { get; init; } = WindowKind.Normal;
+
+    /// <summary>The placement of a <see cref="WindowKind.AnchoredPopup"/> window (required for that kind).</summary>
+    public Gpui.Popup.PopupOptions? Popup { get; init; }
 
     /// <summary>The layer-shell options of a <see cref="WindowKind.LayerShell"/> window (defaults when null).</summary>
     public Gpui.LayerShell.LayerShellOptions? LayerShell { get; init; }

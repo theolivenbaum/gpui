@@ -186,6 +186,32 @@ internal static unsafe class Listeners
     {
     }
 
+    // ---- xdg_popup ---------------------------------------------------------------------------
+
+    public static readonly nint* XdgPopup = Table(
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, int, int, int, int, void>)&PopupConfigure,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, void>)&PopupDone,
+        (nint)(delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&PopupRepositioned);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PopupConfigure(nint data, nint popup, int x, int y, int width, int height)
+    {
+        try { Target<WaylandWindow>(data).OnPopupConfigure(x, y, width, height); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PopupDone(nint data, nint popup)
+    {
+        try { Target<WaylandWindow>(data).OnPopupDone(); }
+        catch (Exception e) { Capture(e); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PopupRepositioned(nint data, nint popup, uint token)
+    {
+    }
+
     // ---- zwlr_layer_surface_v1 ------------------------------------------------------------
 
     public static readonly nint* LayerSurface = Table(

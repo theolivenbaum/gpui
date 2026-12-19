@@ -354,6 +354,8 @@ internal sealed unsafe class X11Window : IPlatformWindow
             WindowKind.Normal or WindowKind.Floating or WindowKind.LayerShell => atoms.NetWmWindowTypeNormal,
             WindowKind.PopUp => atoms.NetWmWindowTypeNotification,
             WindowKind.Dialog => atoms.NetWmWindowTypeDialog,
+            // Rejected in X11Platform.OpenWindow, as Rust's X11 backend does.
+            WindowKind.AnchoredPopup => throw new Gpui.Popup.PopupNotSupportedException(),
         };
         _platform.SetProperty32(XWindow, atoms.NetWmWindowType, Xlib.XA_ATOM, [type]);
     }

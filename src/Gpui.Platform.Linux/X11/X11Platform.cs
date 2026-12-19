@@ -1206,6 +1206,11 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
     {
+        // Native popups aren't implemented on X11 (as in Rust): callers fall back to in-window popovers.
+        if (options.Options.Kind == WindowKind.AnchoredPopup)
+        {
+            throw new Gpui.Popup.PopupNotSupportedException();
+        }
         var window = new X11Window(this, options) { Id = id };
         _windows.Add(window.XWindow, window);
         return window;

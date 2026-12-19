@@ -125,6 +125,32 @@ public sealed class WindowPropertyTests(XvfbFixture fixture) : IClassFixture<Xvf
         configure(new WindowOptions { WindowBounds = WindowBounds.Windowed(new Bounds<Pixels>(new Point<Pixels>(20, 20), new Size<Pixels>(320, 240))) });
 
     [Fact]
+    public void AnchoredPopupsAreNotSupportedOnX11()
+    {
+        // Rust's X11 backend rejects them so callers fall back to in-window popovers.
+        using X11TestApp app = X11TestApp.Start(Server);
+        var parent = app.OpenWindow(() => new FillView(0x101010), Options(o => o));
+        string? failure = app.Invoke(a =>
+        {
+            try
+            {
+                a.OpenWindow(new WindowOptions
+                {
+                    Kind = WindowKind.AnchoredPopup,
+                    Popup = new Gpui.Popup.PopupOptions(parent.Id, new Bounds<Pixels>(default, new Size<Pixels>(10, 10))),
+                }, (_, cx) => cx.New(() => new FillView(0x202020)));
+                return null;
+            }
+            catch (Gpui.Popup.PopupNotSupportedException e)
+            {
+                return e.Message;
+            }
+        });
+        Assert.Equal("popups are not supported on this platform", failure);
+        Assert.Equal(1, app.Invoke(a => a.Windows.Count));
+    }
+
+    [Fact]
     public void TitleAppIdPidAndType()
     {
         using X11TestApp app = X11TestApp.Start(Server);

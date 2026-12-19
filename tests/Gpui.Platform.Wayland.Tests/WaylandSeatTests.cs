@@ -231,9 +231,10 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         Assert.Equal(new Point<Pixels>(60, 70), drops.First(d => d.Phase == FileDropPhase.Pending).Position);
 
         _ = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mouseup", "1"]));
-        RunUntil(platform, () => drops[^1].Phase == FileDropPhase.Submit, describe: () => string.Join(", ", drops.Select(d => d.Phase)));
-        Assert.Equal(paths, drops[^1].Paths);
-        Assert.Equal(new Point<Pixels>(60, 70), drops[^1].Position);
+        RunUntil(platform, () => drops.Any(d => d.Phase == FileDropPhase.Submit), describe: () => string.Join(", ", drops.Select(d => d.Phase)));
+        FileDropEvent submit = drops.First(d => d.Phase == FileDropPhase.Submit);
+        Assert.Equal(paths, submit.Paths);
+        Assert.Equal(new Point<Pixels>(60, 70), submit.Position);
         Assert.Equal(0, platform.Clipboard.DragOffer);
         // The source hears the drop was finished, goes away, and the window hears the native drag ended.
         RunUntil(platform, () => !platform.Clipboard.IsDragging && drops[^1].Phase == FileDropPhase.Ended,

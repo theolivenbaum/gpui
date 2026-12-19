@@ -289,6 +289,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     /// <summary>The newest pointer button press serial (drags and interactive moves need one).</summary>
     internal uint? LastPointerPressSerial { get; private set; }
 
+    /// <summary>The serial of the latest pointer button or key press, which a popup grab must reference (0 before any).</summary>
+    internal uint LatestPressSerial => _latestPress?.Serial ?? 0;
+
+    /// <summary>The window GPUI knows as <paramref name="id"/>, if this platform opened it.</summary>
+    internal WaylandWindow? WindowById(WindowId id) => _windows.Values.FirstOrDefault(w => w.Id == id && !w.IsDisposed);
+
     /// <summary>The serial set_selection requests carry: the latest press, else the latest input serial.</summary>
     internal uint SelectionSerial => _latestPress?.Serial ?? LastInputSerial;
 

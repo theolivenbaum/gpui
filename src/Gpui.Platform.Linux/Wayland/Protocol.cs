@@ -158,22 +158,22 @@ internal static unsafe class Protocol
             [M("accept", "u?s"), M("receive", "sh"), M("destroy", ""), M("finish", "3"), M("set_actions", "3uu")],
             [M("offer", "s"), M("source_actions", "3u"), M("action", "3u")]);
 
-        Define(XdgWmBase, "xdg_wm_base", 5,
+        Define(XdgWmBase, "xdg_wm_base", 6,
             [M("destroy", ""), M("create_positioner", "n", XdgPositioner), M("get_xdg_surface", "no", XdgSurface, Surface), M("pong", "u")],
             [M("ping", "u")]);
-        Define(XdgPositioner, "xdg_positioner", 5,
+        Define(XdgPositioner, "xdg_positioner", 6,
             [
                 M("destroy", ""), M("set_size", "ii"), M("set_anchor_rect", "iiii"), M("set_anchor", "u"), M("set_gravity", "u"),
                 M("set_constraint_adjustment", "u"), M("set_offset", "ii"), M("set_reactive", "3"), M("set_parent_size", "3ii"),
                 M("set_parent_configure", "3u"),
             ], []);
-        Define(XdgSurface, "xdg_surface", 5,
+        Define(XdgSurface, "xdg_surface", 6,
             [
                 M("destroy", ""), M("get_toplevel", "n", XdgToplevel), M("get_popup", "n?oo", XdgPopup, XdgSurface, XdgPositioner),
                 M("set_window_geometry", "iiii"), M("ack_configure", "u"),
             ],
             [M("configure", "u")]);
-        Define(XdgToplevel, "xdg_toplevel", 5,
+        Define(XdgToplevel, "xdg_toplevel", 6,
             [
                 M("destroy", ""), M("set_parent", "?o", XdgToplevel), M("set_title", "s"), M("set_app_id", "s"),
                 M("show_window_menu", "ouii", Seat, n, n, n), M("move", "ou", Seat, n), M("resize", "ouu", Seat, n, n),
@@ -181,7 +181,7 @@ internal static unsafe class Protocol
                 M("set_fullscreen", "?o", Output), M("unset_fullscreen", ""), M("set_minimized", ""),
             ],
             [M("configure", "iia"), M("close", ""), M("configure_bounds", "4ii"), M("wm_capabilities", "5a")]);
-        Define(XdgPopup, "xdg_popup", 5,
+        Define(XdgPopup, "xdg_popup", 6,
             [M("destroy", ""), M("grab", "ou", Seat, n), M("reposition", "3ou", XdgPositioner, n)],
             [M("configure", "iiii"), M("popup_done", ""), M("repositioned", "3u")]);
 
@@ -378,8 +378,11 @@ internal static class Op
     public const uint DataSourceOffer = 0, DataSourceDestroy = 1;
     public const uint DataDeviceSetSelection = 1, DataDeviceRelease = 2;
     public const uint DataOfferReceive = 1, DataOfferDestroy = 2;
-    public const uint XdgWmBaseDestroy = 0, XdgWmBaseGetXdgSurface = 2, XdgWmBasePong = 3;
-    public const uint XdgSurfaceDestroy = 0, XdgSurfaceGetToplevel = 1, XdgSurfaceSetWindowGeometry = 3, XdgSurfaceAckConfigure = 4;
+    public const uint XdgWmBaseDestroy = 0, XdgWmBaseCreatePositioner = 1, XdgWmBaseGetXdgSurface = 2, XdgWmBasePong = 3;
+    public const uint XdgSurfaceDestroy = 0, XdgSurfaceGetToplevel = 1, XdgSurfaceGetPopup = 2, XdgSurfaceSetWindowGeometry = 3, XdgSurfaceAckConfigure = 4;
+    public const uint XdgPositionerDestroy = 0, XdgPositionerSetSize = 1, XdgPositionerSetAnchorRect = 2, XdgPositionerSetAnchor = 3,
+        XdgPositionerSetGravity = 4, XdgPositionerSetConstraintAdjustment = 5, XdgPositionerSetOffset = 6;
+    public const uint XdgPopupDestroy = 0, XdgPopupGrab = 1, XdgPopupReposition = 2;
     public const uint XdgToplevelDestroy = 0, XdgToplevelSetTitle = 2, XdgToplevelSetAppId = 3, XdgToplevelShowWindowMenu = 4, XdgToplevelMove = 5, XdgToplevelResize = 6, XdgToplevelSetMaxSize = 7,
         XdgToplevelSetMinSize = 8, XdgToplevelSetMaximized = 9, XdgToplevelUnsetMaximized = 10, XdgToplevelSetFullscreen = 11,
         XdgToplevelUnsetFullscreen = 12, XdgToplevelSetMinimized = 13;
@@ -413,7 +416,7 @@ internal static class Op
     public const uint PointerGesturePinchDestroy = 0;
     public const uint LayerShellGetLayerSurface = 0;
     public const uint LayerSurfaceSetSize = 0, LayerSurfaceSetAnchor = 1, LayerSurfaceSetExclusiveZone = 2, LayerSurfaceSetMargin = 3,
-        LayerSurfaceSetKeyboardInteractivity = 4, LayerSurfaceAckConfigure = 6, LayerSurfaceDestroy = 7, LayerSurfaceSetExclusiveEdge = 9;
+        LayerSurfaceSetKeyboardInteractivity = 4, LayerSurfaceGetPopup = 5, LayerSurfaceAckConfigure = 6, LayerSurfaceDestroy = 7, LayerSurfaceSetExclusiveEdge = 9;
     public const uint CompositorCreateRegion = 1;
     public const uint DataSourceSetActions = 2;
     public const uint DataDeviceStartDrag = 0;
