@@ -409,13 +409,6 @@ public sealed class LayoutEngine
         return (x, y, layout.Size.Width, layout.Size.Height);
     }
 
-    /// <summary>The size of the content laid out inside a node, used for scroll extents.</summary>
-    public Size<Pixels> ContentSize(LayoutId id, float scaleFactor)
-    {
-        ref readonly L.NodeLayout layout = ref _tree.GetLayout(new L.NodeId(id.Value));
-        return new Size<Pixels>(layout.ContentSize.Width / scaleFactor, layout.ContentSize.Height / scaleFactor);
-    }
-
     /// <summary>What the engine keeps for a layout node from frame to frame (Rust's <c>CachedNode</c> and the node's context).</summary>
     private struct NodeState
     {

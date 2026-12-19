@@ -12,14 +12,14 @@ public readonly record struct NodeLayout
     /// <summary>The node's index among its parent's children, as Taffy's <c>order</c>.</summary>
     public int Order { get; init; }
 
-    /// <summary>The top-left of the node's border box, relative to its parent's border box origin.</summary>
+    /// <summary>
+    /// The top-left of the node's border box, relative to its parent's border box origin (for an absolutely positioned
+    /// node, its containing block's, which in GPUI is always its parent).
+    /// </summary>
     public Point<float> Location { get; init; }
 
     /// <summary>The size of the node's border box.</summary>
     public Size<float> Size { get; init; }
-
-    /// <summary>The size of the node's content, which may exceed <see cref="Size"/> when it overflows.</summary>
-    public Size<float> ContentSize { get; init; }
 
     /// <summary>The space reserved for scrollbars (width for the vertical one, height for the horizontal one).</summary>
     public Size<float> ScrollbarSize { get; init; }
@@ -39,16 +39,6 @@ public readonly record struct NodeLayout
     /// <summary>The height of the content box.</summary>
     public float ContentBoxHeight => Size.Height - Padding.Top - Padding.Bottom - Border.Top - Border.Bottom;
 
-    /// <summary>How far the content can be scrolled horizontally.</summary>
-    public float ScrollWidth => LayoutMath.Max(
-        0f,
-        ContentSize.Width + LayoutMath.Min(ScrollbarSize.Width, Size.Width) - Size.Width + Border.Right);
-
-    /// <summary>How far the content can be scrolled vertically.</summary>
-    public float ScrollHeight => LayoutMath.Max(
-        0f,
-        ContentSize.Height + LayoutMath.Min(ScrollbarSize.Height, Size.Height) - Size.Height + Border.Bottom);
-
     internal static NodeLayout WithOrder(int order) => new() { Order = order };
 }
 
@@ -67,7 +57,11 @@ public enum LeafMeasureMode : byte
 /// The distance from the top of the content to its first baseline (such as the first line of text), or null.
 /// Items aligned with <see cref="AlignItems.Baseline"/> line up on it.
 /// </param>
-public readonly record struct LeafMeasurement(Size<float> Size, float? FirstBaseline = null);
+/// <param name="LastBaselineFromBottom">
+/// The distance from the bottom of the leaf's content box up to its last baseline, or null. The last baseline is
+/// never placed above the first one.
+/// </param>
+public readonly record struct LeafMeasurement(Size<float> Size, float? FirstBaseline = null, float? LastBaselineFromBottom = null);
 
 /// <summary>Measures the content of a leaf node, such as text or an image.</summary>
 /// <remarks>

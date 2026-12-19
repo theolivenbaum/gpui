@@ -139,7 +139,7 @@ public sealed class LayoutTreeTests
     }
 
     [Fact]
-    public void ScrollContainerHasZeroAutomaticMinimumSizeAndReportsContentSize()
+    public void ScrollContainerHasZeroAutomaticMinimumSize()
     {
         var tree = new LayoutTree();
         var content = tree.NewLeaf(Fixed(50, 300) with { FlexShrink = 0 });
@@ -152,8 +152,6 @@ public sealed class LayoutTreeTests
         ref readonly var layout = ref tree.GetLayout(scroller);
         Assert.Equal(new Size<float>(100, 100), layout.Size);
         Assert.Equal(new Size<float>(8, 0), layout.ScrollbarSize);
-        Assert.Equal(300f, layout.ContentSize.Height);
-        Assert.Equal(200f, layout.ScrollHeight);
 
         // Without overflow the content's min-content size keeps the item from shrinking.
         tree.SetStyle(scroller, new LayoutStyle { FlexGrow = 1, FlexDirection = FlexDirection.Column });

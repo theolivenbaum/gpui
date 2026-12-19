@@ -1,130 +1,37 @@
 #!/usr/bin/env python3
-"""Translates Taffy's generated Rust fixture tests (border-box variants) into C# xUnit tests.
+"""Translates Taffy's XML fixture tests (border-box, left-to-right variants) into C# xUnit tests.
 
-The fixtures come from https://github.com/DioxusLabs/taffy at tag v0.9.2 (the version Gpui.Layout ports):
+The fixtures come from https://github.com/DioxusLabs/taffy at tag v0.16.1 (the version GPUI ships and
+Gpui.Layout ports):
 
-    git clone --depth 1 --branch v0.9.2 https://github.com/DioxusLabs/taffy.git taffy
-    python3 -I gen_tests.py taffy/tests/generated . flex,block,blockflex,leaf,grid,blockgrid,gridflex
+    git clone --depth 1 --branch v0.16.1 https://github.com/DioxusLabs/taffy.git taffy
+    python3 -I gen_tests.py taffy/tests/xml . flex,block,blockflex,leaf,grid,blockgrid,gridflex
 
-Tests that use features Gpui.Layout does not port (content-box sizing, text-align, named grid lines and areas)
-are skipped and listed.
+Each test mirrors `run_xml_test` in taffy/tests/xml.rs: the tree is built from `<input>`, laid out within
+`<viewport>` (rounding per `use-rounding`), and every node's location and size are compared with
+`<expectations>` within 0.1. Scroll sizes and resolved track lists are not compared (GPUI builds Taffy without
+`content_size` and `detailed_layout_info`).
+
+Tests that use features GPUI's style cannot express, and which Gpui.Layout therefore does not port, are skipped
+and listed: right-to-left `direction`, floats, `contain`, `display: flow-root`, `text-align`, sizing keywords
+(`stretch`, `fit-content`, `min-content`, `max-content`) as sizes or flex bases, `safe`/`unsafe` alignment,
+`self-start`/`self-end`, `flex-wrap: balance`, `flex-line-count`, named grid lines content-box sizing and `position: static`.
 """
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 
-SRC = sys.argv[1]  # taffy/tests/generated
+SRC = sys.argv[1]  # taffy/tests/xml
 OUT = sys.argv[2]  # output directory
 DIRS = sys.argv[3].split(',')
+SUFFIX = '__border_box_ltr'
 
 
 class Unsupported(Exception):
     pass
 
 
-# ---------------- tokenizer ----------------
-TOKEN_RE = re.compile(r'''
-    (?P<ws>\s+)
-  | (?P<str>"(?:\\.|[^"\\])*")
-  | (?P<num>-?\d+(?:\.\d+)?(?:e-?\d+)?f32)
-  | (?P<int>-?\d+(?:i16|u16))
-  | (?P<path>[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)
-  | (?P<dotdot>\.\.)
-  | (?P<punct>[{}()\[\],:&;!.=])
-''', re.X)
-
-
-def tokenize(s):
-    pos = 0
-    out = []
-    while pos < len(s):
-        m = TOKEN_RE.match(s, pos)
-        if not m:
-            raise Unsupported(f"tokenize at {s[pos:pos+30]!r}")
-        pos = m.end()
-        kind = m.lastgroup
-        if kind == 'ws':
-            continue
-        out.append((kind, m.group(kind)))
-    return out
-
-
-class Parser:
-    def __init__(self, toks):
-        self.t = toks
-        self.i = 0
-
-    def peek(self, k=0):
-        return self.t[self.i + k] if self.i + k < len(self.t) else (None, None)
-
-    def next(self):
-        tok = self.t[self.i]
-        self.i += 1
-        return tok
-
-    def expect(self, v):
-        tok = self.next()
-        if tok[1] != v:
-            raise Unsupported(f"expected {v} got {tok}")
-        return tok
-
-    def expr(self):
-        kind, val = self.peek()
-        if kind == 'num':
-            self.next()
-            return ('num', float(val[:-3]))
-        if kind == 'str':
-            self.next()
-            return ('str', val)
-        if kind == 'int':
-            self.next()
-            return ('int', int(val[:-3]))
-        if kind == 'punct' and val == '&':
-            self.next()
-            return self.expr()
-        if kind == 'punct' and val == '[':
-            self.next()
-            items = []
-            while self.peek()[1] != ']':
-                items.append(self.expr())
-                if self.peek()[1] == ',':
-                    self.next()
-            self.next()
-            return ('array', items)
-        if kind == 'path':
-            self.next()
-            if val == 'vec' and self.peek()[1] == '!':
-                self.next()
-                return self.expr()
-            if self.peek()[1] == '(':
-                self.next()
-                args = []
-                while self.peek()[1] != ')':
-                    args.append(self.expr())
-                    if self.peek()[1] == ',':
-                        self.next()
-                self.next()
-                return ('call', val, args)
-            if self.peek()[1] == '{':
-                self.next()
-                fields = {}
-                while self.peek()[1] != '}':
-                    if self.peek()[0] == 'dotdot':
-                        self.next()
-                        self.expr()  # Default::default()
-                        continue
-                    name = self.next()[1]
-                    self.expect(':')
-                    fields[name] = self.expr()
-                    if self.peek()[1] == ',':
-                        self.next()
-                self.next()
-                return ('struct', val, fields)
-            return ('path', val)
-        raise Unsupported(f"expr at {self.peek()}")
-
-
-# ---------------- C# emission ----------------
 def fnum(v):
     s = repr(float(v))
     if s.endswith('.0'):
@@ -132,386 +39,337 @@ def fnum(v):
     return s + 'f'
 
 
-def scalar(e, ty):
-    """ty in Dimension, LengthPercentage, LengthPercentageAuto"""
-    if e[0] == 'call':
-        name = e[1].split('::')[-1]
-        args = e[2]
-        if name in ('from_length', 'length'):
-            return f"{ty}.Length({fnum(args[0][1])})"
-        if name in ('from_percent', 'percent'):
-            return f"{ty}.Percent({fnum(args[0][1])})"
-        if name == 'auto':
-            if ty == 'LengthPercentage':
-                raise Unsupported('auto LP')
-            return f"{ty}.Auto"
-        if name == 'zero':
-            return f"{ty}.Zero"
-    if e[0] == 'path':
-        name = e[1].split('::')[-1]
-        if name == 'AUTO':
-            return f"{ty}.Auto"
-        if name == 'ZERO':
-            return f"{ty}.Zero"
-    raise Unsupported(f"scalar {e}")
+def length_like(v, ty, allow_auto=True):
+    v = v.strip()
+    if v == 'auto':
+        if not allow_auto:
+            raise Unsupported('auto-length')
+        return f"{ty}.Auto"
+    m = re.fullmatch(r'(-?[\d.]+(?:e-?\d+)?)px', v)
+    if m:
+        return f"{ty}.Length({fnum(m.group(1))})"
+    m = re.fullmatch(r'(-?[\d.]+(?:e-?\d+)?)%', v)
+    if m:
+        return f"{ty}.Percent({fnum(float(m.group(1)) / 100)})"
+    m = re.fullmatch(r'-?[\d.]+', v)
+    if m and float(v) == 0:
+        return f"{ty}.Length(0f)"
+    raise Unsupported(f"length:{v}")
 
 
-def size_of(e, ty):
-    if e[0] != 'struct' or not e[1].endswith('Size'):
-        raise Unsupported(f"size {e}")
-    f = e[2]
-    w = scalar(f['width'], ty) if 'width' in f else default_scalar(ty)
-    h = scalar(f['height'], ty) if 'height' in f else default_scalar(ty)
-    return f"new Size<{ty}>({w}, {h})"
-
-
-def default_scalar(ty):
-    return f"{ty}.Auto" if ty == 'Dimension' else f"{ty}.Zero"
-
-
-def rect_of(e, ty):
-    if e[0] != 'struct' or not e[1].endswith('Rect'):
-        raise Unsupported(f"rect {e}")
-    f = e[2]
-    parts = [scalar(f[k], ty) for k in ('left', 'right', 'top', 'bottom')]
-    return f"new Rect<{ty}>({parts[0]}, {parts[1]}, {parts[2]}, {parts[3]})"
-
-
-def enum_of(e, enum):
-    if e[0] == 'call' and e[1] == 'Some':
-        return enum_of(e[2][0], enum)
-    if e[0] != 'path':
-        raise Unsupported(f"enum {e}")
-    parts = e[1].split('::')
-    if parts[-2] != enum:
-        raise Unsupported(f"enum type {e}")
-    return f"{enum}.{parts[-1]}"
-
-
-def num_of(e):
-    if e[0] == 'call' and e[1] == 'Some':
-        return num_of(e[2][0])
-    if e[0] != 'num':
-        raise Unsupported(f"num {e}")
-    return fnum(e[1])
-
-
-SUPPORTED_ENUMS = {
-    'Display': {'Block', 'Flex', 'Grid', 'None'},
-    'Position': {'Relative', 'Absolute'},
-    'FlexDirection': {'Row', 'Column', 'RowReverse', 'ColumnReverse'},
-    'FlexWrap': {'NoWrap', 'Wrap', 'WrapReverse'},
+ALIGN = {
+    'start': 'Start', 'end': 'End', 'flex-start': 'FlexStart', 'flex-end': 'FlexEnd', 'center': 'Center',
+    'baseline': 'Baseline', 'stretch': 'Stretch',
+}
+CONTENT = {
+    'start': 'Start', 'end': 'End', 'flex-start': 'FlexStart', 'flex-end': 'FlexEnd', 'center': 'Center',
+    'stretch': 'Stretch', 'space-between': 'SpaceBetween', 'space-evenly': 'SpaceEvenly',
+    'space-around': 'SpaceAround',
 }
 
 
-# ---------------- grid ----------------
-def track_fn(e):
-    """A TrackSizingFunction expression."""
-    if e[0] == 'call':
-        name = e[1].split('::')[-1]
-        args = e[2]
-        if name in ('length', 'from_length'):
-            return f"TrackSizingFunction.Length({fnum(args[0][1])})"
-        if name in ('percent', 'from_percent'):
-            return f"TrackSizingFunction.Percent({fnum(args[0][1])})"
-        if name in ('fr', 'from_fr'):
-            return f"TrackSizingFunction.Fr({fnum(args[0][1])})"
-        if name == 'auto':
-            return "TrackSizingFunction.Auto"
-        if name == 'min_content':
-            return "TrackSizingFunction.MinContent"
-        if name == 'max_content':
-            return "TrackSizingFunction.MaxContent"
-        if name == 'fit_content':
-            return f"TrackSizingFunction.FitContent({scalar(args[0], 'LengthPercentage')})"
-        if name == 'minmax':
-            return f"TrackSizingFunction.MinMax({min_track(args[0])}, {max_track(args[1])})"
-    raise Unsupported(f"track {e}")
+def align_of(v, table, enum, attr):
+    v = v.strip()
+    if v == 'normal' or (v == 'auto' and attr in ('align-self', 'justify-self')):
+        return None
+    if v not in table:
+        raise Unsupported(f"{attr}:{v}")
+    return f"{enum}.{table[v]}"
 
 
-def min_track(e):
-    if e[0] == 'call':
-        name = e[1].split('::')[-1]
-        args = e[2]
-        if name in ('length', 'from_length'):
-            return f"MinTrackSizingFunction.Length({fnum(args[0][1])})"
-        if name in ('percent', 'from_percent'):
-            return f"MinTrackSizingFunction.Percent({fnum(args[0][1])})"
-        if name == 'auto':
-            return "MinTrackSizingFunction.Auto"
-        if name == 'min_content':
-            return "MinTrackSizingFunction.MinContent"
-        if name == 'max_content':
-            return "MinTrackSizingFunction.MaxContent"
-    raise Unsupported(f"mintrack {e}")
+def track_breadth(v, kind):
+    """kind: 'track' (TrackSizingFunction), 'min' or 'max'."""
+    v = v.strip()
+    ty = {'track': 'TrackSizingFunction', 'min': 'MinTrackSizingFunction', 'max': 'MaxTrackSizingFunction'}[kind]
+    if v == 'auto':
+        return f"{ty}.Auto"
+    if v == 'min-content':
+        return f"{ty}.MinContent"
+    if v == 'max-content':
+        return f"{ty}.MaxContent"
+    m = re.fullmatch(r'(-?[\d.]+)px', v)
+    if m:
+        return f"{ty}.Length({fnum(m.group(1))})"
+    m = re.fullmatch(r'(-?[\d.]+)%', v)
+    if m:
+        return f"{ty}.Percent({fnum(float(m.group(1)) / 100)})"
+    m = re.fullmatch(r'(-?[\d.]+)fr', v)
+    if m:
+        if kind == 'min':
+            raise Unsupported('fr-min')
+        return f"{ty}.Fr({fnum(m.group(1))})"
+    m = re.fullmatch(r'fit-content\((.*)\)', v)
+    if m:
+        if kind == 'min':
+            raise Unsupported('fit-content-min')
+        return f"{ty}.FitContent({length_like(m.group(1), 'LengthPercentage', False)})"
+    raise Unsupported(f"track:{v}")
 
 
-def max_track(e):
-    if e[0] == 'call':
-        name = e[1].split('::')[-1]
-        args = e[2]
-        if name in ('length', 'from_length'):
-            return f"MaxTrackSizingFunction.Length({fnum(args[0][1])})"
-        if name in ('percent', 'from_percent'):
-            return f"MaxTrackSizingFunction.Percent({fnum(args[0][1])})"
-        if name in ('fr', 'from_fr'):
-            return f"MaxTrackSizingFunction.Fr({fnum(args[0][1])})"
-        if name == 'auto':
-            return "MaxTrackSizingFunction.Auto"
-        if name == 'min_content':
-            return "MaxTrackSizingFunction.MinContent"
-        if name == 'max_content':
-            return "MaxTrackSizingFunction.MaxContent"
-        if name == 'fit_content':
-            return f"MaxTrackSizingFunction.FitContent({scalar(args[0], 'LengthPercentage')})"
-    raise Unsupported(f"maxtrack {e}")
-
-
-def template_component(e):
-    if e[0] == 'call' and e[1].split('::')[-1] == 'repeat':
-        count, tracks = e[2]
-        if count[0] == 'call' and count[1].endswith('Count'):
-            rc = f"RepetitionCount.Count({count[2][0][1]})"
-        elif count[0] == 'path' and count[1].endswith('AutoFill'):
-            rc = "RepetitionCount.AutoFill"
-        elif count[0] == 'path' and count[1].endswith('AutoFit'):
-            rc = "RepetitionCount.AutoFit"
+def split_top(s):
+    """Splits a track list on whitespace outside parentheses."""
+    out, depth, cur = [], 0, ''
+    for c in s:
+        if c == '(':
+            depth += 1
+        elif c == ')':
+            depth -= 1
+        if c.isspace() and depth == 0:
+            if cur:
+                out.append(cur)
+            cur = ''
         else:
-            raise Unsupported(f"repeat {count}")
-        inner = ', '.join(track_fn(t) for t in tracks[1])
-        return f"GridTemplateComponent.Repeat({rc}, {inner})"
-    return f"GridTemplateComponent.Track({track_fn(e)})"
+            cur += c
+    if cur:
+        out.append(cur)
+    return out
 
 
-def template_of(e):
-    if e[0] != 'array':
-        raise Unsupported(f"template {e}")
-    return '[' + ', '.join(template_component(x) for x in e[1]) + ']'
+def track_fn(v):
+    m = re.fullmatch(r'minmax\((.*),(.*)\)', v)
+    if m:
+        return f"TrackSizingFunction.MinMax({track_breadth(m.group(1), 'min')}, {track_breadth(m.group(2), 'max')})"
+    return track_breadth(v, 'track')
 
 
-def auto_tracks_of(e):
-    if e[0] != 'array':
-        raise Unsupported(f"autotracks {e}")
-    return '[' + ', '.join(track_fn(x) for x in e[1]) + ']'
+def template_of(v):
+    if '[' in v:
+        raise Unsupported('named-lines')
+    v = v.strip()
+    if v == 'none':
+        return '[]'
+    parts = []
+    for tok in split_top(v):
+        m = re.fullmatch(r'repeat\(\s*([^,]+),(.*)\)', tok)
+        if m:
+            count = m.group(1).strip()
+            if count == 'auto-fill':
+                rc = 'RepetitionCount.AutoFill'
+            elif count == 'auto-fit':
+                rc = 'RepetitionCount.AutoFit'
+            else:
+                rc = f"RepetitionCount.Count({int(count)})"
+            inner = ', '.join(track_fn(t) for t in split_top(m.group(2)))
+            parts.append(f"GridTemplateComponent.Repeat({rc}, {inner})")
+        else:
+            parts.append(f"GridTemplateComponent.Track({track_fn(tok)})")
+    return '[' + ', '.join(parts) + ']'
 
 
-def placement_of(e):
-    if e[0] == 'call':
-        name = e[1].split('::')[-1]
-        if name in ('line', 'Line'):
-            return f"GridPlacement.Line({e[2][0][1]})"
-        if name in ('span', 'Span'):
-            return f"GridPlacement.Span({e[2][0][1]})"
-    if e[0] == 'path' and e[1].split('::')[-1] == 'Auto':
-        return "GridPlacement.Auto"
-    if e[0] == 'call' and e[1].split('::')[-1] == 'auto':
-        return "GridPlacement.Auto"
-    raise Unsupported(f"placement {e}")
+def auto_tracks_of(v):
+    return '[' + ', '.join(track_fn(t) for t in split_top(v.strip())) + ']'
 
 
-def grid_line_of(e):
-    if e[0] != 'struct' or not e[1].endswith('Line'):
-        raise Unsupported(f"gridline {e}")
-    f = e[2]
-    start = placement_of(f['start']) if 'start' in f else 'GridPlacement.Auto'
-    end = placement_of(f['end']) if 'end' in f else 'GridPlacement.Auto'
-    return f"new Line<GridPlacement>({start}, {end})"
+def placement_of(v):
+    v = v.strip()
+    if v == 'auto':
+        return 'GridPlacement.Auto'
+    m = re.fullmatch(r'span (\d+)', v)
+    if m:
+        return f"GridPlacement.Span({m.group(1)})"
+    m = re.fullmatch(r'-?\d+', v)
+    if m:
+        return f"GridPlacement.Line({v})"
+    raise Unsupported('named-lines')
 
 
-def style_of(e):
-    if e[0] != 'struct' or not e[1].endswith('Style'):
-        raise Unsupported(f"style {e}")
+SKIP_ATTRS = {
+    'float': 'float', 'clear': 'float', 'contain': 'contain', 'text-align': 'text-align',
+    'flex-line-count': 'flex-balance',
+}
+IGNORED_ATTRS = {'writing-mode'}
+
+
+def style_of(el):
+    a = el.attrib
     out = []
-    for name, v in e[2].items():
-        if name == 'box_sizing':
-            if enum_of(v, 'BoxSizing') == 'BoxSizing.ContentBox':
-                raise Unsupported('content box')
-            continue
-        if name in ('display', 'position', 'flex_direction', 'flex_wrap'):
-            enum = {'display': 'Display', 'position': 'Position', 'flex_direction': 'FlexDirection', 'flex_wrap': 'FlexWrap'}[name]
-            val = enum_of(v, enum)
-            if val.split('.')[1] not in SUPPORTED_ENUMS[enum]:
-                raise Unsupported(val)
-            out.append(f"{camel(name)} = {val}")
-        elif name in ('align_items', 'align_self', 'align_content', 'justify_content'):
-            enum = camel(name)
-            out.append(f"{enum} = {enum_of(v, enum)}")
-        elif name == 'overflow':
-            f = v[2]
-            out.append(f"Overflow = new Point<Overflow>({enum_of(f['x'], 'Overflow')}, {enum_of(f['y'], 'Overflow')})")
-        elif name in ('scrollbar_width', 'flex_grow', 'flex_shrink', 'aspect_ratio'):
-            out.append(f"{camel(name)} = {num_of(v)}")
-        elif name in ('size', 'min_size', 'max_size'):
-            out.append(f"{camel(name)} = {size_of(v, 'Dimension')}")
-        elif name == 'gap':
-            out.append(f"Gap = {size_of(v, 'LengthPercentage')}")
-        elif name in ('margin', 'inset'):
-            out.append(f"{camel(name)} = {rect_of(v, 'LengthPercentageAuto')}")
-        elif name in ('padding', 'border'):
-            out.append(f"{camel(name)} = {rect_of(v, 'LengthPercentage')}")
-        elif name in ('grid_template_rows', 'grid_template_columns'):
-            out.append(f"{camel(name)} = {template_of(v)}")
-        elif name in ('grid_auto_rows', 'grid_auto_columns'):
-            out.append(f"{camel(name)} = {auto_tracks_of(v)}")
-        elif name in ('grid_row', 'grid_column'):
-            out.append(f"{camel(name)} = {grid_line_of(v)}")
-        elif name == 'grid_auto_flow':
-            out.append(f"GridAutoFlow = {enum_of(v, 'GridAutoFlow')}")
-        elif name == 'justify_items':
-            out.append(f"JustifyItems = {enum_of(v, 'JustifyItems').replace('JustifyItems.', 'AlignItems.')}")
-        elif name == 'justify_self':
-            out.append(f"JustifySelf = {enum_of(v, 'JustifySelf').replace('JustifySelf.', 'AlignSelf.')}")
-        elif name == 'flex_basis':
-            out.append(f"FlexBasis = {scalar(v, 'Dimension')}")
-        else:
-            raise Unsupported(f"field {name}")
+    for k in a:
+        if k in SKIP_ATTRS:
+            raise Unsupported(SKIP_ATTRS[k])
+    if a.get('direction', 'ltr') != 'ltr':
+        raise Unsupported('rtl')
+    if 'display' in a:
+        d = a['display']
+        if d not in ('block', 'flex', 'grid', 'none'):
+            raise Unsupported(f"display:{d}")
+        out.append(f"Display = Display.{d.capitalize()}")
+    if 'position' not in a:
+        # Taffy 0.16's default is static, which GPUI never uses (its nodes are all relative or absolute).
+        raise Unsupported('position:static')
+    if 'position' in a:
+        p = a['position']
+        if p not in ('relative', 'absolute'):
+            raise Unsupported(f"position:{p}")
+        out.append(f"Position = Position.{p.capitalize()}")
+    if a.get('box-sizing', 'border-box') != 'border-box':
+        raise Unsupported('content-box')
+    if 'overflow-x' in a or 'overflow-y' in a:
+        ox = a.get('overflow-x', 'visible').capitalize()
+        oy = a.get('overflow-y', 'visible').capitalize()
+        out.append(f"Overflow = new Point<Overflow>(Overflow.{ox}, Overflow.{oy})")
+    if 'scrollbar-width' in a:
+        out.append(f"ScrollbarWidth = {fnum(a['scrollbar-width'])}")
+
+    def size(prefix_w, prefix_h, name, ty):
+        if prefix_w in a or prefix_h in a:
+            for k in (prefix_w, prefix_h):
+                if k in a and a[k].strip() in ('stretch', 'fit-content', 'min-content', 'max-content') or (
+                        k in a and a[k].startswith('fit-content(')):
+                    raise Unsupported('sizing-keyword')
+            w = length_like(a[prefix_w], ty) if prefix_w in a else f"{ty}.Auto"
+            h = length_like(a[prefix_h], ty) if prefix_h in a else f"{ty}.Auto"
+            out.append(f"{name} = new Size<{ty}>({w}, {h})")
+
+    size('width', 'height', 'Size', 'Dimension')
+    size('min-width', 'min-height', 'MinSize', 'Dimension')
+    size('max-width', 'max-height', 'MaxSize', 'Dimension')
+
+    def rect(prefix, suffix, name, ty, default):
+        keys = [f"{prefix}left{suffix}", f"{prefix}right{suffix}", f"{prefix}top{suffix}", f"{prefix}bottom{suffix}"]
+        if any(k in a for k in keys):
+            parts = [length_like(a[k], ty, ty != 'LengthPercentage') if k in a else default for k in keys]
+            out.append(f"{name} = new Rect<{ty}>({', '.join(parts)})")
+
+    rect('', '', 'Inset', 'LengthPercentageAuto', 'LengthPercentageAuto.Auto')
+    rect('margin-', '', 'Margin', 'LengthPercentageAuto', 'LengthPercentageAuto.Zero')
+    rect('padding-', '', 'Padding', 'LengthPercentage', 'LengthPercentage.Zero')
+    rect('border-', '', 'Border', 'LengthPercentage', 'LengthPercentage.Zero')
+    if 'column-gap' in a or 'row-gap' in a:
+        w = length_like(a['column-gap'], 'LengthPercentage', False) if 'column-gap' in a else 'LengthPercentage.Zero'
+        h = length_like(a['row-gap'], 'LengthPercentage', False) if 'row-gap' in a else 'LengthPercentage.Zero'
+        out.append(f"Gap = new Size<LengthPercentage>({w}, {h})")
+    if 'aspect-ratio' in a:
+        out.append(f"AspectRatio = {fnum(a['aspect-ratio'])}")
+    for attr, table, enum, prop in (
+            ('align-items', ALIGN, 'AlignItems', 'AlignItems'),
+            ('align-self', ALIGN, 'AlignSelf', 'AlignSelf'),
+            ('justify-items', ALIGN, 'AlignItems', 'JustifyItems'),
+            ('justify-self', ALIGN, 'AlignSelf', 'JustifySelf'),
+            ('align-content', CONTENT, 'AlignContent', 'AlignContent'),
+            ('justify-content', CONTENT, 'JustifyContent', 'JustifyContent')):
+        if attr in a:
+            v = align_of(a[attr], table, enum, attr)
+            if v is not None:
+                out.append(f"{prop} = {v}")
+    if 'flex-direction' in a:
+        fd = {'row': 'Row', 'column': 'Column', 'row-reverse': 'RowReverse', 'column-reverse': 'ColumnReverse'}
+        out.append(f"FlexDirection = FlexDirection.{fd[a['flex-direction']]}")
+    if 'flex-wrap' in a:
+        fw = {'nowrap': 'NoWrap', 'wrap': 'Wrap', 'wrap-reverse': 'WrapReverse'}
+        if a['flex-wrap'] not in fw:
+            raise Unsupported('flex-balance')
+        out.append(f"FlexWrap = FlexWrap.{fw[a['flex-wrap']]}")
+    for attr, prop in (('flex-grow', 'FlexGrow'), ('flex-shrink', 'FlexShrink')):
+        if attr in a:
+            out.append(f"{prop} = {fnum(a[attr])}")
+    if 'flex-basis' in a:
+        v = a['flex-basis'].strip()
+        if v in ('content', 'stretch', 'fit-content', 'min-content', 'max-content'):
+            raise Unsupported('sizing-keyword')
+        out.append(f"FlexBasis = {length_like(v, 'Dimension')}")
+    if 'grid-auto-flow' in a:
+        flows = {'row': 'Row', 'column': 'Column', 'row dense': 'RowDense', 'column dense': 'ColumnDense',
+                 'dense': 'RowDense'}
+        out.append(f"GridAutoFlow = GridAutoFlow.{flows[a['grid-auto-flow'].strip()]}")
+    if 'grid-template-rows' in a:
+        out.append(f"GridTemplateRows = {template_of(a['grid-template-rows'])}")
+    if 'grid-template-columns' in a:
+        out.append(f"GridTemplateColumns = {template_of(a['grid-template-columns'])}")
+    if 'grid-auto-rows' in a:
+        out.append(f"GridAutoRows = {auto_tracks_of(a['grid-auto-rows'])}")
+    if 'grid-auto-columns' in a:
+        out.append(f"GridAutoColumns = {auto_tracks_of(a['grid-auto-columns'])}")
+    for axis in ('row', 'column'):
+        s, e = f"grid-{axis}-start", f"grid-{axis}-end"
+        if s in a or e in a:
+            start = placement_of(a[s]) if s in a else 'GridPlacement.Auto'
+            end = placement_of(a[e]) if e in a else 'GridPlacement.Auto'
+            out.append(f"Grid{axis.capitalize()} = new Line<GridPlacement>({start}, {end})")
     if not out:
         return "new LayoutStyle()"
     return "new LayoutStyle { " + ", ".join(out) + " }"
 
 
-def camel(s):
-    return ''.join(p[:1].upper() + p[1:] for p in s.split('_'))
+def cs_string(s):
+    out = '"'
+    for c in s:
+        if c == '"':
+            out += '\\"'
+        elif c == '\\':
+            out += '\\\\'
+        elif ord(c) > 126 or ord(c) < 32:
+            out += f"\\u{ord(c):04x}"
+        else:
+            out += c
+    return out + '"'
 
 
-def available_of(e):
-    if e[0] == 'path' and e[1].endswith('MAX_CONTENT'):
-        return "LayoutSize.MaxContent"
-    if e[0] == 'path' and e[1].endswith('MIN_CONTENT'):
-        return "LayoutSize.MinContent"
-    if e[0] == 'struct':
-        f = e[2]
-        return f"new Size<AvailableSpace>({avail_one(f['width'])}, {avail_one(f['height'])})"
-    raise Unsupported(f"available {e}")
+class Builder:
+    def __init__(self):
+        self.lines = []
+        self.checks = []
+        self.count = 0
 
-
-def avail_one(e):
-    if e[0] == 'path':
-        n = e[1].split('::')[-1]
-        if n in ('MaxContent', 'MinContent'):
-            return f"AvailableSpace.{n}"
-    if e[0] == 'call' and e[1].endswith('Definite'):
-        return f"AvailableSpace.Definite({fnum(e[2][0][1])})"
-    raise Unsupported(f"avail {e}")
-
-
-def context_of(e):
-    if e[0] == 'call' and e[1].endswith('ahem_text'):
-        text = e[2][0][1]
-        mode = e[2][1][1].split('::')[-1]
-        text = text.replace('\\u{200b}', '\\u200b')
-        return f"new AhemTextMeasure({text}, WritingMode.{mode})"
-    raise Unsupported(f"context {e}")
-
-
-def translate_fn(name, body):
-    lines = []
-    # statements: split at top-level ';'
-    stmts = split_statements(body)
-    current = None
-    for st in stmts:
-        st = st.strip()
-        if not st or st.startswith('#[allow') or st.startswith('use ') or st.startswith('println') or st.startswith('taffy.print_tree'):
-            continue
-        st = re.sub(r'^#\[cfg\(feature = "content_size"\)\]\s*', '', st)
-        st = re.sub(r'\s*::\s*', '::', st)
-        st = re.sub(r'\s*\.\s*(new_leaf_with_context|new_leaf|new_with_children|unwrap)\s*\(', r'.\1(', st)
-        st = re.sub(r'unwrap\(\s*\)', 'unwrap()', st)
-        if st.startswith('#['):
-            raise Unsupported(f"attr {st[:40]}")
-        m = re.match(r'let mut taffy = crate::new_test_tree\(\)$', st)
-        if m:
-            lines.append("var tree = new LayoutTree();")
-            continue
-        m = re.match(r'let (node\w*) =\s*taffy\s*\.(new_leaf|new_leaf_with_context|new_with_children)\((.*)\)\s*\.unwrap\(\)$', st, re.S)
-        if m:
-            var, kind, args = m.groups()
-            p = Parser(tokenize(args))
-            style = style_of(p.expr())
-            if kind == 'new_leaf':
-                lines.append(f"var {var} = tree.NewLeaf({style});")
-            elif kind == 'new_leaf_with_context':
-                p.expect(',')
-                ctx = context_of(p.expr())
-                lines.append(f"var {var} = tree.NewLeafWithMeasure({style}, {ctx});")
+    def build(self, el, exp, path):
+        var = path
+        kids = [c for c in el if isinstance(c.tag, str)]
+        exp_kids = [c for c in exp if isinstance(c.tag, str)]
+        if len(kids) != len(exp_kids):
+            raise Unsupported('expectation-shape')
+        style = style_of(el)
+        if kids:
+            names = []
+            for i, (k, ek) in enumerate(zip(kids, exp_kids)):
+                names.append(self.build(k, ek, f"{path}{i}"))
+            self.lines.append(f"var {var} = tree.NewWithChildren({style}, [{', '.join(names)}]);")
+        else:
+            text = el.text.strip() if el.text is not None else None
+            if text is None:
+                self.lines.append(f"var {var} = tree.NewLeaf({style});")
             else:
-                p.expect(',')
-                arr = p.expr()
-                kids = ', '.join(x[1] for x in arr[1])
-                lines.append(f"var {var} = tree.NewWithChildren({style}, [{kids}]);")
-            continue
-        m = re.match(r'taffy\s*\.compute_layout_with_measure\((.*)\)\s*\.unwrap\(\)$', st, re.S)
-        if m:
-            p = Parser(tokenize(m.group(1)))
-            root = p.expr()[1]
-            p.expect(',')
-            avail = available_of(p.expr())
-            lines.append(f"tree.ComputeLayout({root}, {avail});")
-            continue
-        if st == 'taffy.disable_rounding()':
-            lines.append("tree.UseRounding = false;")
-            continue
-        m = re.match(r'assert!\(\s*\((size\.width|size\.height|location\.x|location\.y) - (-?[\d.e-]+)f32\)\.abs\(\) < 0\.1,', st)
-        if m:
-            prop = {'size.width': 'Size.Width', 'size.height': 'Size.Height', 'location.x': 'Location.X', 'location.y': 'Location.Y'}[m.group(1)]
-            lines.append(f'Fixture.CheckApprox({fnum(float(m.group(2)))}, layout.{prop}, "{current}.{prop}");')
-            continue
-        m = re.match(r'let layout = taffy\.layout\((node\w*)\)\.unwrap\(\)$', st)
-        if m:
-            current = m.group(1)
-            lines.append(f"layout = tree.GetLayout({current});")
-            continue
-        if st.startswith('let Layout {'):
-            continue
-        m = re.match(r'assert_eq!\(\s*(size\.width|size\.height|location\.x|location\.y|layout\.scroll_width\(\)|layout\.scroll_height\(\)),\s*(-?[\d.e-]+)f32,', st)
-        if m:
-            prop = {
-                'size.width': 'Size.Width', 'size.height': 'Size.Height',
-                'location.x': 'Location.X', 'location.y': 'Location.Y',
-                'layout.scroll_width()': 'ScrollWidth', 'layout.scroll_height()': 'ScrollHeight',
-            }[m.group(1)]
-            lines.append(f'Fixture.Check({fnum(float(m.group(2)))}, layout.{prop}, "{current}.{prop}");')
-            continue
-        raise Unsupported(f"stmt {st[:80]}")
+                mode = 'Vertical' if 'vertical' in el.attrib.get('writing-mode', '') else 'Horizontal'
+                self.lines.append(
+                    f"var {var} = tree.NewLeafWithMeasure({style}, new AhemTextMeasure({cs_string(text)}, WritingMode.{mode}));")
+        self.checks.append((var, exp))
+        return var
+
+
+def avail(v):
+    v = v.strip()
+    if v == 'max-content':
+        return 'AvailableSpace.MaxContent'
+    if v == 'min-content':
+        return 'AvailableSpace.MinContent'
+    m = re.fullmatch(r'(-?[\d.]+)px', v)
+    if m:
+        return f"AvailableSpace.Definite({fnum(m.group(1))})"
+    raise Unsupported(f"viewport:{v}")
+
+
+def translate(path):
+    root = ET.parse(path).getroot()
+    use_rounding = root.attrib.get('use-rounding', 'true') == 'true'
+    viewport = root.find('viewport')
+    inp = [c for c in root.find('input') if isinstance(c.tag, str)][0]
+    exp = [c for c in root.find('expectations') if isinstance(c.tag, str)][0]
+    b = Builder()
+    b.build(inp, exp, 'node')
+    lines = ["var tree = new LayoutTree();", "NodeLayout layout;"]
+    if not use_rounding:
+        lines.append("tree.UseRounding = false;")
+    lines += b.lines
+    w = avail(viewport.attrib.get('width', 'max-content'))
+    h = avail(viewport.attrib.get('height', 'max-content'))
+    lines.append(f"tree.ComputeLayout(node, new Size<AvailableSpace>({w}, {h}));")
+    for var, e in sorted(b.checks, key=lambda c: (len(c[0]), c[0])):
+        lines.append(f"layout = tree.GetLayout({var});")
+        for attr, prop in (('width', 'Size.Width'), ('height', 'Size.Height'), ('x', 'Location.X'), ('y', 'Location.Y')):
+            lines.append(f'Fixture.Check({fnum(e.attrib[attr])}, layout.{prop}, "{var}.{prop}");')
     return lines
 
 
-def split_statements(body):
-    out = []
-    depth = 0
-    cur = []
-    in_str = False
-    i = 0
-    while i < len(body):
-        c = body[i]
-        if in_str:
-            cur.append(c)
-            if c == '\\':
-                cur.append(body[i + 1])
-                i += 2
-                continue
-            if c == '"':
-                in_str = False
-        else:
-            if c == '"':
-                in_str = True
-            if c in '([{':
-                depth += 1
-            elif c in ')]}':
-                depth -= 1
-            if c == ';' and depth == 0:
-                out.append(''.join(cur))
-                cur = []
-                i += 1
-                continue
-            cur.append(c)
-        i += 1
-    if ''.join(cur).strip():
-        out.append(''.join(cur))
-    return out
-
-
-FN_RE = re.compile(r'#\[test\]\s*#\[allow\(non_snake_case\)\]\s*fn (\w+)\(\) \{\n(.*?)\n\}\n', re.S)
+def camel(s):
+    return ''.join(p[:1].upper() + p[1:] for p in s.split('_'))
 
 
 def main():
@@ -520,29 +378,23 @@ def main():
     for d in DIRS:
         methods = []
         for fname in sorted(os.listdir(os.path.join(SRC, d))):
-            if not fname.endswith('.rs') or fname == 'mod.rs':
+            if not fname.endswith(SUFFIX + '.xml'):
                 continue
-            src = open(os.path.join(SRC, d, fname)).read()
-            for m in FN_RE.finditer(src):
-                name, body = m.group(1), m.group(2)
-                if not name.endswith('__border_box'):
-                    continue
-                try:
-                    lines = translate_fn(name, body)
-                except Unsupported as ex:
-                    key = str(ex).split(' ')[0] + ' ' + (str(ex).split(' ')[1] if len(str(ex).split(' ')) > 1 else '')
-                    skipped.setdefault(key, []).append(f"{d}/{name}")
-                    continue
-                test_name = name[: -len('__border_box')]
-                body_cs = '\n'.join('        ' + l for l in lines)
-                methods.append(
-                    f"    [Fact]\n    public void {test_name}()\n    {{\n"
-                    f"{body_cs.replace('var tree = new LayoutTree();', 'var tree = new LayoutTree();' + chr(10) + '        NodeLayout layout;', 1)}\n    }}\n")
-                total += 1
+            name = fname[:-len(SUFFIX + '.xml')]
+            try:
+                lines = translate(os.path.join(SRC, d, fname))
+            except Unsupported as ex:
+                key = str(ex).split(':')[0]
+                skipped.setdefault(key, []).append(f"{d}/{name}")
+                continue
+            body = '\n'.join('        ' + l for l in lines)
+            methods.append(f"    [Fact]\n    public void {name}()\n    {{\n{body}\n    }}\n")
+            total += 1
         cls = camel(d) + 'FixtureTests'
         with open(os.path.join(OUT, f"{cls}.g.cs"), 'w') as f:
-            f.write("// <auto-generated>\n// Translated from Taffy's generated fixture tests (taffy/tests/generated/"
-                    f"{d}, border-box variants) by the script in tests/Gpui.Layout.Tests/Fixtures/gen_tests.py.\n// </auto-generated>\n")
+            f.write("// <auto-generated>\n// Translated from Taffy 0.16.1's XML fixture tests (taffy/tests/xml/"
+                    f"{d}, border-box left-to-right variants) by tests/Gpui.Layout.Tests/Fixtures/gen_tests.py.\n"
+                    "// </auto-generated>\n")
             f.write("#pragma warning disable\n\nnamespace Gpui.Layout.Tests.Fixtures;\n\n")
             f.write(f"public sealed class {cls}\n{{\n")
             f.write('\n'.join(methods))

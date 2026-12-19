@@ -1,18 +1,53 @@
 namespace Gpui.Layout;
 
-// Port of taffy/src/compute/mod.rs, compute/leaf.rs and the dispatch in tree/taffy_tree.rs (Taffy 0.9.2).
+// Port of taffy/src/compute/mod.rs, compute/leaf.rs and the dispatch in tree/taffy_tree.rs (Taffy 0.16.1, with the
+// features GPUI enables: flexbox, grid and block layout; no floats, calc(), content sizes or flex-wrap: balance).
 public sealed partial class LayoutTree
 {
     private void ComputeRootLayout(NodeId root, Size<AvailableSpace> availableSpace)
+    {
+        ref readonly var style = ref StyleOf(root);
+        var position = style.Position;
+        var icbSize = availableSpace.ToOptions();
+
+        // An absolutely positioned root with a definite viewport is positioned in the initial containing block like
+        // any other absolutely positioned box, its static position being the origin.
+        if (position == Position.Absolute && icbSize.Width is { } icbWidth && icbSize.Height is { } icbHeight)
+        {
+            var candidate = new OofCandidate(
+                root,
+                0,
+                new Point<AxisStaticPosition>(
+                    AxisStaticPosition.FromEdge(0f, AxisStaticEdge.Start),
+                    AxisStaticPosition.FromEdge(0f, AxisStaticEdge.Start)),
+                null);
+            // The initial containing block is not a scroll container.
+            LayoutOofBox(candidate, new Size<float>(icbWidth, icbHeight), default, new Point<Overflow>(Overflow.Visible, Overflow.Visible));
+        }
+        else
+        {
+            ComputeInFlowRootLayout(root, availableSpace);
+        }
+
+        // Every node GPUI builds is relatively or absolutely positioned, so each one is the containing block of its
+        // absolutely positioned children and claims them (Taffy's ContainingBlockClaims); none reach the root's
+        // final positioning pass.
+        System.Diagnostics.Debug.Assert(_oofCount == 0, "every out-of-flow candidate is claimed by its parent");
+    }
+
+    private void ComputeInFlowRootLayout(NodeId root, Size<AvailableSpace> availableSpace)
     {
         Size<float?> knownDimensions = default;
         var parentSize = availableSpace.ToOptions();
         ref readonly var style = ref StyleOf(root);
 
+        // The available space passed to the root excludes the root's margins.
+        var rootMargin = style.Margin.ResolveOrZero(availableSpace.Width.AsOption());
+        var rootAvailableSpace = availableSpace.MaybeSub(rootMargin.SumAxes()).MaybeMax(default(Size<float>));
+
         if (style.Display == Display.Block)
         {
             var aspectRatio = style.AspectRatio;
-            var margin = style.Margin.ResolveOrZero(parentSize.Width);
             var padding = style.Padding.ResolveOrZero(parentSize.Width);
             var border = style.Border.ResolveOrZero(parentSize.Width);
             var paddingBorderSize = padding.Add(border).SumAxes();
@@ -24,7 +59,8 @@ public sealed partial class LayoutTree
                 .MaybeAdd(boxSizingAdjustment)
                 .MaybeClamp(minSize, maxSize);
             var minMaxDefiniteSize = MinMaxDefiniteSize(minSize, maxSize);
-            var availableSpaceBasedSize = new Size<float?>(availableSpace.Width.AsOption().MaybeSub(margin.HorizontalSum()), null);
+            // Block nodes automatically stretch fit their width to fit available space if available space is definite.
+            var availableSpaceBasedSize = new Size<float?>(rootAvailableSpace.Width.AsOption(), null);
             knownDimensions = knownDimensions
                 .Or(minMaxDefiniteSize)
                 .Or(clampedStyleSize)
@@ -32,18 +68,41 @@ public sealed partial class LayoutTree
                 .MaybeMax(paddingBorderSize);
         }
 
-        var output = PerformChildLayout(root, knownDimensions, parentSize, availableSpace, SizingMode.InherentSize, default);
+        var inputs = new LayoutInput(
+            RunMode.PerformLayout,
+            SizingMode.InherentSize,
+            RequestedAxis.Both,
+            knownDimensions,
+            LayoutInput.BothDefinite,
+            parentSize,
+            rootAvailableSpace,
+            default);
+        var output = ComputeChildLayout(root, inputs);
 
         style = ref StyleOf(root);
-        var rootPadding = style.Padding.ResolveOrZero(parentSize.Width);
-        var rootBorder = style.Border.ResolveOrZero(parentSize.Width);
-        var rootMargin = style.Margin.ResolveOrZero(parentSize.Width);
+        var rootPadding = style.Padding.ResolveOrZero(availableSpace.Width.AsOption());
+        var rootBorder = style.Border.ResolveOrZero(availableSpace.Width.AsOption());
+
+        // The root's margin box is placed at the origin of the initial containing block.
+        var location = new Point<float>(rootMargin.Left, rootMargin.Top);
+        // A relatively positioned root is offset by its insets (resolved against the initial containing block).
+        if (style.Position == Position.Relative)
+        {
+            var inset = style.Inset;
+            var left = inset.Left.MaybeResolve(parentSize.Width);
+            var right = inset.Right.MaybeResolve(parentSize.Width);
+            var top = inset.Top.MaybeResolve(parentSize.Height);
+            var bottom = inset.Bottom.MaybeResolve(parentSize.Height);
+            location = new Point<float>(
+                location.X + (left ?? -right ?? 0f),
+                location.Y + (top ?? -bottom ?? 0f));
+        }
+
         SetUnroundedLayout(root, new NodeLayout
         {
             Order = 0,
-            Location = default,
+            Location = location,
             Size = output.Size,
-            ContentSize = output.ContentSize,
             ScrollbarSize = LayoutMath.ScrollbarSize(style.Overflow, style.ScrollbarWidth),
             Padding = rootPadding,
             Border = rootBorder,
@@ -71,7 +130,7 @@ public sealed partial class LayoutTree
             AbsoluteAxis.Vertical => RequestedAxis.Vertical,
             _ => throw new ArgumentOutOfRangeException(nameof(axis)),
         };
-        var input = new LayoutInput(RunMode.ComputeSize, sizingMode, requested, knownDimensions, parentSize, availableSpace, verticalMarginsAreCollapsible);
+        var input = new LayoutInput(RunMode.ComputeSize, sizingMode, requested, knownDimensions, LayoutInput.BothDefinite, parentSize, availableSpace, verticalMarginsAreCollapsible);
         return ComputeChildLayout(node, input).Size.Get(axis);
     }
 
@@ -83,7 +142,7 @@ public sealed partial class LayoutTree
         SizingMode sizingMode,
         Line<bool> verticalMarginsAreCollapsible)
     {
-        var input = new LayoutInput(RunMode.ComputeSize, sizingMode, RequestedAxis.Both, knownDimensions, parentSize, availableSpace, verticalMarginsAreCollapsible);
+        var input = new LayoutInput(RunMode.ComputeSize, sizingMode, RequestedAxis.Both, knownDimensions, LayoutInput.BothDefinite, parentSize, availableSpace, verticalMarginsAreCollapsible);
         return ComputeChildLayout(node, input).Size;
     }
 
@@ -95,14 +154,16 @@ public sealed partial class LayoutTree
         SizingMode sizingMode,
         Line<bool> verticalMarginsAreCollapsible)
     {
-        var input = new LayoutInput(RunMode.PerformLayout, sizingMode, RequestedAxis.Both, knownDimensions, parentSize, availableSpace, verticalMarginsAreCollapsible);
+        var input = new LayoutInput(RunMode.PerformLayout, sizingMode, RequestedAxis.Both, knownDimensions, LayoutInput.BothDefinite, parentSize, availableSpace, verticalMarginsAreCollapsible);
         return ComputeChildLayout(node, input);
     }
 
-    private LayoutOutput ComputeChildLayout(NodeId node, in LayoutInput inputs)
+    // TaffyView::compute_child_layout + compute_cached_layout.
+    private LayoutOutput ComputeChildLayout(NodeId node, in LayoutInput inputs, bool inheritedBlockContext = false)
     {
         if (inputs.RunMode == RunMode.PerformHiddenLayout)
         {
+            _nodes[node.Index].FinalLayout = NodeLayout.WithOrder(0);
             return ComputeHiddenLayout(node);
         }
 
@@ -111,77 +172,38 @@ public sealed partial class LayoutTree
             return cached;
         }
 
-        ref var entry = ref _nodes[node.Index];
-        if (entry.ChildCount > 0)
+        var oofMark = _oofCount;
+        var output = ComputeUncachedLayout(node, inputs, inheritedBlockContext);
+        if (inputs.RunMode == RunMode.PerformLayout)
         {
-            InvalidateFinalLayoutsAbove(node, inputs.RunMode);
+            ComputeOofLayout(node, output, oofMark);
         }
 
-        var previousMode = entry.ActiveMode;
-        entry.ActiveMode = inputs.RunMode == RunMode.PerformLayout ? ActiveRunMode.PerformLayout : ActiveRunMode.ComputeSize;
-        var output = ComputeUncachedLayout(node, inputs);
-        entry = ref _nodes[node.Index];
-        entry.ActiveMode = previousMode;
-        entry.Cache.Store(inputs, output);
+        // Candidates collected while only sizing are dropped with the output they came with.
+        _oofCount = oofMark;
+        _nodes[node.Index].Cache.Store(inputs, output);
         return output;
     }
 
-    /// <summary>
-    /// Laying out a node with children writes the layouts of its subtree. Unlike Taffy 0.16, whose algorithms
-    /// defer child layouts while only sizing a node, the 0.9.2 algorithms ported here also write them while
-    /// sizing (block containers lay their children out to measure them). A final layout cached for the node, or
-    /// for an ancestor that is only being sized, would then be served without laying the subtree out again,
-    /// leaving those layouts behind; this drops those entries. Ancestors that are performing their final layout
-    /// place the subtree again themselves, and so do theirs.
-    /// </summary>
-    private void InvalidateFinalLayoutsAbove(NodeId node, RunMode runMode)
-    {
-        if (runMode == RunMode.ComputeSize)
-        {
-            _nodes[node.Index].Cache.ClearFinalLayout();
-        }
-
-        var index = _nodes[node.Index].Parent;
-        while (index != NoParent)
-        {
-            ref var ancestor = ref _nodes[index];
-            if (ancestor.ActiveMode == ActiveRunMode.PerformLayout)
-            {
-                break;
-            }
-
-            ancestor.Cache.ClearFinalLayout();
-            index = ancestor.Parent;
-        }
-    }
-
-    private LayoutOutput ComputeUncachedLayout(NodeId node, in LayoutInput inputs)
+    private LayoutOutput ComputeUncachedLayout(NodeId node, in LayoutInput inputs, bool inheritedBlockContext)
     {
         _nodes[node.Index].HiddenLayout = false;
         var display = StyleOf(node).Display;
         var hasChildren = ChildCountOf(node) > 0;
-        if (!hasChildren)
+        return (display, hasChildren) switch
         {
-            return display switch
-            {
-                Display.None => ComputeHiddenLayout(node),
-                Display.Block or Display.Flex or Display.Grid => ComputeLeafLayout(node, inputs),
-                _ => throw new InvalidOperationException("invalid display"),
-            };
-        }
-
-        return display switch
-        {
-            Display.None => ComputeHiddenLayout(node),
-            Display.Block => ComputeBlockLayout(node, inputs),
-            Display.Flex => ComputeFlexboxLayout(node, inputs),
-            Display.Grid => ComputeGridLayout(node, inputs),
+            (Display.None, _) => ComputeHiddenLayout(node),
+            (Display.Block, true) => ComputeBlockLayout(node, inputs, inheritedBlockContext),
+            (Display.Flex, true) => ComputeFlexboxLayout(node, inputs),
+            (Display.Grid, true) => ComputeGridLayout(node, inputs),
+            (Display.Block or Display.Flex or Display.Grid, false) => ComputeLeafLayout(node, inputs),
             _ => throw new InvalidOperationException("invalid display"),
         };
     }
 
     private LayoutOutput ComputeHiddenLayout(NodeId node)
     {
+        // Clear cache and set zeroed-out layout for the node.
         _nodes[node.Index].Cache.Clear();
         _nodes[node.Index].HiddenLayout = true;
         SetUnroundedLayout(node, NodeLayout.WithOrder(0));
@@ -194,6 +216,8 @@ public sealed partial class LayoutTree
         return LayoutOutput.Hidden;
     }
 
+    // compute_leaf_layout, with the measure function GPUI passes (taffy.rs): the measured first baseline is relative
+    // to the content box top.
     private LayoutOutput ComputeLeafLayout(NodeId node, in LayoutInput inputs)
     {
         ref readonly var style = ref StyleOf(node);
@@ -201,13 +225,14 @@ public sealed partial class LayoutTree
         var parentSize = inputs.ParentSize;
         var runMode = inputs.RunMode;
 
-        var margin = style.Margin.ResolveOrZero(parentSize.Width);
+        // Both horizontal and vertical percentage padding and borders resolve against the container's width.
         var padding = style.Padding.ResolveOrZero(parentSize.Width);
         var border = style.Border.ResolveOrZero(parentSize.Width);
         var paddingBorder = padding.Add(border);
         var pbSum = paddingBorder.SumAxes();
         var boxSizingAdjustment = style.BoxSizing == BoxSizing.ContentBox ? pbSum : default;
 
+        // For ContentSize mode, the node's size styles are ignored.
         Size<float?> nodeSize;
         Size<float?> nodeMinSize;
         Size<float?> nodeMaxSize;
@@ -231,6 +256,7 @@ public sealed partial class LayoutTree
                 throw new InvalidOperationException("invalid sizing mode");
         }
 
+        // Scrollbar gutters are reserved in the opposite axis to the one that scrolls.
         var scrollbarGutter = LayoutMath.ScrollbarGutter(style);
         var contentBoxInset = paddingBorder with
         {
@@ -249,6 +275,7 @@ public sealed partial class LayoutTree
             || nodeSize.Height is > 0f
             || nodeMinSize.Height is > 0f;
 
+        // Return early if both width and height are known.
         if (runMode == RunMode.ComputeSize && hasStylesPreventingBeingCollapsedThrough
             && nodeSize.Width is { } fixedWidth && nodeSize.Height is { } fixedHeight)
         {
@@ -259,7 +286,6 @@ public sealed partial class LayoutTree
         }
 
         var availableWidth = (knownDimensions.Width is { } kw ? AvailableSpace.Definite(kw) : inputs.AvailableSpace.Width)
-            .MaybeSub(margin.HorizontalSum())
             .MaybeSet(knownDimensions.Width)
             .MaybeSet(nodeSize.Width);
         if (availableWidth.IsDefinite)
@@ -269,7 +295,6 @@ public sealed partial class LayoutTree
         }
 
         var availableHeight = (knownDimensions.Height is { } kh ? AvailableSpace.Definite(kh) : inputs.AvailableSpace.Height)
-            .MaybeSub(margin.VerticalSum())
             .MaybeSet(knownDimensions.Height)
             .MaybeSet(nodeSize.Height);
         if (availableHeight.IsDefinite)
@@ -301,31 +326,39 @@ public sealed partial class LayoutTree
             LayoutMath.Max(clampedSize.Height, aspectRatio is { } ratio ? clampedSize.Width / ratio : 0f));
         size = size.MaybeMax(pbSum.ToOptions());
 
-        // GPUI: the measured baseline is relative to the content box top.
-        Point<float?> baselines = measurement.FirstBaseline is { } baseline
-            ? new(null, padding.Top + border.Top + baseline)
-            : default;
+        // Taffy's leaf reports no baselines; GPUI's measure closure (and the fixtures' test measure) add the
+        // measured ones, relative to the content box.
+        float? firstBaseline = measurement.FirstBaseline is { } first ? padding.Top + border.Top + first : null;
+        float? lastBaseline = null;
+        if (measurement.LastBaselineFromBottom is { } fromBottom)
+        {
+            var last = size.Height - padding.Bottom - border.Bottom - fromBottom;
+            lastBaseline = firstBaseline is { } f ? LayoutMath.Max(last, f) : last;
+        }
 
         return new LayoutOutput(
             size,
-            measuredSize.Add(padding.SumAxes()),
-            baselines,
+            new Baselines(firstBaseline, lastBaseline),
             default,
             default,
-            !hasStylesPreventingBeingCollapsedThrough && size.Height == 0f && measuredSize.Height == 0f);
+            !hasStylesPreventingBeingCollapsedThrough && size.Height == 0f && measuredSize.Height == 0f,
+            null);
     }
 
-    private void RoundLayout(NodeId node, float cumulativeX, float cumulativeY)
+    // round_layout: positions are rounded in cumulative coordinates, so rounded children always tile exactly within
+    // their rounded parent. Taffy visits out-of-flow children through their containing block's hoisted list; every
+    // GPUI node is the containing block of its own absolutely positioned children, so that is the same visit.
+    private void RoundLayout(NodeId node, float parentX, float parentY)
     {
         ref var n = ref _nodes[node.Index];
         var u = n.UnroundedLayout;
-        cumulativeX += u.Location.X;
-        cumulativeY += u.Location.Y;
+        var cumulativeX = parentX + u.Location.X;
+        var cumulativeY = parentY + u.Location.Y;
         static float R(float v) => LayoutMath.Round(v);
 
         n.FinalLayout = u with
         {
-            Location = new Point<float>(R(u.Location.X), R(u.Location.Y)),
+            Location = new Point<float>(R(cumulativeX) - R(parentX), R(cumulativeY) - R(parentY)),
             Size = new Size<float>(
                 R(cumulativeX + u.Size.Width) - R(cumulativeX),
                 R(cumulativeY + u.Size.Height) - R(cumulativeY)),
@@ -340,9 +373,6 @@ public sealed partial class LayoutTree
                 R(cumulativeX + u.Size.Width) - R(cumulativeX + u.Size.Width - u.Padding.Right),
                 R(cumulativeY + u.Padding.Top) - R(cumulativeY),
                 R(cumulativeY + u.Size.Height) - R(cumulativeY + u.Size.Height - u.Padding.Bottom)),
-            ContentSize = new Size<float>(
-                R(cumulativeX + u.ContentSize.Width) - R(cumulativeX),
-                R(cumulativeY + u.ContentSize.Height) - R(cumulativeY)),
         };
 
         var count = n.ChildCount;

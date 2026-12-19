@@ -107,10 +107,10 @@ public sealed class IncrementalLayoutTests
     }
 
     [Fact]
-    public void MeasurementsResolvingPercentHeightsAreKeyedByTheParentHeight()
+    public void MeasurementsOfPercentHeightsDoNotDependOnTheParentHeight()
     {
-        // Taffy 0.16 keys measurements by the parent's width only; the 0.9.2 algorithms ported here also resolve
-        // percentage heights against the parent's height while measuring.
+        // Taffy 0.16 keys measurements by the parent's width only, which holds because its algorithms don't resolve
+        // percentage heights against the parent's height while measuring (Taffy 0.9.2's did).
         static (LayoutTree Tree, NodeId Item, NodeId Root) Build()
         {
             var tree = new LayoutTree { UseRounding = false };

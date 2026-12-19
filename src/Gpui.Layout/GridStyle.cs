@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Gpui.Layout;
 
-// Port of the style types in taffy/src/style/grid.rs (Taffy 0.9.2), without named lines and areas.
+// Port of the style types in taffy/src/style/grid.rs (Taffy 0.16.1), without named lines, areas and calc().
 
 /// <summary>
 /// Whether auto-placed grid items fill rows or columns, and whether the dense packing algorithm is used.
@@ -120,6 +120,9 @@ public readonly record struct MinTrackSizingFunction
     internal bool IsMaxContent => Kind == MinTrackSizingKind.MaxContent;
 
     internal bool IsMinOrMaxContent => Kind is MinTrackSizingKind.MinContent or MinTrackSizingKind.MaxContent;
+
+    /// <summary>Auto, or a percentage that cannot be resolved because the parent size is indefinite.</summary>
+    internal bool BehavesAsAuto(float? parentSize) => Kind == MinTrackSizingKind.Auto || (parentSize is null && UsesPercentage);
 
     internal bool IsLengthOrPercentage => Kind is MinTrackSizingKind.Length or MinTrackSizingKind.Percent;
 
@@ -261,6 +264,14 @@ public readonly record struct MaxTrackSizingFunction
         MaxTrackSizingKind.Auto or MaxTrackSizingKind.MinContent or MaxTrackSizingKind.MaxContent
             or MaxTrackSizingKind.FitContentLength or MaxTrackSizingKind.FitContentPercent or MaxTrackSizingKind.Fr => null,
         _ => throw new InvalidOperationException("invalid MaxTrackSizingFunction"),
+    };
+
+    /// <summary>The resolved fit-content() argument, or null for other functions (or an unresolvable percentage).</summary>
+    internal float? FitContentLimit(float? parentSize) => Kind switch
+    {
+        MaxTrackSizingKind.FitContentLength => Value,
+        MaxTrackSizingKind.FitContentPercent => parentSize * Value,
+        _ => null,
     };
 
     /// <summary>The definite value, or the resolved fit-content() limit.</summary>

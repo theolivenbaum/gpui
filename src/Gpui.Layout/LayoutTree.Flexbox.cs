@@ -2,8 +2,10 @@ using System.Buffers;
 
 namespace Gpui.Layout;
 
-// Port of taffy/src/compute/flexbox.rs (Taffy 0.9.2), the CSS Flexible Box Layout algorithm
-// (https://www.w3.org/TR/css-flexbox-1/#layout-algorithm). Step numbers refer to that section.
+// Port of taffy/src/compute/flexbox.rs (Taffy 0.16.1, without flex-wrap: balance and content sizes, which GPUI does
+// not enable), the CSS Flexible Box Layout algorithm (https://www.w3.org/TR/css-flexbox-1/#layout-algorithm). Step
+// numbers refer to that section. GPUI's styles have no sizing keywords, flex-basis: content, direction or safe
+// alignment, so the code paths for those are left out.
 public sealed partial class LayoutTree
 {
     private struct FlexItem
@@ -11,15 +13,18 @@ public sealed partial class LayoutTree
         public NodeId Node;
         public int Order;
         public Size<float?> Size;
+        public Size<Dimension> SizeStyle;
         public Size<float?> MinSize;
         public Size<float?> MaxSize;
-        public AlignItems AlignSelf;
+        public float? AspectRatio;
+        public AlignItemsKeyword AlignSelf;
         public Point<Overflow> Overflow;
         public float ScrollbarWidth;
         public float FlexShrink;
         public float FlexGrow;
+        public bool FlexBasisIsDefinite;
         public float ResolvedMinimumMainSize;
-        public Rect<float?> Inset;
+        public Size<float> RelativeInset;
         public Rect<float> Margin;
         public Rect<bool> MarginIsAuto;
         public Rect<float> Padding;
@@ -38,6 +43,13 @@ public sealed partial class LayoutTree
         public float OffsetCross;
 
         public readonly bool IsScrollContainer => Overflow.X.IsScrollContainer() | Overflow.Y.IsScrollContainer();
+
+        public readonly bool IsStretched(FlexDirection dir) =>
+            !MarginIsAuto.CrossStart(dir) && !MarginIsAuto.CrossEnd(dir)
+            && AlignSelf == AlignItemsKeyword.Stretch && SizeStyle.Cross(dir).IsAuto;
+
+        public readonly bool ParticipatesInBaselineAlignment(FlexDirection dir) =>
+            AlignSelf == AlignItemsKeyword.Baseline && !MarginIsAuto.CrossStart(dir) && !MarginIsAuto.CrossEnd(dir);
     }
 
     private struct FlexLine
@@ -57,49 +69,28 @@ public sealed partial class LayoutTree
         public bool IsWrapReverse;
         public Size<float?> MinSize;
         public Size<float?> MaxSize;
-        public Rect<float> Margin;
         public Rect<float> Border;
         public Rect<float> ContentBoxInset;
+        public Rect<float> PaddingBoxInset;
         public Point<float> ScrollbarGutter;
         public Size<float> Gap;
-        public AlignItems AlignItems;
-        public AlignContent AlignContent;
-        public JustifyContent? JustifyContent;
+        public AlignItemsKeyword AlignItems;
+        public AlignContentKeyword AlignContent;
+        public AlignContentKeyword JustifyContent;
         public Size<float?> NodeOuterSize;
         public Size<float?> NodeInnerSize;
+        public bool KnownMainSizeIsDefinite;
+        public bool KnownCrossSizeIsDefinite;
+        public bool HasDefiniteMainSize;
+        public bool HasDefiniteCrossSize;
         public Size<float> ContainerSize;
         public Size<float> InnerContainerSize;
     }
 
-    private static AlignItems ToAlignItems(AlignSelf value) => value switch
-    {
-        AlignSelf.Start => AlignItems.Start,
-        AlignSelf.End => AlignItems.End,
-        AlignSelf.FlexStart => AlignItems.FlexStart,
-        AlignSelf.FlexEnd => AlignItems.FlexEnd,
-        AlignSelf.Center => AlignItems.Center,
-        AlignSelf.Baseline => AlignItems.Baseline,
-        AlignSelf.Stretch => AlignItems.Stretch,
-        _ => throw new ArgumentOutOfRangeException(nameof(value)),
-    };
-
-    private static AlignContent ToAlignContent(JustifyContent value) => value switch
-    {
-        JustifyContent.Start => AlignContent.Start,
-        JustifyContent.End => AlignContent.End,
-        JustifyContent.FlexStart => AlignContent.FlexStart,
-        JustifyContent.FlexEnd => AlignContent.FlexEnd,
-        JustifyContent.Center => AlignContent.Center,
-        JustifyContent.Stretch => AlignContent.Stretch,
-        JustifyContent.SpaceBetween => AlignContent.SpaceBetween,
-        JustifyContent.SpaceEvenly => AlignContent.SpaceEvenly,
-        JustifyContent.SpaceAround => AlignContent.SpaceAround,
-        _ => throw new ArgumentOutOfRangeException(nameof(value)),
-    };
-
     private LayoutOutput ComputeFlexboxLayout(NodeId node, in LayoutInput inputs)
     {
         ref readonly var style = ref StyleOf(node);
+        var knownDimensions = inputs.KnownDimensions;
         var parentSize = inputs.ParentSize;
         var aspectRatio = style.AspectRatio;
         var padding = style.Padding.ResolveOrZero(parentSize.Width);
@@ -113,44 +104,70 @@ public sealed partial class LayoutTree
             ? style.Size.MaybeResolve(parentSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment).MaybeClamp(minSize, maxSize)
             : default;
 
+        // If both min and max in a given axis are set and max <= min then this determines the size in that axis.
         var minMaxDefiniteSize = MinMaxDefiniteSize(minSize, maxSize);
-        var styledBasedKnownDimensions = inputs.KnownDimensions.Or(minMaxDefiniteSize.Or(clampedStyleSize).MaybeMax(paddingBorderSum));
+        // The size of the container should be floored by the padding and border.
+        var styledBasedKnownDimensions = knownDimensions.Or(minMaxDefiniteSize.Or(clampedStyleSize).MaybeMax(paddingBorderSum));
 
-        // Short-circuit size computation when both dimensions are already known.
-        if (inputs.RunMode == RunMode.ComputeSize
-            && styledBasedKnownDimensions.Width is { } w && styledBasedKnownDimensions.Height is { } h)
+        // Short-circuit layout if the container's size is fully determined by the container's size and the run mode
+        // is ComputeSize (and thus the container's size is all that we're interested in).
+        if (inputs.RunMode == RunMode.ComputeSize)
         {
-            return LayoutOutput.FromOuterSize(new Size<float>(w, h));
+            if (styledBasedKnownDimensions.Width is { } w && styledBasedKnownDimensions.Height is { } h)
+            {
+                return LayoutOutput.FromOuterSize(new Size<float>(w, h));
+            }
+
+            // We can also short-circuit if the width is known and only the width has been requested.
+            if (inputs.Axis == RequestedAxis.Horizontal && styledBasedKnownDimensions.Width is { } width)
+            {
+                return LayoutOutput.FromOuterSize(new Size<float>(width, 0f));
+            }
         }
 
-        return ComputeFlexPreliminary(node, inputs with { KnownDimensions = styledBasedKnownDimensions });
+        // The definiteness flags only apply to dimensions passed in as known by the parent: dimensions resolved from
+        // the node's own style are always definite.
+        var knownDimensionsAreDefinite = new Size<bool>(
+            inputs.KnownDimensionsAreDefinite.Width || knownDimensions.Width is null,
+            inputs.KnownDimensionsAreDefinite.Height || knownDimensions.Height is null);
+        return ComputeFlexPreliminary(node, inputs with
+        {
+            KnownDimensions = styledBasedKnownDimensions,
+            KnownDimensionsAreDefinite = knownDimensionsAreDefinite,
+        });
     }
 
     private LayoutOutput ComputeFlexPreliminary(NodeId node, in LayoutInput inputs)
     {
         var knownDimensions = inputs.KnownDimensions;
-        var constants = ComputeFlexConstants(StyleOf(node), knownDimensions, inputs.ParentSize);
+        var constants = ComputeFlexConstants(StyleOf(node), knownDimensions, inputs.KnownDimensionsAreDefinite, inputs.ParentSize);
 
         var childCount = ChildCountOf(node);
         var itemArray = ArrayPool<FlexItem>.Shared.Rent(Math.Max(childCount, 1));
         var lineArray = ArrayPool<FlexLine>.Shared.Rent(Math.Max(childCount, 1));
         try
         {
-            // 9.1. Initial setup. Generate anonymous flex items.
+            // 9. Flex Layout Algorithm
+
+            // 9.1. Initial Setup
+            // 1. Generate anonymous flex items as described in §4 Flex Items.
             var itemCount = GenerateAnonymousFlexItems(node, constants, itemArray);
             var items = itemArray.AsSpan(0, itemCount);
 
-            // 9.2. Line length determination.
-            var availableSpace = DetermineAvailableSpace(knownDimensions, inputs.AvailableSpace, constants);
+            // 9.2. Line Length Determination
+            // 2. Determine the available main and cross space for the flex items.
+            var availableSpace = DetermineFlexAvailableSpace(knownDimensions, inputs.AvailableSpace, constants);
 
-            // 9.3. Determine the flex base size and hypothetical main size of each item.
+            // 3. Determine the flex base size and hypothetical main size of each item.
             DetermineFlexBaseSize(constants, availableSpace, items);
 
-            // 9.4. Collect flex items into flex lines.
+            // 9.3. Main Size Determination
+            // 5. Collect flex items into flex lines.
             var lineCount = CollectFlexLines(constants, availableSpace, items, lineArray);
             var lines = lineArray.AsSpan(0, lineCount);
 
-            // 9.5. Determine the main size of the container.
+            // If container size is undefined, determine the container's main size and then re-resolve gaps based on
+            // the newly determined size.
             if (constants.NodeInnerSize.Main(constants.Dir) is { } innerMainSize)
             {
                 var outerMainSize = innerMainSize + constants.ContentBoxInset.MainAxisSum(constants.Dir);
@@ -163,26 +180,35 @@ public sealed partial class LayoutTree
                 constants.NodeInnerSize = constants.NodeInnerSize.WithMain(constants.Dir, constants.InnerContainerSize.Main(constants.Dir));
                 constants.NodeOuterSize = constants.NodeOuterSize.WithMain(constants.Dir, constants.ContainerSize.Main(constants.Dir));
 
-                // Re-resolve percentage gaps against the now-known main size.
+                // Re-resolve percentage gaps.
                 ref readonly var style = ref StyleOf(node);
                 var innerContainerSize = constants.InnerContainerSize.Main(constants.Dir);
                 var newGap = style.Gap.Main(constants.Dir).MaybeResolve(innerContainerSize) ?? 0f;
                 constants.Gap = constants.Gap.WithMain(constants.Dir, newGap);
             }
 
-            // 9.7. Resolve the flexible lengths of all the flex items.
+            // If only the container's main size has been requested then we are done, as nothing below changes it.
+            // This avoids measuring the cross size of every item.
+            if (inputs.RunMode == RunMode.ComputeSize && MainAxisIsRequestedAxis(constants.Dir, inputs.Axis))
+            {
+                return LayoutOutput.FromOuterSize(default(Size<float>).WithMain(constants.Dir, constants.ContainerSize.Main(constants.Dir)));
+            }
+
+            // 6. Resolve the flexible lengths of all the flex items to find their used main size.
             foreach (ref var line in lines)
             {
                 ResolveFlexibleLengths(items.Slice(line.Start, line.Count), constants);
             }
 
-            // 9.4 (cont.) 7. Determine the hypothetical cross size of each item.
+            // 9.4. Cross Size Determination
+            // 7. Determine the hypothetical cross size of each item.
             foreach (ref var line in lines)
             {
-                DetermineHypotheticalCrossSize(items.Slice(line.Start, line.Count), constants, availableSpace);
+                DetermineHypotheticalCrossSize(items.Slice(line.Start, line.Count), constants, knownDimensions, availableSpace);
             }
 
-            // Baselines are needed for line cross sizes.
+            // Calculate child baselines. This function is internally smart and only computes child baselines if they
+            // are necessary.
             CalculateChildrenBaseLines(knownDimensions, availableSpace, items, lines, constants);
 
             // 8. Calculate the cross size of each flex line.
@@ -191,67 +217,85 @@ public sealed partial class LayoutTree
             // 9. Handle 'align-content: stretch'.
             HandleAlignContentStretch(lines, knownDimensions, constants);
 
+            // 10. Collapse visibility:collapse items (not supported, as in Taffy).
+
             // 11. Determine the used cross size of each flex item.
             DetermineUsedCrossSize(items, lines, constants);
 
-            // 9.5. Main-axis alignment: 12. Distribute any remaining free space.
+            // 9.5. Main-Axis Alignment
+            // 12. Distribute any remaining free space.
             DistributeRemainingFreeSpace(items, lines, constants);
 
-            // 9.6. Cross-axis alignment: 13. Resolve cross-axis auto margins; 14. align-self.
+            // 9.6. Cross-Axis Alignment
+            // 13. Resolve cross-axis auto margins (also includes 14).
             ResolveCrossAxisAutoMargins(items, lines, constants);
 
             // 15. Determine the flex container's used cross size.
             var totalLineCrossSize = DetermineContainerCrossSize(lines, knownDimensions, ref constants);
 
+            // We have the container size. If our caller does not care about performing layout we are done now.
             if (inputs.RunMode == RunMode.ComputeSize)
             {
                 return LayoutOutput.FromOuterSize(constants.ContainerSize);
             }
 
-            // 16. Align all flex lines per 'align-content'.
+            // 16. Align all flex lines per align-content.
             AlignFlexLinesPerAlignContent(lines, constants, totalLineCrossSize);
 
-            // Final layout pass.
-            var inflowContentSize = FinalFlexLayoutPass(items, lines, constants);
+            // Do a final layout pass and gather the resulting layouts.
+            FinalFlexLayoutPass(items, lines, constants);
 
-            // Absolutely positioned children.
-            var absoluteContentSize = PerformFlexAbsoluteLayout(node, constants);
+            // Collect out-of-flow candidates in document order; the positioning pass lays them out after this
+            // algorithm.
+            CollectFlexOofCandidates(node, constants);
+            var absolutePositionArea = constants.ContainerSize.Sub(constants.PaddingBoxInset.SumAxes());
+            var absolutePositionOffset = new Point<float>(constants.PaddingBoxInset.Left, constants.PaddingBoxInset.Top);
 
-            // Hidden children.
             for (var order = 0; order < childCount; order++)
             {
                 var child = ChildAt(node, order);
                 if (StyleOf(child).Display == Display.None)
                 {
                     SetUnroundedLayout(child, NodeLayout.WithOrder(order));
-                    PerformChildLayout(child, default, default, LayoutSize.MaxContent, SizingMode.InherentSize, default);
+                    PerformChildLayout(child, default, default, LayoutSize.MaxContent, SizingMode.ContentSize, default);
                 }
             }
 
-            // 8.5. Flex container baselines.
+            // 8.5. Flex Container Baselines: calculate the flex container's first baseline from the startmost flex
+            // line (https://www.w3.org/TR/css-flexbox-1/#flex-baselines). For wrap-reverse containers the cross axis
+            // is flipped, so the startmost line is the last line in flex-line order.
             float? firstVerticalBaseline = null;
-            if (lines.Length > 0 && lines[0].Count > 0)
+            if (lines.Length > 0)
             {
-                var firstLine = items.Slice(lines[0].Start, lines[0].Count);
-                var chosen = 0;
-                for (var i = 0; i < firstLine.Length; i++)
+                ref readonly var firstLine = ref constants.IsWrapReverse ? ref lines[^1] : ref lines[0];
+                var lineItems = items.Slice(firstLine.Start, firstLine.Count);
+                if (lineItems.Length > 0)
                 {
-                    if (constants.IsColumn || firstLine[i].AlignSelf == AlignItems.Baseline)
+                    if (constants.IsColumn)
                     {
-                        chosen = i;
-                        break;
+                        // For column containers the baseline is generated from the startmost item in the line, which for
+                        // reverse-direction containers is the last item in flex order.
+                        firstVerticalBaseline = (constants.Dir.IsReverse() ? lineItems[^1] : lineItems[0]).Baseline;
+                    }
+                    else
+                    {
+                        firstVerticalBaseline = lineItems[0].Baseline;
+                        foreach (ref readonly var item in lineItems)
+                        {
+                            if (item.ParticipatesInBaselineAlignment(constants.Dir))
+                            {
+                                firstVerticalBaseline = item.Baseline;
+                                break;
+                            }
+                        }
                     }
                 }
-
-                ref readonly var child = ref firstLine[chosen];
-                var offsetVertical = constants.IsRow ? child.OffsetCross : child.OffsetMain;
-                firstVerticalBaseline = offsetVertical + child.Baseline;
             }
 
-            return LayoutOutput.FromSizesAndBaselines(
-                constants.ContainerSize,
-                inflowContentSize.F32Max(absoluteContentSize),
-                new Point<float?>(null, firstVerticalBaseline));
+            return LayoutOutput.FromSizesAndBaselines(constants.ContainerSize, Baselines.FromFirst(firstVerticalBaseline)) with
+            {
+                OofPositioningArea = new OofPositioningArea(absolutePositionArea, absolutePositionOffset),
+            };
         }
         finally
         {
@@ -260,23 +304,34 @@ public sealed partial class LayoutTree
         }
     }
 
-    private static AlgoConstants ComputeFlexConstants(in LayoutStyle style, Size<float?> knownDimensions, Size<float?> parentSize)
+    private static bool MainAxisIsRequestedAxis(FlexDirection dir, RequestedAxis axis) => axis switch
+    {
+        RequestedAxis.Horizontal => dir.IsRow(),
+        RequestedAxis.Vertical => dir.IsColumn(),
+        RequestedAxis.Both => false,
+        _ => throw new ArgumentOutOfRangeException(nameof(axis)),
+    };
+
+    private static AlignItemsKeyword ResolveNormalAlignment(AlignItemsKeyword alignment) =>
+        alignment == AlignItemsKeyword.Normal ? AlignItemsKeyword.Stretch : alignment;
+
+    private static AlgoConstants ComputeFlexConstants(in LayoutStyle style, Size<float?> knownDimensions, Size<bool> knownDimensionsAreDefinite, Size<float?> parentSize)
     {
         var dir = style.FlexDirection;
-        var isRow = dir.IsRow();
-        var isWrap = style.FlexWrap is FlexWrap.Wrap or FlexWrap.WrapReverse;
-        var isWrapReverse = style.FlexWrap == FlexWrap.WrapReverse;
-
         var aspectRatio = style.AspectRatio;
-        var margin = style.Margin.ResolveOrZero(parentSize.Width);
         var padding = style.Padding.ResolveOrZero(parentSize.Width);
         var border = style.Border.ResolveOrZero(parentSize.Width);
         var paddingBorderSum = padding.SumAxes().Add(border.SumAxes());
         var boxSizingAdjustment = style.BoxSizing == BoxSizing.ContentBox ? paddingBorderSum : default;
 
-        var alignItems = style.AlignItems ?? AlignItems.Stretch;
-        var alignContent = style.AlignContent ?? AlignContent.Stretch;
+        // `normal` behaves as `stretch` for flex items, and for flex containers' align-content. In the main axis
+        // `stretch` behaves as `flex-start`, so a `normal` justify-content is resolved straight to `flex-start`
+        // (https://www.w3.org/TR/css-align-3/#distribution-flex).
+        var alignItems = ResolveNormalAlignment(style.AlignItems.Keyword());
+        var alignContent = style.AlignContent.Keyword() is var ac && ac == AlignContentKeyword.Normal ? AlignContentKeyword.Stretch : ac;
+        var justifyContent = style.JustifyContent.Keyword() is var jc && jc == AlignContentKeyword.Normal ? AlignContentKeyword.FlexStart : jc;
 
+        // Scrollbar gutters are reserved in the opposite axis to the one that scrolls.
         var scrollbarGutter = LayoutMath.ScrollbarGutter(style);
         var contentBoxInset = padding.Add(border);
         contentBoxInset = contentBoxInset with
@@ -284,40 +339,70 @@ public sealed partial class LayoutTree
             Right = contentBoxInset.Right + scrollbarGutter.X,
             Bottom = contentBoxInset.Bottom + scrollbarGutter.Y,
         };
+        var paddingBoxInset = border with
+        {
+            Right = border.Right + scrollbarGutter.X,
+            Bottom = border.Bottom + scrollbarGutter.Y,
+        };
 
         var nodeOuterSize = knownDimensions;
         var nodeInnerSize = nodeOuterSize.MaybeSub(contentBoxInset.SumAxes());
-        var gap = style.Gap.ResolveOrZero(new Size<float?>(nodeInnerSize.Width ?? 0f, nodeInnerSize.Height ?? 0f));
+        var knownMainSizeIsDefinite = knownDimensionsAreDefinite.Main(dir);
+        var knownCrossSizeIsDefinite = knownDimensionsAreDefinite.Cross(dir);
 
         return new AlgoConstants
         {
             Dir = dir,
-            IsRow = isRow,
-            IsColumn = !isRow,
-            IsWrap = isWrap,
-            IsWrapReverse = isWrapReverse,
+            IsRow = dir.IsRow(),
+            IsColumn = dir.IsColumn(),
+            IsWrap = style.FlexWrap != FlexWrap.NoWrap,
+            IsWrapReverse = style.FlexWrap == FlexWrap.WrapReverse,
             MinSize = style.MinSize.MaybeResolve(parentSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
             MaxSize = style.MaxSize.MaybeResolve(parentSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
-            Margin = margin,
             Border = border,
-            Gap = gap,
+            Gap = style.Gap.ResolveOrZero(nodeInnerSize.Or(new Size<float?>(0f, 0f))),
             ContentBoxInset = contentBoxInset,
+            PaddingBoxInset = paddingBoxInset,
             ScrollbarGutter = scrollbarGutter,
             AlignItems = alignItems,
             AlignContent = alignContent,
-            JustifyContent = style.JustifyContent,
+            JustifyContent = justifyContent,
             NodeOuterSize = nodeOuterSize,
             NodeInnerSize = nodeInnerSize,
+            KnownMainSizeIsDefinite = knownMainSizeIsDefinite,
+            KnownCrossSizeIsDefinite = knownCrossSizeIsDefinite,
+            HasDefiniteMainSize = knownMainSizeIsDefinite && knownDimensions.Main(dir) is not null,
+            HasDefiniteCrossSize = knownCrossSizeIsDefinite && knownDimensions.Cross(dir) is not null,
             ContainerSize = default,
             InnerContainerSize = default,
         };
     }
 
+    private static Size<float> ResolveRelativeInset(Rect<float?> inset, in AlgoConstants constants)
+    {
+        var dir = constants.Dir;
+        var main = inset.MainStart(dir) ?? -inset.MainEnd(dir) ?? 0f;
+        var cross = inset.CrossStart(dir) ?? -inset.CrossEnd(dir) ?? 0f;
+        return default(Size<float>).WithMain(dir, main).WithCross(dir, cross);
+    }
+
     private int GenerateAnonymousFlexItems(NodeId node, in AlgoConstants constants, FlexItem[] items)
     {
+        // Percentage sizes of items resolve against the container's inner size, but only if that size is definite.
+        // A known size which is derived from the container's own content is treated as indefinite here.
+        var percentResolutionSize = constants.NodeInnerSize;
+        if (!constants.KnownMainSizeIsDefinite)
+        {
+            percentResolutionSize = percentResolutionSize.WithMain(constants.Dir, null);
+        }
+
+        if (!constants.KnownCrossSizeIsDefinite)
+        {
+            percentResolutionSize = percentResolutionSize.WithCross(constants.Dir, null);
+        }
+
         var count = 0;
         var childCount = ChildCountOf(node);
-        var innerSize = constants.NodeInnerSize;
         for (var index = 0; index < childCount; index++)
         {
             var child = ChildAt(node, index);
@@ -328,25 +413,27 @@ public sealed partial class LayoutTree
             }
 
             var aspectRatio = childStyle.AspectRatio;
-            var padding = childStyle.Padding.ResolveOrZero(innerSize.Width);
-            var border = childStyle.Border.ResolveOrZero(innerSize.Width);
-            var pbSum = padding.Add(border).SumAxes();
-            var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? pbSum : default;
+            var padding = childStyle.Padding.ResolveOrZero(constants.NodeInnerSize.Width);
+            var border = childStyle.Border.ResolveOrZero(constants.NodeInnerSize.Width);
+            var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? padding.Add(border).SumAxes() : default;
             var margin = childStyle.Margin;
-
             items[count++] = new FlexItem
             {
                 Node = child,
                 Order = index,
-                Size = childStyle.Size.MaybeResolve(innerSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
-                MinSize = childStyle.MinSize.MaybeResolve(innerSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
-                MaxSize = childStyle.MaxSize.MaybeResolve(innerSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
-                Inset = childStyle.Inset.MaybeResolve(innerSize),
-                Margin = margin.ResolveOrZero(innerSize.Width),
+                Size = childStyle.Size.MaybeResolve(percentResolutionSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
+                SizeStyle = childStyle.Size,
+                MinSize = childStyle.MinSize.MaybeResolve(percentResolutionSize).MaybeAdd(boxSizingAdjustment),
+                MaxSize = childStyle.MaxSize.MaybeResolve(percentResolutionSize).MaybeAdd(boxSizingAdjustment),
+                AspectRatio = aspectRatio,
+                RelativeInset = childStyle.Position == Position.Relative
+                    ? ResolveRelativeInset(childStyle.Inset.MaybeResolve(constants.NodeInnerSize), constants)
+                    : default,
+                Margin = margin.ResolveOrZero(constants.NodeInnerSize.Width),
                 MarginIsAuto = new Rect<bool>(margin.Left.IsAuto, margin.Right.IsAuto, margin.Top.IsAuto, margin.Bottom.IsAuto),
                 Padding = padding,
                 Border = border,
-                AlignSelf = childStyle.AlignSelf is { } alignSelf ? ToAlignItems(alignSelf) : constants.AlignItems,
+                AlignSelf = ResolveNormalAlignment(childStyle.AlignSelf.Keyword() ?? constants.AlignItems),
                 Overflow = childStyle.Overflow,
                 ScrollbarWidth = childStyle.ScrollbarWidth,
                 FlexGrow = childStyle.FlexGrow,
@@ -357,14 +444,15 @@ public sealed partial class LayoutTree
         return count;
     }
 
-    private static Size<AvailableSpace> DetermineAvailableSpace(Size<float?> knownDimensions, Size<AvailableSpace> outer, in AlgoConstants constants)
+    private static Size<AvailableSpace> DetermineFlexAvailableSpace(Size<float?> knownDimensions, Size<AvailableSpace> outerAvailableSpace, in AlgoConstants constants)
     {
+        // Note: min/max/preferred size styles have already been applied to known_dimensions in ComputeFlexboxLayout.
         var width = knownDimensions.Width is { } nodeWidth
-            ? AvailableSpace.Definite(nodeWidth - constants.ContentBoxInset.HorizontalSum())
-            : outer.Width.MaybeSub(constants.Margin.HorizontalSum()).MaybeSub(constants.ContentBoxInset.HorizontalSum());
+            ? AvailableSpace.Definite(LayoutMath.Max(nodeWidth - constants.ContentBoxInset.HorizontalSum(), 0f))
+            : outerAvailableSpace.Width.MaybeSub(constants.ContentBoxInset.HorizontalSum()).MaybeMax(0f);
         var height = knownDimensions.Height is { } nodeHeight
-            ? AvailableSpace.Definite(nodeHeight - constants.ContentBoxInset.VerticalSum())
-            : outer.Height.MaybeSub(constants.Margin.VerticalSum()).MaybeSub(constants.ContentBoxInset.VerticalSum());
+            ? AvailableSpace.Definite(LayoutMath.Max(nodeHeight - constants.ContentBoxInset.VerticalSum(), 0f))
+            : outerAvailableSpace.Height.MaybeSub(constants.ContentBoxInset.VerticalSum()).MaybeMax(0f);
         return new Size<AvailableSpace>(width, height);
     }
 
@@ -379,71 +467,69 @@ public sealed partial class LayoutTree
             var crossAxisParentSize = constants.NodeInnerSize.Cross(dir);
             var childParentSize = AxisHelpers.FromCross(dir, crossAxisParentSize);
 
-            // Available space for child sizing.
-            var crossAxisMarginSum = constants.Margin.CrossAxisSum(dir);
-            var childMinCross = child.MinSize.Cross(dir).MaybeAdd(crossAxisMarginSum);
-            var childMaxCross = child.MaxSize.Cross(dir).MaybeAdd(crossAxisMarginSum);
+            // Available space for child sizing (excluding the child's margins). Min/max sizes transferred through the
+            // aspect ratio are taken into account here (https://github.com/w3c/csswg-drafts/issues/10997).
+            var transferredMinSize = child.MinSize.MaybeApplyAspectRatio(child.AspectRatio);
+            var transferredMaxSize = child.MaxSize.MaybeApplyAspectRatio(child.AspectRatio);
+            var childMinCross = transferredMinSize.Cross(dir);
+            var childMaxCross = transferredMaxSize.Cross(dir);
+
+            // Clamp available space by min- and max- size.
             var crossAvailable = availableSpace.Cross(dir);
             var crossAxisAvailableSpace = crossAvailable.Kind switch
             {
-                AvailableSpaceKind.Definite => AvailableSpace.Definite((crossAxisParentSize ?? crossAvailable.Value).MaybeClamp(childMinCross, childMaxCross)),
+                AvailableSpaceKind.Definite => AvailableSpace.Definite(
+                    LayoutMath.Max((crossAxisParentSize ?? crossAvailable.Value) - child.Margin.CrossAxisSum(dir), 0f)
+                        .MaybeClamp(childMinCross, childMaxCross)),
                 AvailableSpaceKind.MinContent => childMinCross is { } min ? AvailableSpace.Definite(min) : AvailableSpace.MinContent,
                 AvailableSpaceKind.MaxContent => childMaxCross is { } max ? AvailableSpace.Definite(max) : AvailableSpace.MaxContent,
                 _ => throw new InvalidOperationException("invalid available space"),
             };
 
             // Known dimensions for child sizing.
+            var childCrossSizeIsDefinite = child.Size.Cross(dir) is not null;
             var childKnownDimensions = child.Size.WithMain(dir, null);
-            if (child.AlignSelf == AlignItems.Stretch
+            // Clamp the definite cross size by the cross min/max sizes so that sizes transferred through an aspect
+            // ratio are based on the used cross size.
+            childKnownDimensions = childKnownDimensions.WithCross(
+                dir,
+                childKnownDimensions.Cross(dir).MaybeClamp(transferredMinSize.Cross(dir), transferredMaxSize.Cross(dir)));
+            if (child.AlignSelf == AlignItemsKeyword.Stretch
                 && !child.MarginIsAuto.CrossStart(dir)
                 && !child.MarginIsAuto.CrossEnd(dir)
                 && childKnownDimensions.Cross(dir) is null)
             {
-                childKnownDimensions = childKnownDimensions.WithCross(dir, crossAxisAvailableSpace.AsOption().MaybeSub(child.Margin.CrossAxisSum(dir)));
+                childKnownDimensions = childKnownDimensions.WithCross(dir, crossAxisAvailableSpace.AsOption());
+                // The cross size of a stretched item is definite if the container has a definite cross size
+                // (https://www.w3.org/TR/css-flexbox-1/#definite-sizes).
+                childCrossSizeIsDefinite = !constants.IsWrap && constants.HasDefiniteCrossSize && crossAxisParentSize is not null;
             }
 
-            var containerWidth = constants.NodeInnerSize.Main(dir);
-            var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox
-                ? childStyle.Padding.ResolveOrZero(containerWidth).Add(childStyle.Border.ResolveOrZero(containerWidth)).SumAxes().Main(dir)
-                : 0f;
-            var flexBasis = childStyle.FlexBasis.MaybeResolve(containerWidth).MaybeAdd(boxSizingAdjustment);
+            var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? child.Padding.Add(child.Border).SumAxes().Main(dir) : 0f;
 
-            // A. If the item has a definite used flex basis, that's the flex base size.
-            // B. (aspect ratio) handled by the size resolution above.
-            // C-E. Otherwise size the item into the available space using its used flex basis of content.
-            if ((flexBasis ?? child.Size.Main(dir)) is { } definiteBasis)
-            {
-                child.FlexBasis = definiteBasis;
-            }
-            else
-            {
-                var mainAvailable = availableSpace.Main(dir).Kind == AvailableSpaceKind.MinContent
-                    ? AvailableSpace.MinContent
-                    : AvailableSpace.MaxContent;
-                var childAvailableSpace = LayoutSize.MaxContent.WithMain(dir, mainAvailable).WithCross(dir, crossAxisAvailableSpace);
-                child.FlexBasis = MeasureChildSize(
-                    child.Node,
-                    childKnownDimensions,
-                    childParentSize,
-                    childAvailableSpace,
-                    SizingMode.ContentSize,
-                    dir.MainAxis(),
-                    default);
-            }
+            // Percentage flex basis values resolve against the container's inner main size, but only if that size is
+            // definite.
+            var percentResolutionMainSize = constants.KnownMainSizeIsDefinite ? constants.NodeInnerSize.Main(dir) : null;
+            var flexBasisStyle = childStyle.FlexBasis;
+            var flexBasis = flexBasisStyle.MaybeResolve(percentResolutionMainSize).MaybeAdd(boxSizingAdjustment);
 
-            // Floor flex-basis by the padding + border sum (box-sizing: border-box).
+            child.FlexBasis = ComputeFlexBasis(ref child, constants, availableSpace, flexBasis, flexBasisStyle.IsAuto, childCrossSizeIsDefinite, childKnownDimensions, childParentSize, crossAxisAvailableSpace);
+
+            // Floor flex-basis by the padding_border_sum (floors inner_flex_basis at zero). This matches Chrome and
+            // Firefox, although the spec says the content box should not be floored when calculating the flex basis.
             var paddingBorderSum = child.Padding.MainAxisSum(dir) + child.Border.MainAxisSum(dir);
             child.FlexBasis = LayoutMath.Max(child.FlexBasis, paddingBorderSum);
 
-            // The hypothetical main size is the item's flex base size clamped by its used min and max main sizes
-            // (and flooring the content box size at zero).
-            child.InnerFlexBasis = child.FlexBasis - child.Padding.MainAxisSum(dir) - child.Border.MainAxisSum(dir);
+            // The hypothetical main size is the item's flex base size clamped according to its used min and max main
+            // sizes (and flooring the content box size at zero).
+            child.InnerFlexBasis = child.FlexBasis - paddingBorderSum;
 
             var paddingBorderAxesSums = child.Padding.Add(child.Border).SumAxes();
-            // 4.5. Automatic minimum size of flex items: zero for scroll containers.
-            var overflowMin = new Size<float?>(child.Overflow.X.MaybeIntoAutomaticMinSize(), child.Overflow.Y.MaybeIntoAutomaticMinSize());
-            var styleMinMainSize = child.MinSize.Or(overflowMin).Main(dir);
 
+            // The parent size is not set in the main axis for the min-content contribution, as percentage sizes in an
+            // axis should not contribute to a min-content contribution in that same axis
+            // (https://drafts.csswg.org/css-sizing-3/#min-percentage-contribution).
+            var styleMinMainSize = child.MinSize.Main(dir) ?? child.Overflow.Main(dir).MaybeIntoAutomaticMinSize();
             if (styleMinMainSize is { } styleMin)
             {
                 child.ResolvedMinimumMainSize = styleMin;
@@ -460,41 +546,115 @@ public sealed partial class LayoutTree
                     dir.MainAxis(),
                     default);
 
-                // 4.5. The content-based minimum size is the min-content size clamped by the specified and max
-                // main sizes.
-                var clamped = minContentMainSize.MaybeMin(child.Size.Main(dir)).MaybeMin(child.MaxSize.Main(dir));
-                child.ResolvedMinimumMainSize = clamped.MaybeMax(paddingBorderAxesSums.Main(dir));
+                // 4.5. Automatic Minimum Size of Flex Items (https://www.w3.org/TR/css-flexbox-1/#min-size-auto).
+                var clampedMinContentSize = minContentMainSize.MaybeMin(child.Size.Main(dir)).MaybeMin(transferredMaxSize.Main(dir));
+                child.ResolvedMinimumMainSize = clampedMinContentSize.MaybeMax(paddingBorderAxesSums.Main(dir));
             }
 
-            var hypotheticalInnerMinMain = child.ResolvedMinimumMainSize.MaybeMax(paddingBorderAxesSums.Main(dir));
-            var hypotheticalInnerSize = child.FlexBasis.MaybeClamp(hypotheticalInnerMinMain, child.MaxSize.Main(dir));
+            // Sizes transferred through the aspect ratio clamp the hypothetical main size, but do not participate in
+            // resolving flexible lengths or clamping the final size (https://github.com/w3c/csswg-drafts/issues/10997).
+            var hypotheticalInnerMinMain = child.ResolvedMinimumMainSize
+                .MaybeMax(transferredMinSize.Main(dir))
+                .MaybeMax(paddingBorderAxesSums.Main(dir));
+            var hypotheticalInnerSize = child.FlexBasis.MaybeClamp(hypotheticalInnerMinMain, transferredMaxSize.Main(dir));
             var hypotheticalOuterSize = hypotheticalInnerSize + child.Margin.MainAxisSum(dir);
-
             child.HypotheticalInnerSize = child.HypotheticalInnerSize.WithMain(dir, hypotheticalInnerSize);
             child.HypotheticalOuterSize = child.HypotheticalOuterSize.WithMain(dir, hypotheticalOuterSize);
         }
     }
 
-    private static int CollectFlexLines(in AlgoConstants constants, Size<AvailableSpace> availableSpace, ReadOnlySpan<FlexItem> items, FlexLine[] lines)
+    private float ComputeFlexBasis(
+        ref FlexItem child,
+        in AlgoConstants constants,
+        Size<AvailableSpace> availableSpace,
+        float? flexBasis,
+        bool flexBasisIsAuto,
+        bool childCrossSizeIsDefinite,
+        Size<float?> childKnownDimensions,
+        Size<float?> childParentSize,
+        AvailableSpace crossAxisAvailableSpace)
     {
-        if (!constants.IsWrap)
+        var dir = constants.Dir;
+
+        // A. If the item has a definite used flex basis, that's the flex base size.
+        var mainSize = child.Size.Main(dir);
+        if ((flexBasis ?? (flexBasisIsAuto ? mainSize : null)) is { } definiteBasis)
+        {
+            child.FlexBasisIsDefinite = true;
+            return definiteBasis;
+        }
+
+        // B. If the flex item has an intrinsic aspect ratio, a used flex basis of content, and a definite cross size,
+        //    then the flex base size is calculated from its inner cross size and the flex item's intrinsic aspect
+        //    ratio (and is therefore definite).
+        if (childCrossSizeIsDefinite && child.AspectRatio is { } ratio && childKnownDimensions.Cross(dir) is { } cross)
+        {
+            child.FlexBasisIsDefinite = true;
+            return dir.IsRow() ? cross * ratio : cross / ratio;
+        }
+
+        // C/D: covered by E, which passes the available space constraint through to the child size computation.
+
+        // E. Otherwise, size the item into the available space using its used flex basis in place of its main size,
+        //    treating a value of content as max-content. If a cross size is needed to determine the main size (e.g.
+        //    when the flex item's main size is in its block axis) and the flex item's cross size is auto and not
+        //    definite, in this calculation use fit-content as the flex item's cross size. The flex base size is the
+        //    item's resulting main size.
+        var childAvailableSpace = LayoutSize.MaxContent
+            .WithMain(dir, availableSpace.Main(dir).Kind == AvailableSpaceKind.MinContent ? AvailableSpace.MinContent : AvailableSpace.MaxContent)
+            .WithCross(dir, crossAxisAvailableSpace);
+        return MeasureChildSize(
+            child.Node,
+            childKnownDimensions,
+            childParentSize,
+            childAvailableSpace,
+            SizingMode.ContentSize,
+            dir.MainAxis(),
+            default);
+    }
+
+    private static int CollectFlexLines(in AlgoConstants constants, Size<AvailableSpace> availableSpace, Span<FlexItem> items, FlexLine[] lines)
+    {
+        // Wrapping into multiple lines requires a definite main size. If the container's known main size is derived
+        // from its own content (and is thus indefinite) then all items are collected into a single flex line, matching
+        // how the container was sized under a min/max-content constraint.
+        if (!constants.IsWrap || !constants.KnownMainSizeIsDefinite)
         {
             lines[0] = new FlexLine { Start = 0, Count = items.Length };
             return 1;
         }
 
-        var mainAxisAvailableSpace = constants.MaxSize.Main(constants.Dir) is { } maxSize
-            ? AvailableSpace.Definite((availableSpace.Main(constants.Dir).AsOption() ?? maxSize).MaybeMax(constants.MinSize.Main(constants.Dir)))
-            : availableSpace.Main(constants.Dir);
+        var dir = constants.Dir;
+        AvailableSpace mainAxisAvailableSpace;
+        if (constants.MaxSize.Main(dir) is { } maxSize)
+        {
+            var available = availableSpace.Main(dir).AsOption() ?? maxSize;
+            // If the container's main size is not definite then it is at most the max main size, so the max size (and
+            // not the available space) is the limit that items wrap against.
+            available = constants.HasDefiniteMainSize ? available : MathF.Min(available, maxSize);
+            mainAxisAvailableSpace = AvailableSpace.Definite(available.MaybeMax(constants.MinSize.Main(dir)));
+        }
+        else if (!dir.IsRow() && !constants.HasDefiniteMainSize && availableSpace.Main(dir).IsDefinite)
+        {
+            // A column container's automatic main size is content-based, so definite available space handed down by
+            // an ancestor does not constrain where its lines wrap. Automatic widths resolve against available space,
+            // so rows do wrap against it.
+            mainAxisAvailableSpace = AvailableSpace.MaxContent;
+        }
+        else
+        {
+            mainAxisAvailableSpace = availableSpace.Main(dir);
+        }
 
         switch (mainAxisAvailableSpace.Kind)
         {
-            // Under max-content, every item fits on one line.
+            // If we're sizing under a max-content constraint then the flex items will never wrap.
             case AvailableSpaceKind.MaxContent:
                 lines[0] = new FlexLine { Start = 0, Count = items.Length };
                 return 1;
 
-            // Under min-content, every item is on its own line.
+            // If flex-wrap is Wrap and we're sizing under a min-content constraint, then we take every possible
+            // wrapping opportunity and place each item in its own line.
             case AvailableSpaceKind.MinContent:
                 for (var i = 0; i < items.Length; i++)
                 {
@@ -504,25 +664,23 @@ public sealed partial class LayoutTree
                 return items.Length;
 
             case AvailableSpaceKind.Definite:
-            {
-                var available = mainAxisAvailableSpace.Value;
-                var mainAxisGap = constants.Gap.Main(constants.Dir);
+                var limit = mainAxisAvailableSpace.Value;
+                var mainAxisGap = constants.Gap.Main(dir);
                 var lineCount = 0;
                 var start = 0;
                 while (start < items.Length)
                 {
-                    // Each item is added to the line until the line would overflow; a line always holds at least
-                    // one item.
+                    // Find the index of the first item in the next line (or the end if all remaining items fit).
                     var lineLength = 0f;
                     var end = items.Length;
-                    for (var i = start; i < items.Length; i++)
+                    for (var idx = start; idx < items.Length; idx++)
                     {
-                        var idx = i - start;
-                        var gapContribution = idx == 0 ? 0f : mainAxisGap;
-                        lineLength += items[i].HypotheticalOuterSize.Main(constants.Dir) + gapContribution;
-                        if (lineLength > available && idx != 0)
+                        // Gaps only occur between items, so the first item in the line does not contribute a gap.
+                        var gapContribution = idx == start ? 0f : mainAxisGap;
+                        lineLength += items[idx].HypotheticalOuterSize.Main(dir) + gapContribution;
+                        if (lineLength > limit && idx != start)
                         {
-                            end = i;
+                            end = idx;
                             break;
                         }
                     }
@@ -531,12 +689,30 @@ public sealed partial class LayoutTree
                     start = end;
                 }
 
+                // Rust's loop never runs for zero items and returns no lines.
                 return lineCount;
-            }
 
             default:
                 throw new InvalidOperationException("invalid available space");
         }
+    }
+
+    private static Size<bool> ItemKnownDimensionDefiniteness(in AlgoConstants constants, in FlexItem item)
+    {
+        var dir = constants.Dir;
+        bool heightIsDefinite;
+        if (dir.IsRow())
+        {
+            var hasCrossAutoMargins = item.MarginIsAuto.CrossStart(dir) || item.MarginIsAuto.CrossEnd(dir);
+            var isStretched = !hasCrossAutoMargins && item.AlignSelf == AlignItemsKeyword.Stretch && item.SizeStyle.Cross(dir).IsAuto;
+            heightIsDefinite = isStretched || item.Size.Cross(dir) is not null;
+        }
+        else
+        {
+            heightIsDefinite = constants.HasDefiniteMainSize || item.FlexBasisIsDefinite;
+        }
+
+        return new Size<bool>(true, heightIsDefinite);
     }
 
     private void DetermineContainerMainSize(Size<AvailableSpace> availableSpace, Span<FlexItem> items, Span<FlexLine> lines, ref AlgoConstants constants)
@@ -552,71 +728,72 @@ public sealed partial class LayoutTree
         else
         {
             var mainAvailable = availableSpace.Main(dir);
-            switch (mainAvailable.Kind)
+            if (mainAvailable.IsDefinite)
             {
-                case AvailableSpaceKind.Definite:
-                {
-                    var longestLineLength = LongestLineLength(items, lines, constants);
-                    var size = longestLineLength + mainContentBoxInset;
-                    outerMainSize = lines.Length > 1 ? LayoutMath.Max(size, mainAvailable.Value) : size;
-                    break;
-                }
-
-                case AvailableSpaceKind.MinContent when constants.IsWrap:
-                    outerMainSize = LongestLineLength(items, lines, constants) + mainContentBoxInset;
-                    break;
-
-                case AvailableSpaceKind.MinContent:
-                case AvailableSpaceKind.MaxContent:
-                    outerMainSize = IntrinsicMainSize(availableSpace, items, lines, constants) + mainContentBoxInset;
-                    break;
-
-                default:
-                    throw new InvalidOperationException("invalid available space");
+                var longestLineLength = LongestFlexLineLength(items, lines, constants);
+                var size = longestLineLength + mainContentBoxInset;
+                outerMainSize = lines.Length > 1 ? LayoutMath.Max(size, mainAvailable.Value) : size;
+            }
+            else if (mainAvailable.Kind == AvailableSpaceKind.MinContent && constants.IsWrap)
+            {
+                outerMainSize = LongestFlexLineLength(items, lines, constants) + mainContentBoxInset;
+            }
+            else
+            {
+                outerMainSize = IntrinsicFlexMainSize(availableSpace, items, lines, constants) + mainContentBoxInset;
             }
         }
 
-        outerMainSize = outerMainSize
-            .MaybeClamp(constants.MinSize.Main(dir), constants.MaxSize.Main(dir))
-            .MaybeMax(mainContentBoxInset - constants.ScrollbarGutter.Main(dir));
-
+        outerMainSize = LayoutMath.Max(
+            outerMainSize.MaybeClamp(constants.MinSize.Main(dir), constants.MaxSize.Main(dir)),
+            mainContentBoxInset - constants.ScrollbarGutter.Main(dir));
         var innerMainSize = LayoutMath.Max(outerMainSize - mainContentBoxInset, 0f);
         constants.ContainerSize = constants.ContainerSize.WithMain(dir, outerMainSize);
         constants.InnerContainerSize = constants.InnerContainerSize.WithMain(dir, innerMainSize);
         constants.NodeInnerSize = constants.NodeInnerSize.WithMain(dir, innerMainSize);
     }
 
-    private static float LongestLineLength(ReadOnlySpan<FlexItem> items, ReadOnlySpan<FlexLine> lines, in AlgoConstants constants)
+    private static float LongestFlexLineLength(Span<FlexItem> items, Span<FlexLine> lines, in AlgoConstants constants)
     {
         var dir = constants.Dir;
-        var longest = 0f;
-        var any = false;
+        var mainAxisGap = constants.Gap.Main(dir);
+        float? longest = null;
         foreach (ref readonly var line in lines)
         {
-            var lineMainAxisGap = SumAxisGaps(constants.Gap.Main(dir), line.Count);
-            var totalTargetSize = 0f;
+            var total = 0f;
             foreach (ref readonly var child in items.Slice(line.Start, line.Count))
             {
                 var paddingBorderSum = child.Padding.Add(child.Border).MainAxisSum(dir);
-                totalTargetSize += LayoutMath.Max(
-                    child.FlexBasis.MaybeMax(child.MinSize.Main(dir)) + child.Margin.MainAxisSum(dir),
-                    paddingBorderSum);
+                total += LayoutMath.Max(child.FlexBasis.MaybeMax(child.MinSize.Main(dir)) + child.Margin.MainAxisSum(dir), paddingBorderSum);
             }
 
-            var length = totalTargetSize + lineMainAxisGap;
-            longest = !any || length >= longest ? length : longest;
-            any = true;
+            var length = total + AlignmentMath.SumAxisGaps(mainAxisGap, line.Count);
+            // max_by(total_cmp): the last of equal maxima.
+            if (longest is not { } l || TotalCmp(length, l) >= 0)
+            {
+                longest = length;
+            }
         }
 
-        return longest;
+        return longest ?? 0f;
     }
 
-    private float IntrinsicMainSize(Size<AvailableSpace> availableSpace, Span<FlexItem> items, ReadOnlySpan<FlexLine> lines, in AlgoConstants constants)
+    /// <summary>Rust's <c>f32::total_cmp</c>.</summary>
+    private static int TotalCmp(float a, float b)
     {
-        // Determine the main size of the container under min- or max-content constraints: the largest sum of
-        // the items' content contributions (https://www.w3.org/TR/css-flexbox-1/#intrinsic-main-sizes).
+        var left = BitConverter.SingleToInt32Bits(a);
+        var right = BitConverter.SingleToInt32Bits(b);
+        left ^= (int)((uint)(left >> 31) >> 1);
+        right ^= (int)((uint)(right >> 31) >> 1);
+        return left.CompareTo(right);
+    }
+
+    private float IntrinsicFlexMainSize(Size<AvailableSpace> availableSpace, Span<FlexItem> items, Span<FlexLine> lines, in AlgoConstants constants)
+    {
         var dir = constants.Dir;
-        var mainContentBoxInset = constants.ContentBoxInset.MainAxisSum(dir);
+
+        // The flex container's max-content size is the largest sum of the afore-calculated sizes of all items within a
+        // single line.
         var mainSize = 0f;
         foreach (ref readonly var line in lines)
         {
@@ -624,98 +801,141 @@ public sealed partial class LayoutTree
             foreach (ref var item in lineItems)
             {
                 var styleMin = item.MinSize.Main(dir);
+                var marginSum = item.Margin.MainAxisSum(dir);
                 var stylePreferred = item.Size.Main(dir);
                 var styleMax = item.MaxSize.Main(dir);
 
-                // The spec says to clamp by the flex basis when the item cannot grow or shrink.
-                var clampingBasis = ((float?)item.FlexBasis).MaybeMax(stylePreferred);
+                // For row containers this matches both Chrome and Firefox as of 9th March 2023. For column containers
+                // the flex base size alone is the clamping basis (as the spec says).
+                float? clampingBasis = constants.IsRow ? ((float?)item.FlexBasis).MaybeMax(stylePreferred) : item.FlexBasis;
                 var flexBasisMin = item.FlexShrink == 0f ? clampingBasis : null;
                 var flexBasisMax = item.FlexGrow == 0f ? clampingBasis : null;
-
                 var minMainSize = LayoutMath.Max(
-                    (styleMin.MaybeMax(flexBasisMin) ?? flexBasisMin) ?? item.ResolvedMinimumMainSize,
+                    styleMin.MaybeMax(flexBasisMin) ?? flexBasisMin ?? item.ResolvedMinimumMainSize,
                     item.ResolvedMinimumMainSize);
-                var maxMainSize = (styleMax.MaybeMin(flexBasisMax) ?? flexBasisMax) ?? float.PositiveInfinity;
+                var maxMainSize = styleMax.MaybeMin(flexBasisMax) ?? flexBasisMax ?? float.PositiveInfinity;
 
                 float contentContribution;
                 if (stylePreferred is { } pref && (maxMainSize <= minMainSize || maxMainSize <= pref))
                 {
-                    // If the clamping values are such that max <= min, we can avoid measuring the child.
-                    contentContribution = LayoutMath.Max(LayoutMath.Min(pref, maxMainSize), minMainSize) + item.Margin.MainAxisSum(dir);
+                    // If the clamping values are such that max <= min, then we can avoid the expensive step of
+                    // computing the content size as we know that the clamping values will override it anyway.
+                    contentContribution = LayoutMath.Max(MathF.Min(pref, maxMainSize), minMainSize) + marginSum;
                 }
                 else if (maxMainSize <= minMainSize)
                 {
-                    contentContribution = minMainSize + item.Margin.MainAxisSum(dir);
+                    contentContribution = minMainSize + marginSum;
                 }
                 else if (item.IsScrollContainer)
                 {
-                    // Scroll containers contribute their flex basis.
-                    contentContribution = item.FlexBasis + item.Margin.MainAxisSum(dir);
+                    contentContribution = item.FlexBasis + marginSum;
+                }
+                else if (stylePreferred is { } preferred)
+                {
+                    // A definite preferred main size is the item's content contribution (an inherent-size measure of the
+                    // item would return it), floored by its main-axis padding and border, so measuring can be skipped.
+                    var itemPbMain = item.Padding.MainAxisSum(dir) + item.Border.MainAxisSum(dir);
+                    var innerMainSize = LayoutMath.Max(preferred, itemPbMain);
+                    contentContribution = constants.IsRow
+                        ? (innerMainSize + marginSum).MaybeClamp(styleMin, styleMax)
+                        : (LayoutMath.Max(innerMainSize, item.FlexBasis) + marginSum).MaybeClamp(styleMin, styleMax);
                 }
                 else
                 {
-                    // Else compute the min- or max-content size and apply the clamping.
+                    // Parent size for child sizing.
                     var crossAxisParentSize = constants.NodeInnerSize.Cross(dir);
-                    var crossAxisMarginSum = constants.Margin.CrossAxisSum(dir);
-                    var childMinCross = item.MinSize.Cross(dir).MaybeAdd(crossAxisMarginSum);
-                    var childMaxCross = item.MaxSize.Cross(dir).MaybeAdd(crossAxisMarginSum);
+                    // Available space for child sizing (excluding the child's margins).
                     var crossAvailable = availableSpace.Cross(dir);
                     if (crossAvailable.IsDefinite)
                     {
-                        crossAvailable = AvailableSpace.Definite(crossAxisParentSize ?? crossAvailable.Value);
+                        crossAvailable = AvailableSpace.Definite(LayoutMath.Max((crossAxisParentSize ?? crossAvailable.Value) - item.Margin.CrossAxisSum(dir), 0f));
                     }
 
-                    var crossAxisAvailableSpace = crossAvailable.MaybeClamp(childMinCross, childMaxCross);
+                    var crossAxisAvailableSpace = crossAvailable.MaybeClamp(item.MinSize.Cross(dir), item.MaxSize.Cross(dir));
                     var childAvailableSpace = availableSpace.WithCross(dir, crossAxisAvailableSpace);
 
+                    // Known dimensions for child sizing, with the definite cross size clamped by the cross min/max
+                    // sizes as DetermineFlexBaseSize does (an item measured wider than its max-width wraps onto fewer
+                    // lines and under-reports its height).
                     var childKnownDimensions = item.Size.WithMain(dir, null);
-                    if (item.AlignSelf == AlignItems.Stretch && childKnownDimensions.Cross(dir) is null)
+                    var transferredMinSize = item.MinSize.MaybeApplyAspectRatio(item.AspectRatio);
+                    var transferredMaxSize = item.MaxSize.MaybeApplyAspectRatio(item.AspectRatio);
+                    childKnownDimensions = childKnownDimensions.WithCross(
+                        dir,
+                        childKnownDimensions.Cross(dir).MaybeClamp(transferredMinSize.Cross(dir), transferredMaxSize.Cross(dir)));
+                    if (item.AlignSelf == AlignItemsKeyword.Stretch && childKnownDimensions.Cross(dir) is null)
                     {
-                        childKnownDimensions = childKnownDimensions.WithCross(dir, crossAxisAvailableSpace.AsOption().MaybeSub(item.Margin.CrossAxisSum(dir)));
+                        childKnownDimensions = childKnownDimensions.WithCross(dir, crossAxisAvailableSpace.AsOption());
                     }
 
-                    var contentMainSize = MeasureChildSize(
+                    // Either the min- or max- content size depending on which constraint we are sizing under.
+                    var measuredMainSize = MeasureChildSize(
                         item.Node,
                         childKnownDimensions,
                         constants.NodeInnerSize,
                         childAvailableSpace,
-                        SizingMode.InherentSize,
+                        SizingMode.ContentSize,
                         dir.MainAxis(),
-                        default) + item.Margin.MainAxisSum(dir);
+                        default);
 
-                    // Intrinsic sizes of column containers additionally floor at the flex basis.
+                    // A known cross size is transferred through the item's aspect ratio and floors the measured
+                    // content size.
+                    float? transferredMainSize = item.AspectRatio is { } ratio && childKnownDimensions.Cross(dir) is { } cross
+                        ? (constants.IsRow ? cross * ratio : cross / ratio)
+                        : null;
+                    var innerMainSize = measuredMainSize.MaybeMax(transferredMainSize);
+
+                    // Asymmetrical between rows and columns: "The automatic block size of a block-level flex container
+                    // is its max-content size." (found by matching Webkit/Firefox, see the flex_basis_unconstraint_row
+                    // and flex_basis_uncontraint_column fixtures).
                     contentContribution = constants.IsRow
-                        ? LayoutMath.Max(contentMainSize.MaybeClamp(styleMin, styleMax), mainContentBoxInset)
-                        : LayoutMath.Max(LayoutMath.Max(contentMainSize, item.FlexBasis).MaybeClamp(styleMin, styleMax), mainContentBoxInset);
+                        ? (innerMainSize + marginSum).MaybeClamp(styleMin, styleMax)
+                        : (LayoutMath.Max(innerMainSize, item.FlexBasis) + marginSum).MaybeClamp(styleMin, styleMax);
                 }
 
-                var diff = contentContribution - item.FlexBasis;
+                var diff = contentContribution - marginSum - item.FlexBasis;
                 item.ContentFlexFraction = diff > 0f
                     ? diff / LayoutMath.Max(1f, item.FlexGrow)
                     : diff < 0f
-                        ? diff / LayoutMath.Max(1f, item.FlexShrink * item.InnerFlexBasis)
+                        ? diff / (LayoutMath.Max(1f, item.FlexShrink) * item.InnerFlexBasis)
                         : 0f;
             }
 
-            // Taffy uses each item's own flex fraction rather than the line's largest one (as the spec says):
-            // the spec's algorithm produces surprising results for items that cannot flex.
+            // The spec says to scale everything by the line's max flex fraction, but neither Chrome nor Firefox do, so
+            // neither does Taffy. A wrapping row container is at least as large as its largest item (which matters when
+            // another item has a negative margin), matching Chrome.
+            var floorByLargestItem = constants.IsWrap && constants.IsRow;
+            var largestItemSize = 0f;
             var itemMainSizeSum = 0f;
-            foreach (ref var item in lineItems)
+            foreach (ref readonly var item in lineItems)
             {
                 var flexFraction = item.ContentFlexFraction;
-                var flexContribution = flexFraction > 0f
-                    ? LayoutMath.Max(1f, item.FlexGrow) * flexFraction
-                    : flexFraction < 0f
-                        ? LayoutMath.Max(1f, item.FlexShrink) * item.InnerFlexBasis * flexFraction
-                        : 0f;
-                var size = item.FlexBasis + flexContribution;
-                item.OuterTargetSize = item.OuterTargetSize.WithMain(dir, size);
-                item.TargetSize = item.TargetSize.WithMain(dir, size);
+                float flexContribution;
+                if (flexFraction > 0f)
+                {
+                    flexContribution = LayoutMath.Max(1f, item.FlexGrow) * flexFraction;
+                }
+                else if (flexFraction < 0f)
+                {
+                    var scaledShrinkFactor = LayoutMath.Max(1f, item.FlexShrink) * item.InnerFlexBasis;
+                    flexContribution = scaledShrinkFactor == 0f ? 0f : scaledShrinkFactor * flexFraction;
+                }
+                else
+                {
+                    flexContribution = 0f;
+                }
+
+                var size = item.FlexBasis + flexContribution + item.Margin.MainAxisSum(dir);
+                if (floorByLargestItem)
+                {
+                    largestItemSize = LayoutMath.Max(largestItemSize, size);
+                }
+
                 itemMainSizeSum += size;
             }
 
-            var gapSum = SumAxisGaps(constants.Gap.Main(dir), line.Count);
-            mainSize = LayoutMath.Max(mainSize, itemMainSizeSum + gapSum);
+            var gapSum = AlignmentMath.SumAxisGaps(constants.Gap.Main(dir), line.Count);
+            mainSize = LayoutMath.Max(mainSize, LayoutMath.Max(largestItemSize, itemMainSizeSum + gapSum));
         }
 
         return mainSize;
@@ -724,9 +944,11 @@ public sealed partial class LayoutTree
     private static void ResolveFlexibleLengths(Span<FlexItem> line, in AlgoConstants constants)
     {
         var dir = constants.Dir;
-        var totalMainAxisGap = SumAxisGaps(constants.Gap.Main(dir), line.Length);
+        var totalMainAxisGap = AlignmentMath.SumAxisGaps(constants.Gap.Main(dir), line.Length);
 
-        // 1. Determine the used flex factor.
+        // 1. Determine the used flex factor. Sum the outer hypothetical main sizes of all items on the line. If the
+        //    sum is less than the flex container's inner main size, use the flex grow factor for the rest of this
+        //    algorithm; otherwise, use the flex shrink factor.
         var totalHypotheticalOuterMainSize = 0f;
         foreach (ref readonly var child in line)
         {
@@ -739,12 +961,14 @@ public sealed partial class LayoutTree
         var shrinking = usedFlexFactor > (innerMain ?? 0f);
         var exactlySized = !growing & !shrinking;
 
-        // 2. Size inflexible items.
+        // 2. Size inflexible items. Freeze, setting its target main size to its hypothetical main size
+        //    - Any item that has a flex factor of zero
+        //    - If using the flex grow factor: any item that has a flex base size greater than its hypothetical main size
+        //    - If using the flex shrink factor: any item that has a flex base size smaller than its hypothetical main size
         foreach (ref var child in line)
         {
             var innerTargetSize = child.HypotheticalInnerSize.Main(dir);
             child.TargetSize = child.TargetSize.WithMain(dir, innerTargetSize);
-
             if (exactlySized
                 || (child.FlexGrow == 0f && child.FlexShrink == 0f)
                 || (growing && child.FlexBasis > child.HypotheticalInnerSize.Main(dir))
@@ -760,21 +984,40 @@ public sealed partial class LayoutTree
             return;
         }
 
-        // 3. Calculate initial free space.
-        var initialUsedSpace = totalMainAxisGap + UsedSpace(line, dir);
-        var initialFreeSpace = innerMain.MaybeSub(initialUsedSpace) ?? 0f;
+        // 3. Calculate initial free space. Sum the outer sizes of all items on the line, and subtract this from the
+        //    flex container's inner main size. For frozen items, use their outer target main size; for other items,
+        //    use their outer flex base size.
+        var usedSpace = 0f;
+        foreach (ref readonly var child in line)
+        {
+            usedSpace += child.Frozen ? child.OuterTargetSize.Main(dir) : child.FlexBasis + child.Margin.MainAxisSum(dir);
+        }
 
-        // 4. Loop.
+        usedSpace += totalMainAxisGap;
+        var initialFreeSpace = innerMain.MaybeSub(usedSpace) ?? 0f;
+
+        // 4. Loop
         while (true)
         {
-            // a. Check for flexible items.
+            // a. Check for flexible items. If all the flex items on the line are frozen, free space has been
+            //    distributed; exit this loop. The space used by the items and the sums of the unfrozen items' flex
+            //    factors (both needed for step b) are computed in the same pass.
             var allFrozen = true;
+            var itemsSpace = 0f;
+            var sumFlexGrow = 0f;
+            var sumFlexShrink = 0f;
             foreach (ref readonly var child in line)
             {
-                if (!child.Frozen)
+                if (child.Frozen)
+                {
+                    itemsSpace += child.OuterTargetSize.Main(dir);
+                }
+                else
                 {
                     allFrozen = false;
-                    break;
+                    itemsSpace += child.FlexBasis + child.Margin.MainAxisSum(dir);
+                    sumFlexGrow += child.FlexGrow;
+                    sumFlexShrink += child.FlexShrink;
                 }
             }
 
@@ -783,31 +1026,23 @@ public sealed partial class LayoutTree
                 break;
             }
 
-            // b. Calculate the remaining free space.
-            var usedSpace = totalMainAxisGap + UsedSpace(line, dir);
-            var sumFlexGrow = 0f;
-            var sumFlexShrink = 0f;
-            foreach (ref readonly var child in line)
-            {
-                if (!child.Frozen)
-                {
-                    sumFlexGrow += child.FlexGrow;
-                    sumFlexShrink += child.FlexShrink;
-                }
-            }
-
+            // b. Calculate the remaining free space as for initial free space, above. If the sum of the unfrozen flex
+            //    items' flex factors is less than one, multiply the initial free space by this sum. If the magnitude
+            //    of this value is less than the magnitude of the remaining free space, use this as the remaining free
+            //    space.
+            var loopUsedSpace = totalMainAxisGap + itemsSpace;
             float freeSpace;
             if (growing && sumFlexGrow < 1f)
             {
-                freeSpace = (initialFreeSpace * sumFlexGrow - totalMainAxisGap).MaybeMin(innerMain.MaybeSub(usedSpace));
+                freeSpace = (initialFreeSpace * sumFlexGrow - totalMainAxisGap).MaybeMin(innerMain.MaybeSub(loopUsedSpace));
             }
             else if (shrinking && sumFlexShrink < 1f)
             {
-                freeSpace = (initialFreeSpace * sumFlexShrink - totalMainAxisGap).MaybeMax(innerMain.MaybeSub(usedSpace));
+                freeSpace = (initialFreeSpace * sumFlexShrink - totalMainAxisGap).MaybeMax(innerMain.MaybeSub(loopUsedSpace));
             }
             else
             {
-                freeSpace = innerMain.MaybeSub(usedSpace) ?? (usedFlexFactor - usedSpace);
+                freeSpace = innerMain.MaybeSub(loopUsedSpace) ?? usedFlexFactor - loopUsedSpace;
             }
 
             // c. Distribute free space proportional to the flex factors.
@@ -848,7 +1083,10 @@ public sealed partial class LayoutTree
                 }
             }
 
-            // d. Fix min/max violations.
+            // d. Fix min/max violations. Clamp each non-frozen item's target main size by its used min and max main
+            //    sizes and floor its content-box size at zero. If the item's target main size was made smaller by
+            //    this, it's a max violation. If the item's target main size was made larger by this, it's a min
+            //    violation.
             var totalViolation = 0f;
             foreach (ref var child in line)
             {
@@ -857,16 +1095,17 @@ public sealed partial class LayoutTree
                     continue;
                 }
 
-                float? resolvedMinMain = child.ResolvedMinimumMainSize;
                 var maxMain = child.MaxSize.Main(dir);
-                var clamped = LayoutMath.Max(child.TargetSize.Main(dir).MaybeClamp(resolvedMinMain, maxMain), 0f);
+                var clamped = LayoutMath.Max(child.TargetSize.Main(dir).MaybeClamp(child.ResolvedMinimumMainSize, maxMain), 0f);
                 child.Violation = clamped - child.TargetSize.Main(dir);
                 child.TargetSize = child.TargetSize.WithMain(dir, clamped);
-                child.OuterTargetSize = child.OuterTargetSize.WithMain(dir, clamped + child.Margin.MainAxisSum(dir));
+                child.OuterTargetSize = child.OuterTargetSize.WithMain(dir, child.TargetSize.Main(dir) + child.Margin.MainAxisSum(dir));
                 totalViolation += child.Violation;
             }
 
-            // e. Freeze over-flexed items.
+            // e. Freeze over-flexed items. The total violation is the sum of the adjustments from the previous step
+            //    ∑(clamped size - unclamped size). If the total violation is zero, freeze all items; if positive,
+            //    freeze all the items with min violations; if negative, freeze all the items with max violations.
             foreach (ref var child in line)
             {
                 if (child.Frozen)
@@ -878,49 +1117,68 @@ public sealed partial class LayoutTree
                     : totalViolation < 0f ? child.Violation < 0f
                     : true;
             }
+
+            // f. Return to the start of this loop.
         }
     }
 
-    private static float UsedSpace(ReadOnlySpan<FlexItem> line, FlexDirection dir)
-    {
-        var sum = 0f;
-        foreach (ref readonly var child in line)
-        {
-            sum += child.Frozen ? child.OuterTargetSize.Main(dir) : child.FlexBasis + child.Margin.MainAxisSum(dir);
-        }
-
-        return sum;
-    }
-
-    private void DetermineHypotheticalCrossSize(Span<FlexItem> line, in AlgoConstants constants, Size<AvailableSpace> availableSpace)
+    private void DetermineHypotheticalCrossSize(Span<FlexItem> line, in AlgoConstants constants, Size<float?> nodeSize, Size<AvailableSpace> availableSpace)
     {
         var dir = constants.Dir;
+
+        // If the flex container is single-line and has a definite cross size then that is the cross size of the line,
+        // whatever the hypothetical cross sizes of the items are.
+        var lineCrossSizeIsKnown = !constants.IsWrap && nodeSize.Cross(dir) is not null;
         foreach (ref var child in line)
         {
             var paddingBorderSum = child.Padding.Add(child.Border).CrossAxisSum(dir);
-            var childKnownMain = AvailableSpace.Definite(constants.ContainerSize.Main(dir));
-            var childCross = child.Size.Cross(dir)
-                .MaybeClamp(child.MinSize.Cross(dir), child.MaxSize.Cross(dir))
-                .MaybeMax(paddingBorderSum);
-            var childAvailableCross = availableSpace.Cross(dir)
-                .MaybeClamp(child.MinSize.Cross(dir), child.MaxSize.Cross(dir))
-                .MaybeMax(paddingBorderSum);
+
+            // An item that will be stretched to a line whose cross size is already known is not measured: its
+            // hypothetical cross size would be used neither for the line nor for the item.
+            if (lineCrossSizeIsKnown && child.IsStretched(dir) && !child.ParticipatesInBaselineAlignment(dir))
+            {
+                continue;
+            }
+
+            // The available space passed to the child excludes the child's margins.
+            var childAvailableMain = AvailableSpace.Definite(LayoutMath.Max(constants.ContainerSize.Main(dir) - child.Margin.MainAxisSum(dir), 0f));
+
+            // Sizes transferred through the aspect ratio clamp the hypothetical cross size.
+            var transferredMinCross = child.MinSize.MaybeApplyAspectRatio(child.AspectRatio).Cross(dir);
+            var transferredMaxCross = child.MaxSize.MaybeApplyAspectRatio(child.AspectRatio).Cross(dir);
+            var childCross = child.Size.Cross(dir).MaybeClamp(transferredMinCross, transferredMaxCross).MaybeMax(paddingBorderSum);
+            var childAvailableCross = availableSpace.Cross(dir);
+            if (childAvailableCross.IsDefinite)
+            {
+                childAvailableCross = AvailableSpace.Definite(LayoutMath.Max(childAvailableCross.Value - child.Margin.CrossAxisSum(dir), 0f));
+            }
+
+            childAvailableCross = childAvailableCross.MaybeClamp(transferredMinCross, transferredMaxCross).MaybeMax(paddingBorderSum);
 
             float childInnerCross;
-            if (childCross is { } definiteCross)
+            if (childCross is { } knownCross)
             {
-                childInnerCross = definiteCross;
+                childInnerCross = knownCross;
             }
             else
             {
-                var known = new Size<float?>(
-                    constants.IsRow ? child.TargetSize.Width : childCross,
-                    constants.IsRow ? childCross : child.TargetSize.Height);
-                var available = new Size<AvailableSpace>(
-                    constants.IsRow ? childKnownMain : childAvailableCross,
-                    constants.IsRow ? childAvailableCross : childKnownMain);
-                var measured = MeasureChildSize(child.Node, known, constants.NodeInnerSize, available, SizingMode.ContentSize, dir.CrossAxis(), default);
-                childInnerCross = LayoutMath.Max(measured.MaybeClamp(child.MinSize.Cross(dir), child.MaxSize.Cross(dir)), paddingBorderSum);
+                var crossAxis = dir.CrossAxis();
+                var input = new LayoutInput(
+                    RunMode.ComputeSize,
+                    SizingMode.ContentSize,
+                    crossAxis == AbsoluteAxis.Horizontal ? RequestedAxis.Horizontal : RequestedAxis.Vertical,
+                    new Size<float?>(
+                        constants.IsRow ? child.TargetSize.Width : childCross,
+                        constants.IsRow ? childCross : child.TargetSize.Height),
+                    ItemKnownDimensionDefiniteness(constants, child),
+                    constants.NodeInnerSize,
+                    new Size<AvailableSpace>(
+                        constants.IsRow ? childAvailableMain : childAvailableCross,
+                        constants.IsRow ? childAvailableCross : childAvailableMain),
+                    default);
+                childInnerCross = LayoutMath.Max(
+                    ComputeChildLayout(child.Node, input).Size.Get(crossAxis).MaybeClamp(transferredMinCross, transferredMaxCross),
+                    paddingBorderSum);
             }
 
             var childOuterCross = childInnerCross + child.Margin.CrossAxisSum(dir);
@@ -929,53 +1187,63 @@ public sealed partial class LayoutTree
         }
     }
 
-    private void CalculateChildrenBaseLines(Size<float?> nodeSize, Size<AvailableSpace> availableSpace, Span<FlexItem> items, ReadOnlySpan<FlexLine> lines, in AlgoConstants constants)
+    private void CalculateChildrenBaseLines(Size<float?> nodeSize, Size<AvailableSpace> availableSpace, Span<FlexItem> items, Span<FlexLine> lines, in AlgoConstants constants)
     {
-        // Only row containers align items on baselines.
+        // Only compute baselines for flex rows because we only support baseline alignment in the cross axis where
+        // that axis is also the inline axis.
         if (!constants.IsRow)
         {
             return;
         }
 
+        var dir = constants.Dir;
         foreach (ref readonly var line in lines)
         {
             var lineItems = items.Slice(line.Start, line.Count);
 
-            // A single baseline-aligned item in a line has nothing to align with.
-            var baselineChildCount = 0;
+            // If a flex line has one or zero items participating in baseline alignment then baseline alignment is a
+            // no-op so we skip.
+            var lineBaselineChildCount = 0;
             foreach (ref readonly var child in lineItems)
             {
-                if (child.AlignSelf == AlignItems.Baseline)
+                if (child.ParticipatesInBaselineAlignment(dir))
                 {
-                    baselineChildCount++;
+                    lineBaselineChildCount++;
                 }
             }
 
-            if (baselineChildCount <= 1)
+            if (lineBaselineChildCount <= 1)
             {
                 continue;
             }
 
             foreach (ref var child in lineItems)
             {
-                if (child.AlignSelf != AlignItems.Baseline)
+                // Only calculate baselines for children participating in baseline alignment.
+                if (!child.ParticipatesInBaselineAlignment(dir))
                 {
                     continue;
                 }
 
-                var output = PerformChildLayout(
-                    child.Node,
-                    new Size<float?>(
-                        constants.IsRow ? child.TargetSize.Width : child.HypotheticalInnerSize.Width,
-                        constants.IsRow ? child.HypotheticalInnerSize.Height : child.TargetSize.Height),
-                    constants.NodeInnerSize,
-                    new Size<AvailableSpace>(
-                        constants.IsRow ? AvailableSpace.Definite(constants.ContainerSize.Width) : availableSpace.Width.MaybeSet(nodeSize.Width),
-                        constants.IsRow ? availableSpace.Height.MaybeSet(nodeSize.Height) : AvailableSpace.Definite(constants.ContainerSize.Height)),
+                // The available space passed to the child excludes the child's margins (rows only reach here).
+                var childAvailable = new Size<AvailableSpace>(
+                        AvailableSpace.Definite(constants.ContainerSize.Width),
+                        availableSpace.Height.MaybeSet(nodeSize.Height))
+                    .MaybeSub(child.Margin.SumAxes())
+                    .MaybeMax(default(Size<float>));
+                var input = new LayoutInput(
+                    RunMode.PerformLayout,
                     SizingMode.ContentSize,
+                    RequestedAxis.Both,
+                    new Size<float?>(child.TargetSize.Width, child.HypotheticalInnerSize.Height),
+                    ItemKnownDimensionDefiniteness(constants, child),
+                    constants.NodeInnerSize,
+                    childAvailable,
                     default);
-
-                child.Baseline = (output.FirstBaselines.Y ?? output.Size.Height) + child.Margin.Top;
+                var measured = ComputeChildLayout(child.Node, input);
+                var height = measured.Size.Height;
+                var baseline = AlignmentMath.ChildFirstBaseline(measured.Baselines.First, height, child.Overflow.Y) ?? height;
+                child.Baseline = baseline + child.Margin.Top;
             }
         }
     }
@@ -984,54 +1252,63 @@ public sealed partial class LayoutTree
     {
         var dir = constants.Dir;
 
-        // If the container is single-line with a definite cross size, the line's cross size is the container's
-        // inner cross size.
-        if (!constants.IsWrap && nodeSize.Cross(dir) is { } nodeCross)
+        // If the flex container is single-line and has a definite cross size, the cross size of the flex line is the
+        // flex container's inner cross size.
+        if (!constants.IsWrap && nodeSize.Cross(dir) is not null)
         {
             var crossAxisPaddingBorder = constants.ContentBoxInset.CrossAxisSum(dir);
-            lines[0].CrossSize = LayoutMath.Max(
-                nodeCross.MaybeClamp(constants.MinSize.Cross(dir), constants.MaxSize.Cross(dir)) - crossAxisPaddingBorder,
-                0f);
-            return;
+            lines[0].CrossSize = nodeSize.Cross(dir)
+                .MaybeClamp(constants.MinSize.Cross(dir), constants.MaxSize.Cross(dir))
+                .MaybeSub(crossAxisPaddingBorder)
+                .MaybeMax(0f) ?? 0f;
         }
-
-        // Otherwise each line's cross size is its largest outer hypothetical cross size, accounting for baselines.
-        foreach (ref var line in lines)
+        else
         {
-            var lineItems = items.Slice(line.Start, line.Count);
-            var maxBaseline = 0f;
-            foreach (ref readonly var child in lineItems)
+            // Otherwise, for each flex line:
+            //    1. Collect all the flex items whose inline-axis is parallel to the main-axis, whose align-self is
+            //       baseline, and whose cross-axis margins are both non-auto. Find the largest of the distances between
+            //       each item's baseline and its hypothetical outer cross-start edge, and the largest of the distances
+            //       between each item's baseline and its hypothetical outer cross-end edge, and sum these two values.
+            //    2. Among all the items not collected by the previous step, find the largest outer hypothetical cross
+            //       size.
+            //    3. The used cross-size of the flex line is the largest of the numbers found in the previous two steps
+            //       and zero.
+            foreach (ref var line in lines)
             {
-                maxBaseline = LayoutMath.Max(maxBaseline, child.Baseline);
+                var lineItems = items.Slice(line.Start, line.Count);
+                var maxBaseline = 0f;
+                foreach (ref readonly var child in lineItems)
+                {
+                    maxBaseline = LayoutMath.Max(maxBaseline, child.Baseline);
+                }
+
+                var crossSize = 0f;
+                foreach (ref readonly var child in lineItems)
+                {
+                    var size = child.ParticipatesInBaselineAlignment(dir)
+                        ? maxBaseline - child.Baseline + child.HypotheticalOuterSize.Cross(dir)
+                        : child.HypotheticalOuterSize.Cross(dir);
+                    crossSize = LayoutMath.Max(crossSize, size);
+                }
+
+                line.CrossSize = crossSize;
             }
 
-            var crossSize = 0f;
-            foreach (ref readonly var child in lineItems)
+            // If the flex container is single-line, then clamp the line's cross-size to be within the container's
+            // computed min and max cross sizes.
+            if (!constants.IsWrap)
             {
-                var contribution = child.AlignSelf == AlignItems.Baseline
-                    && !child.MarginIsAuto.CrossStart(dir)
-                    && !child.MarginIsAuto.CrossEnd(dir)
-                    ? maxBaseline - child.Baseline + child.HypotheticalOuterSize.Cross(dir)
-                    : child.HypotheticalOuterSize.Cross(dir);
-                crossSize = LayoutMath.Max(crossSize, contribution);
+                var crossAxisPaddingBorder = constants.ContentBoxInset.CrossAxisSum(dir);
+                lines[0].CrossSize = lines[0].CrossSize.MaybeClamp(
+                    constants.MinSize.Cross(dir).MaybeSub(crossAxisPaddingBorder),
+                    constants.MaxSize.Cross(dir).MaybeSub(crossAxisPaddingBorder));
             }
-
-            line.CrossSize = crossSize;
-        }
-
-        // A single line is clamped by the container's min and max cross sizes.
-        if (!constants.IsWrap)
-        {
-            var crossAxisPaddingBorder = constants.ContentBoxInset.CrossAxisSum(dir);
-            lines[0].CrossSize = lines[0].CrossSize.MaybeClamp(
-                constants.MinSize.Cross(dir).MaybeSub(crossAxisPaddingBorder),
-                constants.MaxSize.Cross(dir).MaybeSub(crossAxisPaddingBorder));
         }
     }
 
     private static void HandleAlignContentStretch(Span<FlexLine> lines, Size<float?> nodeSize, in AlgoConstants constants)
     {
-        if (constants.AlignContent != AlignContent.Stretch)
+        if (constants.AlignContent != AlignContentKeyword.Stretch)
         {
             return;
         }
@@ -1040,17 +1317,18 @@ public sealed partial class LayoutTree
         var crossAxisPaddingBorder = constants.ContentBoxInset.CrossAxisSum(dir);
         var crossMinSize = constants.MinSize.Cross(dir);
         var crossMaxSize = constants.MaxSize.Cross(dir);
-        var containerMinInnerCross = (nodeSize.Cross(dir) ?? crossMinSize) is { } c
-            ? LayoutMath.Max(c.MaybeClamp(crossMinSize, crossMaxSize) - crossAxisPaddingBorder, 0f)
-            : 0f;
+        var containerMinInnerCross = (nodeSize.Cross(dir) ?? crossMinSize)
+            .MaybeClamp(crossMinSize, crossMaxSize)
+            .MaybeSub(crossAxisPaddingBorder)
+            .MaybeMax(0f) ?? 0f;
 
-        var totalCrossAxisGap = SumAxisGaps(constants.Gap.Cross(dir), lines.Length);
-        var linesTotalCross = totalCrossAxisGap;
+        var linesTotalCross = 0f;
         foreach (ref readonly var line in lines)
         {
             linesTotalCross += line.CrossSize;
         }
 
+        linesTotalCross += AlignmentMath.SumAxisGaps(constants.Gap.Cross(dir), lines.Length);
         if (linesTotalCross < containerMinInnerCross)
         {
             var addition = (containerMinInnerCross - linesTotalCross) / lines.Length;
@@ -1061,7 +1339,7 @@ public sealed partial class LayoutTree
         }
     }
 
-    private void DetermineUsedCrossSize(Span<FlexItem> items, ReadOnlySpan<FlexLine> lines, in AlgoConstants constants)
+    private void DetermineUsedCrossSize(Span<FlexItem> items, Span<FlexLine> lines, in AlgoConstants constants)
     {
         var dir = constants.Dir;
         foreach (ref readonly var line in lines)
@@ -1069,46 +1347,45 @@ public sealed partial class LayoutTree
             var lineCrossSize = line.CrossSize;
             foreach (ref var child in items.Slice(line.Start, line.Count))
             {
-                ref readonly var childStyle = ref StyleOf(child.Node);
-                float targetCross;
-                if (child.AlignSelf == AlignItems.Stretch
-                    && !child.MarginIsAuto.CrossStart(dir)
-                    && !child.MarginIsAuto.CrossEnd(dir)
-                    && childStyle.Size.Cross(dir).IsAuto)
+                if (child.IsStretched(dir))
                 {
-                    // For some reason this particular usage of max_width is an exception to the rule that
-                    // max_width's transfer using the aspect_ratio (if set). Both Chrome and Firefox agree.
-                    var padding = childStyle.Padding.ResolveOrZero(constants.NodeInnerSize.Width);
-                    var border = childStyle.Border.ResolveOrZero(constants.NodeInnerSize.Width);
-                    var pbSum = padding.Add(border).SumAxes();
-                    var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? pbSum : default;
+                    // This usage of max_width is an exception to the rule that max_width's transfer using the
+                    // aspect_ratio (if set). Both Chrome and Firefox agree on this.
+                    ref readonly var childStyle = ref StyleOf(child.Node);
+                    var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? child.Padding.Add(child.Border).SumAxes() : default;
                     var maxSizeIgnoringAspectRatio = childStyle.MaxSize.MaybeResolve(constants.NodeInnerSize).MaybeAdd(boxSizingAdjustment);
-                    targetCross = (lineCrossSize - child.Margin.CrossAxisSum(dir))
-                        .MaybeClamp(child.MinSize.Cross(dir), maxSizeIgnoringAspectRatio.Cross(dir));
+                    child.TargetSize = child.TargetSize.WithCross(
+                        dir,
+                        LayoutMath.Max(lineCrossSize - child.Margin.CrossAxisSum(dir), 0f)
+                            .MaybeClamp(child.MinSize.Cross(dir), maxSizeIgnoringAspectRatio.Cross(dir)));
                 }
                 else
                 {
-                    targetCross = child.HypotheticalInnerSize.Cross(dir);
+                    child.TargetSize = child.TargetSize.WithCross(dir, child.HypotheticalInnerSize.Cross(dir));
                 }
 
-                child.TargetSize = child.TargetSize.WithCross(dir, targetCross);
-                child.OuterTargetSize = child.OuterTargetSize.WithCross(dir, targetCross + child.Margin.CrossAxisSum(dir));
+                child.OuterTargetSize = child.OuterTargetSize.WithCross(dir, child.TargetSize.Cross(dir) + child.Margin.CrossAxisSum(dir));
             }
         }
     }
 
-    private static void DistributeRemainingFreeSpace(Span<FlexItem> items, ReadOnlySpan<FlexLine> lines, in AlgoConstants constants)
+    private static void DistributeRemainingFreeSpace(Span<FlexItem> items, Span<FlexLine> lines, in AlgoConstants constants)
     {
         var dir = constants.Dir;
         foreach (ref readonly var line in lines)
         {
             var lineItems = items.Slice(line.Start, line.Count);
-            var totalMainAxisGap = SumAxisGaps(constants.Gap.Main(dir), lineItems.Length);
-            var usedSpace = totalMainAxisGap;
-            var numAutoMargins = 0;
+            var usedSpace = 0f;
             foreach (ref readonly var child in lineItems)
             {
                 usedSpace += child.OuterTargetSize.Main(dir);
+            }
+
+            usedSpace += AlignmentMath.SumAxisGaps(constants.Gap.Main(dir), lineItems.Length);
+            var freeSpace = constants.InnerContainerSize.Main(dir) - usedSpace;
+            var numAutoMargins = 0;
+            foreach (ref readonly var child in lineItems)
+            {
                 if (child.MarginIsAuto.MainStart(dir))
                 {
                     numAutoMargins++;
@@ -1119,8 +1396,6 @@ public sealed partial class LayoutTree
                     numAutoMargins++;
                 }
             }
-
-            var freeSpace = constants.InnerContainerSize.Main(dir) - usedSpace;
 
             if (freeSpace > 0f && numAutoMargins > 0)
             {
@@ -1137,26 +1412,24 @@ public sealed partial class LayoutTree
                         child.Margin = constants.IsRow ? child.Margin with { Right = margin } : child.Margin with { Bottom = margin };
                     }
                 }
-            }
-            else
-            {
-                var numItems = lineItems.Length;
-                var layoutReverse = dir.IsReverse();
-                var gap = constants.Gap.Main(dir);
-                const bool isSafe = false; // TODO: safe alignment, as Taffy.
-                var rawJustifyContentMode = constants.JustifyContent is { } jc ? ToAlignContent(jc) : AlignContent.FlexStart;
-                var justifyContentMode = ApplyAlignmentFallback(freeSpace, numItems, rawJustifyContentMode, isSafe);
 
-                for (var i = 0; i < numItems; i++)
-                {
-                    ref var child = ref layoutReverse ? ref lineItems[numItems - 1 - i] : ref lineItems[i];
-                    child.OffsetMain = ComputeAlignmentOffset(freeSpace, numItems, gap, justifyContentMode, layoutReverse, i == 0);
-                }
+                // The auto margins have absorbed all of the free space, leaving none for justify-content.
+                freeSpace = 0f;
+            }
+
+            var numItems = lineItems.Length;
+            var layoutReverse = dir.IsReverse();
+            var gap = constants.Gap.Main(dir);
+            var justifyContentMode = AlignmentMath.ApplyAlignmentFallback(freeSpace, numItems, constants.JustifyContent);
+            for (var i = 0; i < numItems; i++)
+            {
+                ref var child = ref lineItems[layoutReverse ? numItems - 1 - i : i];
+                child.OffsetMain = AlignmentMath.ComputeAlignmentOffset(freeSpace, numItems, gap, justifyContentMode, layoutReverse, i == 0);
             }
         }
     }
 
-    private static void ResolveCrossAxisAutoMargins(Span<FlexItem> items, ReadOnlySpan<FlexLine> lines, in AlgoConstants constants)
+    private static void ResolveCrossAxisAutoMargins(Span<FlexItem> items, Span<FlexLine> lines, in AlgoConstants constants)
     {
         var dir = constants.Dir;
         foreach (ref readonly var line in lines)
@@ -1164,9 +1437,14 @@ public sealed partial class LayoutTree
             var lineItems = items.Slice(line.Start, line.Count);
             var lineCrossSize = line.CrossSize;
             var maxBaseline = 0f;
+            var maxBaselineToBottomDistance = 0f;
             foreach (ref readonly var child in lineItems)
             {
                 maxBaseline = LayoutMath.Max(maxBaseline, child.Baseline);
+                if (child.ParticipatesInBaselineAlignment(dir))
+                {
+                    maxBaselineToBottomDistance = LayoutMath.Max(maxBaselineToBottomDistance, child.OuterTargetSize.Cross(dir) - child.Baseline);
+                }
             }
 
             foreach (ref var child in lineItems)
@@ -1190,33 +1468,40 @@ public sealed partial class LayoutTree
                 }
                 else
                 {
-                    // 14. Align all flex items along the cross axis.
-                    child.OffsetCross = AlignFlexItemAlongCrossAxis(child, freeSpace, maxBaseline, constants);
+                    // 14. Align all flex items along the cross-axis.
+                    child.OffsetCross = AlignFlexItemAlongCrossAxis(child, freeSpace, maxBaseline, maxBaselineToBottomDistance, constants);
                 }
             }
         }
     }
 
-    private static float AlignFlexItemAlongCrossAxis(in FlexItem child, float freeSpace, float maxBaseline, in AlgoConstants constants) =>
+    private static float AlignFlexItemAlongCrossAxis(in FlexItem child, float freeSpace, float maxBaseline, float maxBaselineToBottomDistance, in AlgoConstants constants) =>
         child.AlignSelf switch
         {
-            AlignItems.Start => 0f,
-            AlignItems.FlexStart => constants.IsWrapReverse ? freeSpace : 0f,
-            AlignItems.End => freeSpace,
-            AlignItems.FlexEnd => constants.IsWrapReverse ? 0f : freeSpace,
-            AlignItems.Center => freeSpace / 2f,
-            AlignItems.Baseline => constants.IsRow
-                ? maxBaseline - child.Baseline
-                // Until column baselines are supported, baseline acts as flex-start.
+            AlignItemsKeyword.Start => 0f,
+            AlignItemsKeyword.FlexStart => constants.IsWrapReverse ? freeSpace : 0f,
+            AlignItemsKeyword.End => freeSpace,
+            AlignItemsKeyword.FlexEnd => constants.IsWrapReverse ? 0f : freeSpace,
+            AlignItemsKeyword.Center => freeSpace / 2f,
+            AlignItemsKeyword.Baseline => constants.IsRow
+                ? constants.IsWrapReverse
+                    // In a wrap-reverse container the cross axis is flipped, so the baseline-aligned group of items is
+                    // aligned to the cross-start edge, which is the bottom of the line.
+                    ? freeSpace + child.OuterTargetSize.Cross(constants.Dir) - maxBaselineToBottomDistance - child.Baseline
+                    : maxBaseline - child.Baseline
+                // Until vertical writing modes are supported, baseline alignment only makes sense if the direction is
+                // row, so it is treated as flex-start alignment in columns.
                 : constants.IsWrapReverse ? freeSpace : 0f,
-            AlignItems.Stretch => constants.IsWrapReverse ? freeSpace : 0f,
-            _ => throw new InvalidOperationException("invalid align-self"),
+            AlignItemsKeyword.Stretch => constants.IsWrapReverse ? freeSpace : 0f,
+            // Normal is resolved to stretch when flex items are generated.
+            AlignItemsKeyword.Normal => throw new InvalidOperationException("normal alignment reached cross-axis alignment"),
+            _ => throw new ArgumentOutOfRangeException(nameof(child)),
         };
 
-    private static float DetermineContainerCrossSize(ReadOnlySpan<FlexLine> lines, Size<float?> nodeSize, ref AlgoConstants constants)
+    private static float DetermineContainerCrossSize(Span<FlexLine> lines, Size<float?> nodeSize, ref AlgoConstants constants)
     {
         var dir = constants.Dir;
-        var totalCrossAxisGap = SumAxisGaps(constants.Gap.Cross(dir), lines.Length);
+        var totalCrossAxisGap = AlignmentMath.SumAxisGaps(constants.Gap.Cross(dir), lines.Length);
         var totalLineCrossSize = 0f;
         foreach (ref readonly var line in lines)
         {
@@ -1225,13 +1510,11 @@ public sealed partial class LayoutTree
 
         var paddingBorderSum = constants.ContentBoxInset.CrossAxisSum(dir);
         var crossScrollbarGutter = constants.ScrollbarGutter.Cross(dir);
-
         var outerContainerSize = LayoutMath.Max(
-            (nodeSize.Cross(dir) ?? (totalLineCrossSize + totalCrossAxisGap + paddingBorderSum))
+            (nodeSize.Cross(dir) ?? totalLineCrossSize + totalCrossAxisGap + paddingBorderSum)
                 .MaybeClamp(constants.MinSize.Cross(dir), constants.MaxSize.Cross(dir)),
             paddingBorderSum - crossScrollbarGutter);
         var innerContainerSize = LayoutMath.Max(outerContainerSize - paddingBorderSum, 0f);
-
         constants.ContainerSize = constants.ContainerSize.WithCross(dir, outerContainerSize);
         constants.InnerContainerSize = constants.InnerContainerSize.WithCross(dir, innerContainerSize);
         return totalLineCrossSize;
@@ -1241,92 +1524,48 @@ public sealed partial class LayoutTree
     {
         var numLines = lines.Length;
         var gap = constants.Gap.Cross(constants.Dir);
-        var totalCrossAxisGap = SumAxisGaps(gap, numLines);
+        var totalCrossAxisGap = AlignmentMath.SumAxisGaps(gap, numLines);
         var freeSpace = constants.InnerContainerSize.Cross(constants.Dir) - totalCrossSize - totalCrossAxisGap;
-        const bool isSafe = false; // TODO: safe alignment, as Taffy.
-        var alignContentMode = ApplyAlignmentFallback(freeSpace, numLines, constants.AlignContent, isSafe);
-
+        var alignContentMode = AlignmentMath.ApplyAlignmentFallback(freeSpace, numLines, constants.AlignContent);
         for (var i = 0; i < numLines; i++)
         {
-            ref var line = ref constants.IsWrapReverse ? ref lines[numLines - 1 - i] : ref lines[i];
-            line.OffsetCross = ComputeAlignmentOffset(freeSpace, numLines, gap, alignContentMode, constants.IsWrapReverse, i == 0);
+            ref var line = ref lines[constants.IsWrapReverse ? numLines - 1 - i : i];
+            line.OffsetCross = AlignmentMath.ComputeAlignmentOffset(freeSpace, numLines, gap, alignContentMode, constants.IsWrapReverse, i == 0);
         }
     }
 
-    private Size<float> FinalFlexLayoutPass(Span<FlexItem> items, Span<FlexLine> lines, in AlgoConstants constants)
+    private void CalculateFlexItem(ref FlexItem item, ref float totalOffsetMain, float totalOffsetCross, float lineOffsetCross, in AlgoConstants constants)
     {
-        var totalOffsetCross = constants.ContentBoxInset.CrossStart(constants.Dir);
-        var contentSize = default(Size<float>);
-
-        for (var l = 0; l < lines.Length; l++)
-        {
-            ref var line = ref constants.IsWrapReverse ? ref lines[lines.Length - 1 - l] : ref lines[l];
-            CalculateLayoutLine(items.Slice(line.Start, line.Count), ref line, ref totalOffsetCross, ref contentSize, constants);
-        }
-
-        contentSize = new Size<float>(
-            contentSize.Width + constants.ContentBoxInset.Right - constants.Border.Right - constants.ScrollbarGutter.X,
-            contentSize.Height + constants.ContentBoxInset.Bottom - constants.Border.Bottom - constants.ScrollbarGutter.Y);
-        return contentSize;
-    }
-
-    private void CalculateLayoutLine(Span<FlexItem> lineItems, ref FlexLine line, ref float totalOffsetCross, ref Size<float> contentSize, in AlgoConstants constants)
-    {
+        var containerSize = constants.ContainerSize;
         var dir = constants.Dir;
-        var totalOffsetMain = constants.ContentBoxInset.MainStart(dir);
-        var lineOffsetCross = line.OffsetCross;
-        var reverse = dir.IsReverse();
-        for (var i = 0; i < lineItems.Length; i++)
-        {
-            ref var item = ref reverse ? ref lineItems[lineItems.Length - 1 - i] : ref lineItems[i];
-            CalculateFlexItem(ref item, ref totalOffsetMain, totalOffsetCross, lineOffsetCross, ref contentSize, constants);
-        }
-
-        totalOffsetCross += lineOffsetCross + line.CrossSize;
-    }
-
-    private void CalculateFlexItem(ref FlexItem item, ref float totalOffsetMain, float totalOffsetCross, float lineOffsetCross, ref Size<float> totalContentSize, in AlgoConstants constants)
-    {
-        var dir = constants.Dir;
-        var layoutOutput = PerformChildLayout(
-            item.Node,
-            item.TargetSize.ToOptions(),
-            constants.NodeInnerSize,
-            constants.ContainerSize.ToAvailable(),
+        var input = new LayoutInput(
+            RunMode.PerformLayout,
             SizingMode.ContentSize,
+            RequestedAxis.Both,
+            item.TargetSize.ToOptions(),
+            ItemKnownDimensionDefiniteness(constants, item),
+            constants.NodeInnerSize,
+            // The available space passed to the child excludes the child's margins.
+            new Size<AvailableSpace>(
+                AvailableSpace.Definite(LayoutMath.Max(containerSize.Width - item.Margin.HorizontalSum(), 0f)),
+                AvailableSpace.Definite(LayoutMath.Max(containerSize.Height - item.Margin.VerticalSum(), 0f))),
             default);
+        var layoutOutput = ComputeChildLayout(item.Node, input);
         var size = layoutOutput.Size;
-        var contentSize = layoutOutput.ContentSize;
 
-        var offsetMain = totalOffsetMain
-            + item.OffsetMain
-            + item.Margin.MainStart(dir)
-            + ((item.Inset.MainStart(dir) ?? -item.Inset.MainEnd(dir)) ?? 0f);
-        var offsetCross = totalOffsetCross
-            + item.OffsetCross
-            + lineOffsetCross
-            + item.Margin.CrossStart(dir)
-            + ((item.Inset.CrossStart(dir) ?? -item.Inset.CrossEnd(dir)) ?? 0f);
+        var offsetMain = totalOffsetMain + item.OffsetMain + item.Margin.MainStart(dir) + item.RelativeInset.Main(dir);
+        var offsetCross = totalOffsetCross + item.OffsetCross + lineOffsetCross + item.Margin.CrossStart(dir) + item.RelativeInset.Cross(dir);
 
-        if (dir.IsRow())
-        {
-            var baselineOffsetCross = totalOffsetCross + item.OffsetCross + item.Margin.CrossStart(dir);
-            var innerBaseline = layoutOutput.FirstBaselines.Y ?? size.Height;
-            item.Baseline = baselineOffsetCross + innerBaseline;
-        }
-        else
-        {
-            var baselineOffsetMain = totalOffsetMain + item.OffsetMain + item.Margin.MainStart(dir);
-            var innerBaseline = layoutOutput.FirstBaselines.Y ?? size.Height;
-            item.Baseline = baselineOffsetMain + innerBaseline;
-        }
+        var innerBaseline = AlignmentMath.ChildFirstBaseline(layoutOutput.Baselines.First, size.Height, item.Overflow.Y) ?? size.Height;
+        item.Baseline = dir.IsRow()
+            ? totalOffsetCross + item.OffsetCross + lineOffsetCross + item.Margin.CrossStart(dir) + innerBaseline
+            : totalOffsetMain + item.OffsetMain + item.Margin.MainStart(dir) + innerBaseline;
 
         var location = dir.IsRow() ? new Point<float>(offsetMain, offsetCross) : new Point<float>(offsetCross, offsetMain);
         SetUnroundedLayout(item.Node, new NodeLayout
         {
             Order = item.Order,
             Size = size,
-            ContentSize = contentSize,
             ScrollbarSize = LayoutMath.ScrollbarSize(item.Overflow, item.ScrollbarWidth),
             Location = location,
             Padding = item.Padding,
@@ -1335,287 +1574,107 @@ public sealed partial class LayoutTree
         });
 
         totalOffsetMain += item.OffsetMain + item.Margin.MainAxisSum(dir) + size.Main(dir);
-        totalContentSize = totalContentSize.F32Max(ContentSizeContribution(location, size, contentSize, item.Overflow));
     }
 
-    private Size<float> PerformFlexAbsoluteLayout(NodeId node, in AlgoConstants constants)
+    private void CalculateFlexLayoutLine(Span<FlexItem> lineItems, in FlexLine line, ref float totalOffsetCross, in AlgoConstants constants)
+    {
+        var totalOffsetMain = constants.ContentBoxInset.MainStart(constants.Dir);
+        var lineOffsetCross = line.OffsetCross;
+        if (constants.Dir.IsReverse())
+        {
+            for (var i = lineItems.Length - 1; i >= 0; i--)
+            {
+                CalculateFlexItem(ref lineItems[i], ref totalOffsetMain, totalOffsetCross, lineOffsetCross, constants);
+            }
+        }
+        else
+        {
+            for (var i = 0; i < lineItems.Length; i++)
+            {
+                CalculateFlexItem(ref lineItems[i], ref totalOffsetMain, totalOffsetCross, lineOffsetCross, constants);
+            }
+        }
+
+        totalOffsetCross += lineOffsetCross + line.CrossSize;
+    }
+
+    private void FinalFlexLayoutPass(Span<FlexItem> items, Span<FlexLine> lines, in AlgoConstants constants)
+    {
+        var totalOffsetCross = constants.ContentBoxInset.CrossStart(constants.Dir);
+        if (constants.IsWrapReverse)
+        {
+            for (var i = lines.Length - 1; i >= 0; i--)
+            {
+                CalculateFlexLayoutLine(items.Slice(lines[i].Start, lines[i].Count), lines[i], ref totalOffsetCross, constants);
+            }
+        }
+        else
+        {
+            for (var i = 0; i < lines.Length; i++)
+            {
+                CalculateFlexLayoutLine(items.Slice(lines[i].Start, lines[i].Count), lines[i], ref totalOffsetCross, constants);
+            }
+        }
+    }
+
+    private void CollectFlexOofCandidates(NodeId node, in AlgoConstants constants)
     {
         var dir = constants.Dir;
-        var containerWidth = constants.ContainerSize.Width;
-        var containerHeight = constants.ContainerSize.Height;
-        var insetRelativeSize = constants.ContainerSize
-            .Sub(constants.Border.SumAxes())
-            .Sub(new Size<float>(constants.ScrollbarGutter.X, constants.ScrollbarGutter.Y));
+        var containerSize = constants.ContainerSize;
+        var contentBoxInset = constants.ContentBoxInset;
+        var mainAxisFlexStartReversed = dir.IsReverse();
+        var crossAxisFlexStartReversed = constants.IsWrapReverse;
 
-        var contentSize = default(Size<float>);
+        // The static-position area in each axis is the container's content box.
+        var mainArea = new Line<float>(contentBoxInset.MainStart(dir), containerSize.Main(dir) - contentBoxInset.MainEnd(dir));
+        var crossArea = new Line<float>(contentBoxInset.CrossStart(dir), containerSize.Cross(dir) - contentBoxInset.CrossEnd(dir));
+
+        // Main-axis static position (justify-content). Stretch is invalid for justify-content in flexbox, so it is
+        // treated as if it wasn't set (flex-start); normal has already been resolved to flex-start. start/end are
+        // writing-mode relative (they don't flip for reversed flex-directions), whereas flex-start/flex-end and the
+        // distributed keywords' fallbacks are flex-relative.
+        var mainEdge = (constants.JustifyContent, mainAxisFlexStartReversed) switch
+        {
+            (AlignContentKeyword.SpaceBetween or AlignContentKeyword.Normal or AlignContentKeyword.Stretch or AlignContentKeyword.FlexStart, false)
+                or (AlignContentKeyword.FlexEnd, true) => AxisStaticEdge.Start,
+            (AlignContentKeyword.Start, _) => AxisStaticEdge.Start,
+            (AlignContentKeyword.End, _) => AxisStaticEdge.End,
+            (AlignContentKeyword.FlexEnd, false)
+                or (AlignContentKeyword.FlexStart or AlignContentKeyword.Normal or AlignContentKeyword.Stretch or AlignContentKeyword.SpaceBetween, true) => AxisStaticEdge.End,
+            (AlignContentKeyword.SpaceEvenly or AlignContentKeyword.SpaceAround or AlignContentKeyword.Center, _) => AxisStaticEdge.Center,
+            _ => throw new InvalidOperationException("invalid justify-content"),
+        };
+
         var childCount = ChildCountOf(node);
         for (var order = 0; order < childCount; order++)
         {
             var child = ChildAt(node, order);
             ref readonly var childStyle = ref StyleOf(child);
-
-            // Skip hidden and in-flow children.
             if (childStyle.Display == Display.None || childStyle.Position != Position.Absolute)
             {
                 continue;
             }
 
-            var overflow = childStyle.Overflow;
-            var scrollbarWidth = childStyle.ScrollbarWidth;
-            var aspectRatio = childStyle.AspectRatio;
-            var alignSelf = childStyle.AlignSelf is { } a ? ToAlignItems(a) : constants.AlignItems;
-            var margin = childStyle.Margin.ResolveToOption(insetRelativeSize.Width);
-            var padding = childStyle.Padding.ResolveOrZero((float?)insetRelativeSize.Width);
-            var border = childStyle.Border.ResolveOrZero((float?)insetRelativeSize.Width);
-            var paddingBorderSum = padding.Add(border).SumAxes();
-            var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? paddingBorderSum : default;
+            var alignSelf = ResolveNormalAlignment(childStyle.AlignSelf.Keyword() ?? constants.AlignItems);
 
-            // Resolve inset.
-            var left = childStyle.Inset.Left.MaybeResolve(insetRelativeSize.Width);
-            var right = childStyle.Inset.Right.MaybeResolve(insetRelativeSize.Width);
-            var top = childStyle.Inset.Top.MaybeResolve(insetRelativeSize.Height);
-            var bottom = childStyle.Inset.Bottom.MaybeResolve(insetRelativeSize.Height);
-
-            // Compute known dimensions from min/max/inherent size styles.
-            var insetRelative = insetRelativeSize.ToOptions();
-            var styleSize = childStyle.Size.MaybeResolve(insetRelative).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
-            var minSize = childStyle.MinSize.MaybeResolve(insetRelative)
-                .MaybeApplyAspectRatio(aspectRatio)
-                .MaybeAdd(boxSizingAdjustment)
-                .Or(paddingBorderSum.ToOptions())
-                .MaybeMax(paddingBorderSum);
-            var maxSize = childStyle.MaxSize.MaybeResolve(insetRelative).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
-            var knownDimensions = styleSize.MaybeClamp(minSize, maxSize);
-
-            // Fill in width from left/right and reapply aspect ratio if:
-            //   - Width is not already known
-            //   - Item has both left and right inset properties set
-            if (knownDimensions.Width is null && left is { } l && right is { } r)
+            // Cross-axis static position (align-self). start/end (and baseline, whose static-position fallback is
+            // start) are writing-mode relative: they don't flip for wrap-reverse. flex-start/flex-end and the stretch
+            // fallback are flex-relative. Stretch alignment does not apply to absolutely positioned items
+            // (https://www.w3.org/TR/css-flexbox-1/#abspos-items).
+            var crossEdge = (alignSelf, crossAxisFlexStartReversed) switch
             {
-                var newWidthRaw = insetRelativeSize.Width.MaybeSub(margin.Left).MaybeSub(margin.Right) - l - r;
-                knownDimensions = knownDimensions with { Width = LayoutMath.Max(newWidthRaw, 0f) };
-                knownDimensions = knownDimensions.MaybeApplyAspectRatio(aspectRatio).MaybeClamp(minSize, maxSize);
-            }
-
-            // Fill in height from top/bottom and reapply aspect ratio likewise.
-            if (knownDimensions.Height is null && top is { } t && bottom is { } b)
-            {
-                var newHeightRaw = insetRelativeSize.Height.MaybeSub(margin.Top).MaybeSub(margin.Bottom) - t - b;
-                knownDimensions = knownDimensions with { Height = LayoutMath.Max(newHeightRaw, 0f) };
-                knownDimensions = knownDimensions.MaybeApplyAspectRatio(aspectRatio).MaybeClamp(minSize, maxSize);
-            }
-
-            var childAvailable = new Size<AvailableSpace>(
-                AvailableSpace.Definite(containerWidth.MaybeClamp(minSize.Width, maxSize.Width)),
-                AvailableSpace.Definite(containerHeight.MaybeClamp(minSize.Height, maxSize.Height)));
-            var measuredSize = MeasureChildSizeBoth(child, knownDimensions, constants.NodeInnerSize, childAvailable, SizingMode.InherentSize, default);
-            var finalSize = knownDimensions.UnwrapOr(measuredSize).MaybeClamp(minSize, maxSize);
-
-            var layoutOutput = PerformChildLayout(child, finalSize.ToOptions(), constants.NodeInnerSize, childAvailable, SizingMode.InherentSize, default);
-
-            var nonAutoMargin = new Rect<float>(margin.Left ?? 0f, margin.Right ?? 0f, margin.Top ?? 0f, margin.Bottom ?? 0f);
-            var freeSpace = new Size<float>(
-                constants.ContainerSize.Width - finalSize.Width - nonAutoMargin.HorizontalSum(),
-                constants.ContainerSize.Height - finalSize.Height - nonAutoMargin.VerticalSum()).F32Max(default);
-
-            // Expand auto margins to fill available space.
-            var autoMarginWidthCount = (margin.Left is null ? 1 : 0) + (margin.Right is null ? 1 : 0);
-            var autoMarginHeightCount = (margin.Top is null ? 1 : 0) + (margin.Bottom is null ? 1 : 0);
-            var autoMarginWidth = autoMarginWidthCount > 0 ? freeSpace.Width / autoMarginWidthCount : 0f;
-            var autoMarginHeight = autoMarginHeightCount > 0 ? freeSpace.Height / autoMarginHeightCount : 0f;
-            var resolvedMargin = new Rect<float>(
-                margin.Left ?? autoMarginWidth,
-                margin.Right ?? autoMarginWidth,
-                margin.Top ?? autoMarginHeight,
-                margin.Bottom ?? autoMarginHeight);
-
-            // Determine flex-relative insets.
-            var (startMain, endMain) = constants.IsRow ? (left, right) : (top, bottom);
-            var (startCross, endCross) = constants.IsRow ? (top, bottom) : (left, right);
-
-            // Apply main-axis alignment.
-            float offsetMain;
-            if (startMain is { } sm)
-            {
-                offsetMain = sm + constants.Border.MainStart(dir) + resolvedMargin.MainStart(dir);
-            }
-            else if (endMain is { } em)
-            {
-                offsetMain = constants.ContainerSize.Main(dir)
-                    - constants.Border.MainEnd(dir)
-                    - constants.ScrollbarGutter.Main(dir)
-                    - finalSize.Main(dir)
-                    - em
-                    - resolvedMargin.MainEnd(dir);
-            }
-            else
-            {
-                var justify = constants.JustifyContent ?? JustifyContent.Start;
-                var mainStart = constants.ContentBoxInset.MainStart(dir) + resolvedMargin.MainStart(dir);
-                var mainEnd = constants.ContainerSize.Main(dir)
-                    - constants.ContentBoxInset.MainEnd(dir)
-                    - finalSize.Main(dir)
-                    - resolvedMargin.MainEnd(dir);
-                var mainCenter = (constants.ContainerSize.Main(dir)
-                    + constants.ContentBoxInset.MainStart(dir)
-                    - constants.ContentBoxInset.MainEnd(dir)
-                    - finalSize.Main(dir)
-                    + resolvedMargin.MainStart(dir)
-                    - resolvedMargin.MainEnd(dir)) / 2f;
-                offsetMain = (justify, constants.IsWrapReverse) switch
-                {
-                    (JustifyContent.SpaceBetween, _)
-                        or (JustifyContent.Start, _)
-                        or (JustifyContent.Stretch, false)
-                        or (JustifyContent.FlexStart, false)
-                        or (JustifyContent.FlexEnd, true) => mainStart,
-                    (JustifyContent.End, _)
-                        or (JustifyContent.FlexEnd, false)
-                        or (JustifyContent.FlexStart, true)
-                        or (JustifyContent.Stretch, true) => mainEnd,
-                    (JustifyContent.SpaceEvenly, _)
-                        or (JustifyContent.SpaceAround, _)
-                        or (JustifyContent.Center, _) => mainCenter,
-                    _ => throw new InvalidOperationException("invalid justify-content"),
-                };
-            }
-
-            // Apply cross-axis alignment.
-            float offsetCross;
-            if (startCross is { } sc)
-            {
-                offsetCross = sc + constants.Border.CrossStart(dir) + resolvedMargin.CrossStart(dir);
-            }
-            else if (endCross is { } ec)
-            {
-                offsetCross = constants.ContainerSize.Cross(dir)
-                    - constants.Border.CrossEnd(dir)
-                    - constants.ScrollbarGutter.Cross(dir)
-                    - finalSize.Cross(dir)
-                    - ec
-                    - resolvedMargin.CrossEnd(dir);
-            }
-            else
-            {
-                var crossStart = constants.ContentBoxInset.CrossStart(dir) + resolvedMargin.CrossStart(dir);
-                var crossEnd = constants.ContainerSize.Cross(dir)
-                    - constants.ContentBoxInset.CrossEnd(dir)
-                    - finalSize.Cross(dir)
-                    - resolvedMargin.CrossEnd(dir);
-                var crossCenter = (constants.ContainerSize.Cross(dir)
-                    + constants.ContentBoxInset.CrossStart(dir)
-                    - constants.ContentBoxInset.CrossEnd(dir)
-                    - finalSize.Cross(dir)
-                    + resolvedMargin.CrossStart(dir)
-                    - resolvedMargin.CrossEnd(dir)) / 2f;
-                offsetCross = (alignSelf, constants.IsWrapReverse) switch
-                {
-                    // Stretch alignment does not apply to absolutely positioned items: treat as flex-start.
-                    (AlignItems.Start, _)
-                        or (AlignItems.Baseline or AlignItems.Stretch or AlignItems.FlexStart, false)
-                        or (AlignItems.FlexEnd, true) => crossStart,
-                    (AlignItems.End, _)
-                        or (AlignItems.Baseline or AlignItems.Stretch or AlignItems.FlexStart, true)
-                        or (AlignItems.FlexEnd, false) => crossEnd,
-                    (AlignItems.Center, _) => crossCenter,
-                    _ => throw new InvalidOperationException("invalid align-self"),
-                };
-            }
-
-            var location = constants.IsRow ? new Point<float>(offsetMain, offsetCross) : new Point<float>(offsetCross, offsetMain);
-            SetUnroundedLayout(child, new NodeLayout
-            {
-                Order = order,
-                Size = finalSize,
-                ContentSize = layoutOutput.ContentSize,
-                ScrollbarSize = LayoutMath.ScrollbarSize(overflow, scrollbarWidth),
-                Location = location,
-                Padding = padding,
-                Border = border,
-                Margin = resolvedMargin,
-            });
-
-            var contribution = new Size<float>(
-                overflow.X == Overflow.Visible ? LayoutMath.Max(finalSize.Width, layoutOutput.ContentSize.Width) : finalSize.Width,
-                overflow.Y == Overflow.Visible ? LayoutMath.Max(finalSize.Height, layoutOutput.ContentSize.Height) : finalSize.Height);
-            if (contribution.Width > 0f && contribution.Height > 0f)
-            {
-                contentSize = contentSize.F32Max(new Size<float>(location.X + contribution.Width, location.Y + contribution.Height));
-            }
-        }
-
-        return contentSize;
-    }
-
-    private static float SumAxisGaps(float gap, int numItems) => numItems <= 1 ? 0f : gap * (numItems - 1);
-
-    /// <summary>How far a child extends its parent's content size. Port of <c>compute_content_size_contribution</c>.</summary>
-    private static Size<float> ContentSizeContribution(Point<float> location, Size<float> size, Size<float> contentSize, Point<Overflow> overflow)
-    {
-        var contribution = new Size<float>(
-            overflow.X == Overflow.Visible ? LayoutMath.Max(size.Width, contentSize.Width) : size.Width,
-            overflow.Y == Overflow.Visible ? LayoutMath.Max(size.Height, contentSize.Height) : size.Height);
-        return contribution.Width > 0f && contribution.Height > 0f
-            ? new Size<float>(location.X + contribution.Width, location.Y + contribution.Height)
-            : default;
-    }
-
-    // Port of taffy/src/compute/common/alignment.rs.
-    private static AlignContent ApplyAlignmentFallback(float freeSpace, int numItems, AlignContent alignmentMode, bool isSafe)
-    {
-        // Fallback occurs in two cases:
-        // 1. If there is only a single item being aligned and alignment is a distributed alignment keyword.
-        // 2. If space is negative and alignment is a distributed alignment keyword.
-        if (numItems <= 1 || freeSpace <= 0f)
-        {
-            (alignmentMode, isSafe) = alignmentMode switch
-            {
-                AlignContent.Stretch => (AlignContent.FlexStart, true),
-                AlignContent.SpaceBetween => (AlignContent.FlexStart, true),
-                AlignContent.SpaceAround => (AlignContent.Center, true),
-                AlignContent.SpaceEvenly => (AlignContent.Center, true),
-                AlignContent.Start or AlignContent.End or AlignContent.FlexStart or AlignContent.FlexEnd or AlignContent.Center => (alignmentMode, isSafe),
-                _ => throw new ArgumentOutOfRangeException(nameof(alignmentMode)),
+                (AlignItemsKeyword.Start or AlignItemsKeyword.Baseline, _) => AxisStaticEdge.Start,
+                (AlignItemsKeyword.End, _) => AxisStaticEdge.End,
+                (AlignItemsKeyword.Stretch or AlignItemsKeyword.FlexStart, false) or (AlignItemsKeyword.FlexEnd, true) => AxisStaticEdge.Start,
+                (AlignItemsKeyword.Stretch or AlignItemsKeyword.FlexStart, true) or (AlignItemsKeyword.FlexEnd, false) => AxisStaticEdge.End,
+                (AlignItemsKeyword.Center, _) => AxisStaticEdge.Center,
+                _ => throw new InvalidOperationException("normal alignment reached the static position"),
             };
+
+            var cross = new AxisStaticPosition(crossArea, crossEdge);
+            var main = new AxisStaticPosition(mainArea, mainEdge);
+            var staticPosition = constants.IsRow ? new Point<AxisStaticPosition>(main, cross) : new Point<AxisStaticPosition>(cross, main);
+            PushOofCandidate(new OofCandidate(child, order, staticPosition, null));
         }
-
-        // Safe alignment falls back to start when the alignment subject overflows.
-        if (freeSpace <= 0f && isSafe)
-        {
-            alignmentMode = AlignContent.Start;
-        }
-
-        return alignmentMode;
-    }
-
-    private static float ComputeAlignmentOffset(float freeSpace, int numItems, float gap, AlignContent alignmentMode, bool layoutIsFlexReversed, bool isFirst)
-    {
-        if (isFirst)
-        {
-            return alignmentMode switch
-            {
-                AlignContent.Start => 0f,
-                AlignContent.FlexStart => layoutIsFlexReversed ? freeSpace : 0f,
-                AlignContent.End => freeSpace,
-                AlignContent.FlexEnd => layoutIsFlexReversed ? 0f : freeSpace,
-                AlignContent.Center => freeSpace / 2f,
-                AlignContent.Stretch => 0f,
-                AlignContent.SpaceBetween => 0f,
-                AlignContent.SpaceAround => freeSpace >= 0f ? freeSpace / numItems / 2f : freeSpace / 2f,
-                AlignContent.SpaceEvenly => freeSpace >= 0f ? freeSpace / (numItems + 1) : freeSpace / 2f,
-                _ => throw new ArgumentOutOfRangeException(nameof(alignmentMode)),
-            };
-        }
-
-        freeSpace = LayoutMath.Max(freeSpace, 0f);
-        return gap + alignmentMode switch
-        {
-            AlignContent.Start or AlignContent.FlexStart or AlignContent.End or AlignContent.FlexEnd
-                or AlignContent.Center or AlignContent.Stretch => 0f,
-            AlignContent.SpaceBetween => freeSpace / (numItems - 1),
-            AlignContent.SpaceAround => freeSpace / numItems,
-            AlignContent.SpaceEvenly => freeSpace / (numItems + 1),
-            _ => throw new ArgumentOutOfRangeException(nameof(alignmentMode)),
-        };
     }
 }

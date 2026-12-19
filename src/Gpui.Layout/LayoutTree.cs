@@ -228,10 +228,11 @@ public sealed partial class LayoutTree
         var index = id.Index;
         while (index != NoParent)
         {
+            // An empty cache means the ancestors were cleared too (or never computed), as in Taffy, except that a
+            // hidden layout empties a display: none subtree's caches while its visible parent keeps its own (as Taffy
+            // does), so the walk goes on through hidden nodes. Taffy stops there, and a subtree changed while hidden
+            // keeps its stale layouts until something else invalidates the parent.
             ref var node = ref _nodes[index];
-            // An empty cache means the ancestors were cleared too (or never computed), as in Taffy, except
-            // that a hidden layout empties a display: none subtree's caches while its visible parent keeps its
-            // own, so the walk goes on through hidden nodes.
             if (!node.Cache.Clear() && !node.HiddenLayout)
             {
                 break;
@@ -404,13 +405,6 @@ public sealed partial class LayoutTree
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void SetUnroundedLayout(NodeId id, in NodeLayout layout) => _nodes[id.Index].UnroundedLayout = layout;
 
-    private enum ActiveRunMode : byte
-    {
-        None,
-        ComputeSize,
-        PerformLayout,
-    }
-
     private struct Node
     {
         public LayoutStyle Style;
@@ -420,9 +414,6 @@ public sealed partial class LayoutTree
         public int ChildCapacity;
         public int Parent;
         public bool Alive;
-
-        /// <summary>The run in progress for the node while it is on the layout stack.</summary>
-        public ActiveRunMode ActiveMode;
 
         /// <summary>Whether the last layout of the node was a hidden one, which empties its cache while its parent keeps its own.</summary>
         public bool HiddenLayout;

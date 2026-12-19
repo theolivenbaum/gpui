@@ -43,7 +43,7 @@ Last updated: 2026-12-19 (Linux container session).
 |---|---|---|
 | `gpui_util`, `gpui_shared_string` | `Gpui.Util` (pooled collections, FxHash); strings are `string` | 🟡 |
 | `gpui_scheduler` | `Gpui.Scheduler` (executors, `TestDispatcher` = `TestScheduler` incl. sessions, blocking, determinism checks, pending traces, `MainThreadDispatcher`, pooled timers) | 🟡 dedicated executors ⬜ |
-| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.9.2 flex/block/grid/leaf; 1022 fixture tests) | 🟡 cross-frame node reuse missing (named grid lines/areas: n/a, GPUI doesn't expose them) |
+| `taffy` (dependency) | `Gpui.Layout` (Taffy 0.16.1 flex/block/grid/leaf/out-of-flow, the version GPUI ships; 1449 fixture tests) | ✅ (features GPUI's style can't express: n/a, see Layout) |
 | `gpui` | `Gpui` | 🟡 see below |
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
@@ -396,18 +396,37 @@ Last updated: 2026-12-19 (Linux container session).
 - 🟡 `AppContext` name collides with `System.AppContext` (use `System.AppContext` explicitly in apps); consider renaming.
 
 ## Layout (`src/Gpui.Layout`)
-- ✅ Flexbox, block (with margin collapsing), leaf/measure, absolute positioning, caching, rounding (disabled by GPUI).
-- ✅ **CSS Grid** (port of Taffy 0.9.2 `compute/grid`): explicit/implicit tracks, auto-placement (row/column, sparse/dense),
-  track sizing (fixed, %, fr, `minmax`, `fit-content`, auto/min-/max-content), `repeat()` with counts and auto-fill/auto-fit,
-  gaps, track alignment (justify/align-content) and item alignment (justify-items/-self, align-items/-self, auto margins),
-  absolutely positioned children with grid-line insets, first-baseline. 280 Taffy grid fixtures (grid, blockgrid, gridflex,
-  border-box variants) pass; zero steady-state allocations. GPUI's `GridCols`/`GridRows`(`MinContent`/`MaxContent`) map to
-  `repeat(N, minmax(...))` (track lists cached per template), `ColSpan`/`ColStart`/`RowSpan`/... to `grid-row`/`grid-column`.
-- n/a Grid named lines and `grid-template-areas` (Taffy's `NamedLineResolver`), `item_is_replaced`, calc(): GPUI's
-  `Style` only has `grid_cols`/`grid_rows` (`GridTemplate { repeat, min_size }`) and `GridLocation` lines/spans
-  (checked `style.rs`/`styled.rs`), so there is nothing to expose. GPUI also doesn't map justify-items/justify-self
-  (the layout engine supports them).
-- ⬜ Content-box fixture variants: the generator translates only Taffy's `__border_box` tests (GPUI is border-box only).
+- ✅ **Port of Taffy 0.16.1** (GPUI's `Cargo.lock` pins `taffy = "=0.16.1"` with the `flexbox`, `grid`, `block_layout`
+  and `taffy_tree` features): flexbox, block (deferred child layouts, margin collapsing, `align-content`/`justify-self`
+  of block children), grid, leaf, out-of-flow positioning (`compute/oof.rs`: candidates collected by each algorithm
+  and laid out by the containing block's positioning pass, inset-modified containing blocks, static positions,
+  default overflow alignment), root layout (margins, relative insets, an absolutely positioned root in a definite
+  viewport), hidden layout, cumulative rounding (disabled by GPUI) and the 0.16 node cache (exact keys incl.
+  `known_dimensions_are_definite`, x-axis-only parent size for measurements, cache mode, second-chance eviction).
+  `GPUI_BENCH_CHECK=1` digests of every node of both layout benchmarks are bit-identical to the Rust side.
+  Fixtures: `tests/Gpui.Layout.Tests/Fixtures/gen_tests.py` translates 0.16.1's XML fixtures (`tests/xml`,
+  border-box LTR variants; 1449 pass). Mutation-checked: the 0.9.2 algorithms failed 171 of them.
+  Port notes (all unreachable from GPUI's style, and their fixtures skipped and listed by the generator):
+  - n/a: `direction: rtl`, floats (`float_layout` is off in GPUI), `contain`, `display: flow-root`, `text-align`,
+    sizing keywords (`stretch`/`fit-content`/`min-content`/`max-content` sizes and flex bases, `flex-basis: content`),
+    `safe`/`unsafe`, `self-start`/`self-end`, `flex-wrap: balance`/`flex-line-count` (`flexbox_balance` is off),
+    `calc()`, content sizes/scrollable overflow (`content_size` is off; GPUI computes its own scroll extents),
+    detailed grid info, named grid lines and `grid-template-areas`, tables, replaced elements, `position: static`
+    and `fixed` (GPUI's `Position` is relative or absolute), content-box sizing fixtures (the code supports it).
+  - Every GPUI node is positioned, so every node is the containing block of its absolutely positioned children and
+    claims them: candidates live on a per-tree stack instead of in `LayoutOutput` and never surface to ancestors,
+    hoisted-children lists are not kept (rounding visits children in order), and a grid resolves its absolutely
+    positioned children's grid areas when it collects them (Taffy does it from `DetailedGridInfo` in the pass).
+  - Deliberate deviation: `MarkDirty` walks on through nodes whose last layout was hidden. Taffy stops at the empty
+    caches a hidden layout leaves, so a subtree changed under a `display: none` ancestor keeps stale layouts (found by
+    `IncrementalLayoutTests`; 2000 seeds pass with the walk). ⬜ Report upstream.
+- ✅ **CSS Grid** details: explicit/implicit tracks, interval-based cell occupancy (0.16's `CellOccupancyMatrix`,
+  reused per tree), auto-placement with cursors and collision jumps, 10,000-track limit, track sizing with
+  fit-content limits, flex-factor-scaled contributions of items crossing flexible tracks, grid-area-size caches,
+  re-runs when intrinsic contributions change; zero steady-state allocations (pooled arrays). GPUI's
+  `GridCols`/`GridRows`(`MinContent`/`MaxContent`) map to `repeat(N, minmax(...))` (track lists cached per template),
+  `ColSpan`/`ColStart`/`RowSpan`/... to `grid-row`/`grid-column`. GPUI doesn't map justify-items/justify-self (the
+  layout engine supports them).
 - ✅ Cross-frame layout reuse (GPUI's `taffy.rs` `LayoutCache`). Core half: `LayoutEngine` keeps nodes across
   frames keyed by layout scope (element id path hash mixed with the cached-view nesting depth, Rust's `mix_depth`) +
   request order (`AcquireNode`), compares the layout fields of `Style` (+ rem, scale) before converting, sets
@@ -423,25 +442,9 @@ Last updated: 2026-12-19 (Linux container session).
  `LayoutTree` keeps nodes across
   layouts like `TaffyTree` (`SetChildren`/`RemoveChild` with Taffy's detach-from-old-parent semantics and child-range
   reallocation with compaction, `Remove` with a free list, `ReplaceMeasure` for keyed measures that keep their cached
-  sizes). Three changes make a kept tree lay out exactly like a fresh one (`IncrementalLayoutTests`: 300 random trees ×
-  40 steps of style/measure/children/move/add/remove mutations and available-space changes, compared node by node
-  with a fresh tree; 1000 seeds pass): (1) the node cache is Taffy **0.16**'s (exact keys, cache mode, axis bits,
-  second-chance replacement), as 0.9.2's approximate matching serves stale results across frames — except that
-  measurements compare the whole parent size, not just its width, because the 0.9.2 algorithms resolve percentage
-  heights against it while measuring; (2) 0.9.2's block algorithm lays its children out while only being sized
-  (0.16 defers that), so a miss on a node with children drops the final-layout entries of the node (when sizing) and
-  of its ancestors up to the first one performing its final layout; (3) invalidation walks on through nodes whose
-  last layout was hidden (hidden layout empties a `display: none` subtree's caches while the parent keeps its own).
-  Cost: the exact cache makes fresh layouts slower (`layout/nested_wrap` 3.5 → ~16 ms, `flex_grid` 1.05 → ~1.2 ms in
-  this container); Rust's 0.16 algorithms are tuned for it. A Rust port of the harness against Taffy 0.16 (scratch
-  program, not committed) was consistent too, except after moving subtrees between parents (not investigated).
-- ⚠️ **Behavior divergence from GPUI:** the port is Taffy 0.9.2, GPUI ships Taffy 0.16.1, and they lay out nested
-  `flex-wrap` + `space-between` trees differently (`benchmarks/`, `GPUI_BENCH_CHECK=1`). Chromium agrees with the port
-  in the sized case. Decide whether to port 0.16.1 (match GPUI) or keep CSS-correct behavior, and report the 0.16.1
-  difference to Taffy upstream if it's a regression.
-  ✅ Backported from 0.16.1 (found by comparing the visual scenes with the original's renders): percentage padding
-  and borders resolve against the containing block's width everywhere (block items no longer resolve top/bottom
-  against the parent's height, and a block box's own content inset uses its parent's width, not its own).
+  sizes). A kept tree lays out exactly like a fresh one (`IncrementalLayoutTests`: 300 random trees × 40 steps of
+  style/measure/children/move/add/remove mutations and available-space changes, compared node by node with a fresh
+  tree; 2000 seeds pass) with Taffy 0.16's cache and deferred block layouts, plus the hidden-layout walk above.
 - ✅ Device-pixel layout like GPUI's `taffy.rs`: authored lengths are rounded to whole device pixels before layout
   (borders keep ≥ 1 dp), the tree is computed in device pixels, measured leaves get whole device pixels
   (`logical_measurement_limit`/`snap_measured_size_to_device_pixels`), and element bounds are the absolute edges
@@ -789,7 +792,8 @@ Last updated: 2026-12-19 (Linux container session).
   and parallel software rows added with the renderer work (before/after in the README). After cross-frame layout
   reuse: `frame/boxes_1000` 1.08× Rust, `frame/labels_200` 1.9× (glyph painting: cache lookup + bounds-tree
   insertion per glyph), `labels_200_cached` 2.5× (sprite replay into the bounds tree), `layout/flex_grid` 1.9×
-  and `nested_wrap` 2.1× (the exact Taffy 0.16 cache on 0.9.2 algorithms), glyph rasterization 1.35×.
+  and `nested_wrap` 2.1× (the exact Taffy 0.16 cache on 0.9.2 algorithms; both now run the 0.16.1 algorithms and
+  compute bit-identical layouts, see the benchmarks README), glyph rasterization 1.35×.
 - 🧪 Benchmarks in CI: the `benchmarks` job of `dotnet.yml` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits

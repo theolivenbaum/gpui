@@ -1,434 +1,389 @@
+using System.Buffers;
+
 namespace Gpui.Layout;
 
-// Port of taffy/src/compute/grid/track_sizing.rs and the size-contribution methods of
-// taffy/src/compute/grid/types/grid_item.rs (Taffy 0.9.2). https://www.w3.org/TR/css-grid-1/#layout-algorithm
+// Port of taffy/src/compute/grid/track_sizing.rs and the size-contribution parts of grid/types/grid_item.rs
+// (Taffy 0.16.1): the CSS Grid track sizing algorithm (https://www.w3.org/TR/css-grid-1/#algo-track-sizing). The
+// closures Taffy passes to its distribution helpers are TrackPredicate/TrackLimit/... values here, so nothing is
+// allocated. GPUI's styles have no sizing keywords, replaced elements or calc(), so those paths are left out.
 public sealed partial class LayoutTree
 {
-    /// <summary>How the size of a track in the other axis is estimated when measuring items.</summary>
-    private enum TrackSizeEstimate : byte
+    /// <summary>How track sizes are estimated in the axis not being sized (Taffy's get_track_size_estimate).</summary>
+    private enum TrackEstimate : byte
     {
-        /// <summary>The track's max track sizing function, if it is definite.</summary>
-        MaxTrackDefiniteValue,
-        /// <summary>The track's (provisional) base size.</summary>
+        /// <summary>The definite value of the max track sizing function (columns are sized before rows).</summary>
+        MaxDefiniteValue,
+        /// <summary>The base size (rows, or a re-run of column sizing).</summary>
         BaseSize,
     }
 
-    private static float? EstimateTrackSize(in GridTrack track, float? parentSize, TrackSizeEstimate estimate) => estimate switch
+    private static float? TrackSizeEstimate(in GridTrack track, float? parentSize, TrackEstimate estimate) => estimate switch
     {
-        TrackSizeEstimate.MaxTrackDefiniteValue => track.MaxTrackSizingFunction.DefiniteValue(parentSize),
-        TrackSizeEstimate.BaseSize => track.BaseSize,
+        TrackEstimate.MaxDefiniteValue => track.MaxTrackSizingFunction.DefiniteValue(parentSize),
+        TrackEstimate.BaseSize => track.BaseSize,
         _ => throw new ArgumentOutOfRangeException(nameof(estimate)),
     };
 
-    /// <summary>Whether a minimum or a maximum contribution is being distributed (see "distributing space beyond limits").</summary>
-    private enum IntrinsicContributionType : byte
+    // ---- Grid item contributions (grid_item.rs) ----
+
+    private static float? SpannedTrackLimit(in GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> axisTracks, float? axisParentSize, bool fixedOnly)
     {
-        Minimum,
-        Maximum,
-    }
-
-    /// <summary>Which tracks a space distribution affects.</summary>
-    private enum TrackFilter : byte
-    {
-        All,
-        /// <summary>The min track sizing function has no definite value.</summary>
-        IntrinsicMin,
-        MinOrMaxContentMin,
-        MaxContentMin,
-        /// <summary>An auto min track sizing function without a min-content max (Chrome's behavior).</summary>
-        AutoMinNotMinContentMax,
-        /// <summary>The max track sizing function has no definite value.</summary>
-        IntrinsicMax,
-        /// <summary>A max-content-like max, or a percentage max while the container size is unresolved.</summary>
-        MaxContentMax,
-        /// <summary>Beyond limits for minimum contributions: an intrinsic max track sizing function.</summary>
-        BeyondLimitsMinimum,
-        /// <summary>Beyond limits for maximum contributions: a max-content min or a max-/fit-content max.</summary>
-        BeyondLimitsMaximum,
-    }
-
-    private static bool TrackMatches(in GridTrack track, TrackFilter filter, float? axisInnerNodeSize) => filter switch
-    {
-        TrackFilter.All => true,
-        TrackFilter.IntrinsicMin => track.MinTrackSizingFunction.DefiniteValue(axisInnerNodeSize) is null,
-        TrackFilter.MinOrMaxContentMin => track.MinTrackSizingFunction.IsMinOrMaxContent,
-        TrackFilter.MaxContentMin => track.MinTrackSizingFunction.IsMaxContent,
-        TrackFilter.AutoMinNotMinContentMax => track.MinTrackSizingFunction.IsAuto && !track.MaxTrackSizingFunction.IsMinContent,
-        TrackFilter.IntrinsicMax => !track.MaxTrackSizingFunction.HasDefiniteValue(axisInnerNodeSize),
-        TrackFilter.MaxContentMax => track.MaxTrackSizingFunction.IsMaxContentAlike
-            || (track.MaxTrackSizingFunction.UsesPercentage && axisInnerNodeSize is null),
-        TrackFilter.BeyondLimitsMinimum => track.MaxTrackSizingFunction.IsIntrinsic,
-        TrackFilter.BeyondLimitsMaximum => track.MinTrackSizingFunction.IsMaxContent || track.MaxTrackSizingFunction.IsMaxOrFitContent,
-        _ => throw new ArgumentOutOfRangeException(nameof(filter)),
-    };
-
-    /// <summary>The upper limit a distribution grows a track's affected property to.</summary>
-    private enum TrackLimit : byte
-    {
-        GrowthLimit,
-        FitContentLimitedGrowthLimit,
-        FitContentLimit,
-        Infinity,
-    }
-
-    private static float TrackLimitOf(in GridTrack track, TrackLimit limit, float? axisInnerNodeSize) => limit switch
-    {
-        TrackLimit.GrowthLimit => track.GrowthLimit,
-        TrackLimit.FitContentLimitedGrowthLimit => track.FitContentLimitedGrowthLimit(axisInnerNodeSize),
-        TrackLimit.FitContentLimit => track.FitContentLimit(axisInnerNodeSize),
-        TrackLimit.Infinity => float.PositiveInfinity,
-        _ => throw new ArgumentOutOfRangeException(nameof(limit)),
-    };
-
-    /// <summary>The track property a distribution grows.</summary>
-    private enum TrackProperty : byte
-    {
-        BaseSize,
-        /// <summary>The growth limit, or the base size while the growth limit is infinite.</summary>
-        GrowthLimitOrBaseSize,
-    }
-
-    private static float TrackPropertyOf(in GridTrack track, TrackProperty property) => property switch
-    {
-        TrackProperty.BaseSize => track.BaseSize,
-        TrackProperty.GrowthLimitOrBaseSize => float.IsPositiveInfinity(track.GrowthLimit) ? track.BaseSize : track.GrowthLimit,
-        _ => throw new ArgumentOutOfRangeException(nameof(property)),
-    };
-
-    /// <summary>The share of distributed space a track receives.</summary>
-    private enum TrackProportion : byte
-    {
-        One,
-        FlexFactor,
-    }
-
-    private static float TrackProportionOf(in GridTrack track, TrackProportion proportion) => proportion switch
-    {
-        TrackProportion.One => 1f,
-        TrackProportion.FlexFactor => track.FlexFactor,
-        _ => throw new ArgumentOutOfRangeException(nameof(proportion)),
-    };
-
-    /// <summary>
-    /// Measures items' size contributions for the axis being sized, estimating their size in the other axis from
-    /// that axis' tracks. Port of <c>IntrinsicSizeMeasurer</c>.
-    /// </summary>
-    private ref struct IntrinsicSizeMeasurer
-    {
-        public LayoutTree Tree;
-        public ReadOnlySpan<GridTrack> OtherAxisTracks;
-        public TrackSizeEstimate Estimate;
-        public AbstractAxis Axis;
-        public Size<float?> InnerNodeSize;
-
-        private readonly Size<float?> AvailableSpace(ref GridItem item) =>
-            ItemAvailableSpaceCached(ref item, Axis, OtherAxisTracks, InnerNodeSize.Get(Axis.Other()), Estimate);
-
-        private readonly float MarginAxisSum(in GridItem item) =>
-            ItemMarginsAxisSumsWithBaselineShims(item, InnerNodeSize.Width).Get(Axis);
-
-        public readonly float MinContentContribution(ref GridItem item)
+        var (start, length) = item.TrackRangeExcludingLines(axis);
+        var limit = 0f;
+        foreach (ref readonly var track in axisTracks.Slice(start, length))
         {
-            var availableSpace = AvailableSpace(ref item);
-            var marginAxisSum = MarginAxisSum(item);
-            return Tree.ItemMinContentContributionCached(ref item, Axis, availableSpace, InnerNodeSize) + marginAxisSum;
-        }
-
-        public readonly float MaxContentContribution(ref GridItem item)
-        {
-            var availableSpace = AvailableSpace(ref item);
-            var marginAxisSum = MarginAxisSum(item);
-            return Tree.ItemMaxContentContributionCached(ref item, Axis, availableSpace, InnerNodeSize) + marginAxisSum;
-        }
-
-        public readonly float MinimumContribution(ref GridItem item, ReadOnlySpan<GridTrack> axisTracks)
-        {
-            var availableSpace = AvailableSpace(ref item);
-            var marginAxisSum = MarginAxisSum(item);
-            return Tree.ItemMinimumContributionCached(ref item, Axis, axisTracks, availableSpace, InnerNodeSize) + marginAxisSum;
-        }
-    }
-
-    // ---- GridItem size contributions ----
-
-    private static Size<float?> ItemAvailableSpace(
-        in GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> otherAxisTracks, float? otherAxisAvailableSpace, TrackSizeEstimate estimate)
-    {
-        var (start, length) = item.TrackRangeExcludingLines(axis.Other());
-        float? itemOtherAxisSize = 0f;
-        foreach (ref readonly var track in otherAxisTracks.Slice(start, length))
-        {
-            if (EstimateTrackSize(track, otherAxisAvailableSpace, estimate) is { } size)
+            var value = fixedOnly ? track.MaxTrackSizingFunction.DefiniteValue(axisParentSize) : track.MaxTrackSizingFunction.DefiniteLimit(axisParentSize);
+            if (value is not { } v)
             {
-                itemOtherAxisSize += size + track.ContentAlignmentAdjustment;
+                return null;
             }
-            else
-            {
-                itemOtherAxisSize = null;
-                break;
-            }
+
+            limit += v;
         }
 
-        return default(Size<float?>).With(axis.Other(), itemOtherAxisSize);
+        return limit;
     }
 
-    private static Size<float?> ItemAvailableSpaceCached(
-        ref GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> otherAxisTracks, float? otherAxisAvailableSpace, TrackSizeEstimate estimate)
-    {
-        if (item.AvailableSpaceCache is { } cached)
-        {
-            return cached;
-        }
+    private static bool IsStretchAligned(AlignItemsKeyword alignment) =>
+        alignment is AlignItemsKeyword.Stretch or AlignItemsKeyword.Normal;
 
-        var availableSpace = ItemAvailableSpace(item, axis, otherAxisTracks, otherAxisAvailableSpace, estimate);
-        item.AvailableSpaceCache = availableSpace;
-        return availableSpace;
-    }
-
-    /// <summary>
-    /// The item's margins summed per axis, for size contributions. Horizontal percentage margins resolve to zero
-    /// to avoid a cyclic dependency on the container size.
-    /// </summary>
-    private static Size<float> ItemMarginsAxisSumsWithBaselineShims(in GridItem item, float? innerNodeWidth) => new(
+    private static Size<float> MarginsAxisSumsWithBaselineShims(in GridItem item, float? innerNodeWidth) => new(
         item.Margin.Left.ResolveOrZero(0f) + item.Margin.Right.ResolveOrZero(0f),
         item.Margin.Top.ResolveOrZero(innerNodeWidth) + item.BaselineShim + item.Margin.Bottom.ResolveOrZero(innerNodeWidth));
 
-    /// <summary>The item's size where it is known from its styles or from stretch alignment. Port of <c>GridItem::known_dimensions</c>.</summary>
-    private static Size<float?> ItemKnownDimensions(in GridItem item, Size<float?> innerNodeSize, Size<float?> gridAreaSize)
+    private static Size<float?> GridItemKnownDimensions(in GridItem item, Size<float?> gridAreaSize)
     {
-        var margins = ItemMarginsAxisSumsWithBaselineShims(item, innerNodeSize.Width);
-
+        var margins = MarginsAxisSumsWithBaselineShims(item, gridAreaSize.Width);
         var aspectRatio = item.AspectRatio;
+        // Percentage padding and border resolve against the grid area's width (the item's containing block) when it
+        // is definite.
         var padding = item.Padding.ResolveOrZero(gridAreaSize.Width);
         var border = item.Border.ResolveOrZero(gridAreaSize.Width);
         var paddingBorderSize = padding.Add(border).SumAxes();
         var boxSizingAdjustment = item.BoxSizing == BoxSizing.ContentBox ? paddingBorderSize : default;
         var inherentSize = item.Size.MaybeResolve(gridAreaSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
-        var minSize = item.MinSize.MaybeResolve(gridAreaSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
+        var minSize = item.MinSize.MaybeResolve(gridAreaSize)
+            .MaybeApplyAspectRatio(aspectRatio)
+            .MaybeAdd(boxSizingAdjustment)
+            // The size of the item is floored by its padding and border.
+            .Or(paddingBorderSize.ToOptions())
+            .MaybeMax(paddingBorderSize);
         var maxSize = item.MaxSize.MaybeResolve(gridAreaSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
+        var gridAreaMinusItemMarginsSize = gridAreaSize.MaybeSub(margins).MaybeMax(default(Size<float>));
 
-        var gridAreaMinusItemMarginsSize = gridAreaSize.MaybeSub(margins);
-
-        // Stretch when the alignment is stretch and the item has no auto margins in that axis.
+        // Apply the width from stretch alignment ("normal" is treated as stretch here, regardless of whether the item
+        // has a preferred size or aspect ratio in this axis) when the item has no auto margins in this axis.
         var width = inherentSize.Width
-            ?? (!item.Margin.Left.IsAuto && !item.Margin.Right.IsAuto && item.JustifySelf == AlignSelf.Stretch
+            ?? (!item.Margin.Left.IsAuto && !item.Margin.Right.IsAuto && IsStretchAligned(item.JustifySelf)
                 ? gridAreaMinusItemMarginsSize.Width
                 : null);
-        var size = new Size<float?>(width, inherentSize.Height).MaybeApplyAspectRatio(aspectRatio);
 
+        // Reapply the aspect ratio after the stretch adjustments.
+        var size = new Size<float?>(width, inherentSize.Height).MaybeApplyAspectRatio(aspectRatio);
         var height = size.Height
-            ?? (!item.Margin.Top.IsAuto && !item.Margin.Bottom.IsAuto && item.AlignSelf == AlignSelf.Stretch
+            ?? (!item.Margin.Top.IsAuto && !item.Margin.Bottom.IsAuto && IsStretchAligned(item.AlignSelf)
                 ? gridAreaMinusItemMarginsSize.Height
                 : null);
         size = new Size<float?>(size.Width, height).MaybeApplyAspectRatio(aspectRatio);
 
+        // Clamp size by min and max width/height.
         return size.MaybeClamp(minSize, maxSize);
     }
 
-    private float ItemContentContribution(in GridItem item, AbstractAxis axis, Size<float?> availableSpace, Size<float?> innerNodeSize, AvailableSpace indefinite)
+    private static Size<float?> GridItemKnownDimensionsCached(ref GridItem item, Size<float?> gridAreaSize)
     {
-        var knownDimensions = ItemKnownDimensions(item, innerNodeSize, availableSpace);
-        var space = new Size<AvailableSpace>(
-            availableSpace.Width is { } w ? Layout.AvailableSpace.Definite(w) : indefinite,
-            availableSpace.Height is { } h ? Layout.AvailableSpace.Definite(h) : indefinite);
-        return MeasureChildSize(item.Node, knownDimensions, innerNodeSize, space, SizingMode.InherentSize, axis.ToAbsolute(), default);
+        if (item.HasKnownDimensionsCache && item.KnownDimensionsCacheGridArea == gridAreaSize)
+        {
+            return item.KnownDimensionsCacheValue;
+        }
+
+        var knownDimensions = GridItemKnownDimensions(item, gridAreaSize);
+        item.HasKnownDimensionsCache = true;
+        item.KnownDimensionsCacheGridArea = gridAreaSize;
+        item.KnownDimensionsCacheValue = knownDimensions;
+        return knownDimensions;
     }
 
-    private float ItemMinContentContribution(in GridItem item, AbstractAxis axis, Size<float?> availableSpace, Size<float?> innerNodeSize) =>
-        ItemContentContribution(item, axis, availableSpace, innerNodeSize, Layout.AvailableSpace.MinContent);
+    /// <summary>
+    /// The size of the item's grid area: in the axis being sized, the sum of the spanned tracks whose min and max
+    /// sizing functions are the same definite size; in the other axis, the estimated track sizes.
+    /// </summary>
+    private static Size<float?> GridAreaSize(
+        in GridItem item,
+        AbstractAxis axis,
+        ReadOnlySpan<GridTrack> axisTracks,
+        ReadOnlySpan<GridTrack> otherAxisTracks,
+        Size<float?> availableSpace,
+        TrackEstimate estimate)
+    {
+        float? axisSize = 0f;
+        var (start, length) = item.TrackRangeExcludingLines(axis);
+        foreach (ref readonly var track in axisTracks.Slice(start, length))
+        {
+            var basis = availableSpace.Get(axis);
+            if (track.MinTrackSizingFunction.DefiniteValue(basis) is { } min
+                && track.MaxTrackSizingFunction.DefiniteValue(basis) is { } max
+                && min == max)
+            {
+                axisSize += track.BaseSize;
+            }
+            else
+            {
+                axisSize = null;
+                break;
+            }
+        }
 
-    private float ItemMinContentContributionCached(ref GridItem item, AbstractAxis axis, Size<float?> availableSpace, Size<float?> innerNodeSize)
+        var otherAxis = axis.Other();
+        float? otherSize = 0f;
+        var (otherStart, otherLength) = item.TrackRangeExcludingLines(otherAxis);
+        foreach (ref readonly var track in otherAxisTracks.Slice(otherStart, otherLength))
+        {
+            if (TrackSizeEstimate(track, availableSpace.Get(otherAxis), estimate) is { } size)
+            {
+                otherSize += size + track.ContentAlignmentAdjustment;
+            }
+            else
+            {
+                otherSize = null;
+                break;
+            }
+        }
+
+        return default(Size<float?>).With(axis, axisSize).With(otherAxis, otherSize);
+    }
+
+    private static Size<float?> GridAreaSizeCached(
+        ref GridItem item,
+        AbstractAxis axis,
+        ReadOnlySpan<GridTrack> axisTracks,
+        ReadOnlySpan<GridTrack> otherAxisTracks,
+        Size<float?> availableSpace,
+        TrackEstimate estimate)
+    {
+        if (item.HasGridAreaSizeCache)
+        {
+            return item.GridAreaSizeCache;
+        }
+
+        var size = GridAreaSize(item, axis, axisTracks, otherAxisTracks, availableSpace, estimate);
+        item.HasGridAreaSizeCache = true;
+        item.GridAreaSizeCache = size;
+        return size;
+    }
+
+    private static Size<float?> AvailableSpaceMinusMargins(in GridItem item, Size<float?> gridAreaSize, Size<float?> availableSpace)
+    {
+        if (availableSpace.Width is null && availableSpace.Height is null)
+        {
+            return availableSpace;
+        }
+
+        var margin = item.Margin.ResolveOrZero(gridAreaSize.Width);
+        return new Size<float?>(
+            availableSpace.Width is { } w ? LayoutMath.Max(w - margin.HorizontalSum(), 0f) : null,
+            availableSpace.Height is { } h ? LayoutMath.Max(h - margin.VerticalSum() - item.BaselineShim, 0f) : null);
+    }
+
+    private float GridItemContentContribution(ref GridItem item, AbstractAxis axis, Size<float?> gridAreaSize, Size<float?> availableSpace, AvailableSpace indefinite)
+    {
+        var knownDimensions = GridItemKnownDimensionsCached(ref item, gridAreaSize);
+        // If the item's size in the axis being measured is already known then that size is its contribution.
+        if (knownDimensions.Get(axis) is { } size)
+        {
+            return size;
+        }
+
+        // The child sees the grid area as its containing block during intrinsic measurement, so percentage box
+        // properties resolve against the grid area when that size is definite.
+        var space = AvailableSpaceMinusMargins(item, gridAreaSize, availableSpace);
+        return MeasureChildSize(
+            item.Node,
+            knownDimensions,
+            gridAreaSize,
+            new Size<AvailableSpace>(
+                space.Width is { } w ? AvailableSpace.Definite(w) : indefinite,
+                space.Height is { } h ? AvailableSpace.Definite(h) : indefinite),
+            SizingMode.InherentSize,
+            axis.ToAbsolute(),
+            default);
+    }
+
+    private float MinContentContributionCached(ref GridItem item, AbstractAxis axis, Size<float?> gridAreaSize, Size<float?> availableSpace)
     {
         if (item.MinContentContributionCache.Get(axis) is { } cached)
         {
             return cached;
         }
 
-        var size = ItemMinContentContribution(item, axis, availableSpace, innerNodeSize);
+        var size = GridItemContentContribution(ref item, axis, gridAreaSize, availableSpace, AvailableSpace.MinContent);
         item.MinContentContributionCache = item.MinContentContributionCache.With(axis, size);
         return size;
     }
 
-    private float ItemMaxContentContributionCached(ref GridItem item, AbstractAxis axis, Size<float?> availableSpace, Size<float?> innerNodeSize)
+    private float MaxContentContributionCached(ref GridItem item, AbstractAxis axis, Size<float?> gridAreaSize, Size<float?> availableSpace)
     {
         if (item.MaxContentContributionCache.Get(axis) is { } cached)
         {
             return cached;
         }
 
-        var size = ItemContentContribution(item, axis, availableSpace, innerNodeSize, Layout.AvailableSpace.MaxContent);
+        var size = GridItemContentContribution(ref item, axis, gridAreaSize, availableSpace, AvailableSpace.MaxContent);
         item.MaxContentContributionCache = item.MaxContentContributionCache.With(axis, size);
         return size;
     }
 
-    /// <summary>The sum of the spanned tracks' definite limits (fit-content arguments included), or null.</summary>
-    private static float? ItemSpannedTrackLimit(in GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> axisTracks, float? axisParentSize)
+    private float MinimumContribution(ref GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> axisTracks, Size<float?> gridAreaSize, Size<float?> innerNodeSize)
     {
-        var (start, length) = item.TrackRangeExcludingLines(axis);
-        var limit = 0f;
-        foreach (ref readonly var track in axisTracks.Slice(start, length))
-        {
-            if (track.MaxTrackSizingFunction.DefiniteLimit(axisParentSize) is not { } trackLimit)
-            {
-                return null;
-            }
-
-            limit += trackLimit;
-        }
-
-        return limit;
-    }
-
-    /// <summary>The sum of the spanned tracks' definite max track sizing functions, or null.</summary>
-    private static float? ItemSpannedFixedTrackLimit(in GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> axisTracks, float? axisParentSize)
-    {
-        var (start, length) = item.TrackRangeExcludingLines(axis);
-        var limit = 0f;
-        foreach (ref readonly var track in axisTracks.Slice(start, length))
-        {
-            if (track.MaxTrackSizingFunction.DefiniteValue(axisParentSize) is not { } trackLimit)
-            {
-                return null;
-            }
-
-            limit += trackLimit;
-        }
-
-        return limit;
-    }
-
-    /// <summary>
-    /// The smallest outer size the item can have: its used minimum size where its preferred size is auto, else its
-    /// automatic minimum size. Port of <c>GridItem::minimum_contribution</c>.
-    /// </summary>
-    private float ItemMinimumContribution(ref GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> axisTracks, Size<float?> knownDimensions, Size<float?> innerNodeSize)
-    {
-        var padding = item.Padding.ResolveOrZero(innerNodeSize.Width);
-        var border = item.Border.ResolveOrZero(innerNodeSize.Width);
+        var padding = item.Padding.ResolveOrZero(gridAreaSize.Width);
+        var border = item.Border.ResolveOrZero(gridAreaSize.Width);
         var paddingBorderSize = padding.Add(border).SumAxes();
         var boxSizingAdjustment = item.BoxSizing == BoxSizing.ContentBox ? paddingBorderSize : default;
 
-        var size = item.Size.MaybeResolve(innerNodeSize).MaybeApplyAspectRatio(item.AspectRatio).MaybeAdd(boxSizingAdjustment).Get(axis)
-            ?? item.MinSize.MaybeResolve(innerNodeSize).MaybeApplyAspectRatio(item.AspectRatio).MaybeAdd(boxSizingAdjustment).Get(axis)
-            ?? item.Overflow.Get(axis).MaybeIntoAutomaticMinSize();
-
-        float resolved;
-        if (size is { } s)
+        var preferred = item.Size.MaybeResolve(gridAreaSize).MaybeApplyAspectRatio(item.AspectRatio).MaybeAdd(boxSizingAdjustment).Get(axis);
+        if (preferred is { } size)
         {
-            resolved = s;
-        }
-        else
-        {
-            // Automatic minimum size (https://www.w3.org/TR/css-grid-1/#min-size-auto): the content-based minimum
-            // when the item spans an auto min track and, if it spans several tracks, none of them is flexible.
-            // QUIRK (as Taffy): both checks look at every track in the axis, not only the spanned ones.
-            var spansAutoMinTrack = false;
-            var spansAFlexibleTrack = false;
-            foreach (ref readonly var track in axisTracks)
+            // A definite preferred size is clamped by the minimum and maximum sizes.
+            var minStyle = item.MinSize.Get(axis);
+            var maxStyle = item.MaxSize.Get(axis);
+            if (minStyle.IsAuto && maxStyle.IsAuto)
             {
-                spansAutoMinTrack |= track.MinTrackSizingFunction.IsAuto;
-                spansAFlexibleTrack |= track.MaxTrackSizingFunction.IsFr;
+                return size;
             }
 
-            var onlySpanOneTrack = item.TrackRangeExcludingLines(axis).Length == 1;
-            var useContentBasedMinimum = spansAutoMinTrack && (onlySpanOneTrack || !spansAFlexibleTrack);
-            resolved = useContentBasedMinimum
-                ? ItemMinContentContributionCached(ref item, axis, knownDimensions, innerNodeSize)
-                : 0f;
+            var basis = gridAreaSize.Get(axis);
+            var adjustment = boxSizingAdjustment.Get(axis);
+            var minSize = minStyle.MaybeResolve(basis);
+            var maxSize = maxStyle.MaybeResolve(basis);
+            return size.MaybeClamp(minSize.MaybeAdd(adjustment), maxSize.MaybeAdd(adjustment));
         }
 
-        // The size suggestion is clamped by a definite maximum size. fit-content() arguments don't clamp it.
-        var limit = ItemSpannedFixedTrackLimit(item, axis, axisTracks, innerNodeSize.Get(axis));
-        return resolved.MaybeMin(limit);
+        var minContribution = item.MinSize
+            .MaybeResolve(new Size<float?>(gridAreaSize.Width ?? 0f, gridAreaSize.Height ?? 0f))
+            .MaybeApplyAspectRatio(item.AspectRatio)
+            .MaybeAdd(boxSizingAdjustment)
+            .Get(axis);
+        if (minContribution is { } min)
+        {
+            return min;
+        }
+
+        if (item.Overflow.Get(axis).MaybeIntoAutomaticMinSize() is { } automatic)
+        {
+            return automatic;
+        }
+
+        // Automatic minimum size (https://www.w3.org/TR/css-grid-1/#min-size-auto): the content-based minimum size
+        // if the item is not a scroll container (handled above), spans at least one track whose min track sizing
+        // function is auto, and, if it spans more than one track, none of them is flexible.
+        var (start, length) = item.TrackRangeExcludingLines(axis);
+        var itemAxisTracks = axisTracks.Slice(start, length);
+        var spansAutoMinTrack = false;
+        var spansFlexibleTrack = false;
+        foreach (ref readonly var track in itemAxisTracks)
+        {
+            spansAutoMinTrack |= track.MinTrackSizingFunction.BehavesAsAuto(innerNodeSize.Get(axis));
+            spansFlexibleTrack |= track.MaxTrackSizingFunction.IsFr;
+        }
+
+        var useContentBasedMinimum = spansAutoMinTrack && (itemAxisTracks.Length == 1 || !spansFlexibleTrack);
+        if (!useContentBasedMinimum)
+        {
+            return 0f;
+        }
+
+        var minimumContribution = MinContentContributionCached(ref item, axis, gridAreaSize, gridAreaSize);
+
+        // The content-based minimum size is additionally clamped by the sum of any fixed max track sizing functions of
+        // the tracks the item spans, as a stretch fit of the item's margin box (including its baseline shim) into the
+        // limit, so it does not shrink the item below its padding and border.
+        var limit = SpannedTrackLimit(item, axis, axisTracks, innerNodeSize.Get(axis), fixedOnly: true);
+        var margins = MarginsAxisSumsWithBaselineShims(item, gridAreaSize.Width);
+        return minimumContribution.MaybeMin(limit is { } l ? LayoutMath.Max(l - margins.Get(axis), paddingBorderSize.Get(axis)) : null);
     }
 
-    private float ItemMinimumContributionCached(ref GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> axisTracks, Size<float?> knownDimensions, Size<float?> innerNodeSize)
+    private float MinimumContributionCached(ref GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> axisTracks, Size<float?> gridAreaSize, Size<float?> innerNodeSize)
     {
         if (item.MinimumContributionCache.Get(axis) is { } cached)
         {
             return cached;
         }
 
-        var size = ItemMinimumContribution(ref item, axis, axisTracks, knownDimensions, innerNodeSize);
+        var size = MinimumContribution(ref item, axis, axisTracks, gridAreaSize, innerNodeSize);
         item.MinimumContributionCache = item.MinimumContributionCache.With(axis, size);
         return size;
     }
 
-    // ---- Track sizing ----
-
-    /// <summary>
-    /// Orders items by whether they cross a flexible track (those that don't first), then by span, then by start line.
-    /// </summary>
-    private readonly struct CrossFlexThenSpanThenStart(AbstractAxis axis) : IGridItemComparer
+    /// <summary>Port of <c>IntrinsicSizeMeasurer</c>: an item's contributions plus its margins in the axis being sized.</summary>
+    private ref struct IntrinsicSizeMeasurer(LayoutTree tree, ReadOnlySpan<GridTrack> otherAxisTracks, TrackEstimate estimate, AbstractAxis axis, Size<float?> innerNodeSize)
     {
-        public int Compare(in GridItem a, in GridItem b)
-        {
-            var aFlex = a.CrossesFlexibleTrack(axis);
-            var bFlex = b.CrossesFlexibleTrack(axis);
-            if (aFlex != bFlex)
-            {
-                return aFlex ? 1 : -1;
-            }
+        private readonly ReadOnlySpan<GridTrack> _otherAxisTracks = otherAxisTracks;
 
-            var placementA = a.Placement(axis);
-            var placementB = b.Placement(axis);
-            var bySpan = placementA.Span().CompareTo(placementB.Span());
-            return bySpan != 0 ? bySpan : placementA.Start.CompareTo(placementB.Start);
+        private readonly Size<float?> GridAreaSizeOf(ref GridItem item, ReadOnlySpan<GridTrack> axisTracks) =>
+            GridAreaSizeCached(ref item, axis, axisTracks, _otherAxisTracks, innerNodeSize, estimate);
+
+        public readonly float MinContentContribution(ref GridItem item, ReadOnlySpan<GridTrack> axisTracks)
+        {
+            var gridAreaSize = GridAreaSizeOf(ref item, axisTracks);
+            var availableSpace = gridAreaSize.With(axis, null);
+            var marginAxisSums = MarginsAxisSumsWithBaselineShims(item, availableSpace.Width);
+            return tree.MinContentContributionCached(ref item, axis, gridAreaSize, availableSpace) + marginAxisSums.Get(axis);
+        }
+
+        public readonly float MaxContentContribution(ref GridItem item, ReadOnlySpan<GridTrack> axisTracks)
+        {
+            var gridAreaSize = GridAreaSizeOf(ref item, axisTracks);
+            var availableSpace = gridAreaSize.With(axis, null);
+            var marginAxisSums = MarginsAxisSumsWithBaselineShims(item, availableSpace.Width);
+            return tree.MaxContentContributionCached(ref item, axis, gridAreaSize, availableSpace) + marginAxisSums.Get(axis);
+        }
+
+        public readonly float MinimumContribution(ref GridItem item, ReadOnlySpan<GridTrack> axisTracks)
+        {
+            var gridAreaSize = GridAreaSizeOf(ref item, axisTracks);
+            var availableSpace = gridAreaSize.With(axis, null);
+            var marginAxisSums = MarginsAxisSumsWithBaselineShims(item, availableSpace.Width);
+            return tree.MinimumContributionCached(ref item, axis, axisTracks, gridAreaSize, innerNodeSize) + marginAxisSums.Get(axis);
         }
     }
 
-    private readonly struct ByPlacementStart(AbstractAxis axis) : IGridItemComparer
-    {
-        public int Compare(in GridItem a, in GridItem b) => a.Placement(axis).Start.CompareTo(b.Placement(axis).Start);
-    }
+    // ---- Track sizing (track_sizing.rs) ----
 
-    private readonly struct BySourceOrder : IGridItemComparer
-    {
-        public int Compare(in GridItem a, in GridItem b) => a.SourceOrder.CompareTo(b.SourceOrder);
-    }
-
-    private readonly struct ByRowIndexStart : IGridItemComparer
-    {
-        public int Compare(in GridItem a, in GridItem b) => a.RowIndexes.Start.CompareTo(b.RowIndexes.Start);
-    }
-
-    /// <summary>
-    /// The extra size to give each inner gutter of the other axis when estimating items' sizes there, from that
-    /// axis' content alignment. Port of <c>compute_alignment_gutter_adjustment</c>.
-    /// </summary>
     private static float ComputeAlignmentGutterAdjustment(
-        AlignContent alignment, float? axisInnerNodeSize, TrackSizeEstimate estimate, ReadOnlySpan<GridTrack> tracks)
+        AlignContentKeyword alignment,
+        float? axisInnerNodeSize,
+        TrackEstimate estimate,
+        ReadOnlySpan<GridTrack> tracks)
     {
         if (tracks.Length <= 1)
         {
             return 0f;
         }
 
-        // Items never cross the outermost gutters, so start and end alignment behave the same.
+        // As items never cross the outermost gutters in a grid, Start and End can be treated the same.
         var outerGutterWeight = alignment switch
         {
-            AlignContent.Start or AlignContent.FlexStart or AlignContent.End or AlignContent.FlexEnd or AlignContent.Center => 1,
-            AlignContent.Stretch or AlignContent.SpaceBetween => 0,
-            AlignContent.SpaceAround or AlignContent.SpaceEvenly => 1,
+            AlignContentKeyword.Start or AlignContentKeyword.FlexStart or AlignContentKeyword.End
+                or AlignContentKeyword.FlexEnd or AlignContentKeyword.Center => 1,
+            // Normal is resolved to stretch in ComputeGridLayout.
+            AlignContentKeyword.Normal or AlignContentKeyword.Stretch => 0,
+            AlignContentKeyword.SpaceBetween => 0,
+            AlignContentKeyword.SpaceAround => 1,
+            AlignContentKeyword.SpaceEvenly => 1,
             _ => throw new ArgumentOutOfRangeException(nameof(alignment)),
         };
-
         var innerGutterWeight = alignment switch
         {
-            AlignContent.Start or AlignContent.FlexStart or AlignContent.End or AlignContent.FlexEnd
-                or AlignContent.Center or AlignContent.Stretch => 0,
-            AlignContent.SpaceBetween => 1,
-            AlignContent.SpaceAround => 2,
-            AlignContent.SpaceEvenly => 1,
+            AlignContentKeyword.FlexStart or AlignContentKeyword.Start or AlignContentKeyword.FlexEnd
+                or AlignContentKeyword.End or AlignContentKeyword.Center or AlignContentKeyword.Normal
+                or AlignContentKeyword.Stretch => 0,
+            AlignContentKeyword.SpaceBetween => 1,
+            AlignContentKeyword.SpaceAround => 2,
+            AlignContentKeyword.SpaceEvenly => 1,
             _ => throw new ArgumentOutOfRangeException(nameof(alignment)),
         };
 
-        if (innerGutterWeight == 0)
-        {
-            return 0f;
-        }
-
-        if (axisInnerNodeSize is not { } innerSize)
+        if (innerGutterWeight == 0 || axisInnerNodeSize is not { } innerSize)
         {
             return 0f;
         }
@@ -436,7 +391,7 @@ public sealed partial class LayoutTree
         float? trackSizeSum = 0f;
         foreach (ref readonly var track in tracks)
         {
-            if (EstimateTrackSize(track, innerSize, estimate) is { } size)
+            if (TrackSizeEstimate(track, innerSize, estimate) is { } size)
             {
                 trackSizeSum += size;
             }
@@ -448,11 +403,10 @@ public sealed partial class LayoutTree
         }
 
         var freeSpace = trackSizeSum is { } sum ? LayoutMath.Max(0f, innerSize - sum) : 0f;
-        var weightedTrackCount = (((tracks.Length - 3) / 2) * innerGutterWeight) + (2 * outerGutterWeight);
+        var weightedTrackCount = ((tracks.Length - 3) / 2 * innerGutterWeight) + (2 * outerGutterWeight);
         return freeSpace / weightedTrackCount * innerGutterWeight;
     }
 
-    /// <summary>Converts items' origin-zero placements into indexes into the track vectors.</summary>
     private static void ResolveItemTrackIndexes(Span<GridItem> items, TrackCounts columnCounts, TrackCounts rowCounts)
     {
         foreach (ref var item in items)
@@ -462,7 +416,6 @@ public sealed partial class LayoutTree
         }
     }
 
-    /// <summary>Records, per axis, whether each item crosses a flexible or an intrinsically sized track.</summary>
     private static void DetermineIfItemCrossesFlexibleOrIntrinsicTracks(Span<GridItem> items, ReadOnlySpan<GridTrack> columns, ReadOnlySpan<GridTrack> rows)
     {
         foreach (ref var item in items)
@@ -487,27 +440,30 @@ public sealed partial class LayoutTree
         }
     }
 
-    /// <summary>
-    /// The track sizing algorithm for one axis. Gutters are treated as empty fixed-size tracks.
-    /// Port of <c>track_sizing_algorithm</c>.
-    /// </summary>
     private void TrackSizingAlgorithm(
         AbstractAxis axis,
         float? axisMinSize,
         float? axisMaxSize,
-        AlignContent axisAlignment,
-        AlignContent otherAxisAlignment,
+        AlignContentKeyword axisAlignment,
+        AlignContentKeyword otherAxisAlignment,
         Size<AvailableSpace> availableGridSpace,
         Size<float?> innerNodeSize,
         Span<GridTrack> axisTracks,
         Span<GridTrack> otherAxisTracks,
         Span<GridItem> items,
-        TrackSizeEstimate estimate,
+        TrackEstimate estimate,
         bool hasBaselineAlignedItem)
     {
-        // 11.4 Initialise Track sizes.
+        // 11.4 Initialise Track sizes: initialize each track's base size and growth limit.
         var percentageBasis = innerNodeSize.Get(axis) ?? axisMinSize;
         InitializeTrackSizes(axisTracks, percentageBasis);
+
+        // Resolve fit-content() limits against the container's inner size (fixed for the rest of this pass).
+        var axisInnerNodeSize = innerNodeSize.Get(axis);
+        foreach (ref var track in axisTracks)
+        {
+            track.ResolveFitContentLimit(axisInnerNodeSize);
+        }
 
         // 11.5.1 Shim item baselines.
         if (hasBaselineAlignedItem)
@@ -515,24 +471,32 @@ public sealed partial class LayoutTree
             ResolveItemBaselines(axis, items, innerNodeSize);
         }
 
-        // Skip the rest when every track already has base size == growth limit (fixed tracks only).
-        var allFixed = true;
+        // If all tracks have a fixed min track sizing function and base_size = growth_limit, then the track sizes are
+        // already final. Tracks with an intrinsic min track sizing function can still grow beyond a fixed growth limit
+        // (e.g. minmax(auto, 0px)), so they cannot be skipped.
+        var allFinal = true;
         foreach (ref readonly var track in axisTracks)
         {
-            if (track.BaseSize != track.GrowthLimit)
+            if (track.BaseSize != track.GrowthLimit || track.MinTrackSizingFunction.DefiniteValue(percentageBasis) is null)
             {
-                allFixed = false;
+                allFinal = false;
                 break;
             }
         }
 
-        if (allFixed)
+        if (allFinal)
         {
             return;
         }
 
-        // Content alignment in the other axis adds space to the inner gutters an item spans there.
-        var gutterAlignmentAdjustment = ComputeAlignmentGutterAdjustment(otherAxisAlignment, innerNodeSize.Get(axis.Other()), estimate, otherAxisTracks);
+        // Pre-computations for 11.5 Resolve Intrinsic Track Sizes: an additional amount to add to each spanned
+        // gutter when computing an item's estimated size in the opposite axis, based on the alignment, container size
+        // and estimated track sizes in that axis.
+        var gutterAlignmentAdjustment = ComputeAlignmentGutterAdjustment(
+            otherAxisAlignment,
+            innerNodeSize.Get(axis.Other()),
+            estimate,
+            otherAxisTracks);
         if (otherAxisTracks.Length > 3)
         {
             for (var i = 2; i < otherAxisTracks.Length; i += 2)
@@ -541,28 +505,35 @@ public sealed partial class LayoutTree
             }
         }
 
-        // 11.5 Resolve Intrinsic Track Sizes.
+        // 11.5 Resolve Intrinsic Track Sizes
         ResolveIntrinsicTrackSizes(axis, axisTracks, otherAxisTracks, items, availableGridSpace.Get(axis), innerNodeSize, estimate);
 
-        // 11.6. Maximise Tracks.
-        MaximiseTracks(axisTracks, innerNodeSize.Get(axis), availableGridSpace.Get(axis));
+        // 11.6. Maximise Tracks: distribute free space (if any) to tracks with finite growth limits, up to their limits.
+        MaximiseTracks(axisTracks, availableGridSpace.Get(axis));
 
-        // The last two expansion steps only expand into space that comes from the container's own size, so definite
-        // available space counts as max-content when the inner size is unknown.
-        var axisAvailableSpaceForExpansion = innerNodeSize.Get(axis) is { } available
-            ? Layout.AvailableSpace.Definite(available)
-            : availableGridSpace.Get(axis).Kind switch
-            {
-                AvailableSpaceKind.MinContent => Layout.AvailableSpace.MinContent,
-                AvailableSpaceKind.MaxContent or AvailableSpaceKind.Definite => Layout.AvailableSpace.MaxContent,
-                _ => throw new InvalidOperationException("invalid available space"),
-            };
+        // The final two expansion steps only expand into space generated by the grid container's size (from its
+        // preferred size or its parent), not just any available space: definite available space maps to max-content
+        // when the inner size is unknown. A min-content constraint in the block axis also maps to max-content, as the
+        // min-content block size of a grid container is its max-content block size.
+        AvailableSpace axisAvailableSpaceForExpansion;
+        if (innerNodeSize.Get(axis) is { } innerAxisSize)
+        {
+            axisAvailableSpaceForExpansion = AvailableSpace.Definite(innerAxisSize);
+        }
+        else
+        {
+            axisAvailableSpaceForExpansion = availableGridSpace.Get(axis).Kind == AvailableSpaceKind.MinContent && axis == AbstractAxis.Inline
+                ? AvailableSpace.MinContent
+                : AvailableSpace.MaxContent;
+        }
 
-        // 11.7. Expand Flexible Tracks.
-        ExpandFlexibleTracks(axis, axisTracks, items, axisMinSize, axisMaxSize, axisAvailableSpaceForExpansion, innerNodeSize);
+        // 11.7. Expand Flexible Tracks: size flexible tracks using the largest value it can assign to an fr without
+        // exceeding the available space.
+        ExpandFlexibleTracks(axis, axisTracks, otherAxisTracks, items, axisMinSize, axisMaxSize, axisAvailableSpaceForExpansion, innerNodeSize, estimate);
 
-        // 11.8. Stretch auto Tracks.
-        if (axisAlignment == AlignContent.Stretch)
+        // 11.8. Stretch auto Tracks: expand tracks that have an auto max track sizing function by dividing any
+        // remaining positive, definite free space equally amongst them.
+        if (axisAlignment == AlignContentKeyword.Stretch)
         {
             StretchAutoTracks(axisTracks, axisMinSize, axisAvailableSpaceForExpansion);
         }
@@ -583,7 +554,7 @@ public sealed partial class LayoutTree
         {
             if (track.GrowthLimitPlannedIncrease > 0f)
             {
-                track.GrowthLimit = float.IsPositiveInfinity(track.GrowthLimit)
+                track.GrowthLimit = track.GrowthLimit == float.PositiveInfinity
                     ? track.BaseSize + track.GrowthLimitPlannedIncrease
                     : track.GrowthLimit + track.GrowthLimitPlannedIncrease;
                 track.InfinitelyGrowable = setInfinitelyGrowable;
@@ -597,13 +568,18 @@ public sealed partial class LayoutTree
         }
     }
 
-    /// <summary>11.4 Initialise Track sizes: base sizes from fixed min functions, growth limits from fixed max functions.</summary>
     private static void InitializeTrackSizes(Span<GridTrack> axisTracks, float? axisInnerNodeSize)
     {
         foreach (ref var track in axisTracks)
         {
+            // A fixed min track sizing function is the track's initial base size; an intrinsic one starts at zero.
             track.BaseSize = track.MinTrackSizingFunction.DefiniteValue(axisInnerNodeSize) ?? 0f;
+
+            // A fixed max track sizing function is the track's initial growth limit; intrinsic and flexible ones
+            // start at infinity.
             track.GrowthLimit = track.MaxTrackSizingFunction.DefiniteValue(axisInnerNodeSize) ?? float.PositiveInfinity;
+
+            // In all cases, if the growth limit is less than the base size, increase the growth limit to match.
             if (track.GrowthLimit < track.BaseSize)
             {
                 track.GrowthLimit = track.BaseSize;
@@ -611,63 +587,117 @@ public sealed partial class LayoutTree
         }
     }
 
-    /// <summary>11.5.1 Shims baseline-aligned items so their size contributions reflect their baseline alignment.</summary>
     private void ResolveItemBaselines(AbstractAxis axis, Span<GridItem> items, Size<float?> innerNodeSize)
     {
-        // Group items by their start track in the other axis (row).
+        // Sort items by their start line in the other axis (row) so that items in the same row are iterated together.
         var otherAxis = axis.Other();
-        StableSort(items, new ByPlacementStart(otherAxis));
-
-        var remaining = items;
-        while (!remaining.IsEmpty)
+        var order = ArrayPool<int>.Shared.Rent(Math.Max(items.Length, 1));
+        try
         {
-            var currentRow = remaining[0].Placement(otherAxis).Start;
-            var rowLength = 1;
-            while (rowLength < remaining.Length && remaining[rowLength].Placement(otherAxis).Start == currentRow)
+            for (var i = 0; i < items.Length; i++)
             {
-                rowLength++;
+                order[i] = i;
             }
 
-            var rowItems = remaining[..rowLength];
-            remaining = remaining[rowLength..];
+            var sorted = order.AsSpan(0, items.Length);
+            StableSortBy(sorted, items, static (in GridItem item, AbstractAxis a) => item.Placement(a).Start.Value, otherAxis);
 
-            // Baseline alignment of one item (or none) in a row is a no-op.
-            var rowBaselineItemCount = 0;
-            foreach (ref readonly var item in rowItems)
+            var index = 0;
+            while (index < sorted.Length)
             {
-                if (item.AlignSelf == AlignSelf.Baseline)
+                var currentRow = items[sorted[index]].Placement(otherAxis).Start;
+                var end = index + 1;
+                while (end < sorted.Length && items[sorted[end]].Placement(otherAxis).Start == currentRow)
                 {
-                    rowBaselineItemCount++;
+                    end++;
+                }
+
+                var rowItems = sorted[index..end];
+                index = end;
+
+                // A row with one or zero items participating in baseline alignment needs no shims.
+                var rowBaselineItemCount = 0;
+                foreach (var i in rowItems)
+                {
+                    if (items[i].ParticipatesInBaselineAlignment)
+                    {
+                        rowBaselineItemCount++;
+                    }
+                }
+
+                if (rowBaselineItemCount <= 1)
+                {
+                    continue;
+                }
+
+                // Compute the baselines of all items in the row participating in baseline alignment.
+                foreach (var i in rowItems)
+                {
+                    ref var item = ref items[i];
+                    if (!item.ParticipatesInBaselineAlignment)
+                    {
+                        continue;
+                    }
+
+                    var measured = PerformChildLayout(item.Node, default, innerNodeSize, LayoutSize.MinContent, SizingMode.InherentSize, default);
+                    var height = measured.Size.Height;
+                    item.Baseline = AlignmentMath.ChildFirstBaseline(measured.Baselines.First, height, item.Overflow.Y) ?? height;
+                }
+
+                // Items are aligned by the distance from the top of their margin box to their baseline.
+                float? rowMaxBaseline = null;
+                foreach (var i in rowItems)
+                {
+                    if (items[i].ParticipatesInBaselineAlignment)
+                    {
+                        var baseline = MarginBoxBaseline(items[i], innerNodeSize.Width);
+                        if (rowMaxBaseline is not { } current || TotalCmp(baseline, current) >= 0)
+                        {
+                            rowMaxBaseline = baseline;
+                        }
+                    }
+                }
+
+                // Compute the baseline shim for each item in the row participating in baseline alignment.
+                foreach (var i in rowItems)
+                {
+                    ref var item = ref items[i];
+                    if (item.ParticipatesInBaselineAlignment)
+                    {
+                        item.BaselineShim = rowMaxBaseline!.Value - MarginBoxBaseline(item, innerNodeSize.Width);
+                        item.HasKnownDimensionsCache = false;
+                    }
                 }
             }
+        }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(order);
+        }
 
-            if (rowBaselineItemCount <= 1)
+        static float MarginBoxBaseline(in GridItem item, float? width) => (item.Baseline ?? 0f) + item.Margin.Top.ResolveOrZero(width);
+    }
+
+    private delegate int GridItemKey(in GridItem item, AbstractAxis axis);
+
+    /// <summary>A stable insertion sort of item indexes by key (Rust's <c>sort_by_key</c> is stable).</summary>
+    private static void StableSortBy(Span<int> order, ReadOnlySpan<GridItem> items, GridItemKey key, AbstractAxis axis)
+    {
+        for (var i = 1; i < order.Length; i++)
+        {
+            var value = order[i];
+            var valueKey = key(items[value], axis);
+            var j = i - 1;
+            while (j >= 0 && key(items[order[j]], axis) > valueKey)
             {
-                continue;
+                order[j + 1] = order[j];
+                j--;
             }
 
-            foreach (ref var item in rowItems)
-            {
-                var measured = PerformChildLayout(item.Node, default, innerNodeSize, LayoutSize.MinContent, SizingMode.InherentSize, default);
-                var baseline = measured.FirstBaselines.Y;
-                var height = measured.Size.Height;
-                item.Baseline = (baseline ?? height) + item.Margin.Top.ResolveOrZero(innerNodeSize.Width);
-            }
-
-            var rowMaxBaseline = float.NegativeInfinity;
-            foreach (ref readonly var item in rowItems)
-            {
-                rowMaxBaseline = MathF.Max(rowMaxBaseline, item.Baseline ?? 0f);
-            }
-
-            foreach (ref var item in rowItems)
-            {
-                item.BaselineShim = rowMaxBaseline - (item.Baseline ?? 0f);
-            }
+            order[j + 1] = value;
         }
     }
 
-    /// <summary>11.5 Resolve Intrinsic Track Sizes. Port of <c>resolve_intrinsic_track_sizes</c>.</summary>
     private void ResolveIntrinsicTrackSizes(
         AbstractAxis axis,
         Span<GridTrack> axisTracks,
@@ -675,305 +705,622 @@ public sealed partial class LayoutTree
         Span<GridItem> items,
         AvailableSpace axisAvailableGridSpace,
         Size<float?> innerNodeSize,
-        TrackSizeEstimate estimate)
+        TrackEstimate estimate)
     {
-        // Step 1 (shim baseline-aligned items) is done by ResolveItemBaselines.
+        // Step 1. Shim baseline-aligned items: done by ResolveItemBaselines.
 
-        // Step 2: sort items by span (and by whether they cross a flexible track) so they can be processed in batches.
-        StableSort(items, new CrossFlexThenSpanThenStart(axis));
-
-        var axisInnerNodeSize = innerNodeSize.Get(axis);
-        var flexFactorSum = 0f;
-        foreach (ref readonly var track in axisTracks)
+        // Step 2. Items are processed in ascending order of the number of tracks they span. Items that cross a
+        // flexible track are processed together in a single batch, so they are only moved to the end of the list (in
+        // reverse, as Taffy's FrontBackVecBuilder pushes them from the back); the rest only need sorting if any of
+        // them spans more than one track.
+        var orderArray = ArrayPool<int>.Shared.Rent(Math.Max(items.Length, 1));
+        try
         {
-            flexFactorSum += track.FlexFactor;
-        }
-
-        var sizer = new IntrinsicSizeMeasurer
-        {
-            Tree = this,
-            OtherAxisTracks = otherAxisTracks,
-            Estimate = estimate,
-            Axis = axis,
-            InnerNodeSize = innerNodeSize,
-        };
-
-        var indexOffset = 0;
-        var currentIsFlex = false;
-        while (!currentIsFlex && indexOffset < items.Length)
-        {
-            // Batch items with the same span, or all items crossing a flexible track together.
-            var currentSpan = items[indexOffset].Span(axis);
-            currentIsFlex = items[indexOffset].CrossesFlexibleTrack(axis);
-            var nextIndexOffset = items.Length;
-            if (!currentIsFlex)
+            var order = orderArray.AsSpan(0, items.Length);
+            var front = 0;
+            var back = items.Length;
+            var needsSort = false;
+            for (var i = 0; i < items.Length; i++)
             {
-                for (var i = indexOffset; i < items.Length; i++)
+                if (items[i].CrossesFlexibleTrack(axis))
                 {
-                    if (items[i].CrossesFlexibleTrack(axis) || items[i].Span(axis) > currentSpan)
-                    {
-                        nextIndexOffset = i;
-                        break;
-                    }
+                    order[--back] = i;
+                }
+                else
+                {
+                    needsSort |= items[i].Span(axis) > 1;
+                    order[front++] = i;
                 }
             }
 
-            var batch = items[indexOffset..nextIndexOffset];
-            indexOffset = nextIndexOffset;
-            var isFlex = currentIsFlex;
-
-            // 2. Size tracks to fit non-spanning items.
-            var batchSpan = batch[0].Placement(axis).Span();
-            if (!isFlex && batchSpan == 1)
+            if (needsSort)
             {
-                foreach (ref var item in batch)
-                {
-                    var trackIndex = item.PlacementIndexes(axis).Start + 1;
-                    var track = axisTracks[trackIndex];
-
-                    // Base sizes.
-                    var newBaseSize = track.MinTrackSizingFunction.Kind switch
-                    {
-                        MinTrackSizingKind.MinContent => LayoutMath.Max(track.BaseSize, sizer.MinContentContribution(ref item)),
-                        // Percentage tracks of a container whose size is still unresolved behave as min-content (as Chrome).
-                        MinTrackSizingKind.Percent => axisInnerNodeSize is null
-                            ? LayoutMath.Max(track.BaseSize, sizer.MinContentContribution(ref item))
-                            : track.BaseSize,
-                        MinTrackSizingKind.MaxContent => LayoutMath.Max(track.BaseSize, sizer.MaxContentContribution(ref item)),
-                        MinTrackSizingKind.Auto => LayoutMath.Max(track.BaseSize, AutoMinimumSpace(ref sizer, ref item, axisTracks, axisAvailableGridSpace, axis, track.MaxTrackSizingFunction.DefiniteLimit(axisInnerNodeSize))),
-                        MinTrackSizingKind.Length => track.BaseSize,
-                        _ => throw new InvalidOperationException("invalid min track sizing function"),
-                    };
-
-                    ref var trackRef = ref axisTracks[trackIndex];
-                    trackRef.BaseSize = newBaseSize;
-
-                    // Growth limits.
-                    if (trackRef.MaxTrackSizingFunction.IsFitContent)
-                    {
-                        // Unless the item is a scroll container, grow the limit to at least its min-content contribution.
-                        if (!item.Overflow.Get(axis).IsScrollContainer())
-                        {
-                            var minContentContribution = sizer.MinContentContribution(ref item);
-                            trackRef.GrowthLimitPlannedIncrease = LayoutMath.Max(trackRef.GrowthLimitPlannedIncrease, minContentContribution);
-                        }
-
-                        // Always grow it to at least the fit-content limited max-content contribution.
-                        var fitContentLimit = trackRef.FitContentLimit(axisInnerNodeSize);
-                        var maxContentContribution = LayoutMath.Min(sizer.MaxContentContribution(ref item), fitContentLimit);
-                        trackRef.GrowthLimitPlannedIncrease = LayoutMath.Max(trackRef.GrowthLimitPlannedIncrease, maxContentContribution);
-                    }
-                    else if (trackRef.MaxTrackSizingFunction.IsMaxContentAlike
-                        || (trackRef.MaxTrackSizingFunction.UsesPercentage && axisInnerNodeSize is null))
-                    {
-                        // Percentage tracks of a container whose size is unresolved behave as auto (as Chrome).
-                        trackRef.GrowthLimitPlannedIncrease = LayoutMath.Max(trackRef.GrowthLimitPlannedIncrease, sizer.MaxContentContribution(ref item));
-                    }
-                    else if (trackRef.MaxTrackSizingFunction.IsIntrinsic)
-                    {
-                        trackRef.GrowthLimitPlannedIncrease = LayoutMath.Max(trackRef.GrowthLimitPlannedIncrease, sizer.MinContentContribution(ref item));
-                    }
-                }
-
-                foreach (ref var track in axisTracks)
-                {
-                    if (track.GrowthLimitPlannedIncrease > 0f)
-                    {
-                        track.GrowthLimit = float.IsPositiveInfinity(track.GrowthLimit)
-                            ? track.GrowthLimitPlannedIncrease
-                            : LayoutMath.Max(track.GrowthLimit, track.GrowthLimitPlannedIncrease);
-                    }
-
-                    track.InfinitelyGrowable = false;
-                    track.GrowthLimitPlannedIncrease = 0f;
-                    if (track.GrowthLimit < track.BaseSize)
-                    {
-                        track.GrowthLimit = track.BaseSize;
-                    }
-                }
-
-                continue;
+                StableSortBy(order[..front], items, static (in GridItem item, AbstractAxis a) => item.Span(a), axis);
             }
 
-            var useFlexFactorForDistribution = isFlex && flexFactorSum != 0f;
+            var axisInnerNodeSize = innerNodeSize.Get(axis);
+            var itemSizer = new IntrinsicSizeMeasurer(this, otherAxisTracks, estimate, axis, innerNodeSize);
 
-            // 1. For intrinsic minimums: increase the base size of tracks with an intrinsic min track sizing function
-            // by distributing extra space as needed to accommodate the items' minimum contributions.
-            foreach (ref var item in batch)
+            // ItemBatcher: batches of items with the same span, then one batch of all items crossing flexible tracks.
+            var batchStart = 0;
+            while (batchStart < order.Length)
             {
-                if (!item.CrossesIntrinsicTrack(axis))
+                ref readonly var first = ref items[order[batchStart]];
+                var currentSpan = first.Span(axis);
+                var isFlex = first.CrossesFlexibleTrack(axis);
+                var batchEnd = order.Length;
+                if (!isFlex)
                 {
-                    continue;
-                }
-
-                var space = AutoMinimumSpace(ref sizer, ref item, axisTracks, axisAvailableGridSpace, axis, ItemSpannedTrackLimit(item, axis, axisTracks, axisInnerNodeSize));
-                var (start, length) = item.TrackRangeExcludingLines(axis);
-                var tracks = axisTracks.Slice(start, length);
-                if (space > 0f)
-                {
-                    var limit = item.Overflow.Get(axis).IsScrollContainer() ? TrackLimit.FitContentLimitedGrowthLimit : TrackLimit.GrowthLimit;
-                    DistributeItemSpaceToBaseSize(isFlex, useFlexFactorForDistribution, space, tracks, TrackFilter.IntrinsicMin, limit, IntrinsicContributionType.Minimum, axisInnerNodeSize);
-                }
-            }
-
-            FlushPlannedBaseSizeIncreases(axisTracks);
-
-            // 2. For content-based minimums: grow tracks with a min-content or max-content min track sizing function
-            // to fit the items' min-content contributions.
-            foreach (ref var item in batch)
-            {
-                var space = sizer.MinContentContribution(ref item);
-                var (start, length) = item.TrackRangeExcludingLines(axis);
-                var tracks = axisTracks.Slice(start, length);
-                if (space > 0f)
-                {
-                    var limit = item.Overflow.Get(axis).IsScrollContainer() ? TrackLimit.FitContentLimitedGrowthLimit : TrackLimit.GrowthLimit;
-                    DistributeItemSpaceToBaseSize(isFlex, useFlexFactorForDistribution, space, tracks, TrackFilter.MinOrMaxContentMin, limit, IntrinsicContributionType.Minimum, axisInnerNodeSize);
-                }
-            }
-
-            FlushPlannedBaseSizeIncreases(axisTracks);
-
-            // 3. For max-content minimums: under a max-content constraint, grow tracks with an auto or max-content min
-            // track sizing function to fit the items' limited max-content contributions. Max-content min tracks take
-            // precedence over auto ones, as in Chrome and Firefox.
-            if (axisAvailableGridSpace.Kind == AvailableSpaceKind.MaxContent)
-            {
-                foreach (ref var item in batch)
-                {
-                    var axisMaxContentSize = sizer.MaxContentContribution(ref item);
-                    var limit = ItemSpannedTrackLimit(item, axis, axisTracks, axisInnerNodeSize);
-                    var space = axisMaxContentSize.MaybeMin(limit);
-                    var (start, length) = item.TrackRangeExcludingLines(axis);
-                    var tracks = axisTracks.Slice(start, length);
-                    if (space > 0f)
+                    for (var i = batchStart; i < order.Length; i++)
                     {
-                        var anyMaxContentMin = false;
-                        foreach (ref readonly var track in tracks)
+                        if (items[order[i]].CrossesFlexibleTrack(axis) || items[order[i]].Span(axis) > currentSpan)
                         {
-                            anyMaxContentMin |= track.MinTrackSizingFunction.IsMaxContent;
-                        }
-
-                        if (anyMaxContentMin)
-                        {
-                            DistributeItemSpaceToBaseSize(isFlex, useFlexFactorForDistribution, space, tracks, TrackFilter.MaxContentMin, TrackLimit.Infinity, IntrinsicContributionType.Maximum, axisInnerNodeSize);
-                        }
-                        else
-                        {
-                            DistributeItemSpaceToBaseSize(isFlex, useFlexFactorForDistribution, space, tracks, TrackFilter.AutoMinNotMinContentMax, TrackLimit.FitContentLimitedGrowthLimit, IntrinsicContributionType.Maximum, axisInnerNodeSize);
+                            batchEnd = i;
+                            break;
                         }
                     }
                 }
 
-                FlushPlannedBaseSizeIncreases(axisTracks);
-            }
-
-            // In all cases, grow tracks with a max-content min track sizing function to fit the max-content contributions.
-            foreach (ref var item in batch)
-            {
-                var space = sizer.MaxContentContribution(ref item);
-                var (start, length) = item.TrackRangeExcludingLines(axis);
-                var tracks = axisTracks.Slice(start, length);
-                if (space > 0f)
+                var batch = order[batchStart..batchEnd];
+                batchStart = batchEnd;
+                ResolveIntrinsicTrackSizesForBatch(ref itemSizer, axis, axisTracks, items, batch, isFlex, axisAvailableGridSpace, axisInnerNodeSize);
+                if (isFlex)
                 {
-                    DistributeItemSpaceToBaseSize(isFlex, useFlexFactorForDistribution, space, tracks, TrackFilter.MaxContentMin, TrackLimit.GrowthLimit, IntrinsicContributionType.Maximum, axisInnerNodeSize);
+                    break;
                 }
-            }
-
-            FlushPlannedBaseSizeIncreases(axisTracks);
-
-            // 4. Growth limits are at least the base sizes.
-            foreach (ref var track in axisTracks)
-            {
-                if (track.GrowthLimit < track.BaseSize)
-                {
-                    track.GrowthLimit = track.BaseSize;
-                }
-            }
-
-            // Flexible tracks have a flexible max track sizing function, so the remaining steps don't apply to them.
-            if (!isFlex)
-            {
-                // 5. For intrinsic maximums: grow the growth limits of tracks with an intrinsic max track sizing
-                // function to fit the items' min-content contributions.
-                foreach (ref var item in batch)
-                {
-                    var space = sizer.MinContentContribution(ref item);
-                    var (start, length) = item.TrackRangeExcludingLines(axis);
-                    var tracks = axisTracks.Slice(start, length);
-                    if (space > 0f)
-                    {
-                        DistributeItemSpaceToGrowthLimit(space, tracks, TrackFilter.IntrinsicMax, innerNodeSize.Get(axis));
-                    }
-                }
-
-                // Tracks whose growth limit became finite in this step are infinitely growable in the next.
-                FlushPlannedGrowthLimitIncreases(axisTracks, true);
-
-                // 6. For max-content maximums: grow the growth limits of tracks with a max-content max track sizing
-                // function to fit the items' max-content contributions, fit-content() tracks up to their argument.
-                foreach (ref var item in batch)
-                {
-                    var space = sizer.MaxContentContribution(ref item);
-                    var (start, length) = item.TrackRangeExcludingLines(axis);
-                    var tracks = axisTracks.Slice(start, length);
-                    if (space > 0f)
-                    {
-                        DistributeItemSpaceToGrowthLimit(space, tracks, TrackFilter.MaxContentMax, innerNodeSize.Get(axis));
-                    }
-                }
-
-                FlushPlannedGrowthLimitIncreases(axisTracks, false);
             }
         }
+        finally
+        {
+            ArrayPool<int>.Shared.Return(orderArray);
+        }
 
-        // Step 5. Tracks whose growth limit is still infinite (no items, or flexible) get their base size as limit, so
-        // that "Maximise Tracks" doesn't affect flexible tracks.
+        // Step 5. If any track still has an infinite growth limit (because, for example, it had no items placed in it
+        // or it is a flexible track), set its growth limit to its base size. This ensures that "Maximise Tracks" doesn't
+        // affect flexible tracks.
         foreach (ref var track in axisTracks)
         {
-            if (float.IsPositiveInfinity(track.GrowthLimit))
+            if (track.GrowthLimit == float.PositiveInfinity)
             {
                 track.GrowthLimit = track.BaseSize;
             }
         }
     }
 
-    /// <summary>
-    /// The space an item's minimum contribution needs. QUIRK (as Taffy, matching browsers): under a min- or
-    /// max-content constraint the limited min-content contribution is used instead, unless the item is a scroll
-    /// container.
-    /// </summary>
-    private static float AutoMinimumSpace(
-        ref IntrinsicSizeMeasurer sizer, ref GridItem item, ReadOnlySpan<GridTrack> axisTracks, AvailableSpace axisAvailableGridSpace, AbstractAxis axis, float? limit)
-    {
-        if (axisAvailableGridSpace.Kind is AvailableSpaceKind.MinContent or AvailableSpaceKind.MaxContent
-            && !item.Overflow.Get(axis).IsScrollContainer())
-        {
-            var axisMinimumSize = sizer.MinimumContribution(ref item, axisTracks);
-            var axisMinContentSize = sizer.MinContentContribution(ref item);
-            return LayoutMath.Max(axisMinContentSize.MaybeMin(limit), axisMinimumSize);
-        }
-
-        return sizer.MinimumContribution(ref item, axisTracks);
-    }
-
-    /// <summary>11.5.1. Distributing Extra Space Across Spanned Tracks, for base sizes.</summary>
-    private static void DistributeItemSpaceToBaseSize(
+    private void ResolveIntrinsicTrackSizesForBatch(
+        ref IntrinsicSizeMeasurer itemSizer,
+        AbstractAxis axis,
+        Span<GridTrack> axisTracks,
+        Span<GridItem> items,
+        ReadOnlySpan<int> batch,
         bool isFlex,
-        bool useFlexFactorForDistribution,
-        float space,
-        Span<GridTrack> tracks,
-        TrackFilter trackIsAffected,
-        TrackLimit trackLimit,
-        IntrinsicContributionType intrinsicContributionType,
+        AvailableSpace axisAvailableGridSpace,
         float? axisInnerNodeSize)
     {
-        // Distributing to flexible tracks only affects flexible tracks, by flex factor when the factors sum to non-zero.
-        var flexOnly = isFlex;
-        var proportion = isFlex && useFlexFactorForDistribution ? TrackProportion.FlexFactor : TrackProportion.One;
+        var batchSpan = items[batch[0]].Placement(axis).Span();
+        var underIntrinsicConstraint = axisAvailableGridSpace.Kind is AvailableSpaceKind.MinContent or AvailableSpaceKind.MaxContent;
 
-        // Skip when there is no space or no affected track.
-        if (space == 0f || !AnyTrackAffected(tracks, trackIsAffected, flexOnly, axisInnerNodeSize))
+        // 2. Size tracks to fit non-spanning items: for each track with an intrinsic track sizing function and not a
+        // flexible sizing function, consider the items in it with a span of 1.
+        if (!isFlex && batchSpan == 1)
+        {
+            foreach (var index in batch)
+            {
+                ref var item = ref items[index];
+                var trackIndex = item.PlacementIndexes(axis).Start + 1;
+                ref var track = ref axisTracks[trackIndex];
+
+                // Handle base sizes.
+                float newBaseSize;
+                if (track.MinTrackSizingFunction.IsMinContent)
+                {
+                    newBaseSize = LayoutMath.Max(track.BaseSize, itemSizer.MinContentContribution(ref item, axisTracks));
+                }
+                else if (track.MinTrackSizingFunction.IsMaxContent)
+                {
+                    newBaseSize = LayoutMath.Max(track.BaseSize, itemSizer.MaxContentContribution(ref item, axisTracks));
+                }
+                else if (track.MinTrackSizingFunction.BehavesAsAuto(axisInnerNodeSize))
+                {
+                    // An indefinite container size treats percentage tracks as auto. QUIRK: under a min- or
+                    // max-content constraint the spec uses the items' limited min-content contributions, but browsers
+                    // only do so for items that are not scroll containers (overflow: hidden counts), whose automatic
+                    // minimum size (zero) takes precedence.
+                    float space;
+                    if (underIntrinsicConstraint && !item.Overflow.Get(axis).IsScrollContainer())
+                    {
+                        var axisMinimumSize = itemSizer.MinimumContribution(ref item, axisTracks);
+                        var axisMinContentSize = itemSizer.MinContentContribution(ref item, axisTracks);
+                        var limit = axisTracks[trackIndex].MaxTrackSizingFunction.DefiniteLimit(axisInnerNodeSize);
+                        space = LayoutMath.Max(axisMinContentSize.MaybeMin(limit), axisMinimumSize);
+                    }
+                    else
+                    {
+                        space = itemSizer.MinimumContribution(ref item, axisTracks);
+                    }
+
+                    newBaseSize = LayoutMath.Max(axisTracks[trackIndex].BaseSize, space);
+                }
+                else
+                {
+                    // Not an intrinsic track sizing function.
+                    newBaseSize = track.BaseSize;
+                }
+
+                axisTracks[trackIndex].BaseSize = newBaseSize;
+
+                // Handle growth limits. The min-content contribution is computed for every item in an intrinsic track
+                // (even where only the max-content contribution determines the growth limit), as the check for whether
+                // track sizing needs to be re-run compares it against the one cached here.
+                var maxTrackSizingFunction = axisTracks[trackIndex].MaxTrackSizingFunction;
+                var fitContentLimit = axisTracks[trackIndex].FitContentLimit;
+                float? minContentContribution = axisTracks[trackIndex].HasIntrinsicSizingFunction
+                    ? itemSizer.MinContentContribution(ref item, axisTracks)
+                    : null;
+                float? plannedIncrease;
+                if (maxTrackSizingFunction.IsFitContent)
+                {
+                    // Always increase the growth limit to at least the fit-content limited max-content contribution,
+                    // and, if the item is not a scroll container, to at least its min-content contribution.
+                    var maxContentContribution = LayoutMath.Min(itemSizer.MaxContentContribution(ref item, axisTracks), fitContentLimit);
+                    plannedIncrease = minContentContribution is { } minContent && !item.Overflow.Get(axis).IsScrollContainer()
+                        ? LayoutMath.Max(minContent, maxContentContribution)
+                        : maxContentContribution;
+                }
+                else if (maxTrackSizingFunction.IsMaxContentAlike || (maxTrackSizingFunction.UsesPercentage && axisInnerNodeSize is null))
+                {
+                    // An indefinite container size treats percentage tracks as auto (matching Chrome).
+                    plannedIncrease = itemSizer.MaxContentContribution(ref item, axisTracks);
+                }
+                else if (maxTrackSizingFunction.IsIntrinsic)
+                {
+                    plannedIncrease = minContentContribution;
+                }
+                else
+                {
+                    plannedIncrease = null;
+                }
+
+                if (plannedIncrease is { } increase)
+                {
+                    ref var t = ref axisTracks[trackIndex];
+                    t.GrowthLimitPlannedIncrease = LayoutMath.Max(t.GrowthLimitPlannedIncrease, increase);
+                }
+            }
+
+            foreach (ref var track in axisTracks)
+            {
+                if (track.GrowthLimitPlannedIncrease > 0f)
+                {
+                    track.GrowthLimit = track.GrowthLimit == float.PositiveInfinity
+                        ? track.GrowthLimitPlannedIncrease
+                        : LayoutMath.Max(track.GrowthLimit, track.GrowthLimitPlannedIncrease);
+                }
+
+                track.InfinitelyGrowable = false;
+                track.GrowthLimitPlannedIncrease = 0f;
+                if (track.GrowthLimit < track.BaseSize)
+                {
+                    track.GrowthLimit = track.BaseSize;
+                }
+            }
+
+            return;
+        }
+
+        // 1. For intrinsic minimums: first increase the base size of tracks with an intrinsic min track sizing function
+        // by distributing extra space as needed to accommodate these items' minimum contributions (see the QUIRK above).
+        var hasIntrinsicMin = new TrackPredicate(TrackAffected.IntrinsicMin, axisInnerNodeSize);
+        foreach (var index in batch)
+        {
+            ref var item = ref items[index];
+            if (!item.CrossesIntrinsicTrack(axis))
+            {
+                continue;
+            }
+
+            float space;
+            if (underIntrinsicConstraint && !item.Overflow.Get(axis).IsScrollContainer())
+            {
+                var axisMinimumSize = itemSizer.MinimumContribution(ref item, axisTracks);
+                var axisMinContentSize = itemSizer.MinContentContribution(ref item, axisTracks);
+                var limit = SpannedTrackLimit(item, axis, axisTracks, axisInnerNodeSize, fixedOnly: false);
+                var limitedMinContent = LayoutMath.Max(axisMinContentSize.MaybeMin(limit), axisMinimumSize);
+                // For items crossing flexible tracks, browsers hand the content-derived contribution to the flexible
+                // tracks only in proportion to the crossed flex factor sum, clamped at one (CSS Grid 2, 12.5), after
+                // covering the spanned inflexible tracks, floored by the item's minimum contribution. This lets a 0fr
+                // track holding a min-height: 0 item collapse to zero.
+                if (isFlex)
+                {
+                    var (start, length) = item.TrackRangeExcludingLines(axis);
+                    var spanned = axisTracks.Slice(start, length);
+                    var inflexibleSizes = InflexibleBaseSizes(spanned);
+                    var scale = LayoutMath.Min(CrossedFlexFactorSum(spanned), 1f);
+                    var excess = LayoutMath.Max(limitedMinContent - inflexibleSizes, 0f);
+                    space = LayoutMath.Max(axisMinimumSize, inflexibleSizes + excess * scale);
+                }
+                else
+                {
+                    space = limitedMinContent;
+                }
+            }
+            else
+            {
+                space = itemSizer.MinimumContribution(ref item, axisTracks);
+            }
+
+            var (rangeStart, rangeLength) = item.TrackRangeExcludingLines(axis);
+            var tracks = axisTracks.Slice(rangeStart, rangeLength);
+            if (space > 0f)
+            {
+                var limit = item.Overflow.Get(axis).IsScrollContainer() ? TrackLimit.FitContentLimitedGrowthLimit : TrackLimit.GrowthLimit;
+                DistributeItemSpaceToBaseSize(isFlex, space, tracks, hasIntrinsicMin, limit, IntrinsicContributionType.Minimum);
+            }
+        }
+
+        FlushPlannedBaseSizeIncreases(axisTracks);
+
+        // 2. For content-based minimums: continue to increase the base size of tracks with a min track sizing function
+        // of min-content or max-content by distributing extra space as needed to account for these items' min-content
+        // contributions.
+        var hasMinOrMaxContentMin = new TrackPredicate(TrackAffected.MinOrMaxContentMin, null);
+        foreach (var index in batch)
+        {
+            ref var item = ref items[index];
+            if (!SpansTrackMatching(item, axis, axisTracks, hasMinOrMaxContentMin))
+            {
+                continue;
+            }
+
+            var space = itemSizer.MinContentContribution(ref item, axisTracks);
+            var (rangeStart, rangeLength) = item.TrackRangeExcludingLines(axis);
+            var tracks = axisTracks.Slice(rangeStart, rangeLength);
+            if (space > 0f)
+            {
+                var limit = item.Overflow.Get(axis).IsScrollContainer() ? TrackLimit.FitContentLimitedGrowthLimit : TrackLimit.GrowthLimit;
+                DistributeItemSpaceToBaseSize(isFlex, space, tracks, hasMinOrMaxContentMin, limit, IntrinsicContributionType.Minimum);
+            }
+        }
+
+        FlushPlannedBaseSizeIncreases(axisTracks);
+
+        // 3. For max-content minimums: if the grid container is being sized under a max-content constraint, continue to
+        // increase the base size of tracks with a min track sizing function of auto or max-content by distributing extra
+        // space as needed to account for these items' limited max-content contributions.
+        var hasMaxContentMin = new TrackPredicate(TrackAffected.MaxContentMin, null);
+        if (axisAvailableGridSpace.Kind == AvailableSpaceKind.MaxContent)
+        {
+            var hasAutoOrMaxContentMin = new TrackPredicate(TrackAffected.AutoOrMaxContentMin, null);
+            var hasAutoMin = new TrackPredicate(TrackAffected.AutoMin, null);
+            foreach (var index in batch)
+            {
+                ref var item = ref items[index];
+                if (!SpansTrackMatching(item, axis, axisTracks, hasAutoOrMaxContentMin))
+                {
+                    continue;
+                }
+
+                var axisMaxContentSize = itemSizer.MaxContentContribution(ref item, axisTracks);
+                var limit = SpannedTrackLimit(item, axis, axisTracks, axisInnerNodeSize, fixedOnly: false);
+                var space = axisMaxContentSize.MaybeMin(limit);
+                var (rangeStart, rangeLength) = item.TrackRangeExcludingLines(axis);
+                var tracks = axisTracks.Slice(rangeStart, rangeLength);
+
+                // As for the intrinsic minimums above, scale the space beyond the spanned inflexible tracks by the
+                // crossed flex factor sum, clamped at one.
+                if (isFlex)
+                {
+                    var inflexibleSizes = InflexibleBaseSizes(tracks);
+                    var scale = LayoutMath.Min(CrossedFlexFactorSum(tracks), 1f);
+                    space = inflexibleSizes + LayoutMath.Max(space - inflexibleSizes, 0f) * scale;
+                }
+
+                if (space > 0f)
+                {
+                    // If any spanned track has a max-content min track sizing function then distribute space only to
+                    // those tracks, otherwise to tracks with an auto min track sizing function (this prioritisation is
+                    // not in the spec, but Chrome and Firefox do it).
+                    var anyMaxContentMin = false;
+                    foreach (ref readonly var track in tracks)
+                    {
+                        anyMaxContentMin |= hasMaxContentMin.Matches(track);
+                    }
+
+                    if (anyMaxContentMin)
+                    {
+                        DistributeItemSpaceToBaseSize(isFlex, space, tracks, hasMaxContentMin, TrackLimit.Infinity, IntrinsicContributionType.Maximum);
+                    }
+                    else
+                    {
+                        DistributeItemSpaceToBaseSize(isFlex, space, tracks, hasAutoMin, TrackLimit.FitContentLimitedGrowthLimit, IntrinsicContributionType.Maximum);
+                    }
+                }
+            }
+
+            FlushPlannedBaseSizeIncreases(axisTracks);
+        }
+
+        // In all cases, continue to increase the base size of tracks with a min track sizing function of max-content by
+        // distributing extra space as needed to account for these items' max-content contributions.
+        foreach (var index in batch)
+        {
+            ref var item = ref items[index];
+            if (!SpansTrackMatching(item, axis, axisTracks, hasMaxContentMin))
+            {
+                continue;
+            }
+
+            var space = itemSizer.MaxContentContribution(ref item, axisTracks);
+            var (rangeStart, rangeLength) = item.TrackRangeExcludingLines(axis);
+            if (space > 0f)
+            {
+                DistributeItemSpaceToBaseSize(isFlex, space, axisTracks.Slice(rangeStart, rangeLength), hasMaxContentMin, TrackLimit.GrowthLimit, IntrinsicContributionType.Maximum);
+            }
+        }
+
+        FlushPlannedBaseSizeIncreases(axisTracks);
+
+        // 4. If at this point any track's growth limit is now less than its base size, increase its growth limit to
+        // match its base size.
+        foreach (ref var track in axisTracks)
+        {
+            if (track.GrowthLimit < track.BaseSize)
+            {
+                track.GrowthLimit = track.BaseSize;
+            }
+        }
+
+        // A flexible track cannot also have an intrinsic max track sizing function, so these steps do not apply to it.
+        if (isFlex)
+        {
+            return;
+        }
+
+        // 5. For intrinsic maximums: increase the growth limit of tracks with an intrinsic max track sizing function by
+        // distributing extra space as needed to account for these items' min-content contributions.
+        var hasIntrinsicMax = new TrackPredicate(TrackAffected.IntrinsicMax, axisInnerNodeSize);
+        foreach (var index in batch)
+        {
+            ref var item = ref items[index];
+            if (!SpansTrackMatching(item, axis, axisTracks, hasIntrinsicMax))
+            {
+                continue;
+            }
+
+            var space = itemSizer.MinContentContribution(ref item, axisTracks);
+            var (rangeStart, rangeLength) = item.TrackRangeExcludingLines(axis);
+            if (space > 0f)
+            {
+                DistributeItemSpaceToGrowthLimit(space, axisTracks.Slice(rangeStart, rangeLength), hasIntrinsicMax);
+            }
+        }
+
+        // Mark any tracks whose growth limit changed from infinite to finite in this step as infinitely growable for the
+        // next step.
+        FlushPlannedGrowthLimitIncreases(axisTracks, true);
+
+        // 6. For max-content maximums: lastly increase the growth limit of tracks with a max-content max track sizing
+        // function by distributing extra space as needed to account for these items' max-content contributions, limiting
+        // the growth of fit-content() tracks by their argument.
+        var hasMaxContentMax = new TrackPredicate(TrackAffected.MaxContentMax, axisInnerNodeSize);
+        foreach (var index in batch)
+        {
+            ref var item = ref items[index];
+            if (!SpansTrackMatching(item, axis, axisTracks, hasMaxContentMax))
+            {
+                continue;
+            }
+
+            var space = itemSizer.MaxContentContribution(ref item, axisTracks);
+            var (rangeStart, rangeLength) = item.TrackRangeExcludingLines(axis);
+            if (space > 0f)
+            {
+                DistributeItemSpaceToGrowthLimit(space, axisTracks.Slice(rangeStart, rangeLength), hasMaxContentMax);
+            }
+        }
+
+        FlushPlannedGrowthLimitIncreases(axisTracks, false);
+    }
+
+    private static bool SpansTrackMatching(in GridItem item, AbstractAxis axis, ReadOnlySpan<GridTrack> axisTracks, TrackPredicate predicate)
+    {
+        var (start, length) = item.TrackRangeExcludingLines(axis);
+        foreach (ref readonly var track in axisTracks.Slice(start, length))
+        {
+            if (predicate.Matches(track))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static float InflexibleBaseSizes(ReadOnlySpan<GridTrack> tracks)
+    {
+        var sum = 0f;
+        foreach (ref readonly var track in tracks)
+        {
+            if (!track.IsFlexible)
+            {
+                sum += track.BaseSize;
+            }
+        }
+
+        return sum;
+    }
+
+    private static float CrossedFlexFactorSum(ReadOnlySpan<GridTrack> tracks)
+    {
+        var sum = 0f;
+        foreach (ref readonly var track in tracks)
+        {
+            if (track.IsFlexible)
+            {
+                sum += track.FlexFactor;
+            }
+        }
+
+        return sum;
+    }
+
+    private enum IntrinsicContributionType : byte
+    {
+        Minimum,
+        Maximum,
+    }
+
+    /// <summary>Which tracks a distribution step affects (the closures of track_sizing.rs).</summary>
+    private enum TrackAffected : byte
+    {
+        All,
+        /// <summary>The min track sizing function has no definite value (it is intrinsic).</summary>
+        IntrinsicMin,
+        MinOrMaxContentMin,
+        MaxContentMin,
+        /// <summary>An auto min track sizing function, unless the max is min-content.</summary>
+        AutoMin,
+        AutoOrMaxContentMin,
+        /// <summary>The max track sizing function has no definite value.</summary>
+        IntrinsicMax,
+        /// <summary>A max-content-like max (or a percentage one while the container size is indefinite).</summary>
+        MaxContentMax,
+    }
+
+    /// <summary>A further filter of the tracks receiving space beyond their limits.</summary>
+    private enum TrackExtraFilter : byte
+    {
+        None,
+        IntrinsicMax,
+        MaxOrFitContentMax,
+    }
+
+    private readonly record struct TrackPredicate(
+        TrackAffected Kind,
+        float? AxisInnerNodeSize,
+        bool RequireFlexible = false,
+        bool RequireGrowable = false,
+        TrackExtraFilter Extra = TrackExtraFilter.None)
+    {
+        public bool Matches(in GridTrack track)
+        {
+            var matches = Kind switch
+            {
+                TrackAffected.All => true,
+                TrackAffected.IntrinsicMin => track.MinTrackSizingFunction.DefiniteValue(AxisInnerNodeSize) is null,
+                TrackAffected.MinOrMaxContentMin => track.MinTrackSizingFunction.IsMinOrMaxContent,
+                TrackAffected.MaxContentMin => track.MinTrackSizingFunction.IsMaxContent,
+                TrackAffected.AutoMin => track.MinTrackSizingFunction.IsAuto && !track.MaxTrackSizingFunction.IsMinContent,
+                TrackAffected.AutoOrMaxContentMin => (track.MinTrackSizingFunction.IsAuto && !track.MaxTrackSizingFunction.IsMinContent)
+                    || track.MinTrackSizingFunction.IsMaxContent,
+                TrackAffected.IntrinsicMax => !track.MaxTrackSizingFunction.HasDefiniteValue(AxisInnerNodeSize),
+                TrackAffected.MaxContentMax => track.MaxTrackSizingFunction.IsMaxContentAlike
+                    || (track.MaxTrackSizingFunction.UsesPercentage && AxisInnerNodeSize is null),
+                _ => throw new InvalidOperationException("invalid track predicate"),
+            };
+            if (RequireFlexible)
+            {
+                matches = track.IsFlexible && matches;
+            }
+
+            if (RequireGrowable)
+            {
+                matches &= track.InfinitelyGrowable || track.GrowthLimit == float.PositiveInfinity;
+            }
+
+            return Extra switch
+            {
+                TrackExtraFilter.None => matches,
+                TrackExtraFilter.IntrinsicMax => matches && track.MaxTrackSizingFunction.IsIntrinsic,
+                TrackExtraFilter.MaxOrFitContentMax => matches && track.MaxTrackSizingFunction.IsMaxOrFitContent,
+                _ => throw new InvalidOperationException("invalid track filter"),
+            };
+        }
+    }
+
+    private enum TrackLimit : byte
+    {
+        GrowthLimit,
+        FitContentLimitedGrowthLimit,
+        Infinity,
+        FitContentLimit,
+    }
+
+    private static float LimitOf(in GridTrack track, TrackLimit limit) => limit switch
+    {
+        TrackLimit.GrowthLimit => track.GrowthLimit,
+        TrackLimit.FitContentLimitedGrowthLimit => track.FitContentLimitedGrowthLimit,
+        TrackLimit.Infinity => float.PositiveInfinity,
+        TrackLimit.FitContentLimit => track.FitContentLimit,
+        _ => throw new ArgumentOutOfRangeException(nameof(limit)),
+    };
+
+    private enum TrackProperty : byte
+    {
+        BaseSize,
+        GrowthLimitOrBaseSize,
+    }
+
+    private static float PropertyOf(in GridTrack track, TrackProperty property) => property switch
+    {
+        TrackProperty.BaseSize => track.BaseSize,
+        TrackProperty.GrowthLimitOrBaseSize => track.GrowthLimit == float.PositiveInfinity ? track.BaseSize : track.GrowthLimit,
+        _ => throw new ArgumentOutOfRangeException(nameof(property)),
+    };
+
+    private static float ProportionOf(in GridTrack track, bool byFlexFactor) => byFlexFactor ? track.FlexFactor : 1f;
+
+    private static void DistributeItemSpaceToBaseSize(
+        bool isFlex,
+        float space,
+        Span<GridTrack> tracks,
+        TrackPredicate trackIsAffected,
+        TrackLimit trackLimit,
+        IntrinsicContributionType intrinsicContributionType)
+    {
+        if (isFlex)
+        {
+            var filter = trackIsAffected with { RequireFlexible = true };
+            // If the sum of the flex factors of the affected tracks is greater than zero, distribute space according to
+            // the ratios of the tracks' flex factors, otherwise equally (as Chrome does: the sum is over the affected
+            // tracks only, with no blending below one).
+            var flexFactorSum = 0f;
+            foreach (ref readonly var track in tracks)
+            {
+                if (filter.Matches(track))
+                {
+                    flexFactorSum += track.FlexFactor;
+                }
+            }
+
+            DistributeItemSpaceToBaseSizeInner(space, tracks, filter, flexFactorSum > 0f, trackLimit, intrinsicContributionType);
+        }
+        else
+        {
+            DistributeItemSpaceToBaseSizeInner(space, tracks, trackIsAffected, false, trackLimit, intrinsicContributionType);
+        }
+    }
+
+    private static void DistributeItemSpaceToBaseSizeInner(
+        float space,
+        Span<GridTrack> tracks,
+        TrackPredicate trackIsAffected,
+        bool byFlexFactor,
+        TrackLimit trackLimit,
+        IntrinsicContributionType intrinsicContributionType)
+    {
+        // Skip this distribution if there is either no space to distribute or no affected tracks to distribute it to.
+        var anyAffected = false;
+        foreach (ref readonly var track in tracks)
+        {
+            if (trackIsAffected.Matches(track))
+            {
+                anyAffected = true;
+                break;
+            }
+        }
+
+        if (space == 0f || !anyAffected)
         {
             return;
         }
@@ -987,26 +1334,29 @@ public sealed partial class LayoutTree
 
         var extraSpace = LayoutMath.Max(0f, space - trackSizes);
 
-        // 2. Distribute space up to limits.
+        // 2. Distribute space up to limits (until the space runs out or no growable track remains).
         const float Threshold = 0.000001f;
-        extraSpace = DistributeSpaceUpToLimits(extraSpace, tracks, trackIsAffected, flexOnly, proportion, TrackProperty.BaseSize, trackLimit, axisInnerNodeSize);
+        extraSpace = DistributeSpaceUpToLimits(extraSpace, tracks, trackIsAffected, byFlexFactor, TrackProperty.BaseSize, trackLimit);
 
-        // 3. Distribute remaining space beyond limits: to affected tracks with an intrinsic max (minimum
-        // contributions) or a max-content-like function (maximum contributions), or to all affected tracks if none.
-        // QUIRK (as Taffy): the second pass filters by that condition alone, not combined with the affected filter.
+        // 3. Distribute remaining span beyond limits (if any): to affected tracks that also have an intrinsic max track
+        //    sizing function (minimum and min-content contributions) or a max-content one (max-content contributions),
+        //    or to all affected tracks if there are none. Growth limits are then ignored, but fit-content() arguments
+        //    still cap growth.
         if (extraSpace > Threshold)
         {
-            var filter = intrinsicContributionType switch
+            var filter = trackIsAffected with
             {
-                IntrinsicContributionType.Minimum => TrackFilter.BeyondLimitsMinimum,
-                IntrinsicContributionType.Maximum => TrackFilter.BeyondLimitsMaximum,
-                _ => throw new ArgumentOutOfRangeException(nameof(intrinsicContributionType)),
+                Extra = intrinsicContributionType switch
+                {
+                    IntrinsicContributionType.Minimum => TrackExtraFilter.IntrinsicMax,
+                    IntrinsicContributionType.Maximum => TrackExtraFilter.MaxOrFitContentMax,
+                    _ => throw new ArgumentOutOfRangeException(nameof(intrinsicContributionType)),
+                },
             };
-
             var numberOfTracks = 0;
             foreach (ref readonly var track in tracks)
             {
-                if (IsAffected(track, trackIsAffected, flexOnly, axisInnerNodeSize) && TrackMatches(track, filter, axisInnerNodeSize))
+                if (filter.Matches(track))
                 {
                     numberOfTracks++;
                 }
@@ -1014,13 +1364,14 @@ public sealed partial class LayoutTree
 
             if (numberOfTracks == 0)
             {
-                filter = TrackFilter.All;
+                filter = trackIsAffected;
             }
 
-            DistributeSpaceUpToLimits(extraSpace, tracks, filter, false, proportion, TrackProperty.BaseSize, trackLimit, axisInnerNodeSize);
+            DistributeSpaceUpToLimits(extraSpace, tracks, filter, byFlexFactor, TrackProperty.BaseSize, TrackLimit.FitContentLimit);
         }
 
-        // 4. Each track's planned increase is the largest item-incurred increase.
+        // 4. For each affected track, if the track's item-incurred increase is larger than its planned increase, set the
+        //    planned increase to that value.
         foreach (ref var track in tracks)
         {
             if (track.ItemIncurredIncrease > track.BaseSizePlannedIncrease)
@@ -1032,26 +1383,20 @@ public sealed partial class LayoutTree
         }
     }
 
-    private static bool IsAffected(in GridTrack track, TrackFilter filter, bool flexOnly, float? axisInnerNodeSize) =>
-        (!flexOnly || track.IsFlexible) && TrackMatches(track, filter, axisInnerNodeSize);
-
-    private static bool AnyTrackAffected(ReadOnlySpan<GridTrack> tracks, TrackFilter filter, bool flexOnly, float? axisInnerNodeSize)
+    private static void DistributeItemSpaceToGrowthLimit(float space, Span<GridTrack> tracks, TrackPredicate trackIsAffected)
     {
+        // Skip this distribution if there is either no space to distribute or no affected tracks to distribute it to.
+        var anyAffected = false;
         foreach (ref readonly var track in tracks)
         {
-            if (IsAffected(track, filter, flexOnly, axisInnerNodeSize))
+            if (trackIsAffected.Matches(track))
             {
-                return true;
+                anyAffected = true;
+                break;
             }
         }
 
-        return false;
-    }
-
-    /// <summary>11.5.1. Distributing Extra Space Across Spanned Tracks, simplified for growth limits.</summary>
-    private static void DistributeItemSpaceToGrowthLimit(float space, Span<GridTrack> tracks, TrackFilter trackIsAffected, float? axisInnerNodeSize)
-    {
-        if (space == 0f || !AnyTrackAffected(tracks, trackIsAffected, false, axisInnerNodeSize))
+        if (space == 0f || !anyAffected)
         {
             return;
         }
@@ -1060,42 +1405,30 @@ public sealed partial class LayoutTree
         var trackSizes = 0f;
         foreach (ref readonly var track in tracks)
         {
-            trackSizes += TrackPropertyOf(track, TrackProperty.GrowthLimitOrBaseSize);
+            trackSizes += track.GrowthLimit == float.PositiveInfinity ? track.BaseSize : track.GrowthLimit;
         }
 
         var extraSpace = LayoutMath.Max(0f, space - trackSizes);
 
-        // 2. Distribute space up to limits: growth limits are either infinite or the limit itself, so all the space
-        // goes to infinitely growable tracks, if there are any.
-        var numberOfGrowableTracks = 0;
-        foreach (ref readonly var track in tracks)
+        // 2. Distribute space up to limits: the limit is the growth limit itself unless the track is infinitely
+        //    growable (or its growth limit is still infinite), in which case it is the fit-content() argument or
+        //    infinity. Tracks that aren't growable therefore receive no space here.
+        extraSpace = DistributeSpaceUpToLimits(
+            extraSpace,
+            tracks,
+            trackIsAffected with { RequireGrowable = true },
+            false,
+            TrackProperty.GrowthLimitOrBaseSize,
+            TrackLimit.FitContentLimit);
+
+        // 3. Distribute space beyond limits to all affected tracks.
+        if (extraSpace > 0f)
         {
-            if (TrackMatches(track, trackIsAffected, axisInnerNodeSize)
-                && (track.InfinitelyGrowable || float.IsPositiveInfinity(track.FitContentLimitedGrowthLimit(axisInnerNodeSize))))
-            {
-                numberOfGrowableTracks++;
-            }
+            DistributeSpaceUpToLimits(extraSpace, tracks, trackIsAffected, false, TrackProperty.GrowthLimitOrBaseSize, TrackLimit.FitContentLimit);
         }
 
-        if (numberOfGrowableTracks > 0)
-        {
-            var itemIncurredIncrease = extraSpace / numberOfGrowableTracks;
-            foreach (ref var track in tracks)
-            {
-                if (TrackMatches(track, trackIsAffected, axisInnerNodeSize)
-                    && (track.InfinitelyGrowable || float.IsPositiveInfinity(track.FitContentLimitedGrowthLimit(axisInnerNodeSize))))
-                {
-                    track.ItemIncurredIncrease = itemIncurredIncrease;
-                }
-            }
-        }
-        else
-        {
-            // 3. Distribute space beyond limits to all affected tracks.
-            DistributeSpaceUpToLimits(extraSpace, tracks, trackIsAffected, false, TrackProportion.One, TrackProperty.GrowthLimitOrBaseSize, TrackLimit.FitContentLimit, axisInnerNodeSize);
-        }
-
-        // 4. Each track's planned increase is the largest item-incurred increase.
+        // 4. For each affected track, if the track's item-incurred increase is larger than its planned increase, set the
+        //    planned increase to that value.
         foreach (ref var track in tracks)
         {
             if (track.ItemIncurredIncrease > track.GrowthLimitPlannedIncrease)
@@ -1107,8 +1440,7 @@ public sealed partial class LayoutTree
         }
     }
 
-    /// <summary>11.6 Maximise Tracks: distributes free space to tracks up to their (finite) growth limits.</summary>
-    private static void MaximiseTracks(Span<GridTrack> axisTracks, float? axisInnerNodeSize, AvailableSpace axisAvailableGridSpace)
+    private static void MaximiseTracks(Span<GridTrack> axisTracks, AvailableSpace axisAvailableGridSpace)
     {
         var usedSpace = 0f;
         foreach (ref readonly var track in axisTracks)
@@ -1117,7 +1449,7 @@ public sealed partial class LayoutTree
         }
 
         var freeSpace = ComputeFreeSpace(axisAvailableGridSpace, usedSpace);
-        if (float.IsPositiveInfinity(freeSpace))
+        if (freeSpace == float.PositiveInfinity)
         {
             foreach (ref var track in axisTracks)
             {
@@ -1126,7 +1458,7 @@ public sealed partial class LayoutTree
         }
         else if (freeSpace > 0f)
         {
-            DistributeSpaceUpToLimits(freeSpace, axisTracks, TrackFilter.All, false, TrackProportion.One, TrackProperty.BaseSize, TrackLimit.FitContentLimitedGrowthLimit, axisInnerNodeSize);
+            DistributeSpaceUpToLimits(freeSpace, axisTracks, new TrackPredicate(TrackAffected.All, null), false, TrackProperty.BaseSize, TrackLimit.FitContentLimitedGrowthLimit);
             foreach (ref var track in axisTracks)
             {
                 track.BaseSize += track.ItemIncurredIncrease;
@@ -1140,25 +1472,30 @@ public sealed partial class LayoutTree
         AvailableSpaceKind.MaxContent => float.PositiveInfinity,
         AvailableSpaceKind.MinContent => 0f,
         AvailableSpaceKind.Definite => space.Value - usedSpace,
-        _ => throw new InvalidOperationException("invalid available space"),
+        _ => throw new ArgumentOutOfRangeException(nameof(space)),
     };
 
-    /// <summary>11.7. Expand Flexible Tracks: the largest fr size that doesn't exceed the available space.</summary>
     private void ExpandFlexibleTracks(
         AbstractAxis axis,
         Span<GridTrack> axisTracks,
+        ReadOnlySpan<GridTrack> otherAxisTracks,
         Span<GridItem> items,
         float? axisMinSize,
         float? axisMaxSize,
         AvailableSpace axisAvailableSpaceForExpansion,
-        Size<float?> innerNodeSize)
+        Size<float?> innerNodeSize,
+        TrackEstimate estimate)
     {
+        var itemSizer = new IntrinsicSizeMeasurer(this, otherAxisTracks, estimate, axis, innerNodeSize);
+
+        // First, find the grid's used flex fraction.
         float flexFraction;
         switch (axisAvailableSpaceForExpansion.Kind)
         {
+            // If the free space is zero the used flex fraction is zero; if it is a definite length, it is the size of an
+            // fr using all of the grid tracks and a space to fill of the available grid space.
             case AvailableSpaceKind.Definite:
             {
-                // Zero free space means a zero flex fraction; otherwise find the fr size over all tracks.
                 var availableSpace = axisAvailableSpaceForExpansion.Value;
                 var usedSpace = 0f;
                 foreach (ref readonly var track in axisTracks)
@@ -1170,47 +1507,55 @@ public sealed partial class LayoutTree
                 break;
             }
 
+            // Under a min-content constraint the used flex fraction is zero.
             case AvailableSpaceKind.MinContent:
                 flexFraction = 0f;
                 break;
+
+            // Otherwise, if the free space is an indefinite length, the used flex fraction is the maximum of:
             case AvailableSpaceKind.MaxContent:
             {
-                // The maximum of each flexible track's base size per flex factor (when above one)...
-                var trackFraction = 0f;
-                var anyTrack = false;
+                // For each flexible track, if the flexible track's flex factor is greater than one, the result of
+                // dividing the track's base size by its flex factor; otherwise, the track's base size.
+                float? trackMax = null;
                 foreach (ref readonly var track in axisTracks)
                 {
-                    if (!track.MaxTrackSizingFunction.IsFr)
+                    if (track.MaxTrackSizingFunction.IsFr)
                     {
-                        continue;
+                        var flexFactor = track.FlexFactor;
+                        var value = flexFactor > 1f ? track.BaseSize / flexFactor : track.BaseSize;
+                        if (trackMax is not { } m || TotalCmp(value, m) >= 0)
+                        {
+                            trackMax = value;
+                        }
                     }
-
-                    var flexFactor = track.FlexFactor;
-                    var value = flexFactor > 1f ? track.BaseSize / flexFactor : track.BaseSize;
-                    trackFraction = anyTrack ? MathF.Max(trackFraction, value) : value;
-                    anyTrack = true;
                 }
 
-                // ...and of the fr size that fits each item crossing a flexible track into its max-content contribution.
-                var itemFraction = 0f;
-                var anyItem = false;
-                foreach (ref var item in items)
+                // For each grid item that crosses a flexible track, the result of finding the size of an fr using all the
+                // grid tracks that the item crosses and a space to fill of the item's max-content contribution.
+                float? itemMax = null;
+                for (var i = 0; i < items.Length; i++)
                 {
+                    ref var item = ref items[i];
                     if (!item.CrossesFlexibleTrack(axis))
                     {
                         continue;
                     }
 
+                    var maxContentContribution = itemSizer.MaxContentContribution(ref item, axisTracks);
                     var (start, length) = item.TrackRangeExcludingLines(axis);
-                    var maxContentContribution = ItemMaxContentContributionCached(ref item, axis, default, innerNodeSize);
                     var value = FindSizeOfFr(axisTracks.Slice(start, length), maxContentContribution);
-                    itemFraction = anyItem ? MathF.Max(itemFraction, value) : value;
-                    anyItem = true;
+                    if (itemMax is not { } m || TotalCmp(value, m) >= 0)
+                    {
+                        itemMax = value;
+                    }
                 }
 
-                flexFraction = LayoutMath.Max(trackFraction, itemFraction);
+                flexFraction = LayoutMath.Max(trackMax ?? 0f, itemMax ?? 0f);
 
-                // Redo with the container's min (or max) size as definite space when the grid would violate it.
+                // If using this flex fraction would cause the grid to be smaller than the grid container's min size (or
+                // larger than its max size), redo this step with the free space definite and equal to the inner size at
+                // that min (max) size. The min size takes precedence over the max size.
                 var hypotheticalGridSize = 0f;
                 foreach (ref readonly var track in axisTracks)
                 {
@@ -1237,6 +1582,8 @@ public sealed partial class LayoutTree
                 throw new InvalidOperationException("invalid available space");
         }
 
+        // For each flexible track, if the product of the used flex fraction and the track's flex factor is greater
+        // than the track's base size, set its base size to that product.
         foreach (ref var track in axisTracks)
         {
             if (track.MaxTrackSizingFunction.IsFr)
@@ -1246,20 +1593,23 @@ public sealed partial class LayoutTree
         }
     }
 
-    /// <summary>11.7.1. Find the Size of an fr: the largest fr size whose tracks don't exceed <paramref name="spaceToFill"/>.</summary>
     private static float FindSizeOfFr(ReadOnlySpan<GridTrack> tracks, float spaceToFill)
     {
-        // Without this the loop below never ends.
+        // Handle the trivial case where there is no space to fill (otherwise the loop below would not terminate).
         if (spaceToFill == 0f)
         {
             return 0f;
         }
 
-        // Tracks whose fr share would be below their base size are treated as inflexible and the algorithm restarts.
-        // Starting from an infinite size makes the first iteration treat every flexible track as flexible.
+        // If the product of the hypothetical fr size and any flexible track's flex factor is less than the track's base
+        // size, restart treating all such tracks as inflexible. Every restart treats at least one more track as
+        // inflexible, so a valid size is found within tracks.Length + 1 iterations (bounded for non-finite inputs).
         var hypotheticalFrSize = float.PositiveInfinity;
-        while (true)
+        var maxIterations = tracks.Length + 1;
+        for (var iteration = 0; iteration < maxIterations; iteration++)
         {
+            // Leftover space is the space to fill minus the base sizes of the non-flexible grid tracks; the flex
+            // factor sum is that of the flexible tracks, floored at 1.
             var usedSpace = 0f;
             var naiveFlexFactorSum = 0f;
             foreach (ref readonly var track in tracks)
@@ -1280,30 +1630,29 @@ public sealed partial class LayoutTree
             var previousIterHypotheticalFrSize = hypotheticalFrSize;
             hypotheticalFrSize = leftoverSpace / flexFactor;
 
-            var isValid = true;
+            var valid = true;
             foreach (ref readonly var track in tracks)
             {
-                if (!track.MaxTrackSizingFunction.IsFr)
+                if (track.MaxTrackSizingFunction.IsFr)
                 {
-                    continue;
-                }
-
-                var factor = track.MaxTrackSizingFunction.Value;
-                if (!(factor * hypotheticalFrSize >= track.BaseSize || factor * previousIterHypotheticalFrSize < track.BaseSize))
-                {
-                    isValid = false;
-                    break;
+                    var trackFlexFactor = track.MaxTrackSizingFunction.Value;
+                    if (!(trackFlexFactor * hypotheticalFrSize >= track.BaseSize || trackFlexFactor * previousIterHypotheticalFrSize < track.BaseSize))
+                    {
+                        valid = false;
+                        break;
+                    }
                 }
             }
 
-            if (isValid)
+            if (valid)
             {
-                return hypotheticalFrSize;
+                break;
             }
         }
+
+        return hypotheticalFrSize;
     }
 
-    /// <summary>11.8. Stretch auto Tracks: shares positive definite free space equally among auto-max tracks.</summary>
     private static void StretchAutoTracks(Span<GridTrack> axisTracks, float? axisMinSize, AvailableSpace axisAvailableSpaceForExpansion)
     {
         var numAutoTracks = 0;
@@ -1323,10 +1672,10 @@ public sealed partial class LayoutTree
             return;
         }
 
-        // With indefinite free space, a definite min size gives the free space instead.
+        // If the free space is indefinite but the grid container has a definite min size, use it instead.
         var freeSpace = axisAvailableSpaceForExpansion.IsDefinite
             ? ComputeFreeSpace(axisAvailableSpaceForExpansion, usedSpace)
-            : axisMinSize is { } size ? size - usedSpace : 0f;
+            : axisMinSize is { } minSize ? minSize - usedSpace : 0f;
         if (freeSpace > 0f)
         {
             var extraSpacePerAutoTrack = freeSpace / numAutoTracks;
@@ -1340,39 +1689,41 @@ public sealed partial class LayoutTree
         }
     }
 
-    /// <summary>
-    /// Distributes space evenly (by proportion) to the affected tracks' item-incurred increases, up to each track's
-    /// limit. Returns the space left over. Port of <c>distribute_space_up_to_limits</c>.
-    /// </summary>
     private static float DistributeSpaceUpToLimits(
         float spaceToDistribute,
         Span<GridTrack> tracks,
-        TrackFilter trackIsAffected,
-        bool flexOnly,
-        TrackProportion proportion,
-        TrackProperty affectedProperty,
-        TrackLimit trackLimit,
-        float? axisInnerNodeSize)
+        TrackPredicate trackIsAffected,
+        bool byFlexFactor,
+        TrackProperty trackAffectedProperty,
+        TrackLimit trackLimit)
     {
-        // Stop below this amount rather than at zero, to avoid looping forever on rounding errors.
         const float Threshold = 0.01f;
 
-        while (spaceToDistribute > Threshold)
+        // Each iteration freezes at least one track at its limit, so the loop completes within tracks.Length + 1
+        // iterations (bounded for non-finite inputs).
+        var maxIterations = tracks.Length + 1;
+        for (var iteration = 0; iteration < maxIterations; iteration++)
         {
+            if (spaceToDistribute <= Threshold)
+            {
+                break;
+            }
+
             var proportionSum = 0f;
-            var minIncreaseLimit = float.PositiveInfinity;
-            var anyGrowable = false;
+            float? minIncreaseLimit = null;
             foreach (ref readonly var track in tracks)
             {
-                var limit = TrackLimitOf(track, trackLimit, axisInnerNodeSize);
-                var property = TrackPropertyOf(track, affectedProperty);
-                if (property + track.ItemIncurredIncrease < limit && IsAffected(track, trackIsAffected, flexOnly, axisInnerNodeSize))
+                var limit = LimitOf(track, trackLimit);
+                var property = PropertyOf(track, trackAffectedProperty);
+                if (property + track.ItemIncurredIncrease < limit && trackIsAffected.Matches(track))
                 {
-                    var share = TrackProportionOf(track, proportion);
-                    proportionSum += share;
-                    var increaseLimit = (limit - property) / share;
-                    minIncreaseLimit = anyGrowable ? MathF.Min(minIncreaseLimit, increaseLimit) : increaseLimit;
-                    anyGrowable = true;
+                    var proportion = ProportionOf(track, byFlexFactor);
+                    proportionSum += proportion;
+                    var increaseLimit = (limit - property - track.ItemIncurredIncrease) / proportion;
+                    if (minIncreaseLimit is not { } m || TotalCmp(increaseLimit, m) < 0)
+                    {
+                        minIncreaseLimit = increaseLimit;
+                    }
                 }
             }
 
@@ -1381,18 +1732,18 @@ public sealed partial class LayoutTree
                 break;
             }
 
-            // The item-incurred increase of this iteration.
-            var iterationItemIncurredIncrease = LayoutMath.Min(minIncreaseLimit, spaceToDistribute / proportionSum);
-
+            // Compute the item-incurred increase for this iteration.
+            var iterationItemIncurredIncrease = LayoutMath.Min(minIncreaseLimit!.Value, spaceToDistribute / proportionSum);
             foreach (ref var track in tracks)
             {
-                if (!IsAffected(track, trackIsAffected, flexOnly, axisInnerNodeSize))
+                if (!trackIsAffected.Matches(track))
                 {
                     continue;
                 }
 
-                var increase = iterationItemIncurredIncrease * TrackProportionOf(track, proportion);
-                if (increase > 0f && TrackPropertyOf(track, affectedProperty) + increase <= TrackLimitOf(track, trackLimit, axisInnerNodeSize) + Threshold)
+                var increase = iterationItemIncurredIncrease * ProportionOf(track, byFlexFactor);
+                if (increase > 0f
+                    && PropertyOf(track, trackAffectedProperty) + track.ItemIncurredIncrease + increase <= LimitOf(track, trackLimit) + Threshold)
                 {
                     track.ItemIncurredIncrease += increase;
                     spaceToDistribute -= increase;
@@ -1401,90 +1752,5 @@ public sealed partial class LayoutTree
         }
 
         return spaceToDistribute;
-    }
-
-    /// <summary>Compares grid items without copying them.</summary>
-    private interface IGridItemComparer
-    {
-        int Compare(in GridItem a, in GridItem b);
-    }
-
-    /// <summary>
-    /// Sorts <paramref name="items"/> stably (as Rust's <c>sort_by</c>), with insertion sort for small inputs and a
-    /// pooled merge buffer otherwise, so it never allocates.
-    /// </summary>
-    private static void StableSort<TComparer>(Span<GridItem> items, TComparer comparer)
-        where TComparer : struct, IGridItemComparer
-    {
-        if (items.Length <= 16)
-        {
-            InsertionSort(items, comparer);
-            return;
-        }
-
-        var buffer = System.Buffers.ArrayPool<GridItem>.Shared.Rent(items.Length);
-        try
-        {
-            MergeSort(items, buffer.AsSpan(0, items.Length), comparer);
-        }
-        finally
-        {
-            System.Buffers.ArrayPool<GridItem>.Shared.Return(buffer);
-        }
-    }
-
-    private static void InsertionSort<TComparer>(Span<GridItem> items, TComparer comparer)
-        where TComparer : struct, IGridItemComparer
-    {
-        for (var i = 1; i < items.Length; i++)
-        {
-            var current = items[i];
-            var j = i - 1;
-            while (j >= 0 && comparer.Compare(items[j], current) > 0)
-            {
-                items[j + 1] = items[j];
-                j--;
-            }
-
-            items[j + 1] = current;
-        }
-    }
-
-    private static void MergeSort<TComparer>(Span<GridItem> items, Span<GridItem> buffer, TComparer comparer)
-        where TComparer : struct, IGridItemComparer
-    {
-        if (items.Length <= 16)
-        {
-            InsertionSort(items, comparer);
-            return;
-        }
-
-        var mid = items.Length / 2;
-        MergeSort(items[..mid], buffer[..mid], comparer);
-        MergeSort(items[mid..], buffer[mid..], comparer);
-        if (comparer.Compare(items[mid - 1], items[mid]) <= 0)
-        {
-            return;
-        }
-
-        items.CopyTo(buffer);
-        var left = buffer[..mid];
-        var right = buffer[mid..];
-        int l = 0, r = 0, k = 0;
-        while (l < left.Length && r < right.Length)
-        {
-            // Take from the left on ties to keep the sort stable.
-            items[k++] = comparer.Compare(right[r], left[l]) < 0 ? right[r++] : left[l++];
-        }
-
-        while (l < left.Length)
-        {
-            items[k++] = left[l++];
-        }
-
-        while (r < right.Length)
-        {
-            items[k++] = right[r++];
-        }
     }
 }

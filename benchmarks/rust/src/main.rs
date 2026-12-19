@@ -37,6 +37,26 @@ fn bench(name: &str, mut f: impl FnMut()) {
 
 // ---- Layout -------------------------------------------------------------------------------
 
+/// FNV-1a over every node's location and size in depth-first order, and the node count:
+/// GPUI_BENCH_CHECK compares this with the C# side to check that both compute the same layout.
+fn layout_digest(tree: &taffy::TaffyTree<()>, root: taffy::NodeId) -> (u64, usize) {
+    fn visit(tree: &taffy::TaffyTree<()>, node: taffy::NodeId, hash: &mut u64, count: &mut usize) {
+        let layout = tree.layout(node).unwrap();
+        for value in [layout.location.x, layout.location.y, layout.size.width, layout.size.height] {
+            for byte in value.to_bits().to_le_bytes() {
+                *hash = (*hash ^ byte as u64).wrapping_mul(0x100000001b3);
+            }
+        }
+        *count += 1;
+        for child in tree.children(node).unwrap() {
+            visit(tree, child, hash, count);
+        }
+    }
+    let (mut hash, mut count) = (0xcbf29ce484222325u64, 0usize);
+    visit(tree, root, &mut hash, &mut count);
+    (hash, count)
+}
+
 fn layout_grid(tree: &mut taffy::TaffyTree<()>, rows: usize, cols: usize) {
     use taffy::prelude::*;
     tree.clear();
@@ -72,7 +92,7 @@ fn layout_grid(tree: &mut taffy::TaffyTree<()>, rows: usize, cols: usize) {
     tree.compute_layout(root, Size { width: AvailableSpace::Definite(1200.0), height: AvailableSpace::MaxContent }).unwrap();
     std::hint::black_box(tree.layout(root).unwrap().size);
     if std::env::var("GPUI_BENCH_CHECK").is_ok() {
-        eprintln!("grid root {:?}", tree.layout(root).unwrap().size);
+        eprintln!("grid root {:?} digest {:x?}", tree.layout(root).unwrap().size, layout_digest(tree, root));
     }
 }
 
@@ -110,6 +130,7 @@ fn layout_nested_sized(tree: &mut taffy::TaffyTree<()>, depth: usize, breadth: u
         let kids = tree.children(root).unwrap();
         let (a, b) = (tree.layout(kids[0]).unwrap(), tree.layout(kids[1]).unwrap());
         eprintln!("nested(sized={sized}) root {:?} first {:?} {:?} second {:?} {:?}", tree.layout(root).unwrap().size, a.location, a.size, b.location, b.size);
+        eprintln!("nested(sized={sized}) digest {:x?}", layout_digest(tree, root));
     }
 }
 

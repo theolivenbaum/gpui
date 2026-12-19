@@ -56,9 +56,10 @@ void Bench(string name, Action body)
 var tree = new L.LayoutTree(4096) { UseRounding = false };
 if (Environment.GetEnvironmentVariable("GPUI_BENCH_CHECK") is not null)
 {
-    // Print results to compare with the Rust side: both engines must compute the same layout.
+    // Print results to compare with the Rust side: both engines must compute the same layout (the digests cover every
+    // node, depth-first, unrounded as on the Rust side).
     LayoutGrid(tree, 100, 10);
-    Console.Error.WriteLine($"grid root {tree.GetLayout(new L.NodeId(tree.Count - 1)).Size}");
+    Console.Error.WriteLine($"grid root {tree.GetLayout(new L.NodeId(tree.Count - 1)).Size} digest {LayoutDigest(tree, new L.NodeId(tree.Count - 1))}");
     foreach (bool sized in new[] { false, true })
     {
         LayoutNested(tree, 5, 4, sized);
@@ -66,8 +67,36 @@ if (Environment.GetEnvironmentVariable("GPUI_BENCH_CHECK") is not null)
         ReadOnlySpan<L.NodeId> kids = tree.GetChildren(nestedRoot);
         L.NodeLayout a = tree.GetLayout(kids[0]), b = tree.GetLayout(kids[1]);
         Console.Error.WriteLine($"nested(sized={sized}) root {tree.GetLayout(nestedRoot).Size} first {a.Location} {a.Size} second {b.Location} {b.Size}");
+        Console.Error.WriteLine($"nested(sized={sized}) digest {LayoutDigest(tree, nestedRoot)}");
     }
     return;
+}
+
+// FNV-1a over every node's location and size in depth-first order, and the node count (layout_digest in main.rs).
+static string LayoutDigest(L.LayoutTree tree, L.NodeId root)
+{
+    ulong hash = 0xcbf29ce484222325;
+    int count = 0;
+    Visit(root);
+    return string.Create(CultureInfo.InvariantCulture, $"({hash:x}, {count:x})");
+
+    void Visit(L.NodeId node)
+    {
+        L.NodeLayout layout = tree.GetLayout(node);
+        foreach (float value in (ReadOnlySpan<float>)[layout.Location.X, layout.Location.Y, layout.Size.Width, layout.Size.Height])
+        {
+            uint bits = BitConverter.SingleToUInt32Bits(value);
+            for (int i = 0; i < 4; i++)
+            {
+                hash = (hash ^ ((bits >> (8 * i)) & 0xff)) * 0x100000001b3;
+            }
+        }
+        count++;
+        foreach (L.NodeId child in tree.GetChildren(node))
+        {
+            Visit(child);
+        }
+    }
 }
 
 Bench("layout/flex_grid_100x10", () => LayoutGrid(tree, 100, 10));

@@ -5,8 +5,8 @@ internal static class Fixture
 {
     public static void Check(float expected, float actual, string what)
     {
-        // Exact comparison, as Taffy's fixtures (rounding is on, so values are whole numbers).
-        if (expected != actual)
+        // Within 0.1, as taffy/tests/xml.rs compares layouts.
+        if (!(MathF.Abs(actual - expected) < 0.1f))
         {
             Assert.Fail($"{what}: expected {expected}, actual {actual}");
         }
@@ -40,6 +40,18 @@ public sealed class AhemTextMeasure(string text, WritingMode writingMode) : ILay
 
     /// <summary>How many times the measure function was called.</summary>
     public int Count { get; private set; }
+
+    /// <summary>
+    /// Ahem text (10px, line-height 1) has an ascent of 8px and a descent of 2px per line, as
+    /// <c>test_measure_function</c> reports.
+    /// </summary>
+    public LeafMeasurement MeasureLeaf(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace, LeafMeasureMode mode)
+    {
+        var size = Measure(knownDimensions, availableSpace);
+        return writingMode == WritingMode.Horizontal
+            ? new LeafMeasurement(size, FirstBaseline: 8f, LastBaselineFromBottom: 2f)
+            : new LeafMeasurement(size);
+    }
 
     public Size<float> Measure(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace)
     {

@@ -2,20 +2,28 @@ using System.Buffers;
 
 namespace Gpui.Layout;
 
-// Port of taffy/src/compute/block.rs (Taffy 0.9.2): CSS block layout with vertical margin collapsing.
-// Not ported: tables (`is_table`), `text-align` legacy alignment of block children (GPUI never sets it), floats.
+// Port of taffy/src/compute/block.rs (Taffy 0.16.1, without float_layout and content_size, which GPUI does not
+// enable): CSS block layout with vertical margin collapsing. Child layouts are deferred (held in BlockItem.FinalLayout)
+// and only committed to the tree when the container performs its final layout. Without floats a block formatting
+// context only records whether a box is its root, so the BlockContext Taffy threads through same-BFC children is the
+// inheritedBlockContext flag here. GPUI's styles have no tables, replaced elements, contain, text-align, direction,
+// sizing keywords or safe alignment, so the code paths for those are left out.
 public sealed partial class LayoutTree
 {
     private struct BlockItem
     {
         public NodeId NodeId;
         public int Order;
+        public bool IsInSameBfc;
+        public Size<Dimension> SizeStyle;
         public Size<float?> Size;
         public Size<float?> MinSize;
         public Size<float?> MaxSize;
         public Point<Overflow> Overflow;
         public float ScrollbarWidth;
         public Position Position;
+        public AlignItemsKeyword? AlignSelf;
+        public AlignItemsKeyword? JustifySelf;
         public Rect<LengthPercentageAuto> Inset;
         public Rect<LengthPercentageAuto> Margin;
         public Rect<float> Padding;
@@ -24,12 +32,18 @@ public sealed partial class LayoutTree
         public Size<float> ComputedSize;
         public Point<float> StaticPosition;
         public bool CanBeCollapsedThrough;
+        public bool HasFinalLayout;
+        public NodeLayout FinalLayout;
     }
 
-    private LayoutOutput ComputeBlockLayout(NodeId node, in LayoutInput inputs)
+    private LayoutOutput ComputeBlockLayout(NodeId node, in LayoutInput inputs, bool inheritedBlockContext)
     {
         ref readonly var style = ref StyleOf(node);
         var parentSize = inputs.ParentSize;
+        var isScrollContainer = style.Overflow.X.IsScrollContainer() || style.Overflow.Y.IsScrollContainer();
+        // css-align-3 §5.1.1: a non-normal align-content makes a block container establish an independent formatting
+        // context (https://drafts.csswg.org/css-align-3/#distribution-block).
+        var establishesNewBfc = isScrollContainer || style.AlignContent is not null;
         var aspectRatio = style.AspectRatio;
         var padding = style.Padding.ResolveOrZero(parentSize.Width);
         var border = style.Border.ResolveOrZero(parentSize.Width);
@@ -49,25 +63,31 @@ public sealed partial class LayoutTree
             .Or(clampedStyleSize)
             .MaybeMax(paddingBorderSize);
 
-        // Short-circuit layout if the container's size is fully determined and only its size is requested.
-        if (inputs.RunMode == RunMode.ComputeSize
-            && styledBasedKnownDimensions.Width is { } w && styledBasedKnownDimensions.Height is { } h)
+        // Short-circuit layout if the container's size is fully determined by the container's size and the run mode
+        // is ComputeSize (and thus the container's size is all that we're interested in).
+        if (inputs.RunMode == RunMode.ComputeSize)
         {
-            return LayoutOutput.FromOuterSize(new Size<float>(w, h));
+            if (styledBasedKnownDimensions.Width is { } w && styledBasedKnownDimensions.Height is { } h)
+            {
+                return LayoutOutput.FromOuterSize(new Size<float>(w, h));
+            }
+
+            // We can also short-circuit if the width is known and only the width has been requested.
+            if (inputs.Axis == RequestedAxis.Horizontal && styledBasedKnownDimensions.Width is { } width)
+            {
+                return LayoutOutput.FromOuterSize(new Size<float>(width, 0f));
+            }
         }
 
-        return ComputeBlockInner(node, inputs with { KnownDimensions = styledBasedKnownDimensions });
+        // Use the inherited block formatting context, or else create a new one.
+        var isBfcRoot = !inheritedBlockContext || establishesNewBfc;
+        return ComputeBlockInner(node, inputs with { KnownDimensions = styledBasedKnownDimensions }, isBfcRoot);
     }
 
-    private LayoutOutput ComputeBlockInner(NodeId node, in LayoutInput inputs)
+    private LayoutOutput ComputeBlockInner(NodeId node, in LayoutInput inputs, bool isBfcRoot)
     {
-        var knownDimensions = inputs.KnownDimensions;
-        var parentSize = inputs.ParentSize;
-        var availableSpace = inputs.AvailableSpace;
-        var runMode = inputs.RunMode;
-        var verticalMarginsAreCollapsible = inputs.VerticalMarginsAreCollapsible;
-
         ref readonly var style = ref StyleOf(node);
+        var parentSize = inputs.ParentSize;
         var rawPadding = style.Padding;
         var rawBorder = style.Border;
         var rawMargin = style.Margin;
@@ -75,85 +95,224 @@ public sealed partial class LayoutTree
         var padding = rawPadding.ResolveOrZero(parentSize.Width);
         var border = rawBorder.ResolveOrZero(parentSize.Width);
 
-        // Scrollbars are reserved at the right and bottom.
+        // Scrollbar gutters are reserved in the opposite axis to the one that scrolls.
         var gutter = LayoutMath.ScrollbarGutter(style);
         var scrollbarGutter = new Rect<float>(0f, gutter.X, 0f, gutter.Y);
-
         var paddingBorder = padding.Add(border);
         var paddingBorderSize = paddingBorder.SumAxes();
         var contentBoxInset = paddingBorder.Add(scrollbarGutter);
-        var containerContentBoxSize = knownDimensions.MaybeSub(contentBoxInset.SumAxes());
 
         var boxSizingAdjustment = style.BoxSizing == BoxSizing.ContentBox ? paddingBorderSize : default;
         var size = style.Size.MaybeResolve(parentSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
         var minSize = style.MinSize.MaybeResolve(parentSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
         var maxSize = style.MaxSize.MaybeResolve(parentSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
 
-        // Determine margin collapsing behaviour.
-        var isScroll = style.Overflow.X.IsScrollContainer() || style.Overflow.Y.IsScrollContainer();
+        // css-sizing-4: a definite size in one axis transfers through aspect-ratio to make the other definite. Only a
+        // newly-filled axis is adopted (and clamped); an incoming known size is left as the parent resolved it.
+        var knownDimensions = inputs.KnownDimensions;
+        var derived = knownDimensions.MaybeApplyAspectRatio(aspectRatio).MaybeClamp(minSize, maxSize);
+        knownDimensions = new Size<float?>(knownDimensions.Width ?? derived.Width, knownDimensions.Height ?? derived.Height);
+
+        var percentageBasisDimensions = new Size<float?>(
+            knownDimensions.Width,
+            inputs.KnownDimensionsAreDefinite.Height ? knownDimensions.Height : null);
+        var containerContentBoxSize = percentageBasisDimensions.MaybeSub(contentBoxInset.SumAxes());
+        var isScrollContainer = style.Overflow.X.IsScrollContainer() || style.Overflow.Y.IsScrollContainer();
+        var establishesNewBfc = isScrollContainer || style.AlignContent is not null;
+
+        // Determine margin collapsing behaviour: whether a child's margins could collapse through each of this box's
+        // block-axis edges (the box does not establish a new BFC and has neither border nor padding on that side).
+        var isOutOfFlow = style.Position == Position.Absolute;
+        var collapsible = inputs.VerticalMarginsAreCollapsible;
+        var childrenMarginsAdjoinOwnEdges = new Line<bool>(
+            collapsible.Start && !establishesNewBfc && !isOutOfFlow && padding.Top == 0f && border.Top == 0f,
+            collapsible.End && !establishesNewBfc && !isOutOfFlow && padding.Bottom == 0f && border.Bottom == 0f);
         var ownMarginsCollapseWithChildren = new Line<bool>(
-            verticalMarginsAreCollapsible.Start
-                && !isScroll
-                && style.Position == Position.Relative
-                && padding.Top == 0f
-                && border.Top == 0f,
-            verticalMarginsAreCollapsible.End
-                && !isScroll
-                && style.Position == Position.Relative
-                && padding.Bottom == 0f
-                && border.Bottom == 0f
-                && size.Height is null);
+            childrenMarginsAdjoinOwnEdges.Start,
+            childrenMarginsAdjoinOwnEdges.End && size.Height is null);
         var hasStylesPreventingBeingCollapsedThrough = style.Display != Display.Block
-            || isScroll
-            || style.Position == Position.Absolute
+            || isBfcRoot
+            || establishesNewBfc
+            || isOutOfFlow
             || padding.Top > 0f
             || padding.Bottom > 0f
             || border.Top > 0f
-            || border.Bottom > 0f
-            || size.Height is > 0f
-            || minSize.Height is > 0f;
+            || border.Bottom > 0f;
+        var alignContent = style.AlignContent.Keyword();
+        var justifyItems = style.JustifyItems.Keyword();
+        var sizingMode = inputs.SizingMode;
 
         var childCount = ChildCountOf(node);
         var itemArray = ArrayPool<BlockItem>.Shared.Rent(Math.Max(childCount, 1));
         try
         {
-            // 1. Generate items.
-            var items = itemArray.AsSpan(0, GenerateBlockItems(node, containerContentBoxSize, itemArray));
+            // 1. Generate items
+            var itemCount = GenerateBlockItemList(node, containerContentBoxSize, itemArray);
+            var items = itemArray.AsSpan(0, itemCount);
 
-            // 2. Compute container width.
-            var containerOuterWidth = knownDimensions.Width ?? ContentBasedOuterWidth(items, availableSpace, contentBoxInset, minSize, maxSize, paddingBorderSize);
-
-            // Short-circuit if computing size and both dimensions are known.
-            if (runMode == RunMode.ComputeSize && knownDimensions.Height is { } knownOuterHeight)
+            // 2. Compute container width
+            float containerOuterWidth;
+            if (knownDimensions.Width is { } knownWidth)
             {
-                return LayoutOutput.FromOuterSize(new Size<float>(containerOuterWidth, knownOuterHeight));
+                containerOuterWidth = knownWidth;
+            }
+            else
+            {
+                var availableWidth = inputs.AvailableSpace.Width.MaybeSub(contentBoxInset.HorizontalSum());
+                var intrinsicWidth = DetermineContentBasedContainerWidth(items, availableWidth) + contentBoxInset.HorizontalSum();
+                containerOuterWidth = intrinsicWidth.MaybeClamp(minSize.Width, maxSize.Width).MaybeMax(paddingBorderSize.Width);
             }
 
-            // 3. Perform final item layout and return content height.
-            // Percentage padding and borders resolve against the containing block's width, not the
-            // box's own (Taffy 0.16's fix, which GPUI uses); the box's width is the fallback at the root.
+            // Short-circuit if computing size and both dimensions known.
+            if (inputs.RunMode == RunMode.ComputeSize && knownDimensions.Height is { } knownHeight)
+            {
+                return LayoutOutput.FromOuterSize(new Size<float>(containerOuterWidth, knownHeight));
+            }
+
+            // We can also short-circuit if the width is known and only the width has been requested.
+            if (inputs.RunMode == RunMode.ComputeSize && inputs.Axis == RequestedAxis.Horizontal)
+            {
+                return LayoutOutput.FromOuterSize(new Size<float>(containerOuterWidth, 0f));
+            }
+
+            // Under ContentSize the container's own height/min-height are ignored, so they cannot serve as the
+            // percentage basis for children either (https://drafts.csswg.org/css-flexbox/#min-size-auto).
+            var containerPercentageResolutionHeight = percentageBasisDimensions.Height
+                ?? (sizingMode == SizingMode.InherentSize ? size.Height.MaybeMax(minSize.Height) : null);
+
+            // 3. Perform final item layout and return content height. Percentage padding and borders resolve against
+            // the containing block's width, falling back to the box's own width at the root of the tree.
             var percentageResolutionWidth = parentSize.Width ?? containerOuterWidth;
-            var resolvedPadding = rawPadding.ResolveOrZero((float?)percentageResolutionWidth);
-            var resolvedBorder = rawBorder.ResolveOrZero((float?)percentageResolutionWidth);
+            var resolvedPadding = rawPadding.ResolveOrZero(percentageResolutionWidth);
+            var resolvedBorder = rawBorder.ResolveOrZero(percentageResolutionWidth);
             var resolvedContentBoxInset = resolvedPadding.Add(resolvedBorder).Add(scrollbarGutter);
-            var (inflowContentSize, intrinsicOuterHeight, firstChildTopMarginSet, lastChildBottomMarginSet) =
-                PerformFinalLayoutOnInFlowChildren(items, containerOuterWidth, contentBoxInset, resolvedContentBoxInset, ownMarginsCollapseWithChildren);
+            var (intrinsicOuterHeight, firstChildTopMarginSet, lastChildBottomMarginSet, firstBaseline) =
+                PerformFinalLayoutOnInFlowChildren(
+                    inputs.RunMode,
+                    items,
+                    containerOuterWidth,
+                    containerPercentageResolutionHeight,
+                    resolvedContentBoxInset,
+                    justifyItems,
+                    ownMarginsCollapseWithChildren);
 
             var containerOuterHeight = (knownDimensions.Height ?? intrinsicOuterHeight.MaybeClamp(minSize.Height, maxSize.Height))
                 .MaybeMax(paddingBorderSize.Height);
             var finalOuterSize = new Size<float>(containerOuterWidth, containerOuterHeight);
 
-            // Short-circuit if computing size.
-            if (runMode == RunMode.ComputeSize)
+            // CSS2 §8.3.1: the bottom margin of a block with height: auto collapses with its last in-flow child's
+            // bottom margin only if the box's min-height is less than its used height.
+            var heightConstrainedByMinHeight = minSize.Height is { } minHeight && minHeight > 0f && minHeight >= containerOuterHeight;
+            var ownBottomMarginCollapsesWithChildren = ownMarginsCollapseWithChildren.End && !heightConstrainedByMinHeight;
+
+            // Apply align-content to in-flow items if requested. The whole stack of in-flow children is a single
+            // alignment subject, so distribution keywords invoke the single-subject fallback (num_items = 1).
+            if (alignContent != AlignContentKeyword.Normal)
             {
-                return LayoutOutput.FromOuterSize(finalOuterSize);
+                var containerInnerHeight = containerOuterHeight - resolvedContentBoxInset.VerticalSum();
+                var inflowContentHeight = intrinsicOuterHeight - resolvedContentBoxInset.VerticalSum();
+                var freeSpace = containerInnerHeight - inflowContentHeight;
+                var keyword = AlignmentMath.ApplyAlignmentFallback(freeSpace, 1, alignContent);
+                var groupOffset = AlignmentMath.ComputeAlignmentOffset(freeSpace, 1, 0f, keyword, false, true);
+                firstBaseline += groupOffset;
+                foreach (ref var item in items)
+                {
+                    if (item.HasFinalLayout)
+                    {
+                        item.FinalLayout = item.FinalLayout with
+                        {
+                            Location = item.FinalLayout.Location with { Y = item.FinalLayout.Location.Y + groupOffset },
+                        };
+                    }
+
+                    // The static positions of out-of-flow children move with the in-flow content.
+                    if (item.Position == Position.Absolute)
+                    {
+                        item.StaticPosition = item.StaticPosition with { Y = item.StaticPosition.Y + groupOffset };
+                    }
+                }
             }
 
-            // 4. Layout absolutely positioned children.
+            // Determine whether this node can be collapsed through. A box's margins collapse through it only if its
+            // used height is zero (CSS2 §8.3.1).
+            var allInFlowChildrenCanBeCollapsedThrough = true;
+            foreach (ref readonly var item in items)
+            {
+                if (item.Position != Position.Absolute && !item.CanBeCollapsedThrough)
+                {
+                    allInFlowChildrenCanBeCollapsedThrough = false;
+                    break;
+                }
+            }
+
+            var canBeCollapsedThrough = !hasStylesPreventingBeingCollapsedThrough
+                && containerOuterHeight == 0f
+                && allInFlowChildrenCanBeCollapsedThrough;
+
+            style = ref StyleOf(node);
+            var topMargin = ownMarginsCollapseWithChildren.Start
+                ? firstChildTopMarginSet
+                : CollapsibleMarginSet.FromMargin(rawMargin.Top.ResolveOrZero(parentSize.Width));
+            var bottomMargin = ownBottomMarginCollapsesWithChildren
+                ? lastChildBottomMarginSet
+                : CollapsibleMarginSet.FromMargin(rawMargin.Bottom.ResolveOrZero(parentSize.Width));
+            var output = new LayoutOutput(
+                finalOuterSize,
+                Baselines.FromFirst(firstBaseline),
+                topMargin,
+                bottomMargin,
+                canBeCollapsedThrough,
+                null);
+
+            // Short-circuit if computing size. The margin-collapsing outputs are returned too: parent block containers
+            // rely on the top_margin/bottom_margin of their children to compute their own intrinsic height.
+            if (inputs.RunMode == RunMode.ComputeSize)
+            {
+                return output;
+            }
+
+            // Commit deferred child layouts to the tree.
+            foreach (ref readonly var item in items)
+            {
+                if (item.HasFinalLayout)
+                {
+                    SetUnroundedLayout(item.NodeId, item.FinalLayout);
+                }
+            }
+
+            // 4. Collect out-of-flow candidates in document order. The static-position rectangle of an out-of-flow
+            // child of a block container spans the container's content box in the inline axis, and is a zero-height
+            // line at the child's hypothetical position in the block axis
+            // (https://www.w3.org/TR/css-position-3/#staticpos-rect).
+            foreach (ref readonly var item in items)
+            {
+                if (item.Position != Position.Absolute)
+                {
+                    continue;
+                }
+
+                var inlineArea = new Line<float>(resolvedContentBoxInset.Left, containerOuterWidth - resolvedContentBoxInset.Right);
+                var blockArea = new Line<float>(item.StaticPosition.Y, item.StaticPosition.Y);
+                // A justify-self of auto takes the container's justify-items. Block containers have no align-items, so
+                // an align-self of auto behaves as normal.
+                var justifySelf = item.JustifySelf ?? justifyItems;
+                var alignSelf = item.AlignSelf ?? AlignItemsKeyword.Normal;
+                PushOofCandidate(new OofCandidate(
+                    item.NodeId,
+                    item.Order,
+                    new Point<AxisStaticPosition>(
+                        new AxisStaticPosition(inlineArea, StaticEdgeForAlignment(justifySelf)),
+                        new AxisStaticPosition(blockArea, StaticEdgeForAlignment(alignSelf))),
+                    null));
+            }
+
             var absolutePositionInset = resolvedBorder.Add(scrollbarGutter);
-            var absolutePositionArea = finalOuterSize.Sub(absolutePositionInset.SumAxes());
-            var absolutePositionOffset = new Point<float>(absolutePositionInset.Left, absolutePositionInset.Top);
-            var absoluteContentSize = PerformBlockAbsoluteLayout(items, absolutePositionArea, absolutePositionOffset);
+            output = output with
+            {
+                OofPositioningArea = new OofPositioningArea(
+                    finalOuterSize.Sub(absolutePositionInset.SumAxes()),
+                    new Point<float>(absolutePositionInset.Left, absolutePositionInset.Top)),
+            };
 
             // 5. Perform hidden layout on hidden children.
             for (var order = 0; order < childCount; order++)
@@ -166,33 +325,7 @@ public sealed partial class LayoutTree
                 }
             }
 
-            // 7. Determine whether this node can be collapsed through.
-            var allInFlowChildrenCanBeCollapsedThrough = true;
-            foreach (ref readonly var item in items)
-            {
-                if (item.Position != Position.Absolute && !item.CanBeCollapsedThrough)
-                {
-                    allInFlowChildrenCanBeCollapsedThrough = false;
-                    break;
-                }
-            }
-
-            var canBeCollapsedThrough = !hasStylesPreventingBeingCollapsedThrough && allInFlowChildrenCanBeCollapsedThrough;
-
-            var topMargin = ownMarginsCollapseWithChildren.Start
-                ? firstChildTopMarginSet
-                : CollapsibleMarginSet.FromMargin(rawMargin.Top.ResolveOrZero(parentSize.Width));
-            var bottomMargin = ownMarginsCollapseWithChildren.End
-                ? lastChildBottomMarginSet
-                : CollapsibleMarginSet.FromMargin(rawMargin.Bottom.ResolveOrZero(parentSize.Width));
-
-            return new LayoutOutput(
-                finalOuterSize,
-                inflowContentSize.F32Max(absoluteContentSize),
-                default,
-                topMargin,
-                bottomMargin,
-                canBeCollapsedThrough);
+            return output;
         }
         finally
         {
@@ -200,20 +333,17 @@ public sealed partial class LayoutTree
         }
     }
 
-    private float ContentBasedOuterWidth(
-        Span<BlockItem> items,
-        Size<AvailableSpace> availableSpace,
-        Rect<float> contentBoxInset,
-        Size<float?> minSize,
-        Size<float?> maxSize,
-        Size<float> paddingBorderSize)
+    /// <summary>AxisStaticPosition::from_alignment for a left-to-right axis.</summary>
+    private static AxisStaticEdge StaticEdgeForAlignment(AlignItemsKeyword keyword) => keyword switch
     {
-        var availableWidth = availableSpace.Width.MaybeSub(contentBoxInset.HorizontalSum());
-        var intrinsicWidth = DetermineContentBasedContainerWidth(items, availableWidth) + contentBoxInset.HorizontalSum();
-        return intrinsicWidth.MaybeClamp(minSize.Width, maxSize.Width).MaybeMax(paddingBorderSize.Width);
-    }
+        AlignItemsKeyword.Center => AxisStaticEdge.Center,
+        AlignItemsKeyword.End or AlignItemsKeyword.FlexEnd => AxisStaticEdge.End,
+        AlignItemsKeyword.Normal or AlignItemsKeyword.Start or AlignItemsKeyword.FlexStart
+            or AlignItemsKeyword.Baseline or AlignItemsKeyword.Stretch => AxisStaticEdge.Start,
+        _ => throw new ArgumentOutOfRangeException(nameof(keyword)),
+    };
 
-    private int GenerateBlockItems(NodeId node, Size<float?> nodeInnerSize, BlockItem[] items)
+    private int GenerateBlockItemList(NodeId node, Size<float?> nodeInnerSize, BlockItem[] items)
     {
         var count = 0;
         var childCount = ChildCountOf(node);
@@ -231,17 +361,28 @@ public sealed partial class LayoutTree
             var border = childStyle.Border.ResolveOrZero(nodeInnerSize.Width);
             var pbSum = padding.Add(border).SumAxes();
             var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? pbSum : default;
-
+            var position = childStyle.Position;
+            var overflow = childStyle.Overflow;
+            var isScrollContainer = overflow.X.IsScrollContainer() || overflow.Y.IsScrollContainer();
+            var isInSameBfc = childStyle.Display == Display.Block
+                && position != Position.Absolute
+                && !isScrollContainer
+                && childStyle.AlignContent is null;
+            // The order counts only the children that generate boxes, as Taffy enumerates after filtering.
             items[count] = new BlockItem
             {
                 NodeId = child,
                 Order = count,
+                IsInSameBfc = isInSameBfc,
+                SizeStyle = childStyle.Size,
                 Size = childStyle.Size.MaybeResolve(nodeInnerSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
                 MinSize = childStyle.MinSize.MaybeResolve(nodeInnerSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
                 MaxSize = childStyle.MaxSize.MaybeResolve(nodeInnerSize).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment),
-                Overflow = childStyle.Overflow,
+                Overflow = overflow,
                 ScrollbarWidth = childStyle.ScrollbarWidth,
-                Position = childStyle.Position,
+                Position = position,
+                AlignSelf = childStyle.AlignSelf.Keyword(),
+                JustifySelf = childStyle.JustifySelf.Keyword(),
                 Inset = childStyle.Inset,
                 Margin = childStyle.Margin,
                 Padding = padding,
@@ -254,7 +395,18 @@ public sealed partial class LayoutTree
         return count;
     }
 
-    private float DetermineContentBasedContainerWidth(ReadOnlySpan<BlockItem> items, AvailableSpace availableWidth)
+    private static Point<float> ResolveBlockRelativeOffset(in BlockItem item, Size<float?> parentSize)
+    {
+        if (item.Position != Position.Relative)
+        {
+            return default;
+        }
+
+        var inset = item.Inset.MaybeResolve(parentSize);
+        return new Point<float>(inset.Left ?? -inset.Right ?? 0f, inset.Top ?? -inset.Bottom ?? 0f);
+    }
+
+    private float DetermineContentBasedContainerWidth(Span<BlockItem> items, AvailableSpace availableWidth)
     {
         var availableSpace = new Size<AvailableSpace>(availableWidth, AvailableSpace.MinContent);
         var maxChildWidth = 0f;
@@ -266,6 +418,7 @@ public sealed partial class LayoutTree
             }
 
             var knownDimensions = item.Size.MaybeClamp(item.MinSize, item.MaxSize);
+            var itemXMarginSum = item.Margin.ResolveOrZero(availableSpace.Width.AsOption()).HorizontalSum();
             float width;
             if (knownDimensions.Width is { } knownWidth)
             {
@@ -273,43 +426,75 @@ public sealed partial class LayoutTree
             }
             else
             {
-                var itemXMarginSum = item.Margin.ResolveOrZero(availableSpace.Width.AsOption()).HorizontalSum();
-                var output = PerformChildLayout(
+                var itemAvailableWidth = availableSpace.Width.MaybeSub(itemXMarginSum);
+                width = MeasureChildSize(
                     item.NodeId,
                     knownDimensions,
                     default,
-                    availableSpace with { Width = availableSpace.Width.MaybeSub(itemXMarginSum) },
+                    new Size<AvailableSpace>(itemAvailableWidth, availableSpace.Height),
                     SizingMode.InherentSize,
-                    new Line<bool>(true, true));
-                width = output.Size.Width + itemXMarginSum;
+                    AbsoluteAxis.Horizontal,
+                    // Must match the value passed when laying the item out (see LayoutCache).
+                    item.IsInSameBfc ? new Line<bool>(true, true) : default);
             }
 
-            width = LayoutMath.Max(width, item.PaddingBorderSum.Width);
+            width = LayoutMath.Max(width, item.PaddingBorderSum.Width) + itemXMarginSum;
             maxChildWidth = LayoutMath.Max(maxChildWidth, width);
         }
 
         return maxChildWidth;
     }
 
-    private (Size<float> InflowContentSize, float ContentHeight, CollapsibleMarginSet FirstChildTopMarginSet, CollapsibleMarginSet LastChildBottomMarginSet)
+    private Size<float?> BlockItemKnownDimensions(
+        in BlockItem item,
+        float stretchWidth,
+        Size<float?> parentSize,
+        bool isFitContent)
+    {
+        // The automatic width of a block-level box whose justify-self is neither normal nor stretch is equivalent to
+        // fit-content rather than stretch: the item is measured within the stretch width.
+        float? keywordWidth = null;
+        if (isFitContent && item.SizeStyle.Width.IsAuto)
+        {
+            keywordWidth = MeasureChildSize(
+                item.NodeId,
+                default,
+                parentSize,
+                new Size<AvailableSpace>(AvailableSpace.Definite(stretchWidth), AvailableSpace.MaxContent),
+                SizingMode.InherentSize,
+                AbsoluteAxis.Horizontal,
+                // Must match the value passed when laying the item out (see LayoutCache).
+                item.IsInSameBfc ? new Line<bool>(true, true) : default);
+        }
+
+        var width = (item.Size.Width ?? keywordWidth ?? stretchWidth).MaybeClamp(item.MinSize.Width, item.MaxSize.Width);
+        return new Size<float?>(width, item.Size.Height).MaybeClamp(item.MinSize, item.MaxSize);
+    }
+
+    private (float ContentHeight, CollapsibleMarginSet FirstChildTopMarginSet, CollapsibleMarginSet LastChildBottomMarginSet, float? FirstBaseline)
         PerformFinalLayoutOnInFlowChildren(
+            RunMode runMode,
             Span<BlockItem> items,
             float containerOuterWidth,
-            Rect<float> contentBoxInset,
+            float? containerPercentageResolutionHeight,
             Rect<float> resolvedContentBoxInset,
+            AlignItemsKeyword justifyItems,
             Line<bool> ownMarginsCollapseWithChildren)
     {
-        // Resolve container inner width.
-        var containerInnerWidth = containerOuterWidth - contentBoxInset.HorizontalSum();
-        var parentSize = new Size<float?>(containerOuterWidth, null);
-        var availableSpace = new Size<AvailableSpace>(AvailableSpace.Definite(containerInnerWidth), AvailableSpace.MinContent);
+        // Resolve container_inner_width for sizing child nodes using the initial content_box_inset.
+        var containerInnerWidth = LayoutMath.Max(containerOuterWidth - resolvedContentBoxInset.HorizontalSum(), 0f);
+        containerPercentageResolutionHeight = containerPercentageResolutionHeight.MaybeSub(resolvedContentBoxInset.VerticalSum());
+        var parentSize = new Size<float?>(containerInnerWidth, containerPercentageResolutionHeight);
+        // Vertical available space in block flow is indefinite, not a min-content constraint: MaxContent is Taffy's
+        // representation of "indefinite".
+        var availableHeight = AvailableSpace.MaxContent;
 
-        var inflowContentSize = default(Size<float>);
         var committedYOffset = resolvedContentBoxInset.Top;
         var yOffsetForAbsolute = resolvedContentBoxInset.Top;
         var firstChildTopMarginSet = CollapsibleMarginSet.Zero;
         var activeCollapsibleMarginSet = CollapsibleMarginSet.Zero;
         var isCollapsingWithFirstMarginSet = true;
+        float? firstBaseline = null;
 
         foreach (ref var item in items)
         {
@@ -319,71 +504,130 @@ public sealed partial class LayoutTree
                 continue;
             }
 
-            var itemMargin = item.Margin.ResolveToOption(containerOuterWidth);
+            var marginStyle = item.Margin;
+            var itemMargin = new Rect<float?>(
+                marginStyle.Left.ResolveToOption(containerInnerWidth),
+                marginStyle.Right.ResolveToOption(containerInnerWidth),
+                marginStyle.Top.ResolveToOption(containerInnerWidth),
+                marginStyle.Bottom.ResolveToOption(containerInnerWidth));
             var itemNonAutoMargin = new Rect<float>(itemMargin.Left ?? 0f, itemMargin.Right ?? 0f, itemMargin.Top ?? 0f, itemMargin.Bottom ?? 0f);
             var itemNonAutoXMarginSum = itemNonAutoMargin.HorizontalSum();
-            var knownDimensions = new Size<float?>(
-                    (item.Size.Width ?? (containerInnerWidth - itemNonAutoXMarginSum)).MaybeClamp(item.MinSize.Width, item.MaxSize.Width),
-                    item.Size.Height)
-                .MaybeClamp(item.MinSize, item.MaxSize);
+            var scrollbarSize = LayoutMath.ScrollbarSize(item.Overflow, item.ScrollbarWidth);
 
-            var itemLayout = PerformChildLayout(
-                item.NodeId,
-                knownDimensions,
-                parentSize,
-                availableSpace with { Width = availableSpace.Width.MaybeSub(itemNonAutoXMarginSum) },
+            // justify-self on an in-flow block-level box (css-align-3 §6.1.1). Auto takes the container's
+            // justify-items, and normal (or stretch, which only differs for tables and replaced boxes) lays the box out
+            // according to the default block layout rules.
+            var justifySelf = item.JustifySelf ?? justifyItems;
+            var nonStretchJustifySelf = justifySelf is AlignItemsKeyword.Normal or AlignItemsKeyword.Stretch ? (AlignItemsKeyword?)null : justifySelf;
+
+            var yMarginOffset = 0f;
+            float stretchWidth;
+            Point<float> floatAvoidingPosition;
+            if (item.IsInSameBfc)
+            {
+                stretchWidth = LayoutMath.Max(containerInnerWidth - itemNonAutoXMarginSum, 0f);
+                floatAvoidingPosition = default;
+            }
+            else
+            {
+                // Set y_margin_offset (different bfc child).
+                if (!isCollapsingWithFirstMarginSet || !ownMarginsCollapseWithChildren.Start)
+                {
+                    yMarginOffset = activeCollapsibleMarginSet.CollapseWithMargin(itemNonAutoMargin.Top).Resolve();
+                }
+
+                var minY = committedYOffset + yMarginOffset;
+                stretchWidth = LayoutMath.Max(containerInnerWidth - itemNonAutoXMarginSum, 0f);
+                floatAvoidingPosition = new Point<float>(resolvedContentBoxInset.Left, minY);
+            }
+
+            var inputs = new LayoutInput(
+                runMode,
                 SizingMode.InherentSize,
-                new Line<bool>(true, true));
-            var finalSize = itemLayout.Size;
+                RequestedAxis.Both,
+                BlockItemKnownDimensions(item, stretchWidth, parentSize, nonStretchJustifySelf is not null),
+                LayoutInput.BothDefinite,
+                parentSize,
+                new Size<AvailableSpace>(AvailableSpace.Definite(stretchWidth), availableHeight),
+                item.IsInSameBfc ? new Line<bool>(true, true) : default);
 
+            // Compute the child layout, in this block formatting context for same-BFC children.
+            var itemLayout = ComputeChildLayout(item.NodeId, inputs, inheritedBlockContext: item.IsInSameBfc);
+            var finalSize = itemLayout.Size;
             var topMarginSet = itemLayout.TopMargin.CollapseWithMargin(itemMargin.Top ?? 0f);
             var bottomMarginSet = itemLayout.BottomMargin.CollapseWithMargin(itemMargin.Bottom ?? 0f);
 
-            // Expand auto margins to fill available space.
-            // Note: Vertical auto-margins for relatively positioned block items simply resolve to 0.
-            var freeXSpace = LayoutMath.Max(0f, containerInnerWidth - finalSize.Width - itemNonAutoXMarginSum);
+            // Expand auto margins to fill available space. Vertical auto margins for relatively positioned block items
+            // simply resolve to 0 (https://www.w3.org/TR/CSS21/visudet.html#abs-non-replaced-width).
+            var freeXSpace = LayoutMath.Max(0f, stretchWidth - finalSize.Width);
             var autoMarginCount = (itemMargin.Left is null ? 1 : 0) + (itemMargin.Right is null ? 1 : 0);
             var xAxisAutoMarginSize = autoMarginCount > 0 ? freeXSpace / autoMarginCount : 0f;
             var resolvedMargin = new Rect<float>(
                 itemMargin.Left ?? xAxisAutoMarginSize,
                 itemMargin.Right ?? xAxisAutoMarginSize,
-                topMarginSet.Resolve(),
-                bottomMarginSet.Resolve());
+                itemMargin.Top ?? 0f,
+                itemMargin.Bottom ?? 0f);
 
             // Resolve item inset.
-            var inset = new Rect<float?>(
-                item.Inset.Left.MaybeResolve(containerInnerWidth),
-                item.Inset.Right.MaybeResolve(containerInnerWidth),
-                item.Inset.Top.MaybeResolve(0f),
-                item.Inset.Bottom.MaybeResolve(0f));
-            var insetOffset = new Point<float>(
-                (inset.Left ?? -inset.Right) ?? 0f,
-                (inset.Top ?? -inset.Bottom) ?? 0f);
+            var insetOffset = ResolveBlockRelativeOffset(item, parentSize);
 
-            var yMarginOffset = isCollapsingWithFirstMarginSet && ownMarginsCollapseWithChildren.Start
-                ? 0f
-                : activeCollapsibleMarginSet.CollapseWithMargin(resolvedMargin.Top).Resolve();
+            // Set y_margin_offset (same bfc child).
+            if (item.IsInSameBfc && (!isCollapsingWithFirstMarginSet || !ownMarginsCollapseWithChildren.Start))
+            {
+                yMarginOffset = activeCollapsibleMarginSet.CollapseWithSet(topMarginSet).Resolve();
+            }
 
             item.ComputedSize = itemLayout.Size;
             item.CanBeCollapsedThrough = itemLayout.MarginsCanCollapseThrough;
-            item.StaticPosition = new Point<float>(resolvedContentBoxInset.Left, committedYOffset + activeCollapsibleMarginSet.Resolve());
-            var location = new Point<float>(
-                resolvedContentBoxInset.Left + insetOffset.X + resolvedMargin.Left,
-                committedYOffset + insetOffset.Y + yMarginOffset);
+            item.StaticPosition = item.IsInSameBfc
+                ? new Point<float>(resolvedContentBoxInset.Left, committedYOffset + activeCollapsibleMarginSet.Resolve())
+                : floatAvoidingPosition;
 
-            SetUnroundedLayout(item.NodeId, new NodeLayout
+            var location = item.IsInSameBfc
+                ? new Point<float>(
+                    resolvedContentBoxInset.Left + insetOffset.X + resolvedMargin.Left,
+                    committedYOffset + yMarginOffset + insetOffset.Y)
+                : new Point<float>(
+                    floatAvoidingPosition.X + resolvedMargin.Left + insetOffset.X,
+                    floatAvoidingPosition.Y + insetOffset.Y);
+
+            // Apply alignment. justify-self aligns the item's margin box within its alignment container, but auto
+            // margins (which have already absorbed the free space) take precedence over it.
+            var hasAutoXMargin = itemMargin.Left is null || itemMargin.Right is null;
+            var itemOuterWidth = itemLayout.Size.Width + resolvedMargin.HorizontalSum();
+            if (nonStretchJustifySelf is { } selfAlignment && !hasAutoXMargin)
+            {
+                var containerStart = resolvedContentBoxInset.Left;
+                var free = containerInnerWidth - itemOuterWidth;
+                var offset = selfAlignment switch
+                {
+                    AlignItemsKeyword.Center => free / 2f,
+                    AlignItemsKeyword.End or AlignItemsKeyword.FlexEnd => free,
+                    _ => 0f,
+                };
+                location = location with { X = containerStart + resolvedMargin.Left + insetOffset.X + offset };
+            }
+
+            // A block container's first baseline is the first baseline of its first in-flow child that has one. The
+            // child's relative offset does not affect it.
+            if (firstBaseline is null)
+            {
+                var childBaseline = AlignmentMath.ChildFirstBaseline(itemLayout.Baselines.First, itemLayout.Size.Height, item.Overflow.Y);
+                firstBaseline = childBaseline is { } b ? location.Y - insetOffset.Y + b : null;
+            }
+
+            // Defer committing the layout so that align-content can shift location.y first.
+            item.HasFinalLayout = true;
+            item.FinalLayout = new NodeLayout
             {
                 Order = item.Order,
                 Size = itemLayout.Size,
-                ContentSize = itemLayout.ContentSize,
-                ScrollbarSize = LayoutMath.ScrollbarSize(item.Overflow, item.ScrollbarWidth),
+                ScrollbarSize = scrollbarSize,
                 Location = location,
                 Padding = item.Padding,
                 Border = item.Border,
                 Margin = resolvedMargin,
-            });
-
-            inflowContentSize = inflowContentSize.F32Max(ContentSizeContribution(location, finalSize, itemLayout.ContentSize, item.Overflow));
+            };
 
             // Update first_child_top_margin_set.
             if (isCollapsingWithFirstMarginSet)
@@ -407,145 +651,19 @@ public sealed partial class LayoutTree
             }
             else
             {
-                committedYOffset += itemLayout.Size.Height + yMarginOffset;
+                committedYOffset = location.Y - insetOffset.Y + itemLayout.Size.Height;
                 activeCollapsibleMarginSet = bottomMarginSet;
                 yOffsetForAbsolute = committedYOffset + activeCollapsibleMarginSet.Resolve();
             }
         }
 
         var lastChildBottomMarginSet = activeCollapsibleMarginSet;
-        var bottomYMarginOffset = ownMarginsCollapseWithChildren.End ? 0f : lastChildBottomMarginSet.Resolve();
+        var bottomYMarginOffset = ownMarginsCollapseWithChildren.End || (isCollapsingWithFirstMarginSet && ownMarginsCollapseWithChildren.Start)
+            ? 0f
+            : lastChildBottomMarginSet.Resolve();
 
         committedYOffset += resolvedContentBoxInset.Bottom + bottomYMarginOffset;
         var contentHeight = LayoutMath.Max(0f, committedYOffset);
-        return (inflowContentSize, contentHeight, firstChildTopMarginSet, lastChildBottomMarginSet);
-    }
-
-    private Size<float> PerformBlockAbsoluteLayout(ReadOnlySpan<BlockItem> items, Size<float> areaSize, Point<float> areaOffset)
-    {
-        var areaWidth = areaSize.Width;
-        var areaHeight = areaSize.Height;
-        var absoluteContentSize = default(Size<float>);
-
-        foreach (ref readonly var item in items)
-        {
-            if (item.Position != Position.Absolute)
-            {
-                continue;
-            }
-
-            ref readonly var childStyle = ref StyleOf(item.NodeId);
-
-            // Skip items that are display:none or are not position:absolute.
-            if (childStyle.Display == Display.None || childStyle.Position != Position.Absolute)
-            {
-                continue;
-            }
-
-            var aspectRatio = childStyle.AspectRatio;
-            var margin = childStyle.Margin.ResolveToOption(areaWidth);
-            var padding = childStyle.Padding.ResolveOrZero((float?)areaWidth);
-            var border = childStyle.Border.ResolveOrZero((float?)areaWidth);
-            var paddingBorderSum = padding.Add(border).SumAxes();
-            var boxSizingAdjustment = childStyle.BoxSizing == BoxSizing.ContentBox ? paddingBorderSum : default;
-
-            // Resolve inset.
-            var left = childStyle.Inset.Left.MaybeResolve(areaWidth);
-            var right = childStyle.Inset.Right.MaybeResolve(areaWidth);
-            var top = childStyle.Inset.Top.MaybeResolve(areaHeight);
-            var bottom = childStyle.Inset.Bottom.MaybeResolve(areaHeight);
-
-            // Compute known dimensions from min/max/inherent size styles.
-            var area = areaSize.ToOptions();
-            var styleSize = childStyle.Size.MaybeResolve(area).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
-            var minSize = childStyle.MinSize.MaybeResolve(area)
-                .MaybeApplyAspectRatio(aspectRatio)
-                .MaybeAdd(boxSizingAdjustment)
-                .Or(paddingBorderSum.ToOptions())
-                .MaybeMax(paddingBorderSum);
-            var maxSize = childStyle.MaxSize.MaybeResolve(area).MaybeApplyAspectRatio(aspectRatio).MaybeAdd(boxSizingAdjustment);
-            var knownDimensions = styleSize.MaybeClamp(minSize, maxSize);
-
-            // Fill in width from left/right and reapply aspect ratio.
-            if (knownDimensions.Width is null && left is { } l && right is { } r)
-            {
-                var newWidthRaw = areaWidth.MaybeSub(margin.Left).MaybeSub(margin.Right) - l - r;
-                knownDimensions = knownDimensions with { Width = LayoutMath.Max(newWidthRaw, 0f) };
-                knownDimensions = knownDimensions.MaybeApplyAspectRatio(aspectRatio).MaybeClamp(minSize, maxSize);
-            }
-
-            // Fill in height from top/bottom and reapply aspect ratio.
-            if (knownDimensions.Height is null && top is { } t && bottom is { } b)
-            {
-                var newHeightRaw = areaHeight.MaybeSub(margin.Top).MaybeSub(margin.Bottom) - t - b;
-                knownDimensions = knownDimensions with { Height = LayoutMath.Max(newHeightRaw, 0f) };
-                knownDimensions = knownDimensions.MaybeApplyAspectRatio(aspectRatio).MaybeClamp(minSize, maxSize);
-            }
-
-            var childAvailable = new Size<AvailableSpace>(
-                AvailableSpace.Definite(areaWidth.MaybeClamp(minSize.Width, maxSize.Width)),
-                AvailableSpace.Definite(areaHeight.MaybeClamp(minSize.Height, maxSize.Height)));
-            var measuredSize = MeasureChildSizeBoth(item.NodeId, knownDimensions, area, childAvailable, SizingMode.ContentSize, default);
-            var finalSize = knownDimensions.UnwrapOr(measuredSize).MaybeClamp(minSize, maxSize);
-
-            var layoutOutput = PerformChildLayout(item.NodeId, finalSize.ToOptions(), area, childAvailable, SizingMode.ContentSize, default);
-
-            // As Taffy 0.9.2, which reads the left margin for the bottom edge here.
-            var nonAutoMargin = new Rect<float>(
-                left is not null ? margin.Left ?? 0f : 0f,
-                right is not null ? margin.Right ?? 0f : 0f,
-                top is not null ? margin.Top ?? 0f : 0f,
-                bottom is not null ? margin.Left ?? 0f : 0f);
-
-            // Expand auto margins to fill available space.
-            // https://www.w3.org/TR/CSS21/visudet.html#abs-non-replaced-width
-            var absoluteAutoMarginSpace = new Point<float>(
-                right is { } rr ? areaSize.Width - rr - (left ?? 0f) : finalSize.Width,
-                bottom is { } bb ? areaSize.Height - bb - (top ?? 0f) : finalSize.Height);
-            var freeSpace = new Size<float>(
-                absoluteAutoMarginSpace.X - finalSize.Width - nonAutoMargin.HorizontalSum(),
-                absoluteAutoMarginSpace.Y - finalSize.Height - nonAutoMargin.VerticalSum());
-
-            var autoMarginWidthCount = (margin.Left is null ? 1 : 0) + (margin.Right is null ? 1 : 0);
-            var autoMarginWidth = autoMarginWidthCount == 2 && (styleSize.Width is null || styleSize.Width.Value >= freeSpace.Width)
-                ? 0f
-                : autoMarginWidthCount > 0 ? freeSpace.Width / autoMarginWidthCount : 0f;
-            var autoMarginHeightCount = (margin.Top is null ? 1 : 0) + (margin.Bottom is null ? 1 : 0);
-            var autoMarginHeight = autoMarginHeightCount == 2 && (styleSize.Height is null || styleSize.Height.Value >= freeSpace.Height)
-                ? 0f
-                : autoMarginHeightCount > 0 ? freeSpace.Height / autoMarginHeightCount : 0f;
-
-            var resolvedMargin = new Rect<float>(
-                margin.Left ?? autoMarginWidth,
-                margin.Right ?? autoMarginWidth,
-                margin.Top ?? autoMarginHeight,
-                margin.Bottom ?? autoMarginHeight);
-
-            var x = left is { } lx
-                ? lx + resolvedMargin.Left
-                : right is { } rx ? areaSize.Width - finalSize.Width - rx - resolvedMargin.Right : (float?)null;
-            var y = top is { } ty
-                ? ty + resolvedMargin.Top
-                : bottom is { } by ? areaSize.Height - finalSize.Height - by - resolvedMargin.Bottom : (float?)null;
-            var location = new Point<float>(
-                x is { } xv ? xv + areaOffset.X : item.StaticPosition.X + resolvedMargin.Left,
-                y is { } yv ? yv + areaOffset.Y : item.StaticPosition.Y + resolvedMargin.Top);
-
-            SetUnroundedLayout(item.NodeId, new NodeLayout
-            {
-                Order = item.Order,
-                Size = finalSize,
-                ContentSize = layoutOutput.ContentSize,
-                ScrollbarSize = LayoutMath.ScrollbarSize(item.Overflow, item.ScrollbarWidth),
-                Location = location,
-                Padding = padding,
-                Border = border,
-                Margin = resolvedMargin,
-            });
-
-            absoluteContentSize = absoluteContentSize.F32Max(ContentSizeContribution(location, finalSize, layoutOutput.ContentSize, item.Overflow));
-        }
-
-        return absoluteContentSize;
+        return (contentHeight, firstChildTopMarginSet, lastChildBottomMarginSet, firstBaseline);
     }
 }

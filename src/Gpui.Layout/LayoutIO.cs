@@ -46,50 +46,75 @@ internal readonly record struct CollapsibleMarginSet(float Positive, float Negat
     public float Resolve() => Positive + Negative;
 }
 
-/// <summary>The inputs of one layout call. Port of <c>taffy::LayoutInput</c>.</summary>
+/// <summary>The inputs of one layout call. Port of <c>taffy::LayoutInput</c> (Taffy 0.16.1).</summary>
+/// <param name="KnownDimensionsAreDefinite">
+/// Whether each known dimension is definite for resolving the node's children's percentages. A parent imposes an
+/// indefinite size when it derives it from the node's own content (Taffy's <c>known_dimensions_are_definite</c>).
+/// </param>
 internal readonly record struct LayoutInput(
     RunMode RunMode,
     SizingMode SizingMode,
     RequestedAxis Axis,
     Size<float?> KnownDimensions,
+    Size<bool> KnownDimensionsAreDefinite,
     Size<float?> ParentSize,
     Size<AvailableSpace> AvailableSpace,
     Line<bool> VerticalMarginsAreCollapsible)
 {
+    public static Size<bool> BothDefinite => new(true, true);
+
     public static LayoutInput Hidden => new(
         RunMode.PerformHiddenLayout,
         SizingMode.InherentSize,
         RequestedAxis.Both,
         default,
+        BothDefinite,
         default,
         LayoutSize.MaxContent,
         default);
 }
 
-/// <summary>The result of one layout call. Port of <c>taffy::LayoutOutput</c>.</summary>
-internal readonly record struct LayoutOutput(
-    Size<float> Size,
-    Size<float> ContentSize,
-    Point<float?> FirstBaselines,
-    CollapsibleMarginSet TopMargin,
-    CollapsibleMarginSet BottomMargin,
-    bool MarginsCanCollapseThrough)
+/// <summary>A box's first and last baselines, from its top edge. Port of <c>taffy::Baselines</c>.</summary>
+internal readonly record struct Baselines(float? First, float? Last)
 {
-    public static LayoutOutput Hidden => default;
+    public static Baselines None => default;
 
-    public static LayoutOutput FromSizesAndBaselines(Size<float> size, Size<float> contentSize, Point<float?> firstBaselines) =>
-        new(size, contentSize, firstBaselines, default, default, false);
-
-    public static LayoutOutput FromOuterSize(Size<float> size) => new(size, default, default, default, default, false);
+    public static Baselines FromFirst(float? first) => new(first, null);
 }
 
 /// <summary>
-/// The exact inputs of a cache entry, packed as Taffy 0.16's <c>CacheKey</c> (GPUI's Taffy): known dimensions or
-/// available space per axis, and the parent size with the requested axis in its sign bits. Unlike 0.16, which
-/// only compares the parent's width for measurements, the whole parent size is compared: the 0.9.2 algorithms
-/// ported here also resolve percentage heights against it while measuring.
+/// The area absolutely positioned children are placed in, relative to the node's border box. Port of
+/// <c>taffy::OofPositioningArea</c>.
 /// </summary>
-internal readonly record struct LayoutCacheKey(ulong KnownOrAvailable, ulong ParentSize)
+internal readonly record struct OofPositioningArea(Size<float> Size, Point<float> Offset);
+
+/// <summary>
+/// The result of one layout call. Port of <c>taffy::LayoutOutput</c> (Taffy 0.16.1, without <c>content_size</c>,
+/// which GPUI does not enable). The out-of-flow candidates Taffy returns alongside live on the tree's candidate
+/// stack instead (see <c>LayoutTree.Oof.cs</c>).
+/// </summary>
+internal readonly record struct LayoutOutput(
+    Size<float> Size,
+    Baselines Baselines,
+    CollapsibleMarginSet TopMargin,
+    CollapsibleMarginSet BottomMargin,
+    bool MarginsCanCollapseThrough,
+    OofPositioningArea? OofPositioningArea)
+{
+    public static LayoutOutput Hidden => default;
+
+    public static LayoutOutput FromSizesAndBaselines(Size<float> size, Baselines baselines) =>
+        new(size, baselines, default, default, false, null);
+
+    public static LayoutOutput FromOuterSize(Size<float> size) => new(size, default, default, default, false, null);
+}
+
+/// <summary>
+/// The exact inputs of a cache entry, packed as Taffy 0.16.1's <c>CacheKey</c>: known dimensions or available
+/// space per axis, the parent size with the requested axis in its sign bits, and which known dimensions are
+/// definite. Measurements only compare the parent's width.
+/// </summary>
+internal readonly record struct LayoutCacheKey(ulong KnownOrAvailable, ulong ParentSize, byte KnownDimensionsAreDefinite)
 {
     private const uint InfinityBits = 0x7F800000u;
     private const uint NegativeInfinityBits = 0xFF800000u;
@@ -108,11 +133,16 @@ internal readonly record struct LayoutCacheKey(ulong KnownOrAvailable, ulong Par
         };
         var mixed = ((ulong)Mixed(input.KnownDimensions.Width, input.AvailableSpace.Width) << 32) | Mixed(input.KnownDimensions.Height, input.AvailableSpace.Height);
         var parent = ((ulong)OptionBits(input.ParentSize.Width) << 32) | OptionBits(input.ParentSize.Height);
-        return new LayoutCacheKey(mixed, (parent & NonSignBits) | axisBits);
+        // A dimension that is not known counts as definite, so the flag only tells known dimensions apart.
+        var definite = (byte)((input.KnownDimensionsAreDefinite.Width || input.KnownDimensions.Width is null ? 1 : 0)
+            | (input.KnownDimensionsAreDefinite.Height || input.KnownDimensions.Height is null ? 2 : 0));
+        return new LayoutCacheKey(mixed, (parent & NonSignBits) | axisBits, definite);
     }
 
-    /// <summary>The parent size without the requested-axis bits.</summary>
-    public const ulong ParentSizeBits = NonSignBits;
+    private const ulong XAxisValueMask = (ulong)uint.MaxValue << 32;
+
+    /// <summary>The parent's width, without the axis bits (measurements only depend on it).</summary>
+    public ulong XAxisParentSize => ParentSize & (XAxisValueMask & NonSignBits);
 
     /// <summary>
     /// Whether an entry with this key holds a valid size for the axis <paramref name="other"/> requests: a size
@@ -154,9 +184,7 @@ internal struct MeasureEntries
 /// Per-node cache of layout results within and, while the node lives, across layout passes. Port of Taffy 0.16's
 /// <c>Cache</c>, the version GPUI ships: one final-layout entry and nine size-only entries with exact keys, all
 /// computed with one <see cref="SizingMode"/> and margin collapsibility (the cache's mode), replaced in
-/// second-chance order. Taffy 0.9.2's cache, which the algorithms here come from, matched entries approximately
-/// (a result also applied when told the size it computed, or roughly the same available space): consistent
-/// enough within one pass, but a tree kept across frames then lays out differently from a fresh one.
+/// second-chance order.
 /// </summary>
 internal struct LayoutCache
 {
@@ -203,10 +231,10 @@ internal struct LayoutCache
                 for (var i = 0; i < MeasureSlots; i++)
                 {
                     ref readonly var entry = ref _measures[i];
-                    // Taffy 0.16 compares only the parent's width here; see LayoutCacheKey.
                     if (entry.HasValue
                         && entry.Key.KnownOrAvailable == key.KnownOrAvailable
-                        && (entry.Key.ParentSize & LayoutCacheKey.ParentSizeBits) == (key.ParentSize & LayoutCacheKey.ParentSizeBits)
+                        && entry.Key.KnownDimensionsAreDefinite == key.KnownDimensionsAreDefinite
+                        && entry.Key.XAxisParentSize == key.XAxisParentSize
                         && entry.Key.SizeIsValidFor(key))
                     {
                         _recentlyUsed |= (ushort)(1 << i);
@@ -279,12 +307,6 @@ internal struct LayoutCache
                 throw new ArgumentOutOfRangeException(nameof(input));
         }
     }
-
-    /// <summary>
-    /// Drops the final-layout entry, keeping the measurements. The cache still counts as non-empty, so
-    /// invalidating the node keeps walking up to its ancestors.
-    /// </summary>
-    public void ClearFinalLayout() => _finalLayout = default;
 
     /// <summary>Drops every entry. Returns false when the cache was already empty.</summary>
     public bool Clear()

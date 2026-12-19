@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace Gpui.Layout;
 
-// Port of taffy/src/compute/grid/types (Taffy 0.9.2) and the grid parts of taffy/src/geometry.rs.
+// Port of taffy/src/compute/grid/types (Taffy 0.16.1) and the grid parts of taffy/src/geometry.rs and style/grid.rs.
 
 /// <summary>A logical axis: inline is horizontal and block is vertical (GPUI has no writing modes).</summary>
 internal enum AbstractAxis : byte
@@ -71,32 +71,6 @@ internal static class GridAxisHelpers
         _ => throw new ArgumentOutOfRangeException(nameof(flow)),
     };
 
-    public static AlignSelf ToAlignSelf(this AlignItems value) => value switch
-    {
-        AlignItems.Start => AlignSelf.Start,
-        AlignItems.End => AlignSelf.End,
-        AlignItems.FlexStart => AlignSelf.FlexStart,
-        AlignItems.FlexEnd => AlignSelf.FlexEnd,
-        AlignItems.Center => AlignSelf.Center,
-        AlignItems.Baseline => AlignSelf.Baseline,
-        AlignItems.Stretch => AlignSelf.Stretch,
-        _ => throw new ArgumentOutOfRangeException(nameof(value)),
-    };
-
-    public static AlignContent ToAlignContent(this JustifyContent value) => value switch
-    {
-        JustifyContent.Start => AlignContent.Start,
-        JustifyContent.End => AlignContent.End,
-        JustifyContent.FlexStart => AlignContent.FlexStart,
-        JustifyContent.FlexEnd => AlignContent.FlexEnd,
-        JustifyContent.Center => AlignContent.Center,
-        JustifyContent.Stretch => AlignContent.Stretch,
-        JustifyContent.SpaceBetween => AlignContent.SpaceBetween,
-        JustifyContent.SpaceEvenly => AlignContent.SpaceEvenly,
-        JustifyContent.SpaceAround => AlignContent.SpaceAround,
-        _ => throw new ArgumentOutOfRangeException(nameof(value)),
-    };
-
     public static Line<GridPlacement> GridPlacement(this in LayoutStyle style, AbsoluteAxis axis) => axis switch
     {
         AbsoluteAxis.Horizontal => style.GridColumn,
@@ -132,10 +106,20 @@ internal readonly record struct OriginZeroLine(int Value) : IComparable<OriginZe
     /// <summary>Converts a CSS grid line (1-based, negative from the end) to origin-zero. Line 0 is invalid.</summary>
     public static OriginZeroLine FromGridLine(short line, int explicitTrackCount) => line switch
     {
-        > 0 => new(line - 1),
-        < 0 => new(line + explicitTrackCount + 1),
+        > 0 => Clamped(line - 1),
+        < 0 => Clamped(line + explicitTrackCount + 1),
         0 => throw new InvalidOperationException("grid line 0 is invalid"),
     };
+
+    /// <summary>The most tracks a grid has in each axis (https://www.w3.org/TR/css-grid-1/#overlarge-grids).</summary>
+    public const int MaxGridTracks = 10_000;
+
+    public const int MinOzLine = -MaxGridTracks;
+
+    public const int MaxOzLine = MaxGridTracks;
+
+    /// <summary>A line clamped into the limited grid.</summary>
+    public static OriginZeroLine Clamped(int line) => new(Math.Clamp(line, MinOzLine, MaxOzLine));
 
     public int ImpliedNegativeImplicitTracks() => Value < 0 ? -Value : 0;
 
@@ -185,7 +169,8 @@ internal readonly record struct OzPlacement(GridPlacementKind Kind, int Value)
     public static OzPlacement From(GridPlacement placement, int explicitTrackCount) => placement.Kind switch
     {
         GridPlacementKind.Auto => Auto,
-        GridPlacementKind.Span => new(GridPlacementKind.Span, placement.Value),
+        // Spans are clamped between 1 (a zero span is invalid and treated as 1) and the maximum track limit.
+        GridPlacementKind.Span => new(GridPlacementKind.Span, Math.Clamp((int)placement.Value, 1, OriginZeroLine.MaxGridTracks)),
         // Grid line zero is invalid, so it is treated as auto.
         GridPlacementKind.Line => placement.Value == 0
             ? Auto
@@ -257,8 +242,8 @@ internal enum GridTrackKind : byte
 }
 
 /// <summary>
-/// A row or column of the grid, or a gutter between two of them, with its sizing state. Port of <c>GridTrack</c>.
-/// Track vectors interleave gutters and tracks: index 0 is the leading gutter (collapsed), odd indices are tracks.
+/// One track or gutter of a grid axis, with the working state of the track sizing algorithm. Port of
+/// <c>GridTrack</c>. Track vectors interleave gutters (even indexes) and tracks (odd indexes).
 /// </summary>
 internal struct GridTrack
 {
@@ -274,18 +259,26 @@ internal struct GridTrack
     public float BaseSizePlannedIncrease;
     public float GrowthLimitPlannedIncrease;
     public bool InfinitelyGrowable;
+    public float FitContentLimitValue;
 
-    public static GridTrack New(MinTrackSizingFunction min, MaxTrackSizingFunction max) =>
-        new() { Kind = GridTrackKind.Track, MinTrackSizingFunction = min, MaxTrackSizingFunction = max };
+    private static GridTrack NewWithKind(GridTrackKind kind, MinTrackSizingFunction min, MaxTrackSizingFunction max) => new()
+    {
+        Kind = kind,
+        MinTrackSizingFunction = min,
+        MaxTrackSizingFunction = max,
+        FitContentLimitValue = float.PositiveInfinity,
+    };
 
-    public static GridTrack Gutter(LengthPercentage size) =>
-        new() { Kind = GridTrackKind.Gutter, MinTrackSizingFunction = size, MaxTrackSizingFunction = size };
+    public static GridTrack New(MinTrackSizingFunction min, MaxTrackSizingFunction max) => NewWithKind(GridTrackKind.Track, min, max);
+
+    public static GridTrack Gutter(LengthPercentage size) => NewWithKind(GridTrackKind.Gutter, size, size);
 
     public void Collapse()
     {
         IsCollapsed = true;
         MinTrackSizingFunction = MinTrackSizingFunction.Zero;
         MaxTrackSizingFunction = MaxTrackSizingFunction.Zero;
+        FitContentLimitValue = float.PositiveInfinity;
     }
 
     public readonly bool IsFlexible => MaxTrackSizingFunction.IsFr;
@@ -294,15 +287,13 @@ internal struct GridTrack
 
     public readonly bool HasIntrinsicSizingFunction => MinTrackSizingFunction.IsIntrinsic || MaxTrackSizingFunction.IsIntrinsic;
 
-    public readonly float FitContentLimit(float? axisAvailableGridSpace) => MaxTrackSizingFunction.Kind switch
-    {
-        MaxTrackSizingKind.FitContentLength => MaxTrackSizingFunction.Value,
-        MaxTrackSizingKind.FitContentPercent => axisAvailableGridSpace is { } space ? space * MaxTrackSizingFunction.Value : float.PositiveInfinity,
-        _ => float.PositiveInfinity,
-    };
+    /// <summary>Resolves the fit-content() argument against the container's inner size, for the rest of a sizing pass.</summary>
+    public void ResolveFitContentLimit(float? axisInnerNodeSize) =>
+        FitContentLimitValue = MaxTrackSizingFunction.FitContentLimit(axisInnerNodeSize) ?? float.PositiveInfinity;
 
-    public readonly float FitContentLimitedGrowthLimit(float? axisAvailableGridSpace) =>
-        LayoutMath.Min(GrowthLimit, FitContentLimit(axisAvailableGridSpace));
+    public readonly float FitContentLimit => FitContentLimitValue;
+
+    public readonly float FitContentLimitedGrowthLimit => LayoutMath.Min(GrowthLimit, FitContentLimitValue);
 
     public readonly float FlexFactor => MaxTrackSizingFunction.IsFr ? MaxTrackSizingFunction.Value : 0f;
 }
@@ -323,8 +314,8 @@ internal struct GridItem
     public Rect<LengthPercentage> Padding;
     public Rect<LengthPercentage> Border;
     public Rect<LengthPercentageAuto> Margin;
-    public AlignSelf AlignSelf;
-    public AlignSelf JustifySelf;
+    public AlignItemsKeyword AlignSelf;
+    public AlignItemsKeyword JustifySelf;
     public float? Baseline;
     public float BaselineShim;
     public Line<int> RowIndexes;
@@ -333,12 +324,27 @@ internal struct GridItem
     public bool CrossesFlexibleColumn;
     public bool CrossesIntrinsicRow;
     public bool CrossesIntrinsicColumn;
-    public Size<float?>? AvailableSpaceCache;
+
+    // Caches for intrinsic size computation, only valid for one run of the track sizing algorithm.
+    public bool HasGridAreaSizeCache;
+    public Size<float?> GridAreaSizeCache;
+    public bool HasKnownDimensionsCache;
+    public Size<float?> KnownDimensionsCacheGridArea;
+    public Size<float?> KnownDimensionsCacheValue;
     public Size<float?> MinContentContributionCache;
     public Size<float?> MinimumContributionCache;
     public Size<float?> MaxContentContributionCache;
+
     public float YPosition;
     public float Height;
+
+    public readonly bool HasAutoBlockMargin => Margin.Top.IsAuto || Margin.Bottom.IsAuto;
+
+    public readonly bool HasCyclicBlockSizeDependency =>
+        Size.Height.Kind == DimensionKind.Percent && (CrossesIntrinsicRow || CrossesFlexibleRow);
+
+    public readonly bool ParticipatesInBaselineAlignment =>
+        AlignSelf == AlignItemsKeyword.Baseline && !HasAutoBlockMargin && !HasCyclicBlockSizeDependency;
 
     public readonly Line<OriginZeroLine> Placement(AbstractAxis axis) => axis switch
     {
@@ -354,11 +360,11 @@ internal struct GridItem
         _ => throw new ArgumentOutOfRangeException(nameof(axis)),
     };
 
-    /// <summary>The start index and length of the tracks (and inner gutters) the item spans, excluding its outer lines.</summary>
+    /// <summary>The range of the track vector (tracks and the gutters between them) the item spans.</summary>
     public readonly (int Start, int Length) TrackRangeExcludingLines(AbstractAxis axis)
     {
         var indexes = PlacementIndexes(axis);
-        return (indexes.Start + 1, indexes.End - (indexes.Start + 1));
+        return (indexes.Start + 1, indexes.End - indexes.Start - 1);
     }
 
     public readonly int Span(AbstractAxis axis) => Placement(axis).Span();
@@ -376,9 +382,16 @@ internal struct GridItem
         AbstractAxis.Block => CrossesIntrinsicRow,
         _ => throw new ArgumentOutOfRangeException(nameof(axis)),
     };
+
+    public void ClearContributionCaches(AbstractAxis axis)
+    {
+        MinContentContributionCache = MinContentContributionCache.With(axis, null);
+        MaxContentContributionCache = MaxContentContributionCache.With(axis, null);
+        MinimumContributionCache = MinimumContributionCache.With(axis, null);
+    }
 }
 
-/// <summary>The occupancy of one grid cell during placement.</summary>
+/// <summary>Whether a grid cell is occupied, and by what kind of placement.</summary>
 internal enum CellOccupancyState : byte
 {
     Unoccupied,
@@ -387,82 +400,57 @@ internal enum CellOccupancyState : byte
 }
 
 /// <summary>
-/// Which cells of the grid are occupied, grown as placement adds implicit tracks. Port of
-/// <c>CellOccupancyMatrix</c>. The cell storage is rented from the array pool; call <see cref="Dispose"/>.
+/// The occupied cells of a grid during item placement. Port of Taffy 0.16.1's <c>CellOccupancyMatrix</c>, which
+/// keeps, for every row and every column, the occupied intervals of the other axis (in origin-zero coordinates) and
+/// an auto-placement cursor. One instance belongs to a <see cref="LayoutTree"/> and is reset for each grid: its
+/// interval lists are kept between layouts, so steady-state placement allocates nothing.
 /// </summary>
-internal struct CellOccupancyMatrix : IDisposable
+internal sealed class CellOccupancyMatrix
 {
-    private CellOccupancyState[] _cells;
-    private int _rows;
-    private int _cols;
     private TrackCounts _columns;
-    private TrackCounts _rowCounts;
+    private TrackCounts _rows;
+    private TrackIntervalList _rowIntervals = new();
+    private TrackIntervalList _columnIntervals = new();
 
-    public CellOccupancyMatrix(TrackCounts columns, TrackCounts rows)
+    public void Reset(TrackCounts columns, TrackCounts rows)
     {
-        _rows = rows.Len;
-        _cols = columns.Len;
         _columns = columns;
-        _rowCounts = rows;
-        _cells = ArrayPool<CellOccupancyState>.Shared.Rent(Math.Max(_rows * _cols, 1));
-        _cells.AsSpan(0, _rows * _cols).Clear();
+        _rows = rows;
+        _rowIntervals.Reset(rows.Len);
+        _columnIntervals.Reset(columns.Len);
     }
 
-    public readonly TrackCounts TrackCounts(AbsoluteAxis axis) => axis switch
+    private TrackIntervalList TrackLists(AbsoluteAxis trackAxis) => trackAxis switch
+    {
+        AbsoluteAxis.Horizontal => _columnIntervals,
+        AbsoluteAxis.Vertical => _rowIntervals,
+        _ => throw new ArgumentOutOfRangeException(nameof(trackAxis)),
+    };
+
+    public TrackCounts TrackCounts(AbsoluteAxis axis) => axis switch
     {
         AbsoluteAxis.Horizontal => _columns,
-        AbsoluteAxis.Vertical => _rowCounts,
+        AbsoluteAxis.Vertical => _rows,
         _ => throw new ArgumentOutOfRangeException(nameof(axis)),
     };
 
-    private readonly CellOccupancyState Get(int row, int col) => _cells[(row * _cols) + col];
-
-    private readonly bool IsAreaInRange(AbsoluteAxis primaryAxis, (int Start, int End) primary, (int Start, int End) secondary)
+    private void ExpandToFitRange(Line<OriginZeroLine> rowSpan, Line<OriginZeroLine> colSpan)
     {
-        if (primary.Start < 0 || primary.End > TrackCounts(primaryAxis).Len)
-        {
-            return false;
-        }
+        // Calculate number of rows and columns missing to accommodate ranges (if any).
+        var reqNegativeRows = Math.Max(-_rows.NegativeImplicit - rowSpan.Start.Value, 0);
+        var reqPositiveRows = Math.Max(rowSpan.End.Value - _rows.ImplicitEndLine.Value, 0);
+        var reqNegativeCols = Math.Max(-_columns.NegativeImplicit - colSpan.Start.Value, 0);
+        var reqPositiveCols = Math.Max(colSpan.End.Value - _columns.ImplicitEndLine.Value, 0);
 
-        if (secondary.Start < 0 || secondary.End > TrackCounts(primaryAxis.Other()).Len)
-        {
-            return false;
-        }
+        // Interval contents are stored in origin-zero coordinates, so they do not need to shift.
+        _rowIntervals.InsertFront(reqNegativeRows);
+        _rowIntervals.AddBack(reqPositiveRows);
+        _columnIntervals.InsertFront(reqNegativeCols);
+        _columnIntervals.AddBack(reqPositiveCols);
 
-        return true;
+        _rows = _rows with { NegativeImplicit = _rows.NegativeImplicit + reqNegativeRows, PositiveImplicit = _rows.PositiveImplicit + reqPositiveRows };
+        _columns = _columns with { NegativeImplicit = _columns.NegativeImplicit + reqNegativeCols, PositiveImplicit = _columns.PositiveImplicit + reqPositiveCols };
     }
-
-    private void ExpandToFitRange((int Start, int End) rowRange, (int Start, int End) colRange)
-    {
-        var reqNegativeRows = Math.Max(-rowRange.Start, 0);
-        var reqPositiveRows = Math.Max(rowRange.End - _rowCounts.Len, 0);
-        var reqNegativeCols = Math.Max(-colRange.Start, 0);
-        var reqPositiveCols = Math.Max(colRange.End - _columns.Len, 0);
-
-        var oldRows = _rows;
-        var oldCols = _cols;
-        var newRows = oldRows + reqNegativeRows + reqPositiveRows;
-        var newCols = oldCols + reqNegativeCols + reqPositiveCols;
-
-        var data = ArrayPool<CellOccupancyState>.Shared.Rent(Math.Max(newRows * newCols, 1));
-        data.AsSpan(0, newRows * newCols).Clear();
-        for (var row = 0; row < oldRows; row++)
-        {
-            _cells.AsSpan(row * oldCols, oldCols).CopyTo(data.AsSpan(((row + reqNegativeRows) * newCols) + reqNegativeCols));
-        }
-
-        ArrayPool<CellOccupancyState>.Shared.Return(_cells);
-        _cells = data;
-        _rows = newRows;
-        _cols = newCols;
-        _rowCounts.NegativeImplicit += reqNegativeRows;
-        _rowCounts.PositiveImplicit += reqPositiveRows;
-        _columns.NegativeImplicit += reqNegativeCols;
-        _columns.PositiveImplicit += reqPositiveCols;
-    }
-
-    private static (int Start, int End) OzLineRangeToTrackRange(TrackCounts counts, Line<OriginZeroLine> input) =>
-        (counts.OzLineToNextTrack(input.Start), counts.OzLineToNextTrack(input.End));
 
     public void MarkAreaAs(AbsoluteAxis primaryAxis, Line<OriginZeroLine> primarySpan, Line<OriginZeroLine> secondarySpan, CellOccupancyState value)
     {
@@ -472,159 +460,329 @@ internal struct CellOccupancyMatrix : IDisposable
             AbsoluteAxis.Vertical => (primarySpan, secondarySpan),
             _ => throw new ArgumentOutOfRangeException(nameof(primaryAxis)),
         };
-
-        var colRange = OzLineRangeToTrackRange(_columns, columnSpan);
-        var rowRange = OzLineRangeToTrackRange(_rowCounts, rowSpan);
-
-        // Expand the grid to fit the area if needed, then re-resolve the ranges as the indexes may have changed.
-        if (!IsAreaInRange(AbsoluteAxis.Horizontal, colRange, rowRange))
+        ExpandToFitRange(rowSpan, columnSpan);
+        if (value == CellOccupancyState.AutoPlaced && primarySpan.Start < primarySpan.End && secondarySpan.Start < secondarySpan.End)
         {
-            ExpandToFitRange(rowRange, colRange);
-            colRange = OzLineRangeToTrackRange(_columns, columnSpan);
-            rowRange = OzLineRangeToTrackRange(_rowCounts, rowSpan);
+            AdvanceAutoPlacementCursor(primaryAxis, secondarySpan.Start, primarySpan.End);
         }
 
-        for (var x = rowRange.Start; x < rowRange.End; x++)
+        var rowStart = _rows.OzLineToNextTrack(rowSpan.Start);
+        var rowEnd = _rows.OzLineToNextTrack(rowSpan.End);
+        var colStart = _columns.OzLineToNextTrack(columnSpan.Start);
+        var colEnd = _columns.OzLineToNextTrack(columnSpan.End);
+        for (var rowIndex = rowStart; rowIndex < rowEnd; rowIndex++)
         {
-            for (var y = colRange.Start; y < colRange.End; y++)
-            {
-                _cells[(x * _cols) + y] = value;
-            }
+            _rowIntervals.Paint(rowIndex, columnSpan.Start.Value, columnSpan.End.Value, value);
+        }
+
+        for (var columnIndex = colStart; columnIndex < colEnd; columnIndex++)
+        {
+            _columnIntervals.Paint(columnIndex, rowSpan.Start.Value, rowSpan.End.Value, value);
         }
     }
 
-    public readonly bool LineAreaIsUnoccupied(AbsoluteAxis primaryAxis, Line<OriginZeroLine> primarySpan, Line<OriginZeroLine> secondarySpan)
+    /// <summary>
+    /// If the area collides with occupied cells, the line just past the furthest collision along the primary axis;
+    /// null if the area is free.
+    /// </summary>
+    public OriginZeroLine? LineAreaCollisionJump(AbsoluteAxis primaryAxis, Line<OriginZeroLine> primarySpan, Line<OriginZeroLine> secondarySpan)
     {
-        var primaryRange = OzLineRangeToTrackRange(TrackCounts(primaryAxis), primarySpan);
-        var secondaryRange = OzLineRangeToTrackRange(TrackCounts(primaryAxis.Other()), secondarySpan);
-        return TrackAreaIsUnoccupied(primaryAxis, primaryRange, secondaryRange);
-    }
-
-    private readonly bool TrackAreaIsUnoccupied(AbsoluteAxis primaryAxis, (int Start, int End) primaryRange, (int Start, int End) secondaryRange)
-    {
-        var (rowRange, colRange) = primaryAxis switch
+        var trackLists = TrackLists(primaryAxis.Other());
+        var secondaryCounts = TrackCounts(primaryAxis.Other());
+        // Out of bounds cells are considered unoccupied, so clamp the secondary range to the tracks which exist.
+        var secondaryStart = Math.Max(secondaryCounts.OzLineToNextTrack(secondarySpan.Start), 0);
+        var secondaryEnd = Math.Min(secondaryCounts.OzLineToNextTrack(secondarySpan.End), trackLists.Count);
+        int? extent = null;
+        for (var secondaryIndex = secondaryStart; secondaryIndex < secondaryEnd; secondaryIndex++)
         {
-            AbsoluteAxis.Horizontal => (secondaryRange, primaryRange),
-            AbsoluteAxis.Vertical => (primaryRange, secondaryRange),
-            _ => throw new ArgumentOutOfRangeException(nameof(primaryAxis)),
-        };
-
-        // Out of bounds cells are considered unoccupied.
-        for (var x = rowRange.Start; x < rowRange.End; x++)
-        {
-            for (var y = colRange.Start; y < colRange.End; y++)
+            if (trackLists.CollisionExtent(secondaryIndex, primarySpan.Start.Value, primarySpan.End.Value) is { } cell)
             {
-                if ((uint)x >= (uint)_rows || (uint)y >= (uint)_cols)
-                {
-                    continue;
-                }
-
-                if (Get(x, y) != CellOccupancyState.Unoccupied)
-                {
-                    return false;
-                }
+                extent = extent is { } best ? Math.Max(best, cell) : cell;
             }
         }
 
-        return true;
+        return extent is { } e ? new OriginZeroLine(e + 1) : null;
     }
 
-    public readonly bool RowIsOccupied(int rowIndex)
+    /// <summary>The line just past the last non-empty track of <paramref name="span"/>, or null if all are empty.</summary>
+    public OriginZeroLine? OccupiedTrackJump(AbsoluteAxis axis, Line<OriginZeroLine> span)
     {
-        if (rowIndex >= _rows)
+        var counts = TrackCounts(axis);
+        var trackLists = TrackLists(axis);
+        var start = Math.Max(counts.OzLineToNextTrack(span.Start), 0);
+        var end = Math.Min(counts.OzLineToNextTrack(span.End), trackLists.Count);
+        for (var index = end - 1; index >= start; index--)
         {
-            return false;
-        }
-
-        foreach (var cell in _cells.AsSpan(rowIndex * _cols, _cols))
-        {
-            if (cell != CellOccupancyState.Unoccupied)
+            if (!trackLists.IsEmpty(index))
             {
-                return true;
+                return counts.TrackToPrevOzLine(index) + 1;
             }
         }
 
-        return false;
+        return null;
     }
 
-    public readonly bool ColumnIsOccupied(int columnIndex)
-    {
-        if (columnIndex >= _cols)
-        {
-            return false;
-        }
+    public bool RowIsOccupied(int rowIndex) => rowIndex < _rowIntervals.Count && !_rowIntervals.IsEmpty(rowIndex);
 
-        for (var row = 0; row < _rows; row++)
-        {
-            if (Get(row, columnIndex) != CellOccupancyState.Unoccupied)
-            {
-                return true;
-            }
-        }
+    public bool ColumnIsOccupied(int columnIndex) => columnIndex < _columnIntervals.Count && !_columnIntervals.IsEmpty(columnIndex);
 
-        return false;
-    }
-
-    public readonly bool IsOccupied(AbsoluteAxis axis, int index) => axis switch
+    public bool IsOccupied(AbsoluteAxis axis, int index) => axis switch
     {
         AbsoluteAxis.Horizontal => ColumnIsOccupied(index),
         AbsoluteAxis.Vertical => RowIsOccupied(index),
         _ => throw new ArgumentOutOfRangeException(nameof(axis)),
     };
 
-    /// <summary>
-    /// The origin-zero line before the last cell of state <paramref name="kind"/> in the track of the other axis that
-    /// starts at <paramref name="startAt"/>, searching along <paramref name="trackType"/>.
-    /// </summary>
-    public readonly OriginZeroLine? LastOfType(AbsoluteAxis trackType, OriginZeroLine startAt, CellOccupancyState kind)
+    public OriginZeroLine? AutoPlacementCursor(AbsoluteAxis trackType, OriginZeroLine startAt)
     {
         var trackCounts = TrackCounts(trackType.Other());
-        var trackComputedIndex = trackCounts.OzLineToNextTrack(startAt);
-
-        int? maybeIndex = null;
-        switch (trackType)
+        var index = trackCounts.OzLineToNextTrack(startAt);
+        var trackLists = TrackLists(trackType.Other());
+        if (index < 0 || index >= trackLists.Count)
         {
-            case AbsoluteAxis.Horizontal:
-                if (trackComputedIndex >= 0 && trackComputedIndex < _rows)
-                {
-                    for (var col = _cols - 1; col >= 0; col--)
-                    {
-                        if (Get(trackComputedIndex, col) == kind)
-                        {
-                            maybeIndex = col;
-                            break;
-                        }
-                    }
-                }
-
-                break;
-            case AbsoluteAxis.Vertical:
-                if (trackComputedIndex >= 0 && trackComputedIndex < _cols)
-                {
-                    for (var row = _rows - 1; row >= 0; row--)
-                    {
-                        if (Get(row, trackComputedIndex) == kind)
-                        {
-                            maybeIndex = row;
-                            break;
-                        }
-                    }
-                }
-
-                break;
-            default:
-                throw new ArgumentOutOfRangeException(nameof(trackType));
+            // Index out of bounds: no tracks to search.
+            return null;
         }
 
-        return maybeIndex is { } index ? trackCounts.TrackToPrevOzLine(index) : null;
+        return trackLists.Cursor(index);
     }
 
-    public void Dispose()
+    private void AdvanceAutoPlacementCursor(AbsoluteAxis primaryAxis, OriginZeroLine secondaryStart, OriginZeroLine primaryEnd)
     {
-        if (_cells is not null)
+        var trackIndex = TrackCounts(primaryAxis.Other()).OzLineToNextTrack(secondaryStart);
+        var tracks = primaryAxis switch
         {
-            ArrayPool<CellOccupancyState>.Shared.Return(_cells);
-            _cells = null!;
+            AbsoluteAxis.Horizontal => _rowIntervals,
+            AbsoluteAxis.Vertical => _columnIntervals,
+            _ => throw new ArgumentOutOfRangeException(nameof(primaryAxis)),
+        };
+        var cursor = tracks.Cursor(trackIndex);
+        tracks.SetCursor(trackIndex, cursor is { } c && c.Value >= primaryEnd.Value ? c : primaryEnd);
+    }
+
+    private readonly record struct OccupiedInterval(int Start, int End, CellOccupancyState State);
+
+    /// <summary>
+    /// The occupied intervals of every track of one axis (Taffy's <c>Vec&lt;TrackIntervals&gt;</c>), each track's list
+    /// in a buffer that is kept, with its capacity, when the matrix is reset.
+    /// </summary>
+    private sealed class TrackIntervalList
+    {
+        private OccupiedInterval[][] _intervals = new OccupiedInterval[8][];
+        private int[] _counts = new int[8];
+        private OriginZeroLine?[] _cursors = new OriginZeroLine?[8];
+        private OccupiedInterval[] _scratch = new OccupiedInterval[8];
+        private OccupiedInterval[][] _rotateScratch = [];
+
+        public int Count { get; private set; }
+
+        public void Reset(int count)
+        {
+            EnsureCapacity(count);
+            Count = count;
+            _counts.AsSpan(0, count).Clear();
+            _cursors.AsSpan(0, count).Clear();
+        }
+
+        private void EnsureCapacity(int count)
+        {
+            if (count > _intervals.Length)
+            {
+                var newLength = Math.Max(count, _intervals.Length * 2);
+                Array.Resize(ref _intervals, newLength);
+                Array.Resize(ref _counts, newLength);
+                Array.Resize(ref _cursors, newLength);
+            }
+        }
+
+        /// <summary>Inserts empty tracks before the existing ones.</summary>
+        public void InsertFront(int count)
+        {
+            if (count <= 0)
+            {
+                return;
+            }
+
+            EnsureCapacity(Count + count);
+            // Rotate the buffers so that the inserted tracks keep (empty) buffers of their own.
+            if (_rotateScratch.Length < count)
+            {
+                _rotateScratch = new OccupiedInterval[count][];
+            }
+
+            _intervals.AsSpan(Count, count).CopyTo(_rotateScratch);
+            Array.Copy(_intervals, 0, _intervals, count, Count);
+            Array.Copy(_counts, 0, _counts, count, Count);
+            Array.Copy(_cursors, 0, _cursors, count, Count);
+            _rotateScratch.AsSpan(0, count).CopyTo(_intervals.AsSpan(0, count));
+            _counts.AsSpan(0, count).Clear();
+            _cursors.AsSpan(0, count).Clear();
+            Count += count;
+        }
+
+        /// <summary>Adds empty tracks after the existing ones.</summary>
+        public void AddBack(int count)
+        {
+            if (count <= 0)
+            {
+                return;
+            }
+
+            EnsureCapacity(Count + count);
+            _counts.AsSpan(Count, count).Clear();
+            _cursors.AsSpan(Count, count).Clear();
+            Count += count;
+        }
+
+        public bool IsEmpty(int track) => _counts[track] == 0;
+
+        public OriginZeroLine? Cursor(int track) => _cursors[track];
+
+        public void SetCursor(int track, OriginZeroLine cursor) => _cursors[track] = cursor;
+
+        private ReadOnlySpan<OccupiedInterval> Intervals(int track) => _intervals[track].AsSpan(0, _counts[track]);
+
+        private void Push(int track, in OccupiedInterval interval)
+        {
+            ref var buffer = ref _intervals[track];
+            buffer ??= new OccupiedInterval[2];
+            if (_counts[track] == buffer.Length)
+            {
+                Array.Resize(ref buffer, buffer.Length * 2);
+            }
+
+            buffer[_counts[track]++] = interval;
+        }
+
+        public CellOccupancyState StateAt(int track, int coordinate)
+        {
+            foreach (var interval in Intervals(track))
+            {
+                if (interval.Start <= coordinate && coordinate < interval.End)
+                {
+                    return interval.State;
+                }
+            }
+
+            return CellOccupancyState.Unoccupied;
+        }
+
+        public void Paint(int track, int start, int end, CellOccupancyState state)
+        {
+            if (start >= end)
+            {
+                return;
+            }
+
+            var count = _counts[track];
+            // Fast path: the painted range lies entirely after all existing intervals (the common case, as
+            // placement queries and inserts mostly advance forwards).
+            if (count == 0)
+            {
+                Push(track, new OccupiedInterval(start, end, state));
+                return;
+            }
+
+            ref var last = ref _intervals[track][count - 1];
+            if (last.End <= start)
+            {
+                if (last.State == state && last.End == start)
+                {
+                    last = last with { End = end };
+                }
+                else
+                {
+                    Push(track, new OccupiedInterval(start, end, state));
+                }
+
+                return;
+            }
+
+            if (_scratch.Length < count + 2)
+            {
+                _scratch = new OccupiedInterval[Math.Max(count + 2, _scratch.Length * 2)];
+            }
+
+            var result = 0;
+            var intervals = _intervals[track];
+            // Intervals (or partial intervals) entirely before the painted range.
+            for (var i = 0; i < count; i++)
+            {
+                var interval = intervals[i];
+                if (interval.End <= start)
+                {
+                    _scratch[result++] = interval;
+                }
+                else if (interval.Start < start)
+                {
+                    _scratch[result++] = interval with { End = start };
+                }
+            }
+
+            // The painted range, merged with the preceding interval if it touches and has the same state.
+            if (result > 0 && _scratch[result - 1].State == state && _scratch[result - 1].End == start)
+            {
+                _scratch[result - 1] = _scratch[result - 1] with { End = end };
+            }
+            else
+            {
+                _scratch[result++] = new OccupiedInterval(start, end, state);
+            }
+
+            // Intervals (or partial intervals) entirely after the painted range.
+            for (var i = 0; i < count; i++)
+            {
+                var interval = intervals[i];
+                OccupiedInterval trimmed;
+                if (interval.Start >= end)
+                {
+                    trimmed = interval;
+                }
+                else if (interval.End > end)
+                {
+                    trimmed = interval with { Start = end };
+                }
+                else
+                {
+                    continue;
+                }
+
+                if (_scratch[result - 1].State == trimmed.State && _scratch[result - 1].End == trimmed.Start)
+                {
+                    _scratch[result - 1] = _scratch[result - 1] with { End = trimmed.End };
+                }
+                else
+                {
+                    _scratch[result++] = trimmed;
+                }
+            }
+
+            _counts[track] = 0;
+            for (var i = 0; i < result; i++)
+            {
+                Push(track, _scratch[i]);
+            }
+        }
+
+        /// <summary>The last cell of the last interval overlapping [start, end), or null.</summary>
+        public int? CollisionExtent(int track, int start, int end)
+        {
+            var intervals = Intervals(track);
+            for (var i = intervals.Length - 1; i >= 0; i--)
+            {
+                var interval = intervals[i];
+                if (interval.End <= start)
+                {
+                    break;
+                }
+
+                if (interval.Start < end && interval.End > start)
+                {
+                    return interval.End - 1;
+                }
+            }
+
+            return null;
         }
     }
 }
