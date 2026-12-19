@@ -1,5 +1,29 @@
 | Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
 |---|---:|---:|---:|---:|
+| `frame/boxes_1000` | 1.25 ms | 1.05 ms | 0.84× | 432 B |
+| `frame/labels_200` | 804.4 µs | 792.1 µs | 0.98× | 9.2 KB |
+| `frame/labels_200_cached` | 287.0 µs | 299.6 µs | 1.04× | 1.2 KB |
+| `layout/flex_grid_100x10` | 582.2 µs | 1.07 ms | 1.83× | 0 B |
+| `layout/nested_wrap_d5_b4` | 7.17 ms | 13.37 ms | 1.86× | 6 B |
+| `port_only/software_render_labels_1280x800` | — | 947.8 µs | — | 0 B |
+| `port_only/software_render_labels_1280x800_parallel` | — | 474.8 µs | — | 120 B |
+| `port_only/software_render_paths_1280x800` | — | 9.09 ms | — | 0 B |
+| `port_only/software_render_paths_1280x800_parallel` | — | 2.53 ms | — | 120 B |
+| `port_only/vulkan_render_labels_1280x800` | — | 2.71 ms | — | 0 B |
+| `port_only/vulkan_render_paths_1280x800` | — | 25.93 ms | — | 0 B |
+| `text/layout_line_code_ligatures` | 58.8 µs | 43.3 µs | 0.74× | 6.0 KB |
+| `text/layout_line_latin_80` | 26.9 µs | 27.5 µs | 1.02× | 7.2 KB |
+| `text/rasterize_glyph_16px_2x` | 6.3 µs | 8.7 µs | 1.38× | 472 B |
+
+Full run after the Taffy 0.16.1 port of `Gpui.Layout` and painting text lines in layers (3 interleaved runs,
+median of medians, quiet container). The sections below are earlier measurements, kept for their notes.
+
+## Earlier runs
+
+### After cross-frame layout reuse
+
+| Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
+|---|---:|---:|---:|---:|
 | `frame/boxes_1000` | 1.38 ms | 1.50 ms | 1.08× | 480 B |
 | `frame/labels_200` | 848.6 µs | 1.62 ms | 1.91× | 9.3 KB |
 | `frame/labels_200_cached` | 303.9 µs | 747.4 µs | 2.46× | 1.2 KB |
@@ -15,10 +39,7 @@
 | `text/layout_line_latin_80` | 29.1 µs | 27.9 µs | 0.96× | 7.2 KB |
 | `text/rasterize_glyph_16px_2x` | 6.6 µs | 8.9 µs | 1.35× | 472 B |
 
-Full run after cross-frame layout reuse (3 interleaved runs, median of medians, quiet container).
-The sections below are earlier measurements, kept for their notes.
-
-## Earlier runs
+### Earlier full run
 
 | Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
 |---|---:|---:|---:|---:|

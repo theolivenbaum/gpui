@@ -843,11 +843,10 @@ Last updated: 2026-12-19 (Linux container session).
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
-  and parallel software rows added with the renderer work (before/after in the README). After cross-frame layout
-  reuse: `frame/boxes_1000` 1.08× Rust, `frame/labels_200` 1.9× (glyph painting: cache lookup + bounds-tree
-  insertion per glyph), `labels_200_cached` 2.5× (sprite replay into the bounds tree), `layout/flex_grid` 1.9×
-  and `nested_wrap` 2.1× (the exact Taffy 0.16 cache on 0.9.2 algorithms; both now run the 0.16.1 algorithms and
-  compute bit-identical layouts, see the benchmarks README), glyph rasterization 1.35×.
+  and parallel software rows added with the renderer work (before/after in the README). After the Taffy 0.16.1
+  port and painting text lines in layers: `frame/boxes_1000` 0.84× Rust, `frame/labels_200` 0.98×,
+  `labels_200_cached` 1.04×, `layout/flex_grid` 1.83× and `nested_wrap` 1.86× (both compute bit-identical
+  layouts to Rust's, checked with `GPUI_BENCH_CHECK=1` digests), glyph rasterization 1.38×.
 - 🧪 Benchmarks in CI: the `benchmarks` job of `dotnet.yml` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits
