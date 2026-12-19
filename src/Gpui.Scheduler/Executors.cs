@@ -158,19 +158,28 @@ public sealed class ForegroundExecutor
 
     public TaskScheduler TaskScheduler => _scheduler;
 
-    public Task Spawn(Func<Task> work) => PendingTraces.Track(Dispatcher, KeepDedicatedThread(_factory.StartNew(work).Unwrap()));
+    public Task Spawn(Func<Task> work) => PendingTraces.Track(Dispatcher, DedicatedThread is null ? _factory.StartNew(work).Unwrap() : SpawnOnDedicatedThread(work));
 
-    public Task<T> Spawn<T>(Func<Task<T>> work) => PendingTraces.Track(Dispatcher, KeepDedicatedThread(_factory.StartNew(work).Unwrap()));
+    public Task<T> Spawn<T>(Func<Task<T>> work) => PendingTraces.Track(Dispatcher, DedicatedThread is null ? _factory.StartNew(work).Unwrap() : SpawnOnDedicatedThread(work));
 
-    // A dedicated thread stays until every task spawned on it has completed (detached children included).
-    private TTask KeepDedicatedThread<TTask>(TTask task) where TTask : Task
+    // A dedicated thread stays until every task spawned on it has completed (detached children included). The count is
+    // taken before the work is queued, so the thread can't run out of work and exit before it is counted.
+    private Task SpawnOnDedicatedThread(Func<Task> work)
     {
-        if (DedicatedThread is { } thread && !task.IsCompleted)
-        {
-            thread.BeginWork();
-            task.ContinueWith(static (_, state) => ((DedicatedThread)state!).EndWork(), thread, CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-        }
+        DedicatedThread!.BeginWork();
+        return ReleaseDedicatedThreadWhenDone(_factory.StartNew(work).Unwrap());
+    }
+
+    private Task<T> SpawnOnDedicatedThread<T>(Func<Task<T>> work)
+    {
+        DedicatedThread!.BeginWork();
+        return ReleaseDedicatedThreadWhenDone(_factory.StartNew(work).Unwrap());
+    }
+
+    private TTask ReleaseDedicatedThreadWhenDone<TTask>(TTask task) where TTask : Task
+    {
+        task.ContinueWith(static (_, state) => ((DedicatedThread)state!).EndWork(), DedicatedThread, CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         return task;
     }
 

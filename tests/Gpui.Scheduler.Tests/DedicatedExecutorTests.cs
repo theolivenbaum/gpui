@@ -187,16 +187,21 @@ public class DedicatedExecutorTests
     {
         // spawn_dedicated_runs_on_a_real_separate_thread
         var background = new BackgroundExecutor(new MainThreadDispatcher());
-        Task<(int Before, int After)> task = background.SpawnDedicated(async _ =>
+        // Repeated: the thread must count the root task before it can run out of work (it once exited at the first
+        // await, before the spawning thread counted the task, and the continuation started a new thread).
+        for (int i = 0; i < 100; i++)
         {
-            int before = Environment.CurrentManagedThreadId;
-            await Task.Yield();
-            await Task.Delay(1);
-            return (before, Environment.CurrentManagedThreadId);
-        });
-        (int before, int after) = Wait(task);
-        Assert.Equal(before, after);
-        Assert.NotEqual(Environment.CurrentManagedThreadId, before);
+            Task<(int Before, int After)> task = background.SpawnDedicated(async _ =>
+            {
+                int before = Environment.CurrentManagedThreadId;
+                await Task.Yield();
+                await Task.Delay(1);
+                return (before, Environment.CurrentManagedThreadId);
+            });
+            (int before, int after) = Wait(task);
+            Assert.Equal(before, after);
+            Assert.NotEqual(Environment.CurrentManagedThreadId, before);
+        }
     }
 
     [Fact]
