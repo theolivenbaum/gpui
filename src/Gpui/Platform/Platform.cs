@@ -267,6 +267,33 @@ public interface IPlatformWindow : IDisposable
     {
     }
 
+    /// <summary>
+    /// Adds a platform view beneath the window's content, hidden until a drawn scene has a <see cref="PaintNativeView"/>
+    /// for it (Rust's <c>attach_native_view</c>); disposing the result removes it. Returns null where native views can't
+    /// be composited: every C# backend so far (Rust composites them on macOS only).
+    /// </summary>
+    IDisposable? AttachNativeView(NativeViewId id, nint view) => null;
+
+    /// <summary>Gives keyboard input to the native view, or back to the window's own content for null.</summary>
+    void SetFocusedNativeView(NativeViewId? id)
+    {
+    }
+
+    /// <summary>Registers the callback that decides whether a mouse event at a position belongs to a native view.</summary>
+    void OnHitTestNativeView(Func<Point<Pixels>, NativeViewId?> callback)
+    {
+    }
+
+    /// <summary>Registers the callback for the platform moving keyboard input to a native view (e.g. a click in it).</summary>
+    void OnNativeViewFocused(Action<NativeViewId> callback)
+    {
+    }
+
+    /// <summary>Registers the callback offered each key before the focused native view; it returns whether it used the key.</summary>
+    void OnKeyDownBeforeNativeView(Func<KeyDownEvent, bool> callback)
+    {
+    }
+
     /// <summary>Changes a layer-shell surface's exclusive zone (Rust's <c>set_exclusive_zone</c>; Wayland layer-shell windows only).</summary>
     void SetExclusiveZone(Pixels zone)
     {

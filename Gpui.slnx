@@ -74,5 +74,7 @@
     <Project Path="examples/SystemNotifications/SystemNotifications.csproj" />
     <Project Path="examples/LayerShell/LayerShell.csproj" />
     <Project Path="examples/ToggleHeadless/ToggleHeadless.csproj" />
+    <Project Path="examples/NativeView/NativeView.csproj" />
+    <Project Path="examples/NativeViewAppKitField/NativeViewAppKitField.csproj" />
   </Folder>
 </Solution>

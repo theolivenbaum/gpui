@@ -366,7 +366,10 @@ public sealed partial class Window : IDisposable
     /// Queues an already laid-out element to be prepainted and painted after the main tree,
     /// above it and without the current content mask. Called by <see cref="Deferred"/>.
     /// </summary>
-    public void DeferDraw(Element element, int priority)
+    public void DeferDraw(Element element, int priority) => DeferDrawCore(element, priority);
+
+    /// <summary>Like <see cref="DeferDraw"/>, returning the draw's index for <see cref="SetDeferredDispatchParent"/>.</summary>
+    internal int DeferDrawCore(Element element, int priority)
     {
         AssertPhase(DrawPhase.Prepaint, nameof(DeferDraw));
         _nextFrame.DeferredDraws.Add(new DeferredDraw
@@ -377,7 +380,18 @@ public sealed partial class Window : IDisposable
             TextStyle = TextStyle(),
             IdStack = [.. _elementIdStack],
             View = _renderingViews.Count > 0 ? _renderingViews.Peek() : null,
+            ParentDispatchNode = -1,
         });
+        return _nextFrame.DeferredDraws.Count - 1;
+    }
+
+    /// <summary>Records the dispatch node being painted as the parent of deferred draw <paramref name="index"/> (paint phase).</summary>
+    internal void SetDeferredDispatchParent(int index)
+    {
+        if ((uint)index < (uint)_nextFrame.DeferredDraws.Count && _nextFrame.DispatchStack.Count > 0)
+        {
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_nextFrame.DeferredDraws)[index].ParentDispatchNode = _nextFrame.DispatchStack[^1];
+        }
     }
 
     private void PrepaintDeferredDraws(int start = 0)

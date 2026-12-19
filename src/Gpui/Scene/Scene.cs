@@ -92,6 +92,9 @@ public sealed class Scene
     public PooledList<SubpixelSprite> SubpixelSprites { get; } = new();
     public PooledList<PolychromeSprite> PolychromeSprites { get; } = new();
 
+    /// <summary>Where native views show this frame, in paint order (Rust's <c>native_views</c>); renderers don't draw them.</summary>
+    public List<PaintNativeView> NativeViews { get; } = [];
+
     /// <summary>Flattened path vertices in scaled pixels, shared by all paths.</summary>
     public PooledList<Vector2> PathVertices { get; } = new();
 
@@ -127,6 +130,7 @@ public sealed class Scene
         MonochromeSprites.Clear();
         SubpixelSprites.Clear();
         PolychromeSprites.Clear();
+        NativeViews.Clear();
         PathVertices.Clear();
         PathContourEnds.Clear();
     }

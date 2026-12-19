@@ -191,6 +191,7 @@ public sealed partial class Window
         _focusedId = handle.Id;
         _focusedHandle = new WeakReference<FocusHandle>(handle);
         ResolveFocusPath(_renderedFrame);
+        SyncNativeViewFocus();
         Refresh();
     }
 
@@ -199,6 +200,7 @@ public sealed partial class Window
         _focusedId = null;
         _focusedHandle = null;
         _renderedFrame.FocusPath.Clear();
+        SyncNativeViewFocus();
         Refresh();
     }
 

@@ -486,6 +486,11 @@ Last updated: 2026-12-19 (Linux container session).
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
   dialogs get the focused window's xdg-foreign handle as parent).
+- Native views (core, `src/Gpui/Window/NativeView.cs`): ✅ `NativeView.TryCreate`/`ReserveAction`/`SetBackground`/
+  `Detach`, the element (hitbox + `Scene.NativeViews` paint record, first paint wins), focus sync, platform focus,
+  hit testing and Rust's reserved/pending key rule before the view; the `IPlatformWindow` seam defaults to "can't
+  composite" (Linux and Windows, as in Rust); the test window attaches them (`NativeViewTests`). ⬜ Replaying a native
+  view's paint record inside a reused cached view; ending IME composition before focusing a native view.
 - Linux windowing modes: ✅ `LinuxPlatform` (`src/Gpui.Platform/LinuxPlatform.cs`, `Application.Linux(WindowingModes)`,
   `WithWindowing`, `WithQuitMode`), Rust's `LinuxPlatform`/`DisplayConnection`: one main-thread queue, and a headless,
   X11 or Wayland connection whose loop runs in turn; `App.RequestWindowing`/`GraphicalEnvironment`/`CompositorName`
@@ -523,6 +528,10 @@ Last updated: 2026-12-19 (Linux container session).
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
   `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
+  ⬜ Native views (Rust's `window/native_views.rs`): `AttachNativeView` (retain the `NSView` in a GPUI-owned container
+  under the content view), frames/visibility/order from the scene's `NativeViews`, `SetFocusedNativeView`
+  (first responder), hit testing through `OnHitTestNativeView`, `OnNativeViewFocused`, `OnKeyDownBeforeNativeView`
+  (key equivalents first), then create the `WKWebView`/`NSTextView` in the two native_view examples.
   ⬜ System notifications (Rust: `UNUserNotificationCenter`, delivered only from an app bundle; the C# backend uses
   the `IPlatform` defaults). ⬜ `RequestWindowing`/`WithWindowing` (Rust: headless = `Accessory` activation policy, no Dock
   icon or menu bar; windowed = `Regular`).
@@ -590,8 +599,14 @@ Last updated: 2026-12-19 (Linux container session).
   ToggleHeadless (terminal-driven todos that switch between headless and X11/Wayland, see Linux windowing modes;
   `--screenshot` shows the window with two todos on the headless platform; on macOS/Windows `open` fails until their
   backends can switch).
-  ⬜ Skipped: a11y, native_view, native_view_appkit_field, testing,
-  view_example (an editor/text-area demo; candidates for a later pass).
+  NativeView, NativeViewAppKitField (tests in `NativeViewExampleTests`): the GPUI side of both runs everywhere; where
+  `NativeView.TryCreate` fails — Linux, Windows and headless as in Rust, and the C# macOS backend for now — the page
+  area says "Native views are only composited on macOS." (Rust prints that and exits off macOS). On the test platform,
+  which attaches native views like Rust's, the tests drive the palette, reserved key, divider and hit testing around a
+  fake view. Needed: deferred elements dispatch keys through the deferring element's ancestors (Rust's `parent_node`).
+  ⬜ Skipped: testing, view_example (being ported in a parallel session).
+  ⬜ Known difference: with nothing focused, C# key dispatch starts at the window's synthetic root node; Rust starts
+  at the root element's node (every Rust div pushes a dispatch node), so root-level `OnAction`s also get keys then.
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all
   intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),

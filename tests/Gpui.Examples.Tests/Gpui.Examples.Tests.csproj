@@ -43,5 +43,7 @@
     <ProjectReference Include="../../examples/SystemNotifications/SystemNotifications.csproj" />
     <ProjectReference Include="../../examples/LayerShell/LayerShell.csproj" />
     <ProjectReference Include="../../examples/ToggleHeadless/ToggleHeadless.csproj" />
+    <ProjectReference Include="../../examples/NativeView/NativeView.csproj" />
+    <ProjectReference Include="../../examples/NativeViewAppKitField/NativeViewAppKitField.csproj" />
   </ItemGroup>
 </Project>

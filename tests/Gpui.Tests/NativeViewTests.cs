@@ -1,0 +1,180 @@
+namespace Gpui.Tests;
+
+/// <summary>
+/// <see cref="NativeView"/> on the test platform, which attaches native views like Rust's test window (port of the tests
+/// in <c>window/native_view.rs</c>). The view's sidebar is 100px wide; the native view fills the rest, with an
+/// occluding element over its top-left corner.
+/// </summary>
+public class NativeViewTests
+{
+    private sealed record Reserved : IAction;
+
+    private sealed record Ordinary : IAction;
+
+    private sealed class Host : IRender<Host>
+    {
+        public NativeView? NativeView;
+        public readonly FocusHandle OtherFocus = new();
+        public readonly List<string> Actions = [];
+        public readonly List<string> Keys = [];
+        public bool PaintTwice;
+
+        public IIntoElement Render(Window window, Context<Host> cx) =>
+            Div()
+                .SizeFull()
+                .Flex()
+                .OnAction<Reserved>((_, _, _) => Actions.Add("reserved"))
+                .OnAction<Ordinary>((_, _, _) => Actions.Add("ordinary"))
+                .OnKeyDown((e, _, _) => Keys.Add(e.Keystroke.Key))
+                .Child(Div().W(Px(100)).H(Px(300)).TrackFocus(OtherFocus))
+                .Child(Div().Relative().FlexGrow().H(Px(300))
+                    .Child(NativeView is null ? Div() : NativeView)
+                    .Child(Div().Absolute().Top(Px(0)).Left(Px(0)).W(Px(50)).H(Px(50)).Occlude()))
+                .When(PaintTwice, d => d.Child(Div().W(Px(40)).H(Px(40)).Child(NativeView!)));
+    }
+
+    private static (TestAppContext Cx, TestWindowHandle<Host> Window) Open(bool supported = true)
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((w, app) =>
+        {
+            ((TestWindow)w.PlatformWindow).SupportsNativeViews = supported;
+            var host = new Host();
+            Assert.Equal(supported, NativeView.TryCreate(0x1234, w, app, out host.NativeView));
+            if (!supported)
+            {
+                // Rust's examples bail out here; keep the host renderable without the view.
+                host.NativeView = null;
+            }
+            return app.New(() => host);
+        }, new Size<Pixels>(400, 300));
+        return (cx, window);
+    }
+
+    private static Host HostOf(TestAppContext cx, TestWindowHandle<Host> window) => cx.Update(app => window.RootView.Read(app));
+
+    [Fact]
+    public void CreatingFailsWhereNativeViewsAreNotComposited()
+    {
+        var cx = new TestAppContext(0);
+        cx.OpenWindow((w, app) =>
+        {
+            ((TestWindow)w.PlatformWindow).SupportsNativeViews = false;
+            Assert.False(NativeView.TryCreate(0x1234, w, app, out NativeView? view));
+            Assert.Null(view);
+            return app.New(() => new Host { NativeView = null });
+        }, new Size<Pixels>(10, 10));
+    }
+
+    [Fact]
+    public void FocusingANativeViewGivesItKeyboardInput()
+    {
+        (TestAppContext cx, var window) = Open();
+        Host host = HostOf(cx, window);
+        cx.Update(_ => window.Window.Focus(host.NativeView!.FocusHandle));
+        Assert.Equal(host.NativeView!.Id, window.PlatformWindow.FocusedNativeView);
+        cx.Update(_ => window.Window.Focus(host.OtherFocus));
+        Assert.Null(window.PlatformWindow.FocusedNativeView);
+        cx.Update(_ =>
+        {
+            window.Window.Focus(host.NativeView.FocusHandle);
+            window.Window.Blur();
+        });
+        Assert.Null(window.PlatformWindow.FocusedNativeView);
+    }
+
+    [Fact]
+    public void PlatformFocusOfANativeViewFocusesItsHandle()
+    {
+        (TestAppContext cx, var window) = Open();
+        Host host = HostOf(cx, window);
+        cx.Update(_ => window.Window.Focus(host.OtherFocus));
+        window.PlatformWindow.SimulateNativeViewFocused(host.NativeView!.Id);
+        Assert.True(cx.Update(_ => host.NativeView.FocusHandle.IsFocused(window.Window)));
+        Assert.Equal(host.NativeView.Id, window.PlatformWindow.FocusedNativeView);
+    }
+
+    [Fact]
+    public void OnlyReservedAndPendingBindingsApplyBeforeANativeView()
+    {
+        (TestAppContext cx, var window) = Open();
+        cx.Update(app => app.BindKeys(
+            KeyBinding.Create("cmd-r", new Reserved()),
+            KeyBinding.Create("cmd-o", new Ordinary()),
+            KeyBinding.Create("cmd-k o", new Ordinary()),
+            KeyBinding.Create("cmd-j r", new Reserved())));
+        Host host = HostOf(cx, window);
+        host.NativeView!.ReserveAction<Reserved>();
+        cx.Update(_ => window.Window.Focus(host.NativeView.FocusHandle));
+        window.Refresh();
+        static KeyDownEvent Press(string keystroke) => new(Keystroke.Parse(keystroke));
+        string[] TakeActions()
+        {
+            string[] taken = [.. host.Actions];
+            host.Actions.Clear();
+            return taken;
+        }
+
+        Assert.True(window.PlatformWindow.SimulateKeyDownBeforeNativeView(Press("cmd-r")));
+        Assert.Equal(["reserved"], TakeActions());
+        // The view gets to see an ordinary binding's key first.
+        Assert.False(window.PlatformWindow.SimulateKeyDownBeforeNativeView(Press("cmd-o")));
+        Assert.Empty(TakeActions());
+
+        // Once the view left the first key of a binding to GPUI, the rest of that binding's keys are GPUI's.
+        Assert.False(window.PlatformWindow.SimulateKeyDownBeforeNativeView(Press("cmd-k")));
+        window.SimulateKeystrokes("cmd-k");
+        Assert.True(window.PlatformWindow.SimulateKeyDownBeforeNativeView(Press("o")));
+        Assert.Equal(["ordinary"], TakeActions());
+        // A key that doesn't continue a pending binding ends it, and is left to the view.
+        window.SimulateKeystrokes("cmd-k");
+        Assert.False(window.PlatformWindow.SimulateKeyDownBeforeNativeView(Press("x")));
+        Assert.Empty(window.Window.PendingKeystrokes);
+
+        // The view never sees the first key of a reserved binding.
+        Assert.True(window.PlatformWindow.SimulateKeyDownBeforeNativeView(Press("cmd-j")));
+        Assert.True(window.PlatformWindow.SimulateKeyDownBeforeNativeView(Press("r")));
+        Assert.Equal(["reserved"], TakeActions());
+
+        // Nothing applies ahead of the window's own content.
+        cx.Update(_ => window.Window.Focus(host.OtherFocus));
+        Assert.False(window.PlatformWindow.SimulateKeyDownBeforeNativeView(Press("cmd-r")));
+    }
+
+    [Fact]
+    public void MouseReachesANativeViewOnlyWhereNothingBlocksIt()
+    {
+        (TestAppContext cx, var window) = Open();
+        Host host = HostOf(cx, window);
+        PaintNativeView painted = Assert.Single(window.Scene.NativeViews);
+        Assert.Equal(host.NativeView!.Id, painted.Id);
+        Assert.Equal(new Bounds<ScaledPixels>(new(new(100), new(0)), new(new(300), new(300))), painted.Bounds);
+        Assert.Equal(host.NativeView.Id, window.PlatformWindow.HitTestNativeView(new Point<Pixels>(300, 200)));
+        // The occluding element over its corner, and the sidebar, keep the mouse.
+        Assert.Null(window.PlatformWindow.HitTestNativeView(new Point<Pixels>(120, 20)));
+        Assert.Null(window.PlatformWindow.HitTestNativeView(new Point<Pixels>(50, 200)));
+    }
+
+    [Fact]
+    public void AViewPaintedTwiceShowsWhereItWasPaintedFirstWithItsBackground()
+    {
+        (TestAppContext cx, var window) = Open();
+        Host host = HostOf(cx, window);
+        host.PaintTwice = true;
+        cx.Update(app => host.NativeView!.SetBackground(Rgb(0x204060), app));
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        PaintNativeView painted = Assert.Single(window.Scene.NativeViews);
+        Assert.Equal(100, painted.Bounds.Origin.X.Value);
+        Assert.Equal((Hsla)Rgb(0x204060), painted.Background);
+    }
+
+    [Fact]
+    public void DetachingRemovesTheViewFromTheWindow()
+    {
+        (TestAppContext cx, var window) = Open();
+        Assert.Equal(1, window.PlatformWindow.AttachedNativeViews);
+        HostOf(cx, window).NativeView!.Detach();
+        Assert.Equal(0, window.PlatformWindow.AttachedNativeViews);
+    }
+}
