@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Gpui.Layout.Tests.Fixtures;
 
 namespace Gpui.Layout.Tests;
@@ -402,6 +403,38 @@ public sealed class LayoutTreeTests
         Assert.Equal(a.GetHashCode(), b.GetHashCode());
         Assert.NotEqual(a, c);
         Assert.Equal(new LayoutStyle(), new LayoutStyle { GridTemplateRows = [] });
+    }
+
+    [Fact]
+    public void GridAutoTrackListsKeepTheirValuesWhenSetInAnyOrder()
+    {
+        ImmutableArray<TrackSizingFunction> rows = [TrackSizingFunction.Length(10)];
+        ImmutableArray<TrackSizingFunction> columns = [TrackSizingFunction.Fr(1), TrackSizingFunction.Length(5)];
+
+        var none = new LayoutStyle();
+        Assert.True(none.GridAutoRows.IsDefault);
+        Assert.True(none.GridAutoColumns.IsDefault);
+
+        var rowsOnly = new LayoutStyle { GridAutoRows = rows };
+        Assert.Equal(rows, rowsOnly.GridAutoRows);
+        Assert.True(rowsOnly.GridAutoColumns.IsDefault);
+
+        var columnsOnly = new LayoutStyle { GridAutoColumns = columns };
+        Assert.True(columnsOnly.GridAutoRows.IsDefault);
+        Assert.Equal(columns, columnsOnly.GridAutoColumns);
+
+        var both = new LayoutStyle { GridAutoColumns = columns, GridAutoRows = rows };
+        Assert.Equal(rows, both.GridAutoRows);
+        Assert.Equal(columns, both.GridAutoColumns);
+
+        // A copy is independent of the original.
+        var copy = both;
+        copy.GridAutoColumns = default;
+        Assert.Equal(columns, both.GridAutoColumns);
+        Assert.True(copy.GridAutoColumns.IsDefault);
+        Assert.Equal(rows, copy.GridAutoRows);
+        Assert.Equal(rowsOnly, copy);
+        Assert.NotEqual(rowsOnly, both);
     }
 
     private sealed class BaselineMeasure(Size<float> size, float? baseline) : ILayoutMeasure

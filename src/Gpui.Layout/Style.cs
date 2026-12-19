@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 
 namespace Gpui.Layout;
 
@@ -177,9 +178,40 @@ public struct LayoutStyle : IEquatable<LayoutStyle>
     /// <summary>The tracks of the explicit grid's columns (<c>grid-template-columns</c>).</summary>
     public ImmutableArray<GridTemplateComponent> GridTemplateColumns { get; set; }
     /// <summary>The sizes of implicitly created rows, cycled (<c>grid-auto-rows</c>). Empty means auto.</summary>
-    public ImmutableArray<TrackSizingFunction> GridAutoRows { get; set; }
+    public ImmutableArray<TrackSizingFunction> GridAutoRows
+    {
+        readonly get => _gridAutoTracks switch
+        {
+            TrackSizingFunction[] rows => ImmutableCollectionsMarshal.AsImmutableArray(rows),
+            GridAutoTracks tracks => tracks.Rows,
+            _ => default,
+        };
+        set => _gridAutoTracks = GridAutoTracksOf(value, GridAutoColumns);
+    }
+
     /// <summary>The sizes of implicitly created columns, cycled (<c>grid-auto-columns</c>). Empty means auto.</summary>
-    public ImmutableArray<TrackSizingFunction> GridAutoColumns { get; set; }
+    public ImmutableArray<TrackSizingFunction> GridAutoColumns
+    {
+        readonly get => _gridAutoTracks is GridAutoTracks tracks ? tracks.Columns : default;
+        set => _gridAutoTracks = GridAutoTracksOf(GridAutoRows, value);
+    }
+
+    // Both auto track lists live in one reference, so a style holds three object references instead of four: the JIT
+    // copies structs with four or more through the bulk write-barrier helper, even into locals, which made building a
+    // style (`var style = LayoutStyle.Default; ...`) and storing it in a node several times slower than a plain copy.
+    // The field is null when neither list is set, the rows' array when only rows are (no allocation, as for the
+    // template lists), and a holder otherwise.
+    private object? _gridAutoTracks;
+
+    private static object? GridAutoTracksOf(ImmutableArray<TrackSizingFunction> rows, ImmutableArray<TrackSizingFunction> columns) =>
+        columns.IsDefault ? ImmutableCollectionsMarshal.AsArray(rows) : new GridAutoTracks(rows, columns);
+
+    private sealed class GridAutoTracks(ImmutableArray<TrackSizingFunction> rows, ImmutableArray<TrackSizingFunction> columns)
+    {
+        public ImmutableArray<TrackSizingFunction> Rows { get; } = rows;
+        public ImmutableArray<TrackSizingFunction> Columns { get; } = columns;
+    }
+
     /// <summary>How auto-placed items flow into the grid.</summary>
     public GridAutoFlow GridAutoFlow { get; set; }
     /// <summary>The item's row placement (<c>grid-row-start</c>/<c>grid-row-end</c>).</summary>
