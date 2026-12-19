@@ -177,6 +177,14 @@ void FrameBench<TView>(string name, Func<TView> make) where TView : class, IRend
 
 FrameBench("frame/boxes_1000", () => new Boxes(1000));
 FrameBench("frame/labels_200", () => new Labels(200));
+// The same rows as cached views: notifying the root re-renders it, while every row replays its
+// previous output (AnyView.Cached / GPUI's `Entity::cached`).
+{
+    var cx = new TestAppContext(0, text);
+    var window = cx.OpenWindow((_, app) => app.New(() => new CachedLabels(app, 200)), new Size<Pixels>(1920, 1080));
+    Entity<CachedLabels> view = window.RootView;
+    Bench("frame/labels_200_cached", () => cx.Update(app => view.Update(app, (_, vcx) => vcx.Notify())));
+}
 
 // ---- Port-only: CPU rasterization of a frame (no Rust counterpart; GPUI renders on the GPU) ----
 
@@ -222,6 +230,31 @@ sealed class Boxes(int count) : IRender<Boxes>
         for (int i = 0; i < count; i++)
         {
             root.Child(Div().Size(Px(24)).Bg(Rgb(0x3366cc + (uint)(i % 64))).Border1().BorderColor(Rgb(0x000000)).RoundedSm());
+        }
+        return root;
+    }
+}
+
+sealed class LabelRow(int index) : IRender<LabelRow>
+{
+    public IIntoElement Render(Window window, Context<LabelRow> cx) =>
+        Div().Flex().Gap2().Child($"Row {index}").Child("The quick brown fox jumps over the lazy dog.");
+}
+
+sealed class CachedLabels : IRender<CachedLabels>
+{
+    private readonly Entity<LabelRow>[] _rows;
+    private readonly StyleRefinement _rowStyle = new StyleRefinement().WFull().H(Px(23)).FlexShrink0();
+
+    public CachedLabels(App app, int count) =>
+        _rows = [.. Enumerable.Range(0, count).Select(i => app.New(() => new LabelRow(i)))];
+
+    public IIntoElement Render(Window window, Context<CachedLabels> cx)
+    {
+        Div root = Div().Flex().FlexCol().SizeFull().FontFamily("IBM Plex Sans").TextSize(Px(14));
+        foreach (Entity<LabelRow> row in _rows)
+        {
+            root.Child(row.Cached(_rowStyle));
         }
         return root;
     }

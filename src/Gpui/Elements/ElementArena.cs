@@ -15,7 +15,7 @@ internal sealed class ElementArena
     [ThreadStatic]
     private static ElementArena? t_current;
 
-    private readonly List<Element> _elements = [];
+    private readonly List<Element?> _elements = [];
 
     public static ElementArena? Current => t_current;
 
@@ -39,12 +39,32 @@ internal sealed class ElementArena
         return element;
     }
 
+    /// <summary>How many elements were rented: a position for <see cref="TakeFrom"/>.</summary>
+    public int Count => _elements.Count;
+
+    /// <summary>
+    /// Moves the elements rented between <paramref name="start"/> and <paramref name="end"/> in
+    /// <paramref name="previous"/> into this arena. A cached view that reuses last frame's output
+    /// keeps the listeners those elements registered, so the elements must outlive that frame.
+    /// </summary>
+    public void TakeFrom(ElementArena previous, int start, int end)
+    {
+        List<Element?> source = previous._elements;
+        // One slot per source slot (empty ones included), so nested ranges keep their offsets.
+        for (int i = start; i < end; i++)
+        {
+            Element? element = source[i];
+            source[i] = null;
+            _elements.Add(element);
+        }
+    }
+
     /// <summary>Resets every element rented in this arena and returns it to its pool.</summary>
     public void Release()
     {
-        foreach (Element element in _elements)
+        foreach (Element? element in _elements)
         {
-            element.ReturnToPool();
+            element?.ReturnToPool();
         }
         _elements.Clear();
     }

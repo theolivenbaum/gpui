@@ -29,6 +29,7 @@ public sealed class TextElement : Element, IMeasurable
         _probe0 = _probe1 = _probe2 = default;
         _nextProbe = 0;
         _highlights = null;
+        _singleRun[0] = default;
     }
 
     internal override void ReturnToPool()
@@ -138,6 +139,7 @@ public sealed class TextElement : Element, IMeasurable
     // Layout probes text at several widths (min-content, max-content, final); keep the last few.
     private (Pixels? Width, WrappedLine[] Lines) _probe0, _probe1, _probe2;
     private int _nextProbe;
+    private readonly TextRun[] _singleRun = new TextRun[1];
 
     private void Shape(TextStyle style, Pixels? wrapWidth, Window window)
     {
@@ -151,7 +153,17 @@ public sealed class TextElement : Element, IMeasurable
         if (_probe2.Lines is not null && _probe2.Width == wrapWidth) { _lines = _probe2.Lines; return; }
         Pixels fontSize = style.FontSize.ToPixels(window.RemSize);
         _lineHeight = style.LineHeightInPixels(window.RemSize);
-        TextRun[] runs = _highlights is null ? [style.ToRun(Text.Length)] : HighlightedRuns(style);
+        ReadOnlySpan<TextRun> runs;
+        if (_highlights is null)
+        {
+            // A reused one-element buffer: a collection expression here would allocate per shape.
+            _singleRun[0] = style.ToRun(Text.Length);
+            runs = _singleRun;
+        }
+        else
+        {
+            runs = HighlightedRuns(style);
+        }
         _lines = window.App.TextSystem.ShapeText(Text, fontSize, runs, wrapWidth, style.LineClamp);
         switch (_nextProbe++ % 3)
         {

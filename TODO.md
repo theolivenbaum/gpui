@@ -9,7 +9,7 @@ Last updated: 2026-12-19 (Linux container session).
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
 | Linux (X11) | ✅ | ✅ all passing, incl. 59 Xvfb end-to-end (`Gpui.Platform.Linux.Tests`) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
-| Linux (Wayland) | ✅ | ✅ 36 passing (`Gpui.Platform.Wayland.Tests`, private Weston) | ✅ HelloWorld on Weston | Software renderer + wl_shm, xdg-shell |
+| Linux (Wayland) | ✅ | ✅ 66 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
 | macOS | ✅ (cross-compiled) | ⬜ run them | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
@@ -79,7 +79,23 @@ Last updated: 2026-12-19 (Linux container session).
   (`BoundsTreeTests`, `SceneTests`). Not ported: native-view layer splitting and `PaintOperation` replay
   (`FlatLayer`), since the port has neither native views nor recorded paint operations yet.
 - ⬜ Quad splitting (`insert_quad` interior/strip split) — only a GPU optimization; software renderer doesn't need it.
-- ⬜ **Cached views / `View::cached`** with reuse keys and append-only frame buffers (`window/frame_records.rs`).
+- ✅ **Cached views** (`AnyView.Cached(style)` / `Entity<T>.Cached(style)`, `Window.Caching.cs`): port of the
+  classic GPUI design (`reuse_prepaint`/`reuse_paint` over `PrepaintIndex`/`PaintIndex` ranges of append-only frame
+  buffers) rather than upstream's newer `frame_records.rs` record tree. A cached view is laid out from its style,
+  renders in prepaint, and otherwise replays last frame's hitboxes (ids now increase across frames), deferred
+  draws, element states, view tree edges, arena elements (kept alive while their listeners are reused), scene
+  paint operations (`Scene.Replay`, new op log), mouse listeners, dispatch nodes (re-parented, focus re-registered),
+  cursor styles, input handlers, tab stop operations, window-control hitboxes and line/text layout cache keys
+  (`TextSystem.ReuseLayouts`). Reuse key: bounds, content mask, text style, rem size, scale factor (paint opacity
+  mismatch redraws next frame). Nested cached views inside a replayed range get their ranges shifted.
+  Dirty tracking: notify marks the view and its ancestors dirty (`ComputeDirtyViews` over last frame's view
+  edges); `Window.Refresh()` now means "re-render everything" (focus, resize, activation, appearance,
+  `App.Refresh`), `Invalidate()` redraws with caching; hover changes dirty the views owning the hitboxes entered or
+  left, and `Div` hover styles notify the current view as in GPUI; `RequestAnimationFrame` re-renders the requesting
+  view. Tests: `CachedViewTests` (17, mutation-checked). Bench: `frame/labels_200_cached` (both sides).
+  ⬜ Not ported: upstream's outer-group bindings (a `GroupHover` inside a cached child of the group's view doesn't
+  update until that child re-renders), a11y/inspector bypass, accessed-entity tracking (notifying a model a cached
+  view reads doesn't re-render it: the view must observe the model and notify itself), `ImageCacheElement`.
 - ✅ Elements: `UniformList`, `List` (Fenwick height index instead of `SumTree`), `Anchored`, `Deferred`,
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
   flip), drag & drop (`OnDrag`/`OnDrop`/`DragOver`/`CanDrop`, 2 px threshold, preview overlay), `Group`/`GroupHover`/
@@ -115,7 +131,7 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Asset system: `IAssetSource` (filesystem, embedded resources, composite), `cx.SetAssetSource`, `AssetCache` global
   (`IAsset<TSource, TOutput>`, one shared load per source, waiting views notified on completion), `RetainAllImageCache`.
 - ✅ Added for the examples: `Div.OnMouseDownOut/OnMouseUpOut/WhenSome/Map/TabStop`, `App.ObserveKeystrokes`
-  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ⬜ query it on X11/Wayland/Windows/macOS),
+  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ✅ Wayland from the xkb keymap's effective group; ⬜ X11/Windows/macOS),
   `Window.LineHeight()`, `StyleRefinement : IStyled` (fluent `.Hover(s => s.Bg(...))`), `TextOverflow`/`TextDecoration*`
   helpers, `StyledText(...).WithHighlights(...)`, `ContainerQuery`, `Canvas<TState>(prepaint, paint)`,
   `ListState.MeasureAll/MaxOffsetForScrollbar/ScrollPxOffsetForScrollbar/ViewportBounds`,
@@ -157,15 +173,33 @@ Last updated: 2026-12-19 (Linux container session).
   direction and laid out in visual order, per-cluster font fallback in both directions,
   direction-aware `XForIndex`/`ClosestIndexForX` (`ShapedRun.Direction`); tests in
   `tests/Gpui.Tests/BidiTextTests.cs` (Hebrew/Arabic/Devanagari via Noto fonts when installed).
-- 🟡 Wrapping (`TextSystem.ComputeWraps`) and wrapped-line painting split lines at visual x
-  positions, which is only right for left-to-right lines. Lines with right-to-left runs should be
-  wrapped in logical order and each visual line re-ordered (UAX #9 L1–L2 per line). Paragraph
-  direction is always taken from the first strong character (no explicit RTL paragraphs or
-  right alignment by default). Pre/post context is not passed across font-run boundaries, so
-  Arabic joining breaks where the font changes mid-word.
-- ⬜ Variable font instances from GPUI's font API (HarfBuzz.Net shapes with variations; GPUI passes none),
-  gvar outlines in the rasterizer, CFF2.
-- ⬜ Color glyphs (COLR/CPAL, CBDT, sbix) → polychrome emoji sprites.
+- ✅ HarfBuzz.Net 0.1.0-preview.3. Wrapping of mixed-direction lines: `TextSystem.ComputeWraps`
+  chooses wraps in logical order from each cluster's advance, and `WrappedLine.Rows` re-orders every
+  visual row on its own (UAX #9 L1 for trailing whitespace, L2 over per-run embedding levels, now
+  kept in `ShapedRun.BidiLevel`); rows are `LineLayout`s covering `[Start, Length)` of the paragraph.
+  Painting, decorations (per visual span of a decoration run, so backgrounds and underlines of
+  right-to-left text and glyph colors in right-to-left runs are right), `WrappedLine.PositionForIndex`
+  (with `WrapAffinity`) and `ClosestIndexForPosition` (with alignment) use the rows. Tests:
+  `tests/Gpui.Tests/WrappedBidiTextTests.cs`. Rust GPUI has no paragraph-direction option (it wraps at
+  visual positions, "a workaround for the lack of complete UAX #9 support"), so the paragraph
+  direction stays first-strong (`LineLayout.ParagraphDirection`) and alignment stays left/center/right.
+- ✅ Pre/post context across font runs and fallback runs (`TextShaper.Shape(text, offset, length, …)`,
+  `hb_buffer_add_utf16`'s context): Arabic joining survives a font change inside a word.
+- ✅ Color glyphs: COLRv0/v1 + CPAL, sbix and CBDT painted by HarfBuzz.Net (`Font.PaintGlyph`,
+  differential-tested against native HarfBuzz) and rasterized to premultiplied BGRA by its
+  `ColorGlyphRasterizer` (PNG bitmaps decoded with `Gpui.Imaging`); `OpenTypeTextSystem` marks color
+  glyphs `IsEmoji`, so they paint as polychrome sprites (software and Vulkan renderers). Emoji
+  presentation (Emoji_Presentation ranges or VS16) falls back to a color "… Emoji" family first, fallback
+  runs stop where the fallback face stops covering, and grapheme clusters (ZWJ sequences, flags) are
+  reshaped whole. Noto Color Emoji renders in color. Layers in the text color use black (atlas tiles
+  are shared by every color).
+- ✅ Variable font instances: `FontId(Font)` maps weight to the wght axis and italic/oblique to ital
+  (or slnt) of a matched variable face (`FontFace.WithVariations`, cached per weight and style):
+  shaping, advances, glyf outlines (gvar, ported in HarfBuzz.Net) and raster bounds follow the instance.
+  GPUI's `Font` has no width, so wdth is not set. CFF2 outlines are not varied (no CFF2 in HarfBuzz.Net).
+- ⬜ Text: a missing mark after a covered base reshapes only the mark's glyphs (the base stays from the
+  primary font); fallback-run splitting is left-to-right only; color glyph extents (COLR) are not
+  used for line metrics; SVG color glyphs.
 - ⬜ Hinting, LCD subpixel AA.
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 
@@ -199,7 +233,8 @@ Last updated: 2026-12-19 (Linux container session).
   - ⬜ Paths loop over all of a path's edges per pixel: fine for UI icons/charts, slow for huge paths. Bin edges into
     tiles/rows (compute pass) like the WGSL path tiles.
   - ⬜ Device-loss recovery that recreates the device in place (today: the X11 window falls back to software).
-  - ⬜ Wayland surface creation is written but untested (no Wayland backend yet); Win32/Metal surfaces not written.
+  - ✅ Wayland windows use it with `GPUI_RENDERER=vulkan` (`Wayland/WaylandVulkanPresenter.cs`; frame callback requested
+    before the present so pacing still works), tested on headless Weston + lavapipe with screenshots. ⬜ Win32/Metal surfaces.
   - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer; surfaces (video) primitive.
   - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer). sRGB swapchain formats are not handled
     specially (UNORM preferred; blending happens in sRGB-encoded space like GPUI).
@@ -244,16 +279,30 @@ Last updated: 2026-12-19 (Linux container session).
   native memory, `wl_proxy_marshal_array_flags`, `[UnmanagedCallersOnly]` listener tables), libwayland-cursor, libxkbcommon.
   ✅ xdg-shell toplevels (configure/ack, close, maximize/fullscreen/minimize requests, min/max size, title/app id),
   wl_shm double buffering from memfd, wl_surface.frame pacing, integer scale (wl_output scale / preferred_buffer_scale) and
-  fractional-scale-v1 + viewporter (🧪 Weston 13 lacks fractional scale), xdg-decoration (server-side requested; 🧪 Weston
-  has none), pointer (enter/leave/motion/buttons/click counts, wheel lines/continuous pixels), xkb keyboard (keymap fd,
-  modifiers, keystroke translation ported from `keystroke_from_xkb`, key repeat from repeat_info), cursor themes,
-  CLIPBOARD via wl_data_device (both directions, text), outputs as displays, eventfd wakeups, protocol errors surface as
-  exceptions after dispatch. Verified against Weston 13 (headless + X11 backend in Xvfb): pixels via shm buffer and
-  `weston-screenshooter`, wl-copy/wl-paste round-trip, xdotool-injected clicks/keys/wheel.
-  ⬜ primary selection, drag and drop (FileDropEvent), xdg-activation (`Activate`), text-input-v3 IME, dead keys/compose,
-  client-side decorations and resize edges when the compositor has no xdg-decoration, popups/layer-shell, touch, pointer
-  gestures, cursor animation, appearance/file dialogs via xdg-desktop-portal, damage tracking, Vulkan renderer.
-  Integer HiDPI verified on a Weston scale-2 output. Untested here: KDE/GNOME/wlroots compositors, fractional scaling.
+  fractional-scale-v1 + viewporter, xdg-decoration (server-side by default, `RequestDecorations` switches mode), pointer
+  (enter/leave/motion/buttons/click counts, wheel lines/continuous pixels), xkb keyboard (keymap fd, modifiers, keystroke
+  translation ported from `keystroke_from_xkb`, key repeat from repeat_info), unhandled key presses typed into the input
+  handler (Rust's `handle_input`), dead keys/Compose through `xkb_compose` (marked text while composing, cancel/leave/
+  pointer-press handling as in Rust), `KeyboardLayout` from the keymap's effective group, cursor-shape-v1 (themed
+  libwayland-cursor fallback), CLIPBOARD via wl_data_device and PRIMARY via zwp_primary_selection (`WriteToPrimary`/
+  `ReadFromPrimary`, both directions, text), incoming drag and drop of `text/uri-list` → `FileDropEvent`
+  (Entered/Pending/Submit/Exited; list read off the main thread, superseded reads dropped), outgoing file drags
+  (`WaylandClipboard.StartDrag`, Rust's `start_external_drag`; ⬜ no GPUI API calls it yet), xdg-activation-v1
+  (`Window.Activate` with a token naming the latest press; `XDG_ACTIVATION_TOKEN` goes to the first window and is
+  removed from the environment), text-input-v3 IME (enable/disable with the input handler, pre-edit → marked text with
+  UTF-8→UTF-16 cursor, commits, cursor rectangle from the caret after frames), blurred backgrounds via
+  ext-background-effect-v1 or KDE blur (🧪 no compositor here has either), Vulkan presentation, outputs as displays,
+  eventfd wakeups, protocol errors surface as exceptions after dispatch.
+  Tests: Weston 13 (headless + X11 backend in Xvfb, xdotool input, wl-clipboard, `weston-screenshooter`) for the core,
+  drag and drop (a real drag started from the window itself) and dead keys (Xvfb keymap set with setxkbmap); headless
+  Sway 1.9 (`apt-get install sway`; tests skip without it) for primary selection, xdg-activation, text-input-v3 with a test
+  input method (`SeatClient`: input-method-v2 + virtual keyboard/pointer), xdg-decoration, fractional scale and cursor
+  shapes. All mutation-checked.
+  ⬜ client-side decorations and resize edges when the compositor has no xdg-decoration, popups/layer-shell, touch, pointer
+  gestures, cursor animation, appearance/file dialogs via xdg-desktop-portal, damage tracking, text-input surrounding
+  text/delete_surrounding_text, keyboard layout change callback (GPUI has no `on_keyboard_layout_change` yet), changing
+  the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog, system bell.
+  Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols, X11 keyboard layout query.
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
 

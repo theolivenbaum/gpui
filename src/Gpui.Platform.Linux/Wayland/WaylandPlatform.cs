@@ -14,10 +14,29 @@ internal enum PendingEventKind : byte
     ActiveChanged,
     HoverChanged,
     CloseRequested,
+    Ime,
 }
 
 /// <summary>Work recorded by a protocol listener, delivered to GPUI once dispatch has returned.</summary>
-internal readonly record struct PendingEvent(WaylandWindow Window, PendingEventKind Kind, PlatformInput? Input = null, bool Flag = false);
+internal readonly record struct PendingEvent(WaylandWindow Window, PendingEventKind Kind, PlatformInput? Input = null, bool Flag = false, ImeInput Ime = default);
+
+/// <summary>What an input method (or a Compose sequence) does to the focused input handler (Rust's <c>ImeInput</c>).</summary>
+internal enum ImeInputKind : byte
+{
+    /// <summary>Replaces the marked text (or selection) with <see cref="ImeInput.Text"/>.</summary>
+    InsertText,
+
+    /// <summary>Shows <see cref="ImeInput.Text"/> as marked (pre-edit) text.</summary>
+    SetMarkedText,
+
+    /// <summary>Keeps the marked text as typed text.</summary>
+    UnmarkText,
+
+    /// <summary>Removes the marked text.</summary>
+    DeleteText,
+}
+
+internal readonly record struct ImeInput(ImeInputKind Kind, string Text = "", Range? Selection = null);
 
 /// <summary>
 /// The Wayland platform: one wl_display connection serviced by an event loop on the main thread
@@ -28,8 +47,8 @@ internal readonly record struct PendingEvent(WaylandWindow Window, PendingEventK
 /// Listeners run inside <c>wl_display_dispatch_pending</c>. They update protocol state and queue
 /// <see cref="PendingEvent"/>s; GPUI's window callbacks run from <see cref="ProcessPendingEvents"/>
 /// after dispatch returns, never from inside a listener.
-/// TODO(port): primary selection, drag and drop, xdg-activation, text-input-v3, pointer gestures,
-/// relative pointer/constraints, touch, xdg-desktop-portal (appearance, file dialogs), cursor animation.
+/// TODO(port): pointer gestures, relative pointer/constraints, touch, xdg-desktop-portal (appearance,
+/// file dialogs), cursor animation, keyboard layout change notifications (no GPUI callback yet).
 /// </remarks>
 [SupportedOSPlatform("linux")]
 public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
@@ -38,6 +57,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     private const float ScrollLines = 3f;
     private static readonly TimeSpan DoubleClickInterval = TimeSpan.FromMilliseconds(400);
     private const float DoubleClickDistance = 5f;
+    private const string ActivationTokenVariable = "XDG_ACTIVATION_TOKEN";
 
     private readonly MainThreadDispatcher _dispatcher = new();
     private readonly Dictionary<nint, WaylandWindow> _windows = [];
@@ -67,6 +87,21 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     private nint _cursorTheme;
     private int _cursorThemeScale;
     private nint _cursorSurface;
+    private nint _cursorShapeDevice;
+    private (uint Serial, nint Surface)? _latestPress;
+    private string? _startupActivationToken;
+
+    // text-input-v3 state (Rust's ime_* fields); compose pre-edit is _composePreedit.
+    private nint _textInput;
+    private nint _textInputSurface;
+    private bool _imeEnabled;
+    private bool _composing;
+    private string? _imePreedit;
+    private Range? _imePreeditRange;
+    private uint _textInputCommits;
+    private Bounds<Pixels>? _lastImeRectangle;
+    private string? _composePreedit;
+    private KeyboardLayout _keyboardLayout = KeyboardLayout.Unknown;
 
     // Keyboard state.
     private nint _keyboardProxy;
@@ -116,6 +151,10 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         }
         _wakeFd = Posix.eventfd(0, Posix.EFD_NONBLOCK | Posix.EFD_CLOEXEC);
         _dispatcher.Wake += WakeLoop;
+        // Per the xdg-activation spec: use the launcher's token for our first window, and don't
+        // pass it on to programs we start.
+        _startupActivationToken = Environment.GetEnvironmentVariable(ActivationTokenVariable) is { Length: > 0 } token ? token : null;
+        Environment.SetEnvironmentVariable(ActivationTokenVariable, null);
     }
 
     internal GCHandle SelfHandle { get; }
@@ -132,12 +171,58 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     internal nint DecorationManager { get; private set; }
     internal nint Viewporter { get; private set; }
     internal nint FractionalScaleManager { get; private set; }
+    internal nint PrimarySelectionDeviceManager { get; private set; }
+    internal nint PrimarySelectionDevice { get; private set; }
+    internal nint Activation { get; private set; }
+    internal nint TextInputManager { get; private set; }
+    internal nint CursorShapeManager { get; private set; }
+    internal nint KdeBlurManager { get; private set; }
+    internal nint BackgroundEffectManager { get; private set; }
+
+    /// <summary>ext_background_effect_manager_v1.capabilities (bit 0: blur).</summary>
+    internal uint BackgroundEffectCapabilities { get; set; }
+
+    /// <summary>The zwp_text_input_v3 for the seat's keyboard, when the compositor has text-input-v3.</summary>
+    internal nint TextInputProxy => _textInput;
+
+    /// <summary>The surface the text input entered (focused for input methods), or 0.</summary>
+    internal nint TextInputSurface => _textInputSurface;
+
+    /// <summary>True after zwp_text_input_v3.enable was committed for the focused window.</summary>
+    internal bool ImeEnabled => _imeEnabled;
+
+    /// <summary>The last cursor rectangle sent to the input method.</summary>
+    internal Bounds<Pixels>? LastImeRectangle => _lastImeRectangle;
+
+    /// <summary>The cursor-shape device for the pointer, when the compositor has cursor-shape-v1.</summary>
+    internal nint CursorShapeDevice => _cursorShapeDevice;
+
+    /// <summary>The startup activation token not yet used by a window.</summary>
+    internal string? StartupActivationToken => _startupActivationToken;
+
+    /// <summary>Interfaces of every global the compositor advertised (diagnostics, tests).</summary>
+    internal HashSet<string> AdvertisedGlobals { get; } = [];
+
+    internal bool IsDisposed => _disposed;
+
+    /// <summary>New windows present through Vulkan when true (<c>GPUI_RENDERER=vulkan</c>; tests set it directly).</summary>
+    internal bool UseVulkan { get; set; } = WaylandVulkanPresenter.Requested;
 
     internal bool HasPointer => _pointer != 0;
     internal bool HasKeyboard => _keyboardProxy != 0;
 
     /// <summary>The newest serial from a key press, button press or focus enter, for set_selection.</summary>
     internal uint LastInputSerial { get; private set; }
+
+    /// <summary>The newest pointer button press serial (drags and interactive moves need one).</summary>
+    internal uint? LastPointerPressSerial { get; private set; }
+
+    /// <summary>The serial set_selection requests carry: the latest press, else the latest input serial.</summary>
+    internal uint SelectionSerial => _latestPress?.Serial ?? LastInputSerial;
+
+    /// <summary>The latest key or button press and the surface focused when it arrived (Rust's <c>activation_context</c>).</summary>
+    internal (uint Serial, nint Surface)? ActivationContext =>
+        _latestPress is { } press && WindowFor(press.Surface) is not null ? press : null;
 
     internal IReadOnlyList<WaylandOutput> Outputs => _outputs;
 
@@ -160,6 +245,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     // TODO(port): org.freedesktop.appearance color-scheme from the settings portal.
     public WindowAppearance WindowAppearance => WindowAppearance.Light;
+
+    /// <summary>The effective xkb layout of the seat's keymap (Rust's <c>LinuxKeyboardLayout</c>: id and name are the layout name).</summary>
+    public KeyboardLayout KeyboardLayout => _keyboardLayout;
 
     // ---- connection --------------------------------------------------------------------------
 
@@ -184,7 +272,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             }
             else
             {
-                ThrowProtocolError();
+                ThrowProtocolError(errno);
             }
         }
         else
@@ -193,10 +281,32 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         }
     }
 
-    private void ThrowProtocolError()
+    private unsafe void ThrowProtocolError(int errno = 0)
     {
         int error = Wl.wl_display_get_error(_display);
-        throw new InvalidOperationException($"The Wayland connection failed (error {error}). A protocol error is logged with WAYLAND_DEBUG=1.");
+        if (error == 0 && errno == Posix.EPIPE)
+        {
+            // The compositor closed the connection, usually right after sending wl_display.error:
+            // read it so the exception names the protocol error instead of the broken pipe.
+            if (Wl.wl_display_prepare_read(_display) == 0)
+            {
+                Wl.wl_display_read_events(_display);
+            }
+            Wl.wl_display_dispatch_pending(_display);
+            error = Wl.wl_display_get_error(_display);
+        }
+        string detail = "";
+        if (error == Posix.EPROTO)
+        {
+            // SAFETY: both out pointers are locals; libwayland writes the failing interface (owned by
+            // its static tables) and object id.
+            WlInterface* iface = null;
+            uint id = 0;
+            uint code = Wl.wl_display_get_protocol_error(_display, &iface, &id);
+            string name = iface is null ? "?" : Marshal.PtrToStringUTF8((nint)iface->Name) ?? "?";
+            detail = $": {name}#{id} error {code}";
+        }
+        throw new InvalidOperationException($"The Wayland connection failed (error {error}, errno {errno}){detail}. A protocol error is logged with WAYLAND_DEBUG=1.");
     }
 
     private void WakeLoop()
@@ -345,7 +455,10 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             switch (pending.Kind)
             {
                 case PendingEventKind.Input:
-                    window.Callbacks.Input?.Invoke(pending.Input!);
+                    window.HandleInput(pending.Input!);
+                    break;
+                case PendingEventKind.Ime:
+                    window.HandleIme(pending.Ime);
                     break;
                 case PendingEventKind.Resize:
                     window.Callbacks.Resize?.Invoke(window.ContentSize, window.ScaleFactor);
@@ -374,6 +487,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         WakeLoop();
     }
 
+    /// <summary>Wayland has no application-level activation (Rust's is a no-op too); windows use xdg-activation.</summary>
     public void Activate(bool ignoringOtherApps)
     {
     }
@@ -382,12 +496,29 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     {
         var window = new WaylandWindow(this, options);
         _windows.Add(window.Surface, window);
+        // The launcher's startup token goes to the first window (Rust's consume_startup_activation_token).
+        if (_startupActivationToken is { } token && Activation != 0)
+        {
+            _startupActivationToken = null;
+            window.ActivateWithToken(token);
+        }
         return window;
     }
+
+    internal WaylandWindow? WindowForSurface(nint surface) => WindowFor(surface);
 
     internal void ForgetWindow(WaylandWindow window)
     {
         _windows.Remove(window.Surface);
+        Clipboard.ForgetWindow(window);
+        if (_latestPress is { } press && press.Surface == window.Surface)
+        {
+            _latestPress = null;
+        }
+        if (_textInputSurface == window.Surface)
+        {
+            _textInputSurface = 0;
+        }
         if (_pointerWindow == window)
         {
             _pointerWindow = null;
@@ -403,6 +534,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     internal void OnGlobal(uint name, string iface, uint version)
     {
+        AdvertisedGlobals.Add(iface);
         switch (iface)
         {
             case "wl_compositor":
@@ -438,6 +570,28 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             case "wp_fractional_scale_manager_v1":
                 FractionalScaleManager = Bind(name, Protocol.FractionalScaleManager, version, Protocol.FractionalScaleManagerVersion);
                 break;
+            case "zwp_primary_selection_device_manager_v1":
+                PrimarySelectionDeviceManager = Bind(name, Protocol.PrimarySelectionDeviceManager, version, Protocol.PrimarySelectionDeviceManagerVersion);
+                EnsureDataDevice();
+                break;
+            case "xdg_activation_v1":
+                Activation = Bind(name, Protocol.Activation, version, Protocol.ActivationVersion);
+                break;
+            case "zwp_text_input_manager_v3":
+                TextInputManager = Bind(name, Protocol.TextInputManager, version, Protocol.TextInputManagerVersion);
+                EnsureTextInput();
+                break;
+            case "wp_cursor_shape_manager_v1":
+                CursorShapeManager = Bind(name, Protocol.CursorShapeManager, version, Protocol.CursorShapeManagerVersion);
+                EnsureCursorShapeDevice();
+                break;
+            case "org_kde_kwin_blur_manager":
+                KdeBlurManager = Bind(name, Protocol.KdeBlurManager, version, Protocol.KdeBlurManagerVersion);
+                break;
+            case "ext_background_effect_manager_v1":
+                BackgroundEffectManager = Bind(name, Protocol.BackgroundEffectManager, version, Protocol.BackgroundEffectManagerVersion);
+                Proxy.AddListener(BackgroundEffectManager, Listeners.BackgroundEffectManager, SelfHandle);
+                break;
             default:
                 break;
         }
@@ -472,11 +626,56 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             DataDevice = Proxy.Create(DataDeviceManager, Op.DataDeviceManagerGetDataDevice, Protocol.DataDevice, WlArgument.NewId, WlArgument.Ptr(Seat));
             Proxy.AddListener(DataDevice, Listeners.DataDevice, SelfHandle);
         }
+        if (PrimarySelectionDevice == 0 && Seat != 0 && PrimarySelectionDeviceManager != 0)
+        {
+            PrimarySelectionDevice = Proxy.Create(PrimarySelectionDeviceManager, Op.PrimarySelectionDeviceManagerGetDevice, Protocol.PrimarySelectionDevice,
+                WlArgument.NewId, WlArgument.Ptr(Seat));
+            Proxy.AddListener(PrimarySelectionDevice, Listeners.PrimarySelectionDevice, SelfHandle);
+        }
+    }
+
+    /// <summary>A text input per keyboard, as in Rust (created with the wl_keyboard).</summary>
+    private void EnsureTextInput()
+    {
+        if (_textInput == 0 && TextInputManager != 0 && Seat != 0 && _keyboardProxy != 0)
+        {
+            _textInput = Proxy.Create(TextInputManager, Op.TextInputManagerGetTextInput, Protocol.TextInput, WlArgument.NewId, WlArgument.Ptr(Seat));
+            Proxy.AddListener(_textInput, Listeners.TextInput, SelfHandle);
+        }
+    }
+
+    private void DestroyTextInput()
+    {
+        if (_textInput != 0)
+        {
+            Proxy.Destroy(_textInput, Op.TextInputDestroy);
+            _textInput = 0;
+        }
+        _textInputSurface = 0;
+        _imeEnabled = false;
+        _composing = false;
+        _imePreedit = null;
+        _imePreeditRange = null;
+        _lastImeRectangle = null;
+        _textInputCommits = 0;
+    }
+
+    private void EnsureCursorShapeDevice()
+    {
+        if (_cursorShapeDevice == 0 && CursorShapeManager != 0 && _pointer != 0)
+        {
+            _cursorShapeDevice = Proxy.Create(CursorShapeManager, Op.CursorShapeManagerGetPointer, Protocol.CursorShapeDevice, WlArgument.NewId, WlArgument.Ptr(_pointer));
+        }
     }
 
     private void ReleaseSeat()
     {
         OnSeatCapabilities(0);
+        if (PrimarySelectionDevice != 0)
+        {
+            Proxy.Destroy(PrimarySelectionDevice, Op.PrimarySelectionDeviceDestroy);
+            PrimarySelectionDevice = 0;
+        }
         if (DataDevice != 0)
         {
             if (Wl.wl_proxy_get_version(DataDevice) >= 2)
@@ -511,9 +710,15 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             _pointer = Proxy.Create(Seat, Op.SeatGetPointer, Protocol.Pointer, WlArgument.NewId);
             Proxy.AddListener(_pointer, Listeners.Pointer, SelfHandle);
+            EnsureCursorShapeDevice();
         }
         else if (!hasPointer && _pointer != 0)
         {
+            if (_cursorShapeDevice != 0)
+            {
+                Proxy.Destroy(_cursorShapeDevice, Op.CursorShapeDeviceDestroy);
+                _cursorShapeDevice = 0;
+            }
             ReleaseInputProxy(_pointer, Op.PointerRelease);
             _pointer = 0;
             _pointerWindow = null;
@@ -522,9 +727,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             _keyboardProxy = Proxy.Create(Seat, Op.SeatGetKeyboard, Protocol.Keyboard, WlArgument.NewId);
             Proxy.AddListener(_keyboardProxy, Listeners.Keyboard, SelfHandle);
+            EnsureTextInput();
         }
         else if (!hasKeyboard && _keyboardProxy != 0)
         {
+            DestroyTextInput();
+            _composePreedit = null;
             ReleaseInputProxy(_keyboardProxy, Op.KeyboardRelease);
             _keyboardProxy = 0;
             _keyboardWindow = null;
@@ -601,10 +809,28 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         if (pressed)
         {
             LastInputSerial = serial;
+            LastPointerPressSerial = serial;
+            _latestPress = (serial, _pointerWindow?.Surface ?? 0);
         }
         if (mapped is not { } mouseButton || _pointerWindow is not { } window)
         {
             return;
+        }
+        if (pressed && _keyboardWindow is { } focused)
+        {
+            if (_composing && _textInput != 0)
+            {
+                // text-input-v3 has no reset request: disable and enable again, keeping the text.
+                SetImeEnabled(false);
+                SetImeEnabled(true);
+                _pending.Enqueue(new PendingEvent(focused, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.UnmarkText)));
+            }
+            else if (_composePreedit is { } text)
+            {
+                _composePreedit = null;
+                _keyboard.ResetCompose();
+                _pending.Enqueue(new PendingEvent(focused, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.InsertText, text)));
+            }
         }
         if (pressed)
         {
@@ -694,6 +920,13 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             Proxy.Send(_pointer, Op.PointerSetCursor, WlArgument.UInt(_pointerEnterSerial), WlArgument.Ptr(0), WlArgument.Int(0), WlArgument.Int(0));
             return;
         }
+        if (_cursorShapeDevice != 0)
+        {
+            // The compositor draws the cursor from its own theme (cursor-shape-v1).
+            Proxy.Send(_cursorShapeDevice, Op.CursorShapeDeviceSetShape, WlArgument.UInt(_pointerEnterSerial), WlArgument.UInt(CursorShape(style)));
+            LastCursorShape = CursorShape(style);
+            return;
+        }
         int scale = Math.Max(1, (int)MathF.Ceiling(window.ScaleFactor));
         WlCursorImage* image = LoadCursorImage(style, scale);
         if (image == null)
@@ -759,6 +992,36 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         return null;
     }
 
+    /// <summary>The last wp_cursor_shape_device_v1 shape sent (tests).</summary>
+    internal uint LastCursorShape { get; private set; }
+
+    /// <summary><c>wp_cursor_shape_device_v1.shape</c> for a style (Rust's <c>to_shape</c>).</summary>
+    internal static uint CursorShape(CursorStyle style) => style switch
+    {
+        CursorStyle.Arrow => 1,                          // default
+        CursorStyle.IBeam => 9,                          // text
+        CursorStyle.Crosshair => 8,                      // crosshair
+        CursorStyle.ClosedHand => 17,                    // grabbing
+        CursorStyle.OpenHand => 16,                      // grab
+        CursorStyle.PointingHand => 4,                   // pointer
+        CursorStyle.ResizeLeft => 25,                    // w_resize
+        CursorStyle.ResizeRight => 18,                   // e_resize
+        CursorStyle.ResizeLeftRight => 26,               // ew_resize
+        CursorStyle.ResizeUp => 19,                      // n_resize
+        CursorStyle.ResizeDown => 22,                    // s_resize
+        CursorStyle.ResizeUpDown => 27,                  // ns_resize
+        CursorStyle.ResizeUpLeftDownRight => 29,         // nwse_resize
+        CursorStyle.ResizeUpRightDownLeft => 28,         // nesw_resize
+        CursorStyle.ResizeColumn => 30,                  // col_resize
+        CursorStyle.ResizeRow => 31,                     // row_resize
+        CursorStyle.IBeamCursorForVerticalLayout => 10,  // vertical_text
+        CursorStyle.OperationNotAllowed => 15,           // not_allowed
+        CursorStyle.DragLink => 11,                      // alias
+        CursorStyle.DragCopy => 12,                      // copy
+        CursorStyle.ContextualMenu => 2,                 // context_menu
+        CursorStyle.None => 1,
+    };
+
     /// <summary>Cursor names to try in order, from Rust's <c>cursor_style_to_icon_names</c>.</summary>
     internal static string[] CursorNames(CursorStyle style) => style switch
     {
@@ -805,6 +1068,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             try
             {
                 _keyboard.LoadKeymap(new ReadOnlySpan<byte>(data, (int)size));
+                UpdateKeyboardLayout();
             }
             finally
             {
@@ -825,6 +1089,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             _pending.Enqueue(new PendingEvent(window, PendingEventKind.ActiveChanged, Flag: true));
         }
+        UpdateIme();
     }
 
     internal void OnKeyboardLeave(uint serial, nint surface)
@@ -832,9 +1097,13 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         StopKeyRepeat();
         if (_keyboardWindow is { } window)
         {
+            _keyboard.ResetCompose();
+            _composePreedit = null;
+            _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.DeleteText)));
             _pending.Enqueue(new PendingEvent(window, PendingEventKind.ActiveChanged, Flag: false));
         }
         _keyboardWindow = null;
+        UpdateIme();
     }
 
     internal void OnKey(uint serial, uint time, uint key, uint state)
@@ -843,6 +1112,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         if (pressed)
         {
             LastInputSerial = serial;
+            _latestPress = (serial, _keyboardWindow?.Surface ?? 0);
         }
         if (_keyboardWindow is not { } window || !_keyboard.HasKeymap)
         {
@@ -857,6 +1127,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         window.Modifiers = _modifiers;
         if (pressed)
         {
+            keystroke = Compose(window, sym, keystroke);
             EnqueueInput(window, new KeyDownEvent(keystroke));
             if (_repeatRate > 0 && _keyboard.KeyRepeats(key))
             {
@@ -879,8 +1150,59 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         }
     }
 
+    /// <summary>
+    /// Dead keys and Compose sequences, as in Rust's wl_keyboard key handler: while composing the
+    /// partial sequence is marked text and the key types nothing; the final key carries the composed
+    /// character; a cancelled sequence types what it had and starts over with the new key.
+    /// </summary>
+    private Keystroke Compose(WaylandWindow window, uint sym, Keystroke keystroke)
+    {
+        if (!_keyboard.HasCompose)
+        {
+            return keystroke;
+        }
+        switch (_keyboard.FeedCompose(sym))
+        {
+            case ComposeStatus.Composing:
+                _composePreedit = _keyboard.ComposeUtf8() ?? WaylandKeyboard.UnderlyingDeadKey(sym);
+                _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.SetMarkedText, _composePreedit ?? "")));
+                return keystroke with { KeyChar = null };
+            case ComposeStatus.Composed:
+            {
+                _composePreedit = null;
+                string? composed = _keyboard.ComposeUtf8();
+                uint composedSym = _keyboard.ComposeKeySym();
+                return keystroke with
+                {
+                    KeyChar = composed,
+                    Key = composedSym != 0 ? WaylandKeyboard.KeySymName(composedSym) : keystroke.Key,
+                };
+            }
+            case ComposeStatus.Cancelled:
+            {
+                string? previous = _composePreedit;
+                _composePreedit = WaylandKeyboard.UnderlyingDeadKey(sym);
+                if (previous is not null)
+                {
+                    _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.InsertText, previous)));
+                }
+                if (_composePreedit is { } current)
+                {
+                    _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.SetMarkedText, current)));
+                }
+                // The cancelling key may start a new sequence.
+                _keyboard.FeedCompose(sym);
+                return keystroke;
+            }
+            case ComposeStatus.Nothing:
+                return keystroke;
+        }
+        return keystroke;
+    }
+
     internal void OnModifiers(uint serial, uint depressed, uint latched, uint locked, uint group)
     {
+        uint oldLayout = _keyboard.LayoutIndex;
         Modifiers modifiers = _keyboard.UpdateMask(depressed, latched, locked, group);
         if (modifiers != _modifiers)
         {
@@ -890,6 +1212,198 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 window.Modifiers = modifiers;
                 EnqueueInput(window, new ModifiersChangedEvent(modifiers));
             }
+        }
+        if (_keyboard.LayoutIndex != oldLayout)
+        {
+            UpdateKeyboardLayout();
+        }
+    }
+
+    /// <summary>Rust's <c>handle_keyboard_layout_change</c>, without a GPUI callback to call yet.</summary>
+    private void UpdateKeyboardLayout()
+    {
+        string name = _keyboard.HasKeymap ? _keyboard.LayoutName : KeyboardLayout.Unknown.Name;
+        if (name != _keyboardLayout.Name)
+        {
+            _keyboardLayout = name == KeyboardLayout.Unknown.Name ? KeyboardLayout.Unknown : new KeyboardLayout(name, name);
+        }
+    }
+
+    // ---- text-input-v3 ---------------------------------------------------------------------------
+
+    internal void OnTextInputEnter(nint surface)
+    {
+        _textInputSurface = surface;
+        UpdateIme();
+    }
+
+    internal void OnTextInputLeave(nint surface)
+    {
+        _textInputSurface = 0;
+        UpdateIme();
+    }
+
+    internal void OnTextInputPreedit(string? text, int cursorBegin, int cursorEnd)
+    {
+        _composing = true;
+        _imePreedit = text;
+        _imePreeditRange = text is null ? null : Utf8ByteRangeToUtf16(text, cursorBegin, cursorEnd);
+    }
+
+    /// <summary>
+    /// Committed text, applied right away as Rust does. One-byte (ASCII) commits become key presses so
+    /// key bindings still see characters an IME passed through; longer text is inserted.
+    /// </summary>
+    internal void OnTextInputCommit(string? text)
+    {
+        _composing = false;
+        if (_keyboardWindow is not { } window || text is null)
+        {
+            return;
+        }
+        if (Encoding.UTF8.GetByteCount(text) == 1)
+        {
+            EnqueueInput(window, new KeyDownEvent(new Keystroke(Modifiers.None, text, text)));
+        }
+        else
+        {
+            _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.InsertText, text)));
+        }
+    }
+
+    internal void OnTextInputDone(uint serial)
+    {
+        if (_keyboardWindow is not { } window)
+        {
+            return;
+        }
+        if (_imePreedit is { } text)
+        {
+            Range? range = _imePreeditRange;
+            _imePreedit = null;
+            _imePreeditRange = null;
+            _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.SetMarkedText, text, range)));
+            // The marked text moves the caret; tell the input method where once GPUI has applied it.
+            _imeRectanglePending = serial == _textInputCommits;
+        }
+        else
+        {
+            _composing = false;
+            _imePreeditRange = null;
+            _pending.Enqueue(new PendingEvent(window, PendingEventKind.Ime, Ime: new ImeInput(ImeInputKind.DeleteText)));
+        }
+    }
+
+    private bool _imeRectanglePending;
+
+    /// <summary>UTF-8 byte offsets (text-input-v3) → a UTF-16 range (GPUI); null when they don't fall on characters.</summary>
+    internal static Range? Utf8ByteRangeToUtf16(string text, int begin, int end)
+    {
+        if (begin < 0 || end < begin)
+        {
+            return null;
+        }
+        int? start = null, finish = null;
+        int bytes = 0, utf16 = 0;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            if (bytes == begin)
+            {
+                start ??= utf16;
+            }
+            if (bytes == end)
+            {
+                finish ??= utf16;
+            }
+            bytes += rune.Utf8SequenceLength;
+            utf16 += rune.Utf16SequenceLength;
+        }
+        if (bytes == begin)
+        {
+            start ??= utf16;
+        }
+        if (bytes == end)
+        {
+            finish ??= utf16;
+        }
+        return start is { } s && finish is { } f ? new Range(s, f) : null;
+    }
+
+    /// <summary>
+    /// Enables the text input while one of our windows has both keyboard and text-input focus and an
+    /// input handler (Rust's update_ime_enabled; GPUI has no query_accepts_text_input here, so a
+    /// handler means it accepts text).
+    /// </summary>
+    internal void UpdateIme()
+    {
+        bool wanted = _textInput != 0 && _textInputSurface != 0 && _keyboardWindow is { HasInputHandler: true } window
+            && window.Surface == _textInputSurface;
+        if (wanted != _imeEnabled)
+        {
+            SetImeEnabled(wanted);
+        }
+    }
+
+    /// <summary>Rust's enable_ime / disable_ime.</summary>
+    private void SetImeEnabled(bool enabled)
+    {
+        if (_textInput == 0)
+        {
+            return;
+        }
+        _imeEnabled = enabled;
+        if (enabled)
+        {
+            const uint contentHintNone = 0, contentPurposeNormal = 0;
+            _lastImeRectangle = null;
+            Proxy.Send(_textInput, Op.TextInputEnable);
+            Proxy.Send(_textInput, Op.TextInputSetContentType, WlArgument.UInt(contentHintNone), WlArgument.UInt(contentPurposeNormal));
+            if (_keyboardWindow?.ImeCandidateBounds() is { } area)
+            {
+                SendCursorRectangle(area);
+            }
+        }
+        else
+        {
+            _composing = false;
+            Proxy.Send(_textInput, Op.TextInputDisable);
+        }
+        CommitTextInput();
+    }
+
+    private void CommitTextInput()
+    {
+        Proxy.Send(_textInput, Op.TextInputCommit);
+        _textInputCommits++;
+    }
+
+    private void SendCursorRectangle(Bounds<Pixels> area)
+    {
+        _lastImeRectangle = area;
+        Proxy.Send(_textInput, Op.TextInputSetCursorRectangle, WlArgument.Int((int)area.Origin.X.Value), WlArgument.Int((int)area.Origin.Y.Value),
+            WlArgument.Int((int)area.Size.Width.Value), WlArgument.Int((int)area.Size.Height.Value));
+    }
+
+    /// <summary>
+    /// After a frame of the focused window: moves the input method's candidate window to the caret when
+    /// it changed (Rust's update_ime_position), and re-checks whether text input is wanted.
+    /// </summary>
+    internal void AfterFrame(WaylandWindow window)
+    {
+        if (window != _keyboardWindow)
+        {
+            return;
+        }
+        UpdateIme();
+        if (!_imeEnabled || _composePreedit is not null || window.ImeCandidateBounds() is not { } area)
+        {
+            return;
+        }
+        if (_imeRectanglePending || _lastImeRectangle != area)
+        {
+            _imeRectanglePending = false;
+            SendCursorRectangle(area);
+            CommitTextInput();
         }
     }
 
@@ -939,6 +1453,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     public ClipboardItem? ReadFromClipboard() => Clipboard.Read();
 
+    /// <summary>Sets the PRIMARY selection (middle-click paste), like Rust's <c>write_to_primary</c>.</summary>
+    public void WriteToPrimary(ClipboardItem item) => Clipboard.Write(WaylandSelection.Primary, item);
+
+    /// <summary>Reads the PRIMARY selection.</summary>
+    public ClipboardItem? ReadFromPrimary() => Clipboard.Read(WaylandSelection.Primary);
+
     public void OpenUrl(string url)
     {
         try
@@ -980,6 +1500,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             ReleaseSeat();
         }
+        DestroyTextInput();
         foreach (WaylandOutput output in _outputs)
         {
             output.Dispose();
@@ -993,7 +1514,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         Proxy.Destroy(Viewporter, 0);
         Proxy.Destroy(DecorationManager, 0);
         Proxy.Destroy(FractionalScaleManager, 0);
-        foreach (nint global in new[] { Compositor, Shm, DataDeviceManager, _registry })
+        Proxy.Destroy(Activation, Op.ActivationDestroy);
+        Proxy.Destroy(TextInputManager, Op.TextInputManagerDestroy);
+        Proxy.Destroy(CursorShapeManager, Op.CursorShapeManagerDestroy);
+        Proxy.Destroy(PrimarySelectionDeviceManager, Op.PrimarySelectionDeviceManagerDestroy);
+        Proxy.Destroy(BackgroundEffectManager, Op.BackgroundEffectManagerDestroy);
+        foreach (nint global in new[] { Compositor, Shm, DataDeviceManager, KdeBlurManager, _registry })
         {
             if (global != 0)
             {

@@ -65,16 +65,20 @@ public readonly record struct FontRun(int Length, FontId FontId);
 public readonly record struct ShapedGlyph(GlyphId Id, Point<Pixels> Position, int Index, bool IsEmoji);
 
 /// <summary>
-/// Glyphs of one font and one direction, in visual (left-to-right) order. In a right-to-left
-/// run the glyphs' <see cref="ShapedGlyph.Index"/> values decrease from left to right.
+/// Glyphs of one font and one bidi embedding level, in visual (left-to-right) order. In a
+/// right-to-left run the glyphs' <see cref="ShapedGlyph.Index"/> values decrease from left to right.
 /// </summary>
-public sealed class ShapedRun(FontId fontId, ShapedGlyph[] glyphs, TextDirection direction = TextDirection.LeftToRight)
+/// <param name="bidiLevel">The UAX #9 embedding level; defaults to 0 or 1 by <paramref name="direction"/>.</param>
+public sealed class ShapedRun(FontId fontId, ShapedGlyph[] glyphs, TextDirection direction = TextDirection.LeftToRight, byte? bidiLevel = null)
 {
     public FontId FontId { get; } = fontId;
 
     public ShapedGlyph[] Glyphs { get; } = glyphs;
 
     public TextDirection Direction { get; } = direction;
+
+    /// <summary>The run's resolved bidi embedding level (odd for right-to-left).</summary>
+    public byte BidiLevel { get; } = bidiLevel ?? (direction == TextDirection.RightToLeft ? (byte)1 : (byte)0);
 }
 
 /// <summary>The direction of a shaped run.</summary>
@@ -93,8 +97,19 @@ public sealed class LineLayout
     public Pixels Descent { get; init; }
     public ShapedRun[] Runs { get; init; } = [];
 
-    /// <summary>Length of the shaped text in UTF-16 code units.</summary>
+    /// <summary>
+    /// End of the shaped text in UTF-16 code units. For a whole line this is its length; for a
+    /// visual row of a wrapped line (<see cref="WrappedLine.Rows"/>) the row covers the logical
+    /// range [<see cref="Start"/>, <see cref="Length"/>) of the paragraph and glyph indices are
+    /// paragraph offsets.
+    /// </summary>
     public int Length { get; init; }
+
+    /// <summary>First UTF-16 offset covered by this layout (non-zero only for rows of wrapped lines).</summary>
+    public int Start { get; init; }
+
+    /// <summary>The paragraph's base direction (UAX #9 P2–P3, the first strong character).</summary>
+    public TextDirection ParagraphDirection { get; init; }
 
     public static LineLayout Empty(Pixels fontSize) => new() { FontSize = fontSize };
 
@@ -137,7 +152,7 @@ public sealed class LineLayout
             return Width;
         }
 
-        index = Math.Clamp(index, 0, Length);
+        index = Math.Clamp(index, Start, Length);
         // The cluster containing index: the largest cluster start at or before it.
         int cluster = -1;
         foreach (ShapedRun run in Runs)
@@ -166,7 +181,7 @@ public sealed class LineLayout
         if (!HasRightToLeft)
         {
             Pixels previousX = Pixels.Zero;
-            int previousIndex = 0;
+            int previousIndex = Start;
             foreach (ShapedRun run in Runs)
             {
                 foreach (ShapedGlyph glyph in run.Glyphs)
@@ -207,7 +222,7 @@ public sealed class LineLayout
         }
         if (previous is null)
         {
-            return 0;
+            return Start;
         }
         if (hit is null)
         {

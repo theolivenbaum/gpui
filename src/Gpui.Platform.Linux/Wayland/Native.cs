@@ -22,6 +22,7 @@ internal static unsafe partial class Wl
     [LibraryImport(Lib)] public static partial int wl_display_read_events(nint display);
     [LibraryImport(Lib)] public static partial int wl_display_dispatch_pending(nint display);
     [LibraryImport(Lib)] public static partial int wl_display_get_error(nint display);
+    [LibraryImport(Lib)] public static partial uint wl_display_get_protocol_error(nint display, WlInterface** iface, uint* id);
 
     /// <summary>The non-variadic marshaller (libwayland ≥ 1.20). <paramref name="args"/> holds one entry per signature argument.</summary>
     [LibraryImport(Lib)] public static partial nint wl_proxy_marshal_array_flags(nint proxy, uint opcode, WlInterface* iface, uint version, uint flags, WlArgument* args);
@@ -129,11 +130,27 @@ internal static unsafe partial class Xkb
     [LibraryImport(Lib)] public static partial uint xkb_state_key_get_utf32(nint state, uint key);
     [LibraryImport(Lib)] public static partial int xkb_state_mod_name_is_active(nint state, byte* name, int type);
     [LibraryImport(Lib)] public static partial int xkb_keysym_get_name(uint keysym, byte* buffer, nuint size);
+    [LibraryImport(Lib)] public static partial uint xkb_state_serialize_layout(nint state, int components);
+    [LibraryImport(Lib)] public static partial uint xkb_keymap_num_layouts(nint keymap);
+    [LibraryImport(Lib)] public static partial byte* xkb_keymap_layout_get_name(nint keymap, uint layout);
+
+    // xkbcommon-compose: dead keys and Compose sequences from the locale's Compose file.
+    [LibraryImport(Lib)] public static partial nint xkb_compose_table_new_from_locale(nint context, byte* locale, int flags);
+    [LibraryImport(Lib)] public static partial void xkb_compose_table_unref(nint table);
+    [LibraryImport(Lib)] public static partial nint xkb_compose_state_new(nint table, int flags);
+    [LibraryImport(Lib)] public static partial void xkb_compose_state_unref(nint state);
+    [LibraryImport(Lib)] public static partial int xkb_compose_state_feed(nint state, uint keysym);
+    [LibraryImport(Lib)] public static partial void xkb_compose_state_reset(nint state);
+    [LibraryImport(Lib)] public static partial int xkb_compose_state_get_status(nint state);
+    [LibraryImport(Lib)] public static partial int xkb_compose_state_get_utf8(nint state, byte* buffer, nuint size);
+    [LibraryImport(Lib)] public static partial uint xkb_compose_state_get_one_sym(nint state);
 
     public const int KeymapFormatTextV1 = 1;
     public const int StateModsEffective = 1 << 3;
     public const int KeyDown = 1;
     public const int KeyUp = 0;
+    public const int StateLayoutEffective = 1 << 7;
+    public const int ComposeNothing = 0, ComposeComposing = 1, ComposeComposed = 2, ComposeCancelled = 3;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct XkbRuleNames
@@ -178,6 +195,8 @@ internal static unsafe partial class Posix
     public const short POLLERR = 8;
     public const short POLLHUP = 16;
     public const int EAGAIN = 11;
+    public const int EPIPE = 32;
+    public const int EPROTO = 71;
     public const int EINTR = 4;
     public static readonly void* MAP_FAILED = (void*)-1;
 

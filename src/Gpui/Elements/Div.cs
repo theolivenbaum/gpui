@@ -501,6 +501,8 @@ public partial class Div : Element, IStyled
         Action<bool, Window, App>? hoverListener = _hoverListener;
         if (state is not null || hoverListener is not null)
         {
+            // Like GPUI, a hover change notifies the view that painted this div, so cached views redraw.
+            EntityId? currentView = window.CurrentView;
             bool wasHovered = state?.Hovered ?? hitbox.IsHovered(window);
             if (state is not null)
             {
@@ -526,7 +528,14 @@ public partial class Div : Element, IStyled
                 hoverListener?.Invoke(hovered, w, cx);
                 if (hasHoverStyle)
                 {
-                    w.Refresh();
+                    if (currentView is { } view)
+                    {
+                        cx.Notify(view);
+                    }
+                    else
+                    {
+                        w.Refresh();
+                    }
                 }
             });
         }

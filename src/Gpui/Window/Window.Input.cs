@@ -26,17 +26,17 @@ public sealed partial class Window
         {
             ViewportSize = size;
             ScaleFactor = scale;
-            Invalidate();
+            Refresh();
         };
         callbacks.ActiveStatusChange = active =>
         {
             IsActive = active;
-            Invalidate();
+            Refresh();
         };
         callbacks.HoverStatusChange = _ => Invalidate();
         callbacks.ShouldClose = () => true;
         callbacks.Close = () => _app.Updating(() => _app.RemoveWindow(Id));
-        callbacks.AppearanceChanged = Invalidate;
+        callbacks.AppearanceChanged = Refresh;
         callbacks.HitTestWindowControl = () => WindowControlAreaAt(PlatformWindow.MousePosition);
     }
 
@@ -98,7 +98,8 @@ public sealed partial class Window
         _renderedFrame.ComputeHitTest(MousePosition);
         if (!_previousHitTest.SameAs(_renderedFrame.HitTest))
         {
-            // Hover changed: elements with hover styles need to repaint.
+            // Hover changed: the views owning hitboxes that were entered or left render again.
+            MarkHoverChangedViews(_previousHitTest, _renderedFrame.HitTest);
             Invalidate();
             UpdateCursorStyle();
         }
@@ -164,7 +165,7 @@ public sealed partial class Window
         _focusedId = handle.Id;
         FocusedHandle = handle;
         ResolveFocusPath(_renderedFrame);
-        Invalidate();
+        Refresh();
     }
 
     public void Blur()
@@ -172,7 +173,7 @@ public sealed partial class Window
         _focusedId = null;
         FocusedHandle = null;
         _renderedFrame.FocusPath.Clear();
-        Invalidate();
+        Refresh();
     }
 
     internal bool FocusPathContains(FocusId id) => CurrentFrameForQueries.FocusPath.Contains(id);
@@ -401,7 +402,7 @@ public sealed partial class Window
     {
         if (focus.IsFocused(this))
         {
-            _nextFrame.InputHandler = handler;
+            _nextFrame.InputHandlers.Add(handler);
         }
     }
 

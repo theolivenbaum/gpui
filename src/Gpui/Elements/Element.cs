@@ -284,9 +284,17 @@ public sealed class AnyView : IIntoElement
     public static AnyView From<TView>(Entity<TView> view) where TView : class, IRender<TView> =>
         new(view.ToAny(), ViewRenderer<TView>.Instance);
 
-    public Element IntoElement() => new ViewElement(this);
+    public Element IntoElement() => ViewElement.Create(Entity, Renderer, null);
 
-    private sealed class ViewRenderer<TView> : IViewRenderer where TView : class, IRender<TView>
+    /// <summary>
+    /// Embeds this view laid out at <paramref name="style"/>, reusing the output of the previous
+    /// frame unless the view was notified since it was rendered (or <see cref="Window.Refresh"/>
+    /// was called, or its bounds, content mask, text style, rem size or scale changed). Caching
+    /// needs a size from the style: the view is not measured from its contents.
+    /// </summary>
+    public Element Cached(StyleRefinement style) => ViewElement.Create(Entity, Renderer, style);
+
+    internal sealed class ViewRenderer<TView> : IViewRenderer where TView : class, IRender<TView>
     {
         public static readonly ViewRenderer<TView> Instance = new();
 
@@ -295,27 +303,172 @@ public sealed class AnyView : IIntoElement
     }
 }
 
-/// <summary>Renders a view's element tree during layout and records that the window shows it.</summary>
-internal sealed class ViewElement(AnyView view) : Element
+/// <summary>
+/// Renders a view's element tree and records that the window shows it. A cached view (with a
+/// style) is laid out from the style alone and renders in prepaint, or replays its previous output.
+/// Port of GPUI's <c>ViewElement</c> (view.rs, window/replay.rs).
+/// </summary>
+internal sealed class ViewElement : Element
 {
+    private AnyEntity _entity;
+    private IViewRenderer? _renderer;
+    private StyleRefinement? _cachedStyle;
     private Element? _child;
 
-    public override ElementId? Id => ElementId.ForView(view.Entity.Id);
+    /// <summary>Rents a view element from the frame's arena (no allocation in steady state).</summary>
+    public static ViewElement Create(AnyEntity entity, IViewRenderer renderer, StyleRefinement? cachedStyle)
+    {
+        ViewElement element = ElementArena.Rent<ViewElement>();
+        element._entity = entity;
+        element._renderer = renderer;
+        element._cachedStyle = cachedStyle;
+        return element;
+    }
+
+    public override ElementId? Id => ElementId.ForView(_entity.Id);
+
+    protected override void Reset()
+    {
+        base.Reset();
+        _entity = default;
+        _renderer = null;
+        _cachedStyle = null;
+        _child = null;
+    }
+
+    internal override void ReturnToPool()
+    {
+        Reset();
+        ElementArena.Pool<ViewElement>.Items.Push(this);
+    }
+
+    private Element RenderView(Window window, App cx) => _renderer!.Render(_entity, window, cx).IntoElement();
 
     protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
     {
-        window.RecordRenderedView(view.Entity.Id);
-        _child = window.WithRenderingView(view.Entity.Id, () => view.Renderer.Render(view.Entity, window, cx).IntoElement());
+        EntityId entity = _entity.Id;
+        window.RecordRenderedView(entity);
+        if (_cachedStyle is not null)
+        {
+            _child = null;
+            Style style = Style.Default;
+            style.Refine(_cachedStyle);
+            return window.RequestLayout(style, []);
+        }
+        window.PushRenderingView(entity);
+        try
+        {
+            _child = RenderView(window, cx);
+        }
+        finally
+        {
+            window.PopRenderingView();
+        }
         return _child.RequestLayoutInternal(window, cx);
     }
 
-    protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx) => _child!.PrepaintInternal(window, cx);
+    protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        EntityId entity = _entity.Id;
+        window.PushRenderingView(entity);
+        try
+        {
+            if (_cachedStyle is null)
+            {
+                _child!.PrepaintInternal(window, cx);
+                return;
+            }
+            GlobalElementId globalId = id!.Value;
+            var key = new ViewCacheKey(bounds, window.ContentMask, window.TextStyle(), window.RemSize, window.ScaleFactor);
+            CachedViewState? state = window.GetElementState<CachedViewState>(globalId);
+            ulong previousDraw = window.DrawGeneration - 1;
+            if (state is not null
+                && state.PrepaintDraw == previousDraw
+                && state.PaintDraw == previousDraw
+                && state.Key == key
+                && !window.IsViewDirty(entity)
+                && !window.IsRefreshing)
+            {
+                PrepaintIndex reuseStart = window.CurrentPrepaintIndex();
+                window.ReusePrepaint(state.PrepaintStart, state.PrepaintEnd);
+                state.PrepaintStart = reuseStart;
+                state.PrepaintEnd = window.CurrentPrepaintIndex();
+                state.PrepaintDraw = window.DrawGeneration;
+                window.SetElementState(globalId, state);
+                return;
+            }
 
-    protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx) => _child!.PaintInternal(window, cx);
+            state ??= new CachedViewState();
+            // The state is stored first, so it isn't inside the range the view records.
+            window.SetElementState(globalId, state);
+            PrepaintIndex start = window.CurrentPrepaintIndex();
+            Element child = RenderView(window, cx);
+            child.LayoutAsRoot(new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.Definite(bounds.Size.Height)), window, cx);
+            // The bounds include the current element offset, which prepaint applies again.
+            child.PrepaintAt(bounds.Origin - window.ElementOffset, window, cx);
+            _child = child;
+            state.Key = key;
+            state.PrepaintStart = start;
+            state.PrepaintEnd = window.CurrentPrepaintIndex();
+            state.PrepaintDraw = window.DrawGeneration;
+        }
+        finally
+        {
+            window.PopRenderingView();
+        }
+    }
+
+    protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+    {
+        window.PushRenderingView(_entity.Id);
+        try
+        {
+            if (_cachedStyle is null)
+            {
+                _child!.PaintInternal(window, cx);
+                return;
+            }
+            GlobalElementId globalId = id!.Value;
+            CachedViewState state = window.GetElementState<CachedViewState>(globalId)!;
+            // Stored again during paint so a cached ancestor replaying its paint finds this view's
+            // state in its range and moves the recorded indices along with it.
+            window.SetElementState(globalId, state);
+            PaintIndex start = window.CurrentPaintIndex();
+            if (_child is { } child)
+            {
+                child.PaintInternal(window, cx);
+                state.PaintOpacity = window.ElementOpacity;
+            }
+            else
+            {
+                window.ReusePaint(state.PaintStart, state.PaintEnd);
+                if (state.PaintOpacity != window.ElementOpacity)
+                {
+                    // The replayed output was painted at another inherited opacity: draw it again
+                    // next frame (GPUI requests an animation frame here).
+                    window.MarkViewNotified(_entity.Id);
+                }
+            }
+            state.PaintStart = start;
+            state.PaintEnd = window.CurrentPaintIndex();
+            state.PaintDraw = window.DrawGeneration;
+        }
+        finally
+        {
+            window.PopRenderingView();
+        }
+    }
 }
 
 public static class ViewExtensions
 {
     /// <summary>Uses a view entity as a child element.</summary>
     public static AnyView AsView<TView>(this Entity<TView> view) where TView : class, IRender<TView> => AnyView.From(view);
+
+    /// <summary>
+    /// Uses a view entity as a cached child element laid out at <paramref name="style"/> (GPUI's
+    /// <c>Entity::cached</c>): its output is reused until it's notified. See <see cref="AnyView.Cached"/>.
+    /// </summary>
+    public static Element Cached<TView>(this Entity<TView> view, StyleRefinement style) where TView : class, IRender<TView> =>
+        ViewElement.Create(view.ToAny(), AnyView.ViewRenderer<TView>.Instance, style);
 }

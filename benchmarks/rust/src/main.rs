@@ -3,7 +3,7 @@
 use std::{borrow::Cow, sync::Arc, time::{Duration, Instant}};
 
 use gpui::{
-    div, prelude::*, px, rgb, size, Context, Font, FontRun, GlyphId, IntoElement, PlatformTextSystem,
+    div, prelude::*, px, rgb, size, Context, Entity, Font, StyleRefinement, FontRun, GlyphId, IntoElement, PlatformTextSystem,
     Render, RenderGlyphParams, Window, TestAppContext, TestDispatcher, point,
 };
 use gpui_renderer_wgpu::CosmicTextSystem;
@@ -144,6 +144,29 @@ impl Render for Labels {
     }
 }
 
+struct LabelRow {
+    index: usize,
+}
+
+impl Render for LabelRow {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().gap_2().child(format!("Row {}", self.index)).child("The quick brown fox jumps over the lazy dog.")
+    }
+}
+
+/// The rows of `Labels` as cached views: the root re-renders, every row replays its last frame.
+struct CachedLabels {
+    rows: Vec<Entity<LabelRow>>,
+}
+
+impl Render for CachedLabels {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().flex().flex_col().size_full().font_family("IBM Plex Sans").text_size(px(14.)).children(
+            self.rows.iter().map(|row| row.clone().cached(StyleRefinement::default().w_full().h(px(23.)).flex_shrink_0())),
+        )
+    }
+}
+
 fn frame_bench<V: Render + 'static>(name: &str, text_system: Arc<dyn PlatformTextSystem>, make: impl FnOnce() -> V + 'static) {
     let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
     cx.disable_accessibility();
@@ -202,5 +225,17 @@ fn main() {
 
     frame_bench("frame/boxes_1000", text.clone(), || Boxes { count: 1000 });
     frame_bench("frame/labels_200", text.clone(), || Labels { count: 200 });
+    {
+        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text.clone());
+        cx.disable_accessibility();
+        let window = cx.add_window(|_, cx| CachedLabels {
+            rows: (0..200).map(|index| cx.new(|_| LabelRow { index })).collect(),
+        });
+        let view = window.root(&mut cx).unwrap();
+        cx.run_until_parked();
+        bench("frame/labels_200_cached", || {
+            cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
+        });
+    }
     let _ = size(px(1.), px(1.));
 }

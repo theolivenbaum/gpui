@@ -7,12 +7,14 @@ namespace Gpui.Platform.Linux.Wayland;
 /// <summary>
 /// An xdg_toplevel presenting software-rendered frames through wl_shm buffers. Frames are paced by
 /// wl_surface.frame callbacks: GPUI is asked for a new frame only once the compositor has consumed
-/// the previous one. Port of <c>wayland/window.rs</c> without the GPU renderer and client-side decorations.
+/// the previous one. With <c>GPUI_RENDERER=vulkan</c> frames go through a <c>VK_KHR_wayland_surface</c>
+/// swapchain instead (<see cref="WaylandVulkanPresenter"/>). Port of <c>wayland/window.rs</c> without
+/// client-side decorations.
 /// </summary>
 /// <remarks>
-/// TODO(port): a Vulkan renderer; xdg-activation for <see cref="Activate"/>; client-side decorations
-/// (resize edges, window menu) when the compositor has no xdg-decoration; popups and layer-shell windows;
-/// text-input-v3 IME; damage tracking.
+/// TODO(port): client-side decorations (resize edges, window menu) when the compositor has no
+/// xdg-decoration; popups and layer-shell windows; damage tracking; changing the background
+/// appearance after creation (GPUI has no API for it yet).
 /// </remarks>
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class WaylandWindow : IPlatformWindow
@@ -47,6 +49,14 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     private uint _fractionalScale120;
     private Size<Pixels> _appliedViewport;
     private CursorStyle _cursor = CursorStyle.Arrow;
+    private IPlatformInputHandler? _inputHandler;
+    private WaylandVulkanPresenter? _vulkan;
+    private readonly string? _appId;
+    private readonly WindowBackgroundAppearance _background;
+    private nint _kdeBlur;
+    private nint _backgroundEffect;
+    private Size<Pixels> _blurSize;
+    private readonly List<nint> _activationTokens = [];
 
     public WaylandWindow(WaylandPlatform platform, WindowParams options)
     {
@@ -59,6 +69,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             _renderer.ClearColor = 0;
         }
         _resizable = options.Options.IsResizable;
+        _appId = options.Options.AppId;
+        _background = options.Options.WindowBackground;
 
         _surface = Proxy.Create(platform.Compositor, Op.CompositorCreateSurface, Protocol.Surface, WlArgument.NewId);
         Proxy.AddListener(_surface, Listeners.Surface, _self);
@@ -109,6 +121,16 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         else if (options.Options.WindowBounds is { Kind: WindowBoundsKind.Fullscreen })
         {
             Proxy.Send(_toplevel, Op.XdgToplevelSetFullscreen, WlArgument.Ptr(0));
+        }
+
+        UpdateBlur();
+        if (platform.UseVulkan)
+        {
+            _vulkan = WaylandVulkanPresenter.TryCreate(platform.Display, _surface);
+            if (_vulkan is not null && _format == ShmFormat.Argb8888)
+            {
+                _vulkan.ClearColor = 0;
+            }
         }
 
         // The initial commit carries no buffer; the compositor answers with the first configure,
@@ -162,7 +184,22 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public bool IsHovered { get; internal set; }
 
-    public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
+    public IPlatformAtlas SpriteAtlas => _vulkan?.Atlas ?? _renderer.Atlas;
+
+    /// <summary>True while frames are presented through Vulkan.</summary>
+    internal bool UsesVulkan => _vulkan is not null;
+
+    /// <summary>Activation tokens requested and not yet answered (tests).</summary>
+    internal int PendingActivationTokens => _activationTokens.Count;
+
+    /// <summary>Tokens this window passed to xdg_activation_v1.activate (tests).</summary>
+    internal int ActivationRequests { get; private set; }
+
+    internal bool HasBlur => _kdeBlur != 0 || _backgroundEffect != 0;
+
+    internal bool HasInputHandler => _inputHandler is not null;
+
+    internal IPlatformInputHandler? InputHandler => _inputHandler;
 
     public void SetTitle(string title)
     {
@@ -172,9 +209,109 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
     }
 
+    /// <summary>
+    /// Asks for focus through xdg-activation (Rust's <c>activate</c>): a token naming the latest press
+    /// and the surface it went to, then <c>activate</c> with it once the compositor hands it out.
+    /// Without a recent press the compositor may only mark the window as wanting attention.
+    /// </summary>
     public void Activate()
     {
-        // TODO(port): xdg_activation_v1 with a token from the last input serial.
+        nint activation = _platform.Activation;
+        if (activation == 0 || _disposed)
+        {
+            return;
+        }
+        nint token = Proxy.Create(activation, Op.ActivationGetActivationToken, Protocol.ActivationToken, WlArgument.NewId);
+        Proxy.AddListener(token, Listeners.ActivationToken, _self);
+        _activationTokens.Add(token);
+        if (_appId is not null)
+        {
+            Proxy.SendString(token, Op.ActivationTokenSetAppId, _appId);
+        }
+        if (_platform.ActivationContext is { } press && _platform.Seat != 0)
+        {
+            Proxy.Send(token, Op.ActivationTokenSetSerial, WlArgument.UInt(press.Serial), WlArgument.Ptr(_platform.Seat));
+            Proxy.Send(token, Op.ActivationTokenSetSurface, WlArgument.Ptr(press.Surface));
+        }
+        else
+        {
+            Proxy.Send(token, Op.ActivationTokenSetSurface, WlArgument.Ptr(_surface));
+        }
+        Proxy.Send(token, Op.ActivationTokenCommit);
+        _platform.Flush();
+    }
+
+    /// <summary>Activates with a token from elsewhere (the launcher's <c>XDG_ACTIVATION_TOKEN</c>).</summary>
+    internal void ActivateWithToken(string token)
+    {
+        if (_platform.Activation != 0 && !_disposed)
+        {
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes(token + "\0");
+            fixed (byte* p = bytes)
+            {
+                // SAFETY: p is NUL-terminated and alive for the call; libwayland copies it.
+                Proxy.Send(_platform.Activation, Op.ActivationActivate, WlArgument.Ptr((nint)p), WlArgument.Ptr(_surface));
+            }
+            ActivationRequests++;
+            _platform.Flush();
+        }
+    }
+
+    internal void OnActivationTokenDone(nint token, string value)
+    {
+        _activationTokens.Remove(token);
+        Proxy.Destroy(token, Op.ActivationTokenDestroy);
+        ActivateWithToken(value);
+    }
+
+    /// <summary>Asks the compositor to draw decorations or not (zxdg_toplevel_decoration_v1.set_mode).</summary>
+    public void RequestDecorations(WindowDecorations decorations)
+    {
+        if (_decoration != 0)
+        {
+            Proxy.Send(_decoration, Op.ToplevelDecorationSetMode, WlArgument.UInt(decorations == WindowDecorations.Client ? 1u : 2u));
+            _platform.Flush();
+        }
+        else
+        {
+            // No xdg-decoration: the client always draws its own.
+            ServerSideDecorations = false;
+        }
+        RequestFrame();
+    }
+
+    /// <summary>
+    /// Blurred backgrounds: ext-background-effect-v1 when present, else KDE's blur protocol (as Rust's
+    /// update_window). The blur region follows the window size.
+    /// </summary>
+    private void UpdateBlur()
+    {
+        if (_background != WindowBackgroundAppearance.Blurred || _disposed)
+        {
+            return;
+        }
+        if (_platform.BackgroundEffectManager != 0)
+        {
+            if (_backgroundEffect == 0)
+            {
+                _backgroundEffect = Proxy.Create(_platform.BackgroundEffectManager, Op.BackgroundEffectManagerGetBackgroundEffect,
+                    Protocol.BackgroundEffectSurface, WlArgument.NewId, WlArgument.Ptr(_surface));
+            }
+            if (_blurSize != _size)
+            {
+                _blurSize = _size;
+                nint region = Proxy.Create(_platform.Compositor, Op.CompositorCreateRegion, Protocol.Region, WlArgument.NewId);
+                Proxy.Send(region, Op.RegionAdd, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int((int)_size.Width.Value), WlArgument.Int((int)_size.Height.Value));
+                Proxy.Send(_backgroundEffect, Op.BackgroundEffectSurfaceSetBlurRegion, WlArgument.Ptr(region));
+                Proxy.Destroy(region, Op.RegionDestroy);
+            }
+        }
+        else if (_platform.KdeBlurManager != 0 && _kdeBlur == 0)
+        {
+            // A null region blurs the whole surface.
+            _kdeBlur = Proxy.Create(_platform.KdeBlurManager, Op.KdeBlurManagerCreate, Protocol.KdeBlur, WlArgument.NewId, WlArgument.Ptr(_surface));
+            Proxy.Send(_kdeBlur, Op.KdeBlurCommit);
+        }
     }
 
     public void Minimize() => Proxy.Send(_toplevel, Op.XdgToplevelSetMinimized);
@@ -283,7 +420,83 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public void SetInputHandler(IPlatformInputHandler? handler)
     {
-        // TODO(port): zwp_text_input_v3 for IME composition.
+        _inputHandler = handler;
+        _platform.UpdateIme();
+    }
+
+    /// <summary>Dispatches input and, for unhandled key presses, types the key's character (Rust's handle_input).</summary>
+    internal void HandleInput(PlatformInput input)
+    {
+        DispatchEventResult? result = Callbacks.Input?.Invoke(input);
+        if (result is { Propagate: false })
+        {
+            return;
+        }
+        // Only shift may be held when typing text.
+        if (input is KeyDownEvent keyDown && (keyDown.Keystroke.Modifiers & ~Modifiers.Shift) == 0
+            && keyDown.Keystroke.KeyChar is { } keyChar && _inputHandler is { } handler)
+        {
+            handler.ReplaceTextInRange(null, keyChar);
+        }
+    }
+
+    /// <summary>Applies input method or Compose output to the input handler (Rust's ImeInput::dispatch).</summary>
+    internal void HandleIme(ImeInput ime)
+    {
+        if (_inputHandler is not { } handler)
+        {
+            return;
+        }
+        switch (ime.Kind)
+        {
+            case ImeInputKind.InsertText:
+                handler.ReplaceTextInRange(null, ime.Text);
+                break;
+            case ImeInputKind.SetMarkedText:
+                handler.ReplaceAndMarkTextInRange(null, ime.Text, ime.Selection);
+                break;
+            case ImeInputKind.UnmarkText:
+                handler.UnmarkText();
+                break;
+            case ImeInputKind.DeleteText:
+                if (handler.MarkedTextRange() is { } marked)
+                {
+                    handler.ReplaceTextInRange(marked, "");
+                }
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Where the input method's candidate window goes (Rust's <c>ime_candidate_bounds</c>): the start of
+    /// the composing text on the caret's line, else the caret.
+    /// </summary>
+    internal Bounds<Pixels>? ImeCandidateBounds()
+    {
+        if (_inputHandler is not { } handler || handler.SelectedTextRange() is not { } selection)
+        {
+            return null;
+        }
+        if (handler.MarkedTextRange() is { } marked)
+        {
+            int markedStart = marked.Start.Value;
+            int lineStart = markedStart;
+            int caret = selection.Range.End.Value;
+            if (handler.BoundsForRange(new Range(caret, caret)) is { } caretBounds)
+            {
+                for (int i = caret - 1; i >= markedStart; i--)
+                {
+                    if (handler.BoundsForRange(new Range(i, i)) is { } b && Math.Abs(b.Origin.Y.Value - caretBounds.Origin.Y.Value) > 0.1f)
+                    {
+                        lineStart = i + 1;
+                        break;
+                    }
+                }
+            }
+            return handler.BoundsForRange(new Range(lineStart, lineStart));
+        }
+        int offset = selection.Reversed ? selection.Range.Start.Value : selection.Range.End.Value;
+        return handler.BoundsForRange(new Range(offset, offset));
     }
 
     /// <summary>True when the event loop should not block: a frame can be produced or a configure needs committing.</summary>
@@ -300,6 +513,10 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         {
             _frameRequested = false;
             Callbacks.RequestFrame?.Invoke();
+            if (!_disposed)
+            {
+                _platform.AfterFrame(this);
+            }
         }
         if (_needsCommit && !_disposed)
         {
@@ -318,6 +535,26 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         float scale = ScaleFactor;
         int width = Math.Max(1, (int)MathF.Round(_size.Width.Value * scale));
         int height = Math.Max(1, (int)MathF.Round(_size.Height.Value * scale));
+        if (_vulkan is { } vulkan)
+        {
+            ApplyBufferScale();
+            // Ask for the next frame callback before Vulkan commits, so it belongs to that commit.
+            _frameCallback = Proxy.Create(_surface, Op.SurfaceFrame, Protocol.Callback, WlArgument.NewId);
+            Proxy.AddListener(_frameCallback, Listeners.FrameCallback, _self);
+            if (vulkan.TryDraw(scene, width, height))
+            {
+                _needsCommit = false;
+                CommittedFrames++;
+                return;
+            }
+            // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
+            Wl.wl_proxy_destroy(_frameCallback);
+            _frameCallback = 0;
+            vulkan.Dispose();
+            _vulkan = null;
+            _frameRequested = true;
+            return;
+        }
         if (_framebuffer.Width != width || _framebuffer.Height != height)
         {
             _framebuffer.Resize(width, height);
@@ -333,6 +570,29 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
         _framebuffer.Pixels.CopyTo(buffer.Pixels);
 
+        ApplyBufferScale();
+
+        Proxy.Send(_surface, Op.SurfaceAttach, WlArgument.Ptr(buffer.Proxy), WlArgument.Int(0), WlArgument.Int(0));
+        if (Wl.wl_proxy_get_version(_surface) >= 4)
+        {
+            Proxy.Send(_surface, Op.SurfaceDamageBuffer, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(width), WlArgument.Int(height));
+        }
+        else
+        {
+            Proxy.Send(_surface, Op.SurfaceDamage, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(int.MaxValue), WlArgument.Int(int.MaxValue));
+        }
+        _frameCallback = Proxy.Create(_surface, Op.SurfaceFrame, Protocol.Callback, WlArgument.NewId);
+        Proxy.AddListener(_frameCallback, Listeners.FrameCallback, _self);
+        Proxy.Send(_surface, Op.SurfaceCommit);
+        buffer.Busy = true;
+        _needsCommit = false;
+        LastCommittedBuffer = buffer;
+        CommittedFrames++;
+    }
+
+    /// <summary>Sets the buffer scale (integer scale) or viewport destination (fractional) for the next commit.</summary>
+    private void ApplyBufferScale()
+    {
         if (_viewport != 0 && _fractionalScale120 != 0)
         {
             if (_appliedBufferScale != 1 && Wl.wl_proxy_get_version(_surface) >= 3)
@@ -351,23 +611,6 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             Proxy.Send(_surface, Op.SurfaceSetBufferScale, WlArgument.Int(_bufferScale));
             _appliedBufferScale = _bufferScale;
         }
-
-        Proxy.Send(_surface, Op.SurfaceAttach, WlArgument.Ptr(buffer.Proxy), WlArgument.Int(0), WlArgument.Int(0));
-        if (Wl.wl_proxy_get_version(_surface) >= 4)
-        {
-            Proxy.Send(_surface, Op.SurfaceDamageBuffer, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(width), WlArgument.Int(height));
-        }
-        else
-        {
-            Proxy.Send(_surface, Op.SurfaceDamage, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int(int.MaxValue), WlArgument.Int(int.MaxValue));
-        }
-        _frameCallback = Proxy.Create(_surface, Op.SurfaceFrame, Protocol.Callback, WlArgument.NewId);
-        Proxy.AddListener(_frameCallback, Listeners.FrameCallback, _self);
-        Proxy.Send(_surface, Op.SurfaceCommit);
-        buffer.Busy = true;
-        _needsCommit = false;
-        LastCommittedBuffer = buffer;
-        CommittedFrames++;
     }
 
     private ShmBuffer? AcquireBuffer(int width, int height)
@@ -452,6 +695,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         {
             _size = size;
             _platform.Enqueue(new PendingEvent(this, PendingEventKind.Resize));
+            UpdateBlur();
         }
     }
 
@@ -523,6 +767,16 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
         _disposed = true;
         _platform.ForgetWindow(this);
+        _vulkan?.Dispose();
+        _vulkan = null;
+        foreach (nint token in _activationTokens)
+        {
+            Proxy.Destroy(token, Op.ActivationTokenDestroy);
+        }
+        _activationTokens.Clear();
+        Proxy.Destroy(_backgroundEffect, Op.BackgroundEffectSurfaceDestroy);
+        Proxy.Destroy(_kdeBlur, Op.KdeBlurRelease);
+        _backgroundEffect = _kdeBlur = 0;
         if (_frameCallback != 0)
         {
             Wl.wl_proxy_destroy(_frameCallback);

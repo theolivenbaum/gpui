@@ -94,6 +94,27 @@ internal sealed class DispatchNode
     }
 }
 
+/// <summary>A view rendered inside <see cref="Parent"/> (null for the root), linked to the view's previous edge.</summary>
+internal readonly record struct ViewEdge(EntityId View, EntityId? Parent, int PreviousOfView);
+
+/// <summary>
+/// An element drawn after the main tree (GPUI's <c>DeferredDraw</c>). A reused cached view
+/// carries its deferred draws over with no element, replaying the recorded ranges instead.
+/// </summary>
+internal struct DeferredDraw
+{
+    public Element? Element;
+    public int Priority;
+    public Point<Pixels> Offset;
+    public TextStyle TextStyle;
+    public GlobalElementId[] IdStack;
+    public EntityId? View;
+    public PrepaintIndex PrepaintStart;
+    public PrepaintIndex PrepaintEnd;
+    public PaintIndex PaintStart;
+    public PaintIndex PaintEnd;
+}
+
 /// <summary>Everything one frame recorded: the scene plus what's needed to dispatch events to it.</summary>
 internal sealed class Frame : IDisposable
 {
@@ -101,10 +122,25 @@ internal sealed class Frame : IDisposable
 
     public Scene Scene { get; } = new();
     public List<Hitbox> Hitboxes { get; } = [];
+
+    /// <summary>The view that inserted each hitbox (parallel to <see cref="Hitboxes"/>), redrawn when its hover changes.</summary>
+    public List<EntityId?> HitboxOwners { get; } = [];
     public List<MouseListener> MouseListeners { get; } = [];
     public List<(HitboxId Hitbox, CursorStyle Style)> CursorStyles { get; } = [];
     public Dictionary<(GlobalElementId, Type), object> ElementStates { get; } = [];
     public HashSet<EntityId> RenderedViews { get; } = [];
+
+    /// <summary>Each rendered view and the view it was rendered in, append-only (GPUI's dispatch tree view ids).</summary>
+    public List<ViewEdge> ViewEdges { get; } = [];
+
+    /// <summary>The latest <see cref="ViewEdges"/> entry of each view; entries link to the view's earlier ones.</summary>
+    public Dictionary<EntityId, int> ViewEdgeHeads { get; } = [];
+
+    /// <summary>Element state keys written this frame, in order (GPUI's <c>accessed_element_states</c>).</summary>
+    public List<(GlobalElementId Id, Type Type)> AccessedElementStates { get; } = [];
+
+    /// <summary>Draws deferred to after the main tree, with the ranges they recorded.</summary>
+    public List<DeferredDraw> DeferredDraws { get; } = [];
     public HitTest HitTest { get; } = new();
     public List<DispatchNode> DispatchNodes { get; } = [];
     public Dictionary<FocusId, int> FocusableNodes { get; } = [];
@@ -114,8 +150,11 @@ internal sealed class Frame : IDisposable
     /// <summary>Elements created while this frame was drawn; recycled when the frame is cleared.</summary>
     public ElementArena Elements { get; } = new();
 
-    /// <summary>The focused element's text input handler, registered during paint.</summary>
-    public IInputHandler? InputHandler { get; set; }
+    /// <summary>The focused element's text input handler, registered during paint (the last one wins).</summary>
+    public IInputHandler? InputHandler => InputHandlers.Count > 0 ? InputHandlers[^1] : null;
+
+    /// <summary>Every input handler registered during paint, append-only so cached views can replay theirs.</summary>
+    public List<IInputHandler> InputHandlers { get; } = [];
 
     public TabStopMap TabStops { get; } = new();
 
@@ -126,9 +165,14 @@ internal sealed class Frame : IDisposable
         WindowControlHitboxes.Clear();
         TabStops.Clear();
         Elements.Release();
-        InputHandler = null;
+        InputHandlers.Clear();
         Scene.Clear();
         Hitboxes.Clear();
+        HitboxOwners.Clear();
+        ViewEdges.Clear();
+        ViewEdgeHeads.Clear();
+        AccessedElementStates.Clear();
+        DeferredDraws.Clear();
         MouseListeners.Clear();
         CursorStyles.Clear();
         ElementStates.Clear();
@@ -143,6 +187,14 @@ internal sealed class Frame : IDisposable
         FocusableNodes.Clear();
         DispatchStack.Clear();
         FocusPath.Clear();
+    }
+
+    public void AddViewEdge(EntityId view, EntityId? parent)
+    {
+        int previous = ViewEdgeHeads.TryGetValue(view, out int head) ? head : -1;
+        ViewEdgeHeads[view] = ViewEdges.Count;
+        ViewEdges.Add(new ViewEdge(view, parent, previous));
+        RenderedViews.Add(view);
     }
 
     public void ComputeHitTest(Point<Pixels> position) => HitTest.Compute(Hitboxes, position);
