@@ -115,6 +115,24 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
         return (device, xvfb.Display!);
     }
 
+    /// <summary>
+    /// Connects to the private Xvfb. A connection is occasionally refused while the server is
+    /// still tearing down the previous test's clients, so retry a few times before failing.
+    /// </summary>
+    private static nint OpenDisplay(string name)
+    {
+        for (int attempt = 0; attempt < 50; attempt++)
+        {
+            nint display = XOpenDisplay(name);
+            if (display != 0)
+            {
+                return display;
+            }
+            Thread.Sleep(20);
+        }
+        return 0;
+    }
+
     /// <summary>Reads one pixel (0x00RRGGBB) of a drawable; null if the read failed.</summary>
     private static uint? ReadPixel(nint display, nuint drawable, int x, int y)
     {
@@ -159,7 +177,7 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
     public void PresentsToAnXlibWindowAndRecreatesTheSwapchainOnResize()
     {
         (VulkanDevice device, string displayName) = Require();
-        nint display = XOpenDisplay(displayName);
+        nint display = OpenDisplay(displayName);
         Assert.NotEqual(0, display);
         try
         {
@@ -198,7 +216,7 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
     {
         (VulkanDevice device, string displayName) = Require();
         Assert.SkipUnless(device.SupportsMutableSwapchainFormat, "No VK_KHR_swapchain_mutable_format");
-        nint display = XOpenDisplay(displayName);
+        nint display = OpenDisplay(displayName);
         Assert.NotEqual(0, display);
         try
         {
@@ -232,7 +250,7 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
     public void ALostDeviceIsRecreatedInPlace()
     {
         (VulkanDevice device, string displayName) = Require();
-        nint display = XOpenDisplay(displayName);
+        nint display = OpenDisplay(displayName);
         Assert.NotEqual(0, display);
         try
         {
@@ -306,7 +324,7 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
                 var scene = new Scene();
                 scene.Insert(new Quad { Bounds = Rect(0, 0, 120, 90), ContentMask = Mask(120, 90), Background = Rgb(0x00ff00) });
                 scene.Finish();
-                nint display = XOpenDisplay(displayName);
+                nint display = OpenDisplay(displayName);
                 try
                 {
                     nuint root = XRootWindow(display, XDefaultScreen(display));
