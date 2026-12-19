@@ -17,24 +17,24 @@ binaries print layout results instead, to check they compute the same thing.
 ## Results
 
 Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3. Lower is better;
-**C# / Rust < 1 means the port is faster.**
+**C# / Rust < 1 means the port is faster.** Full run after cross-frame layout reuse (see below).
 
 | Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
 |---|---:|---:|---:|---:|
-| `frame/boxes_1000` | 1.33 ms | 2.28 ms | 1.71× | 5.0 KB |
-| `frame/labels_200` | 883.6 µs | 3.30 ms | 3.74× | 10.8 KB |
-| `frame/labels_200_cached` | 307.9 µs | 843.0 µs | 2.74× | 2.1 KB |
-| `layout/flex_grid_100x10` | 621.7 µs | 912.6 µs | 1.47× | 0 B |
-| `layout/nested_wrap_d5_b4` | 7.39 ms | 3.35 ms | 0.45× | 0 B |
-| `port_only/software_render_labels_1280x800` | — | 727.6 µs | — | 0 B |
-| `port_only/software_render_labels_1280x800_parallel` | — | 389.9 µs | — | 120 B |
-| `port_only/software_render_paths_1280x800` | — | 8.88 ms | — | 0 B |
-| `port_only/software_render_paths_1280x800_parallel` | — | 2.60 ms | — | 120 B |
-| `port_only/vulkan_render_labels_1280x800` (lavapipe) | — | 2.69 ms | — | 0 B |
-| `port_only/vulkan_render_paths_1280x800` (lavapipe) | — | 26.5 ms | — | 0 B |
-| `text/layout_line_code_ligatures` | 58.7 µs | 43.5 µs | 0.74× | 6.0 KB |
-| `text/layout_line_latin_80` | 27.2 µs | 30.1 µs | 1.11× | 7.2 KB |
-| `text/rasterize_glyph_16px_2x` | 6.6 µs | 8.7 µs | 1.32× | 472 B |
+| `frame/boxes_1000` | 1.38 ms | 1.50 ms | 1.08× | 480 B |
+| `frame/labels_200` | 848.6 µs | 1.62 ms | 1.91× | 9.3 KB |
+| `frame/labels_200_cached` | 303.9 µs | 747.4 µs | 2.46× | 1.2 KB |
+| `layout/flex_grid_100x10` | 606.4 µs | 1.15 ms | 1.89× | 0 B |
+| `layout/nested_wrap_d5_b4` | 7.59 ms | 15.81 ms | 2.08× | 7 B |
+| `port_only/software_render_labels_1280x800` | — | 986.7 µs | — | 0 B |
+| `port_only/software_render_labels_1280x800_parallel` | — | 527.4 µs | — | 120 B |
+| `port_only/software_render_paths_1280x800` | — | 9.14 ms | — | 0 B |
+| `port_only/software_render_paths_1280x800_parallel` | — | 2.63 ms | — | 120 B |
+| `port_only/vulkan_render_labels_1280x800` | — | 3.11 ms | — | 0 B |
+| `port_only/vulkan_render_paths_1280x800` | — | 28.49 ms | — | 0 B |
+| `text/layout_line_code_ligatures` | 61.5 µs | 45.2 µs | 0.74× | 6.0 KB |
+| `text/layout_line_latin_80` | 29.1 µs | 27.9 µs | 0.96× | 7.2 KB |
+| `text/rasterize_glyph_16px_2x` | 6.6 µs | 8.9 µs | 1.35× | 472 B |
 
 The `text/*` rows were re-measured with HarfBuzz.Net 0.1.0-preview.2 (the full managed HarfBuzz
 port, plus bidi and script itemization per line); the other rows predate it. With 0.1.0-preview.3
@@ -63,6 +63,31 @@ difference beyond noise: `layout_line_code_ligatures` 46.6 vs 47.1 µs, `layout_
 | `port_only/software_render_paths_1280x800_parallel` | C# only: the same path frame with parallel bands |
 | `port_only/vulkan_render_paths_1280x800` | C# only: the same path frame on the Vulkan renderer (lavapipe here), including readback |
 
+## Cross-frame layout reuse
+
+GPUI keeps its Taffy nodes from frame to frame (`taffy.rs` `LayoutCache`), so an unchanged subtree is not laid
+out again and unchanged text is not measured again. The port now does the same (TODO.md, Layout). Interleaved
+runs of the commit before (359c88b) and after on the same container, 3 runs each, median of medians:
+
+| Benchmark | Before | After | Alloc before → after |
+|---|---:|---:|---:|
+| `frame/boxes_1000` | 2.53 ms | 1.32 ms | 4.4 KB → 480 B |
+| `frame/labels_200` | 3.27 ms | 1.91 ms (1.62 ms in the full run) | 10.7 → 10.1 KB |
+| `frame/labels_200_cached` | 914 µs | 777 µs | 2.0 → 1.2 KB |
+| `layout/flex_grid_100x10` | 1.09 ms | 1.23 ms | 0 B |
+| `layout/nested_wrap_d5_b4` | 3.58 ms | 16.8 ms | 0 → 8 B |
+
+The layout rows build a fresh tree every iteration, so they only see the cost: the node cache is now Taffy
+0.16's exact-key cache (the one GPUI ships), which a kept tree needs to lay out like a fresh one, and the 0.9.2
+algorithms issue many slightly different probes that 0.9.2's approximate cache used to collapse
+(`nested_wrap` still isn't comparable with Rust, see below; its 8 B are a one-time scratch allocation).
+Also in this round: `Style.Default` is built once and `Div` computes its style in place (a 700-byte struct
+copied per div per frame). What remains in `labels_200` is glyph painting (per-glyph cache lookup, sprite
+insertion into the bounds tree); in `labels_200_cached`, replaying ~2k sprites into the bounds tree.
+
+`GPUI_BENCH_SAMPLES=150` lengthens runs for a profiler, and a filter ending in `$` must match a whole name
+(`frame/labels_200$`). CI runs the C# side on every push (`benchmarks` job, results in the job summary).
+
 ## Reading the results
 
 - **Whole frames:** see the note in [RESULTS.md](RESULTS.md) on the bounds-tree port, which made both
@@ -77,8 +102,8 @@ difference beyond noise: `layout_line_code_ligatures` 46.6 vs 47.1 µs, `layout_
   ligature-heavy code; HarfBuzz.Net itself is still 2–5× slower than native HarfBuzz (see its
   TODO.md), so there is headroom. Rasterization is 1.3× slower, mostly because the port flattens
   curves at 0.01 px for FreeType-matching coverage.
-- **Layout:** `flex_grid` (identical results on both sides) is 1.5× slower in C#, mostly in the
-  flexbox algorithm's large per-item structs and nullable-float arithmetic.
+- **Layout:** `flex_grid` (identical results on both sides) is 1.9× slower in C# since the exact cache
+  (1.5× before), mostly in the flexbox algorithm's large per-item structs and nullable-float arithmetic.
 - ⚠️ **`nested_wrap` is not comparable.** The port is a translation of Taffy **0.9.2**; GPUI uses
   Taffy **0.16.1**, and they **compute different layouts** for this tree (with no size on the root:
   Rust 212×818, C# 422×598). With the root sized 800×600, the port matches Chromium exactly (children
