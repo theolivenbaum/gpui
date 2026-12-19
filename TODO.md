@@ -573,10 +573,16 @@ Last updated: 2026-12-19 (Linux container session).
   Vulkan `SubpixelGlyphsBlendPerChannelLikeSoftware` (RGB/BGR, pixel-exact vs. software), `X11PortalTests.Text
   FollowsTheDesktopsAntialiasing` (Xvfb: grayscale ↔ subpixel with color fringes read back), Wayland
   `TextIsDrawnWithSubpixelAntialiasing`, portal parsing ported from Rust; mutation-checked.
-- ⬜ Hinting: GPUI's Linux text system rasterizes with swash's `hint(true)`, i.e. skrifa's hinting in
-  `HintingMode::Smooth { lcd_subpixel: Horizontal }` (the TrueType interpreter for hinted glyf fonts, CFF hinting,
-  skrifa's autohinter for the rest). Not ported (a bytecode interpreter plus an autohinter is a project of its own,
-  and belongs in HarfBuzz.Net); it is most of the remaining glyph difference in `OriginalParityTests`.
+- ✅ Hinting (HarfBuzz.Net 0.1.0-preview.6-hinting, `GlyphHinting.Smooth`): glyphs and raster bounds are hinted as
+  GPUI's swash `hint(true)` does (skrifa's TrueType interpreter in v40 backward-compatibility mode and its CFF
+  hinter), at font size × scale factor, with the subpixel offset applied after hinting. Outlines are point-for-point
+  equal to swash's for every glyph of the bundled fonts (HarfBuzz.Net's oracle tests). `OriginalParityTests`: 21 of
+  30 scenes now differ from the original in under 0.01% of pixels (sum of shares 13.2% → 2.6%); what remains is layout
+  and shaping (RTL wrap positions, baseline alignment, no feature toggling, color-glyph placement), state styling,
+  and the unhinted test/tofu fonts.
+- ⬜ Hinting leftovers (in HarfBuzz.Net): skrifa's autohinter for glyf fonts without instructions (GPUI's test and
+  tofu fonts; Rust autohints them), CFF `seac`, CFF2, hinting of variation instances (they are drawn unhinted) and
+  of COLR layers (`ColorGlyphRasterizer` is unhinted; swash hints color outlines too).
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 
 ## Renderers

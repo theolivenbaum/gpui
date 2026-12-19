@@ -139,8 +139,8 @@ public class SubpixelTextTests
         byte[] right = new byte[count], left = new byte[count];
         float px = 15f;
         var offset = new System.Numerics.Vector2(0.25f, 0);
-        HarfBuzz.Raster.GlyphRasterizer.Shared.Rasterize(face, new HarfBuzz.GlyphId((ushort)glyph.Value), px, offset + new System.Numerics.Vector2(0.3f, 0), raster, right, raster.Width);
-        HarfBuzz.Raster.GlyphRasterizer.Shared.Rasterize(face, new HarfBuzz.GlyphId((ushort)glyph.Value), px, offset - new System.Numerics.Vector2(0.3f, 0), raster, left, raster.Width);
+        HarfBuzz.Raster.GlyphRasterizer.Shared.Rasterize(face, new HarfBuzz.GlyphId((ushort)glyph.Value), px, offset + new System.Numerics.Vector2(0.3f, 0), HarfBuzz.Raster.Hinting.GlyphHinting.Smooth, raster, right, raster.Width);
+        HarfBuzz.Raster.GlyphRasterizer.Shared.Rasterize(face, new HarfBuzz.GlyphId((ushort)glyph.Value), px, offset - new System.Numerics.Vector2(0.3f, 0), HarfBuzz.Raster.Hinting.GlyphHinting.Smooth, raster, left, raster.Width);
         bool channelsDiffer = false;
         for (int i = 0; i < count; i++)
         {
@@ -157,7 +157,7 @@ public class SubpixelTextTests
     public void SubpixelVariantOffsetsAreDividedByTheScaleFactorLikeGpui()
     {
         // GPUI's render_glyph_image hands swash `variant / SUBPIXEL_VARIANTS / scale_factor`, so at 2x
-        // variant 2 of 4 shifts the outline by 0.25 device pixels, not 0.5.
+        // variant 2 of 4 shifts the (hinted) outline by 0.25 device pixels, not 0.5.
         OpenTypeTextSystem text = Plex();
         FontId font = text.FontId(Font.Create("IBM Plex Sans"));
         GlyphId glyph = text.GlyphForChar(font, 'W')!.Value;
@@ -169,7 +169,7 @@ public class SubpixelTextTests
         HarfBuzz.FontFace face = HarfBuzz.FontFace.Load(text.FontData(font)!.Value.Data, text.FontData(font)!.Value.Index);
         byte[] expected = new byte[raster.Width * raster.Height];
         Assert.True(HarfBuzz.Raster.GlyphRasterizer.Shared.Rasterize(face, new HarfBuzz.GlyphId((ushort)glyph.Value), 30f,
-            new System.Numerics.Vector2(0.25f, 0), raster, expected, raster.Width));
+            new System.Numerics.Vector2(0.25f, 0), HarfBuzz.Raster.Hinting.GlyphHinting.Smooth, raster, expected, raster.Width));
         Assert.Equal(expected, mask);
     }
 

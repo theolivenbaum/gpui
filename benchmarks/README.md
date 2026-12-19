@@ -38,7 +38,7 @@ quiet container. Every frame and layout benchmark is now at or below Rust; glyph
 | `port_only/vulkan_render_paths_1280x800` | — | 27.54 ms | — | 0 B |
 | `text/layout_line_code_ligatures` | 61.8 µs | 44.2 µs | 0.72× | 6.0 KB |
 | `text/layout_line_latin_80` | 28.0 µs | 23.6 µs | 0.84× | 7.2 KB |
-| `text/rasterize_glyph_16px_2x` | 6.6 µs | 7.3 µs | 1.10× | 472 B |
+| `text/rasterize_glyph_16px_2x` | 6.6 µs | 5.9 µs | 0.89× | 456 B |
 
 ### What each benchmark measures
 
@@ -48,7 +48,7 @@ quiet container. Every frame and layout benchmark is now at or below Rust; glyph
 | `layout/nested_wrap_d5_b4` | Build and lay out a 1,365-node tree, 5 levels of alternating row/column `flex-wrap` with `space-between` |
 | `text/layout_line_latin_80` | Shape an 81-character Latin line in IBM Plex Sans at 16 px (platform `layout_line`, uncached) |
 | `text/layout_line_code_ligatures` | Shape a 69-character code line in Lilex (heavy `calt` ligatures) at 14 px |
-| `text/rasterize_glyph_16px_2x` | Raster bounds + rasterize 'g' at 16 px, 2× scale |
+| `text/rasterize_glyph_16px_2x` | Raster bounds + rasterize 'g' at 16 px, 2× scale, hinted on both sides (the port reuses the hinted outline between bounds and rasterization, as Rust reuses the rendered image; hinting itself costs ~1 µs per glyph) |
 | `frame/boxes_1000` | Re-render a view of 1,000 bordered, rounded divs: render + layout + prepaint + paint into a Scene |
 | `frame/labels_200` | Re-render a view of 200 flex rows with two text labels each (~10k glyphs) |
 | `frame/labels_200_cached` | The same rows, each a cached view (`Entity.Cached` / `Entity::cached`, 23 px tall): the root re-renders and lays out 200 empty boxes, every row replays last frame's prepaint/paint output |
