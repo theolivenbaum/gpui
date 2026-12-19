@@ -558,7 +558,12 @@ Last updated: 2026-12-19 (Linux container session).
   WindowMovable (`WindowOptions.IsMovable`/`AppOwnsTitlebarDrag`; as in Rust both are ignored on Linux, verified on
   X11 under Openbox), MousePressure (`MousePressureEvent`/`PressureStage`, `Div.OnMousePressure`/`CaptureMousePressure`;
   only macOS produces pressure events, so on Linux the labels stay at Zero/0.00 as in Rust).
-  ⬜ Skipped: image_gallery/image_loading (HTTP image loading), a11y, native_view, native_view_appkit_field,
+  ImageGallery (`ImageCacheItem`, `App.DropImage`, `RetainAllImageCache.New`/`Clear(window, cx)` drop images from the
+  atlases, `ImageCaches.FromEntity`; the example's LRU cache and fake HTTP client; tests in `ImageExampleTests` also
+  load the gallery on the real-time headless platform from a loopback `HttpListener` through the default client;
+  verified on X11), ImageLoading (custom `IAsset` with loading/fallback elements, click to reload; needed GPUI's
+  redraw when a clickable element with an id is pressed/released, and `ImageCacheErrorKind.Other`; verified on X11).
+  ⬜ Skipped: a11y, native_view, native_view_appkit_field,
   system_notifications, layer_shell, toggle_headless (switching platforms at runtime), testing,
   view_example (an editor/text-area demo; candidates for a later pass).
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`

@@ -69,5 +69,7 @@
     <Project Path="examples/PathsBench/PathsBench.csproj" />
     <Project Path="examples/WindowMovable/WindowMovable.csproj" />
     <Project Path="examples/MousePressure/MousePressure.csproj" />
+    <Project Path="examples/ImageGallery/ImageGallery.csproj" />
+    <Project Path="examples/ImageLoading/ImageLoading.csproj" />
   </Folder>
 </Solution>

@@ -11,42 +11,92 @@ public interface IImageCache
 }
 
 /// <summary>
+/// Owns one image load and its cached result (Rust's <c>ImageCacheItem</c>), for custom <see cref="IImageCache"/>s.
+/// Forgetting an item doesn't cancel its load; call <see cref="Cancel"/>. Caches must drop the images they
+/// forget from the windows' atlases with <see cref="App.DropImage"/>.
+/// </summary>
+public sealed class ImageCacheItem
+{
+    private readonly CachedLoad<ImageResult> _load;
+
+    /// <summary>Starts loading <paramref name="resource"/> into a new cache entry.</summary>
+    public ImageCacheItem(Resource resource, App cx) =>
+        _load = new CachedLoad<ImageResult>(() => ImageResourceLoader.Load(resource, cx), cx);
+
+    /// <summary>The result if loaded, without asking to be notified when it is.</summary>
+    public ImageResult? Get() => _load.TryGet(out ImageResult result) ? result : null;
+
+    /// <summary>The result if loaded; otherwise null, and the view being drawn is notified when it is.</summary>
+    public ImageResult? UseImage(Window window) => _load.TryUse(window.CurrentView, out ImageResult result) ? result : null;
+
+    /// <summary>Cancels the load if it hasn't finished, and stops it notifying anyone.</summary>
+    public void Cancel(App? cx = null) => _load.MarkRemoved(cx);
+}
+
+/// <summary>
 /// An image cache that keeps every image it loaded until it is cleared or released (Rust's
-/// <c>RetainAllImageCache</c>). Create it as an entity and pass it to <see cref="Img.ImageCache"/>.
+/// <c>RetainAllImageCache</c>). Create it with <see cref="New"/> and pass it to <see cref="Img.ImageCache"/>.
 /// </summary>
 public sealed class RetainAllImageCache : IImageCache
 {
-    private readonly Dictionary<Resource, CachedLoad<ImageResult>> _loads = [];
+    private readonly Dictionary<Resource, ImageCacheItem> _items = [];
 
-    public int Count => _loads.Count;
+    public int Count => _items.Count;
+
+    /// <summary>
+    /// Creates the cache as an entity that drops its images from every window's atlas when it is released
+    /// (Rust's <c>RetainAllImageCache::new</c>).
+    /// </summary>
+    public static Entity<RetainAllImageCache> New(App cx)
+    {
+        Entity<RetainAllImageCache> entity = cx.New(() => new RetainAllImageCache());
+        cx.ObserveRelease(entity, static (cache, app) => cache.Clear(null, app));
+        return entity;
+    }
 
     public ImageResult? Load(Resource resource, Window window, App cx)
     {
-        if (!_loads.TryGetValue(resource, out CachedLoad<ImageResult>? load))
+        if (!_items.TryGetValue(resource, out ImageCacheItem? item))
         {
-            load = new CachedLoad<ImageResult>(() => ImageResourceLoader.Load(resource, cx), cx);
-            _loads[resource] = load;
+            item = new ImageCacheItem(resource, cx);
+            _items[resource] = item;
         }
-        return load.TryUse(window.CurrentView, out ImageResult result) ? result : null;
+        return item.UseImage(window);
     }
 
-    /// <summary>Forgets one image; it loads again on next use.</summary>
-    public void Remove(Resource resource, App? cx = null)
+    /// <summary>Forgets one image, dropping it from the atlases; it loads again on next use.</summary>
+    public void Remove(Resource resource, App? cx = null) => Remove(resource, null, cx);
+
+    /// <summary>Forgets one image, dropping it from the atlases (Rust's <c>remove</c>); it loads again on next use.</summary>
+    public void Remove(Resource resource, Window? window, App? cx)
     {
-        if (_loads.Remove(resource, out CachedLoad<ImageResult>? load))
+        if (_items.Remove(resource, out ImageCacheItem? item))
         {
-            load.MarkRemoved(cx);
+            Forget(item, window, cx);
         }
     }
 
-    /// <summary>Forgets every image.</summary>
-    public void Clear(App? cx = null)
+    /// <summary>Forgets every image, dropping them from the atlases.</summary>
+    public void Clear(App? cx = null) => Clear(null, cx);
+
+    /// <summary>Forgets every image, dropping them from the atlases (Rust's <c>clear</c>).</summary>
+    public void Clear(Window? window, App? cx)
     {
-        foreach (CachedLoad<ImageResult> load in _loads.Values)
+        ImageCacheItem[] items = [.. _items.Values];
+        _items.Clear();
+        foreach (ImageCacheItem item in items)
         {
-            load.MarkRemoved(cx);
+            Forget(item, window, cx);
         }
-        _loads.Clear();
+    }
+
+    private static void Forget(ImageCacheItem item, Window? window, App? cx)
+    {
+        if (item.Get() is { Image: { } image } && cx is not null)
+        {
+            cx.DropImage(image, window);
+        }
+        item.Cancel(cx);
     }
 }
 
@@ -72,6 +122,9 @@ public static class ImageCaches
     /// <c>retain_all</c>): created the first frame, released once no element with that id is drawn.
     /// </summary>
     public static IImageCacheProvider RetainAll(ElementId id) => new RetainAllImageCacheProvider(id);
+
+    /// <summary>An image cache that loads through <paramref name="entity"/>, updating it (Rust's <c>AnyImageCache::from</c>).</summary>
+    public static IImageCache FromEntity<T>(Entity<T> entity) where T : class, IImageCache => new EntityImageCache<T>(entity);
 }
 
 internal sealed class EntityImageCacheProvider<T>(Entity<T> entity) : IImageCacheProvider where T : class, IImageCache
@@ -95,7 +148,7 @@ internal sealed class RetainAllImageCacheProvider(ElementId id) : IImageCachePro
             Holder holder = window.ElementState<Holder>(window.CurrentGlobalId);
             if (holder.Cache is not { } cache)
             {
-                cache = cx.New(() => new RetainAllImageCache());
+                cache = RetainAllImageCache.New(cx);
                 holder.Cache = cache;
                 holder.Adapter = new EntityImageCache<RetainAllImageCache>(cache);
             }

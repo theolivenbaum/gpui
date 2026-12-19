@@ -38,5 +38,7 @@
     <ProjectReference Include="../../examples/PathsBench/PathsBench.csproj" />
     <ProjectReference Include="../../examples/WindowMovable/WindowMovable.csproj" />
     <ProjectReference Include="../../examples/MousePressure/MousePressure.csproj" />
+    <ProjectReference Include="../../examples/ImageGallery/ImageGallery.csproj" />
+    <ProjectReference Include="../../examples/ImageLoading/ImageLoading.csproj" />
   </ItemGroup>
 </Project>
