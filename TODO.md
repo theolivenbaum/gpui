@@ -673,8 +673,9 @@ Last updated: 2026-12-19 (Linux container session).
   area says "Native views are only composited on macOS." (Rust prints that and exits off macOS). On the test platform,
   which attaches native views like Rust's, the tests drive the palette, reserved key, divider and hit testing around a
   fake view. Needed: deferred elements dispatch keys through the deferring element's ancestors (Rust's `parent_node`).
-  ⬜ Known difference: with nothing focused, C# key dispatch starts at the window's synthetic root node; Rust starts
-  at the root element's node (every Rust div pushes a dispatch node), so root-level `OnAction`s also get keys then.
+  ✅ Checked against the original: with nothing focused, both dispatch from the window's root node only (Rust's root
+  is the root view element's node; the root div's listeners sit on a child node), so a root div's `OnAction` sees
+  neither keys nor dispatched actions (`UnfocusedDispatchTests`; the same test on Rust GPUI gets 0 hits).
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all
   intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),
