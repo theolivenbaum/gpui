@@ -48,6 +48,10 @@ public sealed class TestAppContext : AppContextBase
     /// <summary>The background executor (Rust's <c>executor()</c>), e.g. for <c>cx.Executor.AllowParking()</c>.</summary>
     public BackgroundExecutor Executor => BackgroundExecutor;
 
+    /// <summary>Runs blocking work through the background executor (Rust's <c>TestAppContext::spawn_blocking</c>).</summary>
+    public Task<T> SpawnBlocking<T>(Func<T> work, CancellationToken cancellation = default) =>
+        Executor.SpawnBlocking(work, cancellation);
+
     /// <summary>Another app on the same dispatcher, so their tasks interleave (Rust's <c>new_app</c>).</summary>
     public TestAppContext NewApp() => new(Dispatcher, _textSystem, TestFunctionName);
 

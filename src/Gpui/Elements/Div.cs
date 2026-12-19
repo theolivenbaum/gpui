@@ -76,6 +76,18 @@ public partial class Div : Element, IStyled
 
     public override ElementId? Id => _id;
 
+    private SourceLocation? _sourceLocation;
+
+    /// <summary>Where <c>Div()</c> was called (Rust's <c>#[track_caller]</c> location), for the inspector.</summary>
+    public override SourceLocation? SourceLocation => _sourceLocation;
+
+    /// <summary>Records where this div was built (set by <see cref="Elements.Div(string, int)"/>).</summary>
+    public Div WithSourceLocation(SourceLocation? location)
+    {
+        _sourceLocation = location;
+        return this;
+    }
+
     /// <summary>
     /// Makes images in this div's subtree load through the cache <paramref name="provider"/> gives,
     /// unless they name their own (GPUI's <c>Div::image_cache</c>).
@@ -102,6 +114,7 @@ public partial class Div : Element, IStyled
     protected override void Reset()
     {
         base.Reset();
+        _sourceLocation = null;
         _scrollHandle = null;
         _children.Clear();
         _childLayouts.Clear();
@@ -316,6 +329,7 @@ public partial class Div : Element, IStyled
     protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
     {
         EnsureTabIndexFocusHandle(id, window);
+        ApplyInspectorStyle(window);
         _state = id is { } gid && (IsInteractive || IsScrollable) ? window.ElementState<InteractiveState>(gid) : null;
         _style = ComputeStyle(window);
         RefineLayoutStyle(id, ref _style, window, cx);
@@ -378,9 +392,15 @@ public partial class Div : Element, IStyled
 
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
-        _hitbox = IsInteractive || IsScrollable
+        UpdateInspectorBounds(bounds, window);
+        // While the inspector picks, every div gets a hitbox so it can be picked (GPUI's `should_insert_hitbox`).
+        _hitbox = IsInteractive || IsScrollable || window.IsInspectorPicking
             ? window.InsertHitbox(bounds, _occlude ? HitboxBehavior.BlockMouse : HitboxBehavior.Normal)
             : null;
+        if (_hitbox is { } inserted)
+        {
+            window.InsertInspectorHitbox(inserted.Id, InspectorId);
+        }
 
         ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
         if (_state is not null && _scrollHandle is { } handle)
@@ -390,7 +410,7 @@ public partial class Div : Element, IStyled
         Point<Pixels> scroll = _state?.ScrollOffset ?? default;
         if (_state is not null && IsScrollable)
         {
-            _state.ContentSize = window.LayoutEngine.ContentSize(LayoutId, window.ScaleFactor);
+            _state.ContentSize = ScrollContentSize(bounds, window);
             // Clamp in case content shrank.
             Point<Pixels> max = MaxScroll(bounds);
             scroll = scroll.Clamp(new Point<Pixels>(-max.X, -max.Y), default);
@@ -445,12 +465,98 @@ public partial class Div : Element, IStyled
         }
     }
 
+    /// <summary>
+    /// What a scrollable div scrolls over, as in Rust's <c>Div::prepaint</c>: the union of its children's layout
+    /// bounds (zero-sized children included, unlike Taffy's content size), plus its padding; its own size when it
+    /// has no children.
+    /// </summary>
+    private Size<Pixels> ScrollContentSize(Bounds<Pixels> bounds, Window window)
+    {
+        if (_childLayouts.Count == 0)
+        {
+            return bounds.Size;
+        }
+        Size<Pixels> children = ChildrenSize(bounds, window);
+        Edges<Pixels> padding = window.LayoutPadding(LayoutId);
+        return new Size<Pixels>(children.Width + padding.Left + padding.Right, children.Height + padding.Top + padding.Bottom);
+    }
+
+    /// <summary>
+    /// For the inspector's selected element: replaces the base style with the inspector's (edited) copy, or records
+    /// a copy for it to edit (GPUI's <c>Interactivity::request_layout</c>).
+    /// </summary>
+    private void ApplyInspectorStyle(Window window)
+    {
+        if (InspectorId is null)
+        {
+            return;
+        }
+        window.WithInspectorState(InspectorId, (ref DivInspectorState? state, Window _) =>
+        {
+            if (state is not null)
+            {
+                Style.Reset();
+                Style.Refine(state.BaseStyle);
+            }
+            else
+            {
+                var copy = new StyleRefinement();
+                copy.Refine(Style);
+                state = new DivInspectorState { BaseStyle = copy };
+            }
+            return true;
+        });
+    }
+
+    /// <summary>Reports bounds and children's size to the inspector state of the selected element (GPUI's <c>Interactivity::prepaint</c>).</summary>
+    private void UpdateInspectorBounds(Bounds<Pixels> bounds, Window window)
+    {
+        if (InspectorId is not null)
+        {
+            // Separate, so the closure over `bounds` is only allocated for the inspected element.
+            UpdateInspectorBoundsCore(bounds, window);
+        }
+    }
+
+    private void UpdateInspectorBoundsCore(Bounds<Pixels> bounds, Window window)
+    {
+        window.WithInspectorState(InspectorId, (ref DivInspectorState? state, Window w) =>
+        {
+            if (state is not null)
+            {
+                state.Bounds = bounds;
+                state.ContentSize = ChildrenSize(bounds, w);
+            }
+            return true;
+        });
+    }
+
+    /// <summary>The union of the children's layout bounds, or the div's own size without children (Rust's <c>content_size</c>).</summary>
+    private Size<Pixels> ChildrenSize(Bounds<Pixels> bounds, Window window)
+    {
+        if (_childLayouts.Count == 0)
+        {
+            return bounds.Size;
+        }
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = 0, maxY = 0;
+        foreach (LayoutId child in _childLayouts)
+        {
+            Bounds<Pixels> childBounds = window.LayoutBounds(child);
+            minX = MathF.Min(minX, childBounds.Origin.X.Value);
+            minY = MathF.Min(minY, childBounds.Origin.Y.Value);
+            maxX = MathF.Max(maxX, childBounds.Origin.X.Value + childBounds.Size.Width.Value);
+            maxY = MathF.Max(maxY, childBounds.Origin.Y.Value + childBounds.Size.Height.Value);
+        }
+        return new Size<Pixels>(maxX - minX, maxY - minY);
+    }
+
     private Point<Pixels> MaxScroll(Bounds<Pixels> bounds)
     {
         Size<Pixels> content = _state?.ContentSize ?? default;
+        // Rounded to hundredths like Rust's `scroll_extent`, so layout float noise doesn't make a div scrollable.
         return new Point<Pixels>(
-            Pixels.Max(content.Width - bounds.Size.Width, 0),
-            Pixels.Max(content.Height - bounds.Size.Height, 0));
+            Pixels.Max(MathF.Round((content.Width - bounds.Size.Width).Value * 100) / 100, 0),
+            Pixels.Max(MathF.Round((content.Height - bounds.Size.Height).Value * 100) / 100, 0));
     }
 
     protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
@@ -850,7 +956,9 @@ public partial class Div : Element, IStyled
 /// <summary>Element constructors. Use with <c>using static Gpui.Elements;</c>.</summary>
 public static partial class Elements
 {
-    public static Div Div() => ElementArena.Rent<Div>();
+    /// <summary>A div, recording where it was built for the inspector (GPUI's <c>#[track_caller] div()</c>).</summary>
+    public static Div Div([System.Runtime.CompilerServices.CallerFilePath] string file = "", [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) =>
+        ElementArena.Rent<Div>().WithSourceLocation(new SourceLocation(file, line));
 
     public static TextElement Text(string text) => TextElement.Create(text);
 

@@ -19,6 +19,16 @@ public static class PriorityExtensions
     };
 }
 
+/// <summary>
+/// Identifies a foreground session: the tasks of one foreground executor (one app). The test dispatcher keeps
+/// each session's tasks in order and interleaves sessions (gpui_scheduler's <c>SessionId</c>).
+/// </summary>
+public readonly record struct SessionId(ulong Value)
+{
+    /// <summary>The session of main-thread work queued without one (platform callbacks).</summary>
+    public static SessionId Default => default;
+}
+
 /// <summary>A unit of work. Uses a state object instead of a closure so callers can avoid allocations.</summary>
 public readonly record struct Runnable(Action<object?> Callback, object? State)
 {
@@ -48,4 +58,20 @@ public interface IDispatcher
 
     /// <summary>Runs work on a background thread after <paramref name="delay"/>.</summary>
     void DispatchAfter(TimeSpan delay, Runnable runnable);
+
+    /// <summary>
+    /// Queues work for the main thread as part of <paramref name="session"/>, whose work keeps its order
+    /// (gpui_scheduler's <c>schedule_local</c>). Real dispatchers have one main thread and ignore the session.
+    /// </summary>
+    void DispatchOnMainThread(Runnable runnable, Priority priority, SessionId session) => DispatchOnMainThread(runnable, priority);
+
+    /// <summary>A new foreground session id (gpui_scheduler's <c>allocate_session_id</c>); real dispatchers have only one.</summary>
+    SessionId AllocateSessionId() => SessionId.Default;
+
+    /// <summary>
+    /// Runs synchronous work that may block on a thread outside the background pool (gpui_scheduler's
+    /// <c>schedule_blocking</c>; GPUI's separate blocking pool), so it cannot starve background tasks.
+    /// </summary>
+    void DispatchBlocking(Runnable runnable) =>
+        Task.Factory.StartNew(static state => ((Runnable)state!).Run(), runnable, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 }

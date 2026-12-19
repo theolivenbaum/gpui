@@ -20,7 +20,8 @@ internal sealed class TimerSource : IValueTaskSource
     {
         if (delay <= TimeSpan.Zero)
         {
-            delay = TimeSpan.Zero;
+            // Zero-duration timers are ready without scheduling anything (gpui_scheduler's `Timer`).
+            return ValueTask.CompletedTask;
         }
         if (!s_pool.TryDequeue(out TimerSource? source))
         {

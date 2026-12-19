@@ -67,6 +67,21 @@ public sealed partial class Window
     /// <summary>Feeds an input event to the window, as the platform does. Public for tests and simulators.</summary>
     public DispatchEventResult DispatchEvent(PlatformInput input)
     {
+        WindowProfiler profiler = Profiler;
+        ulong invalidationsBefore = _invalidations;
+        profiler.BeginInput(input.GetType().Name);
+        try
+        {
+            return DispatchEventCore(input);
+        }
+        finally
+        {
+            profiler.EndInput(_invalidations != invalidationsBefore);
+        }
+    }
+
+    private DispatchEventResult DispatchEventCore(PlatformInput input)
+    {
         _propagateEvent = true;
         _defaultPrevented = false;
         switch (input)
@@ -122,6 +137,11 @@ public sealed partial class Window
     {
         _previousHitTest.CopyFrom(_renderedFrame.HitTest);
         _renderedFrame.ComputeHitTest(MousePosition);
+        // While the inspector picks, it gets the mouse and the app's handlers are skipped (as in GPUI).
+        if (HandleInspectorMouseEvent(input))
+        {
+            return;
+        }
         if (!_previousHitTest.SameAs(_renderedFrame.HitTest))
         {
             // Hover changed: the views owning hitboxes that were entered or left render again.
@@ -551,6 +571,20 @@ public sealed partial class Window
 
     /// <summary>Returns true if some handler took the action.</summary>
     private bool DispatchAction(IAction action, List<int> path)
+    {
+        WindowProfiler profiler = Profiler;
+        profiler.BeginActionHandler(action.GetType().Name);
+        try
+        {
+            return DispatchActionCore(action, path);
+        }
+        finally
+        {
+            profiler.EndActionHandler();
+        }
+    }
+
+    private bool DispatchActionCore(IAction action, List<int> path)
     {
         _propagateEvent = true;
         Frame frame = _renderedFrame;
