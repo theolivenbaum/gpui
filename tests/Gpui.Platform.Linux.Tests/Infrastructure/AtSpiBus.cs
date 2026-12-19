@@ -90,7 +90,43 @@ public sealed class AtSpiBus : IDisposable
         {
             error = "at-spi-bus-launcher did not start: " + e.Message;
         }
+        if (address is not null && !WaitForRegistry(address, launcher, out string? registryError))
+        {
+            error = registryError;
+            address = null;
+        }
         return new AtSpiBus(session, launcher, runtime, address, error);
+    }
+
+    // The launcher hands out the bus address before at-spi2-registryd owns org.a11y.atspi.Registry on it;
+    // an app that registers in that gap is never in the desktop's tree.
+    private static bool WaitForRegistry(string address, Process launcher, out string? error)
+    {
+        error = null;
+        try
+        {
+            using DBusConnection bus = DBusConnection.ConnectAsync(address).GetAwaiter().GetResult();
+            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+            while (true)
+            {
+                DBusMessage reply = bus.CallAsync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", "org.a11y.atspi.Registry").GetAwaiter().GetResult();
+                if ((bool)reply.Body[0])
+                {
+                    return true;
+                }
+                if (DateTime.UtcNow > deadline || launcher.HasExited)
+                {
+                    error = "at-spi2-registryd did not start on the accessibility bus";
+                    return false;
+                }
+                Thread.Sleep(20);
+            }
+        }
+        catch (DBusException e)
+        {
+            error = "the accessibility bus did not answer: " + e.Message;
+            return false;
+        }
     }
 
     /// <summary>The session and accessibility bus addresses, skipping the test without them.</summary>
