@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using Gpui.Platform.Linux.DBus;
 
 namespace Gpui.Platform.Linux;
 
@@ -13,22 +14,26 @@ internal enum FileDialogToolKind : byte
 internal sealed record FileDialogTool(FileDialogToolKind Kind, string Path);
 
 /// <summary>
-/// File dialogs through <c>zenity</c> (GTK) or <c>kdialog</c> (KDE), run as child processes and awaited
-/// asynchronously, so nothing blocks the main thread.
+/// File dialogs: the XDG desktop portal (<c>org.freedesktop.portal.FileChooser</c> over D-Bus, what
+/// the Rust backend uses), else <c>zenity</c> (GTK) or <c>kdialog</c> (KDE) run as child processes.
+/// Everything is awaited asynchronously, so nothing blocks the main thread.
 /// </summary>
 /// <remarks>
-/// The Rust backend uses the XDG desktop portal (<c>org.freedesktop.portal.FileChooser</c>) over
-/// D-Bus. That needs a D-Bus client; until the port has one, these tools are the fallback, and when
-/// neither is installed the prompts complete with null (as if cancelled).
-/// <c>GPUI_FILE_DIALOG=zenity|kdialog|none</c> overrides the choice.
+/// When there is no portal and neither tool is installed the prompts complete with null (as if
+/// cancelled). <c>GPUI_FILE_DIALOG=portal|zenity|kdialog|none</c> forces one (portal: no tool fallback).
 /// </remarks>
 [SupportedOSPlatform("linux")]
 internal static class LinuxFileDialogs
 {
+    private static string? Forced => Environment.GetEnvironmentVariable("GPUI_FILE_DIALOG");
+
+    /// <summary>Whether file dialogs try the portal first (unless a tool or none is forced).</summary>
+    public static bool UsePortal => Forced is not { Length: > 0 } forced || string.Equals(forced, "portal", StringComparison.OrdinalIgnoreCase);
+
     public static FileDialogTool? FindTool()
     {
-        string? forced = Environment.GetEnvironmentVariable("GPUI_FILE_DIALOG");
-        if (string.Equals(forced, "none", StringComparison.OrdinalIgnoreCase))
+        string? forced = Forced;
+        if (string.Equals(forced, "none", StringComparison.OrdinalIgnoreCase) || string.Equals(forced, "portal", StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
@@ -61,6 +66,60 @@ internal static class LinuxFileDialogs
             }
         }
         return null;
+    }
+
+    /// <summary>The portal's open dialog, falling back to <paramref name="tool"/> when the portal is unavailable.</summary>
+    public static async Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options, string parentWindow, XdgDesktopPortal? portal, FileDialogTool? tool)
+    {
+        if (portal is not null)
+        {
+            PortalReply<IReadOnlyList<string>> reply = await portal.OpenFileAsync(parentWindow, options).ConfigureAwait(false);
+            switch (reply.Outcome)
+            {
+                case PortalOutcome.Success:
+                    return reply.Value;
+                case PortalOutcome.Cancelled or PortalOutcome.Failed:
+                    return null;
+                case PortalOutcome.Unavailable:
+                    break;
+            }
+        }
+        return await PromptForPaths(options, tool).ConfigureAwait(false);
+    }
+
+    /// <summary>The portal's save dialog, falling back to <paramref name="tool"/> when the portal is unavailable.</summary>
+    public static async Task<string?> PromptForNewPath(string directory, string? suggestedName, string parentWindow, XdgDesktopPortal? portal, FileDialogTool? tool)
+    {
+        if (portal is not null)
+        {
+            PortalReply<string> reply = await portal.SaveFileAsync(parentWindow, directory, suggestedName).ConfigureAwait(false);
+            switch (reply.Outcome)
+            {
+                case PortalOutcome.Success:
+                    return reply.Value;
+                case PortalOutcome.Cancelled or PortalOutcome.Failed:
+                    return null;
+                case PortalOutcome.Unavailable:
+                    break;
+            }
+        }
+        return await PromptForNewPath(directory, suggestedName, tool).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Opens <paramref name="uri"/> like the Rust backend: the first of <paramref name="commands"/>
+    /// (default <c>xdg-open</c>) that exits successfully, else the portal's <c>OpenURI</c>.
+    /// </summary>
+    public static async Task<bool> OpenUri(string uri, string parentWindow, XdgDesktopPortal? portal, IReadOnlyList<string>? commands = null)
+    {
+        foreach (string command in commands ?? ["xdg-open"])
+        {
+            if (await ExitCodeAsync(command, uri).ConfigureAwait(false) == 0)
+            {
+                return true;
+            }
+        }
+        return portal is not null && await portal.OpenUriAsync(parentWindow, uri).ConfigureAwait(false) == PortalOutcome.Success;
     }
 
     public static async Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options, FileDialogTool? tool)
@@ -215,6 +274,30 @@ internal static class LinuxFileDialogs
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Runs <paramref name="path"/> without redirecting its output (a browser it starts may keep the
+    /// pipes open long after it exits) and returns its exit code, or -1 if it can't start.
+    /// </summary>
+    private static async Task<int> ExitCodeAsync(string path, string argument)
+    {
+        var info = new ProcessStartInfo(path) { UseShellExecute = false };
+        info.ArgumentList.Add(argument);
+        try
+        {
+            using Process? process = Process.Start(info);
+            if (process is null)
+            {
+                return -1;
+            }
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            return process.ExitCode;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return -1;
+        }
     }
 
     private static async Task<(int ExitCode, string Output)> RunWithExitCodeAsync(string path, List<string> args)

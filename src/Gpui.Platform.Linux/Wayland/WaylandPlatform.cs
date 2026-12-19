@@ -158,8 +158,43 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     public IPlatformDisplay? PrimaryDisplay => _outputs.FirstOrDefault(o => o.Ready);
 
-    // TODO(port): org.freedesktop.appearance color-scheme from the settings portal.
-    public WindowAppearance WindowAppearance => WindowAppearance.Light;
+    /// <summary>The XDG desktop portal on the session bus (connected on first use), shared with X11's implementation.</summary>
+    internal Gpui.Platform.Linux.DBus.XdgDesktopPortal Portal { get; } = new();
+
+    private WindowAppearance _appearance = WindowAppearance.Light;
+    private IDisposable? _appearanceWatch;
+
+    /// <summary>The portal's <c>color-scheme</c> (light until it answers, or without a portal).</summary>
+    public WindowAppearance WindowAppearance => _appearance;
+
+    private async Task WatchAppearanceAsync()
+    {
+        IDisposable? watch = await Portal.FollowAppearanceAsync(_dispatcher, SetAppearance).ConfigureAwait(false);
+        _dispatcher.DispatchOnMainThread(new Runnable(_ =>
+        {
+            if (_disposed)
+            {
+                watch?.Dispose();
+            }
+            else
+            {
+                _appearanceWatch = watch;
+            }
+        }, null), Priority.High);
+    }
+
+    private void SetAppearance(WindowAppearance appearance)
+    {
+        if (_disposed || appearance == _appearance)
+        {
+            return;
+        }
+        _appearance = appearance;
+        foreach (WaylandWindow window in _windows.Values.ToArray())
+        {
+            window.Callbacks.AppearanceChanged?.Invoke();
+        }
+    }
 
     // ---- connection --------------------------------------------------------------------------
 
@@ -211,6 +246,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     public void Run(Action onFinishLaunching)
     {
         _quit = false;
+        _ = WatchAppearanceAsync();
         onFinishLaunching();
         var fds = stackalloc Posix.PollFd[2];
         int displayFd = Wl.wl_display_get_fd(_display);
@@ -939,22 +975,16 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     public ClipboardItem? ReadFromClipboard() => Clipboard.Read();
 
-    public void OpenUrl(string url)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo("xdg-open", url) { UseShellExecute = false })?.Dispose();
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            // xdg-open isn't installed.
-        }
-    }
+    /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
+    public void OpenUrl(string url) =>
+        _ = LinuxFileDialogs.OpenUri(url, "", Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
-    // TODO(port): XDG desktop portal file dialogs (org.freedesktop.portal.FileChooser over D-Bus).
-    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Task.FromResult<IReadOnlyList<string>?>(null);
+    // TODO(port): pass an xdg-foreign handle ("wayland:<handle>") as the dialog's parent window.
+    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) =>
+        LinuxFileDialogs.PromptForPaths(options, "", LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
 
-    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Task.FromResult<string?>(null);
+    public Task<string?> PromptForNewPath(string directory, string? suggestedName) =>
+        LinuxFileDialogs.PromptForNewPath(directory, suggestedName, "", LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());
 
     public void Dispose()
     {
@@ -968,6 +998,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             window.Dispose();
         }
         Clipboard.Dispose();
+        _appearanceWatch?.Dispose();
+        Portal.Dispose();
         if (_cursorSurface != 0)
         {
             Proxy.Destroy(_cursorSurface, Op.SurfaceDestroy);

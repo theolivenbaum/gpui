@@ -2,13 +2,13 @@
 
 Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but untested (needs the target OS)
 
-Last updated: 2026-12-18 (Linux container session).
+Last updated: 2026-12-19 (Linux container session).
 
 ## Validation status by platform
 
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
-| Linux (X11) | ✅ | ✅ all passing, incl. 59 Xvfb end-to-end (`Gpui.Platform.Linux.Tests`) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
+| Linux (X11) | ✅ | ✅ all passing, incl. 114 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
 | Linux (Wayland) | ✅ | ✅ 36 passing (`Gpui.Platform.Wayland.Tests`, private Weston) | ✅ HelloWorld on Weston | Software renderer + wl_shm, xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
@@ -99,15 +99,18 @@ Last updated: 2026-12-18 (Linux container session).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
   🟡 Native prompt dialogs: X11 uses zenity/kdialog when installed (`LinuxFileDialogs.Prompt`); ⬜ NSAlert, TaskDialog, XDG portal, Wayland.
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
-- ⬜ Context menus, system notifications, file dialogs.
+- ⬜ Context menus, system notifications. 🟡 File dialogs: Linux via the XDG portal (zenity/kdialog fallback); ⬜ Windows, macOS.
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
   `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
-  no-op platform methods). ✅ Wayland (`xdg_toplevel.move/resize/show_window_menu`, tiling states). ⬜ Backends: `_NET_WM_MOVERESIZE` (X11),
-  `WM_NCHITTEST` (Windows), traffic lights (macOS). ⬜ window positioning on displays, blurred background.
+  no-op platform methods). ✅ Wayland (`xdg_toplevel.move/resize/show_window_menu`, tiling states). ✅ X11 (see Platforms).
+  ⬜ Backends: `WM_NCHITTEST` (Windows), traffic lights (macOS). ⬜ window positioning on displays, blurred background.
+  Also added: `Window.RequestAttention`/`IPlatformWindow.RequestAttention` (X11 urgency hint) and `WindowOptions.Icon`
+  (`RenderImage`, X11 `_NET_WM_ICON`); ⬜ both on Wayland/Windows/macOS.
 - ✅ Asset system: `IAssetSource` (filesystem, embedded resources, composite), `cx.SetAssetSource`, `AssetCache` global
   (`IAsset<TSource, TOutput>`, one shared load per source, waiting views notified on completion), `RetainAllImageCache`.
 - ✅ Added for the examples: `Div.OnMouseDownOut/OnMouseUpOut/WhenSome/Map/TabStop`, `App.ObserveKeystrokes`
-  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ⬜ query it on X11/Wayland/Windows/macOS),
+  (`KeystrokeEvent`), `IPlatform.KeyboardLayout` (default "unknown"; ✅ X11 (XKB group name); ⬜ Wayland/Windows/macOS,
+  layout-change notifications),
   `Window.LineHeight()`, `StyleRefinement : IStyled` (fluent `.Hover(s => s.Bg(...))`), `TextOverflow`/`TextDecoration*`
   helpers, `StyledText(...).WithHighlights(...)`, `ContainerQuery`, `Canvas<TState>(prepaint, paint)`,
   `ListState.MeasureAll/MaxOffsetForScrollbar/ScrollPxOffsetForScrollbar/ViewportBounds`,
@@ -205,12 +208,24 @@ Last updated: 2026-12-18 (Linux container session).
     text/plain(;charset=utf-8)/TIMESTAMP, INCR above 256 KiB; reader waits for SelectionNotify/INCR chunks with a 4 s
     timeout, queuing all other events (no re-entrancy) and answering selection requests meanwhile. E2E: both directions,
     INCR both directions (1 MB / 6 MB), SelectionClear, unresponsive owner, events during a read.
-    ⬜ clipboard-manager handover (SAVE_TARGETS) on exit, MULTIPLE, images.
+    ✅ MULTIPLE (ATOM_PAIR list, unconvertible targets replaced with None) and the clipboard-manager handover on exit
+    (ConvertSelection CLIPBOARD_MANAGER→SAVE_TARGETS, serve its requests until it reports back, 100 ms like Rust),
+    both E2E (`ClipboardProtocolTests`, with an in-test clipboard manager). ⬜ images.
   - ✅ EWMH: Zoom/ToggleFullscreen via _NET_WM_STATE (property edit before mapping), WindowBounds with restore bounds,
     Minimize (WM_CHANGE_STATE), Activate (_NET_ACTIVE_WINDOW, XSetInputFocus without a WM), _NET_WM_NAME/WM_NAME, WM_CLASS
     from AppId, _NET_WM_PID, WM_NORMAL_HINTS (min size in device px, fixed size when not resizable), window types
     (PopUp = override-redirect notification, Dialog = modal transient that blocks its parent), ARGB visual for
-    transparent backgrounds. E2E for all. ⬜ _NET_WM_SYNC_REQUEST, client-side decorations/move-resize, icons, urgency.
+    transparent backgrounds. E2E for all.
+  - ✅ Window-manager integration (`WindowManagerTests` against the in-test WM, `OpenboxTests` against Openbox when
+    installed): `StartWindowMove/StartWindowResize` (`_NET_WM_MOVERESIZE` after ungrabbing the pointer — also the XI2
+    implicit grab with `XIUngrabDevice`, which core `XUngrabPointer` leaves in place; Openbox's resize needs it), `ShowWindowMenu`
+    (`_GTK_SHOW_WINDOW_MENU`), client-side decorations (`_MOTIF_WM_HINTS`; only when the WM supports `_GTK_FRAME_EXTENTS`,
+    else server-side as in Rust; requested before mapping from `WindowOptions.WindowDecorations`), `SetClientInset` →
+    `_GTK_FRAME_EXTENTS` (tiled edges get 0), tiling from fullscreen / `_GTK_EDGE_CONSTRAINTS` / maximized axes,
+    `_NET_WM_SYNC_REQUEST` (XSync counter set after the configure, as Rust), `_NET_WM_ICON`, urgency (`WM_HINTS`
+    XUrgencyHint, cleared on focus), `IsMaximized` now reaches the core. Openbox E2E: real interactive move and a
+    sync-throttled resize, urgency → `_NET_WM_STATE_DEMANDS_ATTENTION`. 🧪 `_GTK_SHOW_WINDOW_MENU`/CSD against Mutter or
+    KWin (Openbox supports neither; only the protocol is tested). ⬜ input shape (`set_input_region`), `_NET_MOVERESIZE_WINDOW`.
   - ✅ Text input: XIM (IM server from XMODIFIERS, else Xlib's local compose method; LC_CTYPE switched to UTF-8 if needed),
     Xutf8LookupString, on-the-spot preedit callbacks → marked text (recorded in the callback, applied by the loop), spot
     location from SelectedTextRange/BoundsForRange, commit via input handler, unhandled KeyDown text → ReplaceTextInRange,
@@ -222,11 +237,23 @@ Last updated: 2026-12-18 (Linux container session).
     no scroll valuators, so only the wheel-button path is exercised), themed cursors via libXcursor, CursorStyle.None,
     `HideCursorUntilMouseMoves`. ⬜ pinch gestures.
   - ✅ Displays from RandR 1.5 monitors (E2E with `xrandr --setmonitor`), scale from options → `GPUI_X11_SCALE_FACTOR`
-    (number or `randr`) → Xft.dpi → RandR DPI. ⬜ per-monitor refresh rate, DisplayId placement of new windows.
+    (number or `randr`) → Xft.dpi → RandR DPI. ✅ Per-monitor refresh rate (monitor output → CRTC → mode clock, Rust's
+    `mode_refresh_rate`, 16 ms without a clock as under Xvfb); the loop paces frames at the fastest monitor with a
+    pending frame. ⬜ DisplayId placement of new windows.
   - ✅ XDND v5 drops → FileDropEvent (Entered/Pending/Submit/Exited), E2E with a protocol-level drag source.
   - ✅ MIT-SHM presents (XPutImage fallback, `GPUI_X11_NO_SHM=1`), Expose repaints the last frame without a new one.
-  - ✅ File dialogs and prompts via zenity/kdialog child processes (`GPUI_FILE_DIALOG=zenity|kdialog|none`); null when
-    neither exists. ⬜ XDG desktop portal over D-Bus (what Rust uses).
+  - ✅ XDG desktop portal over D-Bus, as Rust (shared with Wayland, see below): file dialogs (`FileChooser`
+    OpenFile/SaveFile, parent `x11:<xid>` of the focused window), `OpenUrl` (xdg-open, then `OpenURI`), appearance
+    (`Settings` color-scheme, `ReadOne` then `Read`, `SettingChanged` → `AppearanceChanged` on every window).
+    `X11PlatformOptions.SessionBusAddress` picks the bus. Prompts and the no-portal fallback use zenity/kdialog child
+    processes (`GPUI_FILE_DIALOG=portal|zenity|kdialog|none`); null when nothing can show a dialog.
+- D-Bus (`src/Gpui.Platform.Linux/DBus/`, shared by X11 and Wayland): ✅ pure C# client: unix socket (path/abstract
+  addresses), SASL EXTERNAL, marshalling of every type (either byte order on read) without reflection, method calls with
+  timeouts and error replies, signals with match rules, serving method calls (tests' fake services), `XdgDesktopPortal`
+  (request handles from `handle_token`, responses that race the reply, pre-0.9 portals' own handle paths). Tests:
+  byte-exact marshalling vectors (`DBusMarshallingTests`), a private `dbus-daemon` (`DBusConnectionTests`) and a fake
+  portal service (`PortalTests`, `X11PortalTests`). ⬜ unix fd passing (`h` is read only), `OpenURI.OpenFile`/`OpenDirectory`
+  (reveal path), cursor theme/size, button layout and text settings from the portal, GTK file filters.
   - ✅ Fixed: `Div` kept the pending mouse-down in a per-frame closure, so a frame drawn between mouse down and up lost
     the click. It now lives in element state (`ClickAcrossFramesTests`).
 - Linux Wayland: 🟡 `src/Gpui.Platform.Linux/Wayland/`, pure P/Invoke to libwayland-client (protocol tables built in
@@ -239,9 +266,11 @@ Last updated: 2026-12-18 (Linux container session).
   CLIPBOARD via wl_data_device (both directions, text), outputs as displays, eventfd wakeups, protocol errors surface as
   exceptions after dispatch. Verified against Weston 13 (headless + X11 backend in Xvfb): pixels via shm buffer and
   `weston-screenshooter`, wl-copy/wl-paste round-trip, xdotool-injected clicks/keys/wheel.
+  ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
+  dialogs get no parent window yet — ⬜ xdg-foreign handle).
   ⬜ primary selection, drag and drop (FileDropEvent), xdg-activation (`Activate`), text-input-v3 IME, dead keys/compose,
   client-side decorations and resize edges when the compositor has no xdg-decoration, popups/layer-shell, touch, pointer
-  gestures, cursor animation, appearance/file dialogs via xdg-desktop-portal, damage tracking, Vulkan renderer.
+  gestures, cursor animation, damage tracking, Vulkan renderer.
   Integer HiDPI verified on a Weston scale-2 output. Untested here: KDE/GNOME/wlroots compositors, fractional scaling.
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
 - macOS: 🧪 see checklist above. ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.

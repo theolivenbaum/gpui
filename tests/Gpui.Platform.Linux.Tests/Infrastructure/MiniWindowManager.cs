@@ -19,7 +19,8 @@ public sealed unsafe class MiniWindowManager : IDisposable
     private volatile bool _stop;
     private readonly nuint _check;
 
-    public MiniWindowManager(XvfbServer server)
+    /// <param name="supportsFrameExtents">Advertise _GTK_FRAME_EXTENTS in _NET_SUPPORTED (what client-side decorations need).</param>
+    public MiniWindowManager(XvfbServer server, bool supportsFrameExtents = false)
     {
         _x = new XClient(server.Display!);
         _screenWidth = server.Width;
@@ -29,6 +30,13 @@ public sealed unsafe class MiniWindowManager : IDisposable
         _check = Xlib.XCreateSimpleWindow(d, _x.Root, -1, -1, 1, 1, 0, 0, 0);
         SetWindowProperty(_x.Root, "_NET_SUPPORTING_WM_CHECK", _check);
         SetWindowProperty(_check, "_NET_SUPPORTING_WM_CHECK", _check);
+        nuint[] supported = supportsFrameExtents
+            ? [_x.Atom("_NET_WM_STATE"), _x.Atom("_NET_WM_MOVERESIZE"), _x.Atom("_GTK_FRAME_EXTENTS"), _x.Atom("_GTK_SHOW_WINDOW_MENU")]
+            : [_x.Atom("_NET_WM_STATE"), _x.Atom("_NET_WM_MOVERESIZE")];
+        fixed (nuint* p = supported)
+        {
+            Xlib.XChangeProperty(d, _x.Root, _x.Atom("_NET_SUPPORTED"), Xlib.XA_ATOM, 32, Xlib.PropModeReplace, (byte*)p, supported.Length);
+        }
         _x.Sync();
         _thread = new Thread(Run) { IsBackground = true, Name = "Mini WM" };
         _thread.Start();
@@ -53,10 +61,13 @@ public sealed unsafe class MiniWindowManager : IDisposable
         XEvent evt;
         while (!_stop)
         {
-            while (Xlib.XPending(d) > 0)
+            lock (_x)
             {
-                Xlib.XNextEvent(d, &evt);
-                Handle(evt);
+                while (Xlib.XPending(d) > 0)
+                {
+                    Xlib.XNextEvent(d, &evt);
+                    Handle(evt);
+                }
             }
             var pollFd = new LibC.PollFd { Fd = fd, Events = LibC.POLLIN };
             LibC.poll(&pollFd, 1, 20);
@@ -177,10 +188,47 @@ public sealed unsafe class MiniWindowManager : IDisposable
         }
     }
 
+    /// <summary>
+    /// What a WM does for an interactive resize with _NET_WM_SYNC_REQUEST: send the request with
+    /// <paramref name="value"/>, then configure the window. Runs on the WM's connection (from the test thread).
+    /// </summary>
+    public void RequestSyncAndResize(nuint window, long value, int width, int height)
+    {
+        lock (_x)
+        {
+            XEvent evt = default;
+            evt.Type = Xlib.ClientMessage;
+            evt.Window = window;
+            evt.MessageType = _x.Atom("WM_PROTOCOLS");
+            evt.Format = 32;
+            evt.Data0 = (nint)_x.Atom("_NET_WM_SYNC_REQUEST");
+            evt.Data1 = 0;
+            evt.Data2 = (nint)(uint)(value & 0xFFFFFFFF);
+            evt.Data3 = (nint)(int)(value >> 32);
+            Xlib.XSendEvent(_x.Display, window, 0, 0, &evt);
+            var a = _x.Attributes(window);
+            Xlib.XMoveResizeWindow(_x.Display, window, a.X, a.Y, (uint)width, (uint)height);
+            _x.Sync();
+        }
+    }
+
+    /// <summary>Sets GTK's _GTK_EDGE_CONSTRAINTS on <paramref name="window"/>, as Mutter does.</summary>
+    public void SetEdgeConstraints(nuint window, uint constraints)
+    {
+        lock (_x)
+        {
+            nuint* data = stackalloc nuint[1];
+            data[0] = constraints;
+            Xlib.XChangeProperty(_x.Display, window, _x.Atom("_GTK_EDGE_CONSTRAINTS"), Xlib.XA_CARDINAL, 32, Xlib.PropModeReplace, (byte*)data, 1);
+            _x.Sync();
+        }
+    }
+
     public void Dispose()
     {
         _stop = true;
         _thread.Join(TimeSpan.FromSeconds(5));
+        Xlib.XDeleteProperty(_x.Display, _x.Root, _x.Atom("_NET_SUPPORTED"));
         Xlib.XDestroyWindow(_x.Display, _check);
         Xlib.XDeleteProperty(_x.Display, _x.Root, _x.Atom("_NET_SUPPORTING_WM_CHECK"));
         _x.Dispose();

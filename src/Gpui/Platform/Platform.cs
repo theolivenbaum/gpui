@@ -89,6 +89,9 @@ public sealed record WindowOptions
     public Size<Pixels>? WindowMinSize { get; init; }
     public WindowDecorations? WindowDecorations { get; init; }
 
+    /// <summary>The window's icon (X11 <c>_NET_WM_ICON</c>; the first frame is used). Ignored where the platform takes icons from the app bundle.</summary>
+    public RenderImage? Icon { get; init; }
+
     public static Bounds<Pixels> DefaultBounds => new(new Point<Pixels>(0, 0), new Size<Pixels>(1024, 700));
 }
 
@@ -196,6 +199,11 @@ public interface IPlatformWindow : IDisposable
     WindowControls WindowControls => WindowControls.All;
 
     bool IsMaximized => false;
+
+    /// <summary>Asks the window system to draw the user's attention to this window (urgency hint, taskbar flash) if it isn't active.</summary>
+    void RequestAttention()
+    {
+    }
 
     /// <summary>Performs the platform's titlebar double-click action (zoom or minimize on macOS, maximize elsewhere).</summary>
     void TitlebarDoubleClick()

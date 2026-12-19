@@ -20,6 +20,7 @@ public sealed unsafe partial class XClient : IDisposable
     [LibraryImport(Xtst)] private static partial int XTestFakeButtonEvent(nint display, uint button, int isPress, nuint delay);
     [LibraryImport(Xtst)] private static partial int XTestFakeKeyEvent(nint display, uint keycode, int isPress, nuint delay);
     [LibraryImport(X11)] private static partial byte XKeysymToKeycode(nint display, nuint keysym);
+    [LibraryImport(X11)] private static partial int XkbLockGroup(nint display, uint deviceSpec, uint group);
     [LibraryImport(X11)] private static partial nint XGetImage(nint display, nuint drawable, int x, int y, uint width, uint height, nuint planeMask, int format);
     [LibraryImport(X11)] private static partial nuint XGetPixel(nint image, int x, int y);
     [LibraryImport(X11)] private static partial int XDestroyImage(nint image);
@@ -336,6 +337,43 @@ public sealed unsafe partial class XClient : IDisposable
         Xlib.XDestroyWindow(Display, window);
         Sync();
     }
+
+    /// <summary>Locks the core keyboard's XKB group (switches the active layout).</summary>
+    public void LockKeyboardGroup(uint group)
+    {
+        XkbLockGroup(Display, 0x100 /* XkbUseCoreKbd */, group);
+        Sync();
+    }
+
+    /// <summary>The current value of an X Synchronization counter.</summary>
+    public long SyncCounter(nuint counter)
+    {
+        int eventBase, errorBase, major = 3, minor = 1;
+        XSync.XSyncQueryExtension(Display, &eventBase, &errorBase);
+        XSync.XSyncInitialize(Display, &major, &minor);
+        XSyncValue value;
+        if (XSync.XSyncQueryCounter(Display, counter, &value) == 0)
+        {
+            throw new InvalidOperationException("XSyncQueryCounter failed.");
+        }
+        return value.Value;
+    }
+
+    /// <summary>WM_HINTS flags, or null when the window has none.</summary>
+    public nint? WmHintsFlags(nuint window)
+    {
+        XWMHints* hints = Xlib.XGetWMHints(Display, window);
+        if (hints == null)
+        {
+            return null;
+        }
+        nint flags = hints->Flags;
+        Xlib.XFree((nint)hints);
+        return flags;
+    }
+
+    /// <summary>A format-32 property as unsigned values (CARDINAL arrays such as _NET_WM_ICON).</summary>
+    public nuint[] CardinalProperty(nuint window, string name) => AtomProperty(window, name);
 
     public void Dispose() => Xlib.XCloseDisplay(Display);
 }

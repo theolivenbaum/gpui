@@ -1,0 +1,339 @@
+using System.Runtime.Versioning;
+
+namespace Gpui.Platform.Linux.DBus;
+
+/// <summary>How a portal request ended.</summary>
+public enum PortalOutcome : byte
+{
+    /// <summary>The user made a choice (or the request needed none).</summary>
+    Success,
+    /// <summary>The user dismissed the dialog.</summary>
+    Cancelled,
+    /// <summary>The portal answered with an error, or ended the interaction some other way.</summary>
+    Failed,
+    /// <summary>There is no session bus, no portal, or no backend for the interface: use a fallback.</summary>
+    Unavailable,
+}
+
+/// <summary>A portal request's outcome and, on <see cref="PortalOutcome.Success"/>, its value.</summary>
+public readonly record struct PortalReply<T>(PortalOutcome Outcome, T? Value)
+{
+    public static PortalReply<T> Unavailable => new(PortalOutcome.Unavailable, default);
+}
+
+/// <summary>
+/// The XDG desktop portal (<c>org.freedesktop.portal.Desktop</c>) over the session bus, as the Rust
+/// backend uses it through ashpd: <c>FileChooser</c> (OpenFile/SaveFile), <c>OpenURI</c> and
+/// <c>Settings</c> (color-scheme). Shared by the X11 and Wayland platforms.
+/// </summary>
+/// <remarks>
+/// The bus connection is made on first use and kept; when there is no bus or no portal, requests
+/// report <see cref="PortalOutcome.Unavailable"/> quickly so callers can fall back (zenity/kdialog,
+/// xdg-open). Results complete on the thread pool.
+/// </remarks>
+[SupportedOSPlatform("linux")]
+public sealed class XdgDesktopPortal : IDisposable
+{
+    public const string ServiceName = "org.freedesktop.portal.Desktop";
+    public const string ObjectPath = "/org/freedesktop/portal/desktop";
+    public const string FileChooserInterface = "org.freedesktop.portal.FileChooser";
+    public const string OpenUriInterface = "org.freedesktop.portal.OpenURI";
+    public const string SettingsInterface = "org.freedesktop.portal.Settings";
+    public const string RequestInterface = "org.freedesktop.portal.Request";
+    public const string AppearanceNamespace = "org.freedesktop.appearance";
+    public const string ColorSchemeKey = "color-scheme";
+
+    private readonly string? _address;
+    private readonly object _lock = new();
+    private Task<DBusConnection?>? _connection;
+    private int _token;
+    private bool _disposed;
+
+    /// <summary>A portal on the bus at <paramref name="address"/> (default: the session bus).</summary>
+    public XdgDesktopPortal(string? address = null) => _address = address;
+
+    /// <summary>The connection, or null when the bus can't be reached. Retried after the bus goes away.</summary>
+    public Task<DBusConnection?> ConnectionAsync()
+    {
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_connection is null || (_connection.IsCompletedSuccessfully && _connection.Result is { IsConnected: false }))
+            {
+                _connection = ConnectAsync();
+            }
+            return _connection;
+        }
+    }
+
+    private async Task<DBusConnection?> ConnectAsync()
+    {
+        string? address = _address ?? DBusConnection.SessionBusAddress;
+        if (address is null)
+        {
+            return null;
+        }
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            return await DBusConnection.ConnectAsync(address, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is DBusException or DBusProtocolException or System.Net.Sockets.SocketException or IOException or OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsUnavailable(DBusException e) => e.ErrorName is DBusException.ServiceUnknown or DBusException.UnknownMethod
+        or DBusException.UnknownInterface or DBusException.UnknownObject or DBusException.Disconnected or DBusException.NoReply
+        or "org.freedesktop.DBus.Error.NameHasNoOwner" or "org.freedesktop.DBus.Error.ServiceNotFound";
+
+    /// <summary>The object path the portal will use for a request made with <paramref name="token"/> (so we subscribe before calling).</summary>
+    internal static string RequestPath(string uniqueName, string token) =>
+        "/org/freedesktop/portal/desktop/request/" + uniqueName.TrimStart(':').Replace('.', '_') + "/" + token;
+
+    /// <summary>
+    /// Calls a request-style portal method (one returning a <c>Request</c> handle) and waits for its
+    /// <c>Response</c> signal. <paramref name="options"/> gets a <c>handle_token</c>.
+    /// </summary>
+    private async Task<PortalReply<Dictionary<object, object>>> RequestAsync(string iface, string member, string signature, object[] args, Dictionary<string, DBusVariant> options, CancellationToken cancellationToken)
+    {
+        DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
+        if (bus is null)
+        {
+            return PortalReply<Dictionary<object, object>>.Unavailable;
+        }
+        string token = "gpui" + Interlocked.Increment(ref _token).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        options["handle_token"] = DBusVariant.String(token);
+        string expected = RequestPath(bus.UniqueName, token);
+        var response = new TaskCompletionSource<DBusMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Old portals (before handle_token) pick their own path, which we learn from the reply, and
+        // the response can be read before the reply's continuation runs: keep responses for other
+        // paths until the handle is known. The portal sends Response only to the requester.
+        var early = new List<DBusMessage>();
+        string? handle = null;
+        void OnResponse(DBusMessage signal)
+        {
+            lock (early)
+            {
+                if (signal.Path == expected || signal.Path == handle)
+                {
+                    response.TrySetResult(signal);
+                }
+                else if (handle is null)
+                {
+                    early.Add(signal);
+                }
+            }
+        }
+        IDisposable? subscription = null;
+        try
+        {
+            subscription = await bus.SubscribeAsync(new DBusSignalMatch(ServiceName, null, RequestInterface, "Response"), OnResponse, cancellationToken).ConfigureAwait(false);
+            DBusMessage reply = await bus.CallAsync(DBusMessage.MethodCall(ServiceName, ObjectPath, iface, member, signature, [.. args, options]), cancellationToken: cancellationToken).ConfigureAwait(false);
+            lock (early)
+            {
+                handle = ((DBusObjectPath)reply.Body[0]).Value;
+                if (early.Find(m => m.Path == handle) is { } arrived)
+                {
+                    response.TrySetResult(arrived);
+                }
+                early.Clear();
+            }
+            DBusMessage signal = await response.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            uint code = (uint)signal.Body[0];
+            var results = signal.Body.Count > 1 ? (Dictionary<object, object>)signal.Body[1] : [];
+            return code switch
+            {
+                0 => new(PortalOutcome.Success, results),
+                1 => new(PortalOutcome.Cancelled, results),
+                _ => new(PortalOutcome.Failed, results),
+            };
+        }
+        catch (DBusException e) when (IsUnavailable(e))
+        {
+            return PortalReply<Dictionary<object, object>>.Unavailable;
+        }
+        catch (DBusException)
+        {
+            return new(PortalOutcome.Failed, null);
+        }
+        finally
+        {
+            subscription?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// <c>FileChooser.OpenFile</c>: the chosen paths (file URIs converted to local paths).
+    /// <paramref name="parentWindow"/> is the portal's window identifier (<c>x11:&lt;hex xid&gt;</c>, or "").
+    /// </summary>
+    public async Task<PortalReply<IReadOnlyList<string>>> OpenFileAsync(string parentWindow, PathPromptOptions options, CancellationToken cancellationToken = default)
+    {
+        bool directories = options.Directories && !options.Files;
+        string title = directories ? "Open Folder" : "Open File";
+        var dict = new Dictionary<string, DBusVariant>
+        {
+            ["modal"] = DBusVariant.Bool(true),
+            ["multiple"] = DBusVariant.Bool(options.Multiple),
+            ["directory"] = DBusVariant.Bool(directories),
+        };
+        if (options.Prompt is { } prompt)
+        {
+            dict["accept_label"] = DBusVariant.String(prompt);
+        }
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(FileChooserInterface, "OpenFile", "ssa{sv}", [parentWindow, title], dict, cancellationToken).ConfigureAwait(false);
+        return reply.Outcome == PortalOutcome.Success ? new(PortalOutcome.Success, UriPaths(reply.Value!)) : new(reply.Outcome, null);
+    }
+
+    /// <summary><c>FileChooser.SaveFile</c>: the chosen path.</summary>
+    public async Task<PortalReply<string>> SaveFileAsync(string parentWindow, string directory, string? suggestedName, CancellationToken cancellationToken = default)
+    {
+        var dict = new Dictionary<string, DBusVariant>
+        {
+            ["modal"] = DBusVariant.Bool(true),
+            ["current_folder"] = DBusVariant.ByteString(directory),
+        };
+        if (suggestedName is not null)
+        {
+            dict["current_name"] = DBusVariant.String(suggestedName);
+        }
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(FileChooserInterface, "SaveFile", "ssa{sv}", [parentWindow, "Save File"], dict, cancellationToken).ConfigureAwait(false);
+        if (reply.Outcome != PortalOutcome.Success)
+        {
+            return new(reply.Outcome, null);
+        }
+        List<string> paths = UriPaths(reply.Value!);
+        return paths.Count > 0 ? new(PortalOutcome.Success, paths[0]) : new(PortalOutcome.Cancelled, null);
+    }
+
+    /// <summary>The local paths in a FileChooser response's <c>uris</c> (non-file URIs are skipped, as in Rust).</summary>
+    internal static List<string> UriPaths(Dictionary<object, object> results)
+    {
+        var paths = new List<string>();
+        if (results.TryGetValue("uris", out object? value) && value is DBusVariant { Value: object[] uris })
+        {
+            foreach (object uri in uris)
+            {
+                if (uri is string text && Uri.TryCreate(text, UriKind.Absolute, out Uri? parsed) && parsed.IsFile)
+                {
+                    paths.Add(parsed.LocalPath);
+                }
+            }
+        }
+        return paths;
+    }
+
+    /// <summary><c>OpenURI.OpenURI</c>: asks the desktop to open <paramref name="uri"/> with the default handler.</summary>
+    public async Task<PortalOutcome> OpenUriAsync(string parentWindow, string uri, CancellationToken cancellationToken = default)
+    {
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, "OpenURI", "ssa{sv}", [parentWindow, uri], [], cancellationToken).ConfigureAwait(false);
+        return reply.Outcome;
+    }
+
+    /// <summary>Maps the portal's <c>color-scheme</c> (0 no preference, 1 prefer dark, 2 prefer light) to an appearance, as Rust does.</summary>
+    public static WindowAppearance AppearanceFromColorScheme(uint scheme) => scheme == 1 ? WindowAppearance.Dark : WindowAppearance.Light;
+
+    private static uint? ColorSchemeValue(object value) => value switch
+    {
+        DBusVariant variant => ColorSchemeValue(variant.Innermost),
+        uint u => u,
+        int i when i >= 0 => (uint)i,
+        _ => null,
+    };
+
+    /// <summary>Reads <c>org.freedesktop.appearance color-scheme</c> (<c>ReadOne</c>, falling back to the deprecated <c>Read</c>). Null if unavailable.</summary>
+    public async Task<WindowAppearance?> ReadAppearanceAsync(CancellationToken cancellationToken = default)
+    {
+        DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
+        if (bus is null)
+        {
+            return null;
+        }
+        foreach (string member in (string[])["ReadOne", "Read"])
+        {
+            try
+            {
+                DBusMessage reply = await bus.CallAsync(DBusMessage.MethodCall(ServiceName, ObjectPath, SettingsInterface, member, "ss", AppearanceNamespace, ColorSchemeKey), cancellationToken: cancellationToken).ConfigureAwait(false);
+                return reply.Body.Count > 0 && ColorSchemeValue(reply.Body[0]) is { } scheme ? AppearanceFromColorScheme(scheme) : null;
+            }
+            catch (DBusException e) when (e.ErrorName == DBusException.UnknownMethod && member == "ReadOne")
+            {
+                // Settings version 1 has only Read.
+            }
+            catch (DBusException)
+            {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Calls <paramref name="changed"/> (on the thread pool) whenever <c>color-scheme</c> changes.
+    /// Null when the bus is unreachable. Dispose the result to stop.
+    /// </summary>
+    public async Task<IDisposable?> WatchAppearanceAsync(Action<WindowAppearance> changed, CancellationToken cancellationToken = default)
+    {
+        DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
+        if (bus is null)
+        {
+            return null;
+        }
+        try
+        {
+            return await bus.SubscribeAsync(new DBusSignalMatch(ServiceName, ObjectPath, SettingsInterface, "SettingChanged", AppearanceNamespace), signal =>
+            {
+                if (signal.Signature == "ssv" && (string)signal.Body[1] == ColorSchemeKey && ColorSchemeValue(signal.Body[2]) is { } scheme)
+                {
+                    changed(AppearanceFromColorScheme(scheme));
+                }
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DBusException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Follows <c>color-scheme</c> for a platform: subscribes first so no change is missed, then reads
+    /// the current value, and calls <paramref name="apply"/> on <paramref name="dispatcher"/>'s main
+    /// thread for both. Returns the subscription (null without a bus), to dispose with the platform.
+    /// </summary>
+    public async Task<IDisposable?> FollowAppearanceAsync(Gpui.Scheduler.IDispatcher dispatcher, Action<WindowAppearance> apply)
+    {
+        void Post(WindowAppearance appearance) =>
+            dispatcher.DispatchOnMainThread(new Gpui.Scheduler.Runnable(state => apply((WindowAppearance)state!), appearance), Gpui.Scheduler.Priority.High);
+        IDisposable? watch = await WatchAppearanceAsync(Post).ConfigureAwait(false);
+        if (await ReadAppearanceAsync().ConfigureAwait(false) is { } initial)
+        {
+            Post(initial);
+        }
+        return watch;
+    }
+
+    public void Dispose()
+    {
+        Task<DBusConnection?>? connection;
+        lock (_lock)
+        {
+            _disposed = true;
+            connection = _connection;
+        }
+        if (connection is { IsCompletedSuccessfully: true, Result: { } bus })
+        {
+            bus.Dispose();
+        }
+        else
+        {
+            connection?.ContinueWith(static t =>
+            {
+                if (t.IsCompletedSuccessfully)
+                {
+                    t.Result?.Dispose();
+                }
+            }, TaskScheduler.Default);
+        }
+    }
+}

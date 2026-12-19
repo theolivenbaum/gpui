@@ -25,6 +25,16 @@ internal sealed unsafe class X11XInput2
     /// <summary>The extension's major opcode, which generic event cookies carry.</summary>
     public int Opcode { get; }
 
+    /// <summary>The master pointer of the last button press (the device holding the implicit grab).</summary>
+    internal int LastPressDevice { get; private set; } = 2;
+
+    /// <summary>
+    /// Releases the implicit XI2 grab of the last press. The core XUngrabPointer doesn't release XI2
+    /// grabs (the server checks the grab type), and a window manager can't grab the pointer for an
+    /// interactive move or resize while we hold one.
+    /// </summary>
+    public void UngrabPointer() => XInput2.XIUngrabDevice(_platform.Display, LastPressDevice, Xlib.CurrentTime);
+
     public static X11XInput2? TryCreate(X11Platform platform)
     {
         nint display = platform.Display;
@@ -105,6 +115,10 @@ internal sealed unsafe class X11XInput2
                     }
                     else
                     {
+                        if (evType == XInput2.XI_ButtonPress)
+                        {
+                            LastPressDevice = evt->DeviceId;
+                        }
                         window.HandleXIButton(evt, evType == XInput2.XI_ButtonPress, HasSmoothScrolling(evt->SourceId));
                     }
                 }

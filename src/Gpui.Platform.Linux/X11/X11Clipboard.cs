@@ -20,8 +20,9 @@ public enum X11Selection : byte
 /// while queuing every other event for the event loop.
 /// </summary>
 /// <remarks>
-/// Not done (the Rust backend's arboard-derived code does these): handing the clipboard to a
-/// clipboard manager (SAVE_TARGETS) on exit, MULTIPLE requests, and image formats.
+/// Also answers MULTIPLE requests, and on exit hands CLIPBOARD to a clipboard manager
+/// (CLIPBOARD_MANAGER / SAVE_TARGETS) so the contents outlive the app, like the Rust backend's
+/// arboard-derived code. Not done: image formats.
 /// </remarks>
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class X11Clipboard : IDisposable
@@ -216,28 +217,9 @@ internal sealed unsafe class X11Clipboard : IDisposable
         bool ok = false;
         if (KindOf(request.RequestSelection) is { } kind && _owned[(int)kind] is { } item)
         {
-            nuint target = request.RequestTarget;
-            nuint requestor = request.RequestRequestor;
-            if (target == Atoms.Targets)
-            {
-                _platform.SetProperty32(requestor, property, Xlib.XA_ATOM,
-                    [Atoms.Targets, Atoms.Timestamp, Atoms.Utf8String, Atoms.TextPlainUtf8, Xlib.XA_STRING, Atoms.Text, Atoms.TextPlain]);
-                ok = true;
-            }
-            else if (target == Atoms.Timestamp)
-            {
-                _platform.SetProperty32(requestor, property, Xlib.XA_CARDINAL, [Xlib.CurrentTime]);
-                ok = true;
-            }
-            else if (target == Atoms.Utf8String || target == Atoms.TextPlainUtf8 || target == Atoms.Text)
-            {
-                nuint type = target == Atoms.Text ? Atoms.Utf8String : target;
-                ok = SendData(requestor, property, type, Encoding.UTF8.GetBytes(item.Text));
-            }
-            else if (target == Xlib.XA_STRING || target == Atoms.TextPlain)
-            {
-                ok = SendData(requestor, property, Xlib.XA_STRING, Encoding.Latin1.GetBytes(item.Text));
-            }
+            ok = request.RequestTarget == Atoms.Multiple
+                ? ConvertMultiple(item, request.RequestRequestor, request.RequestProperty)
+                : Convert(item, request.RequestRequestor, request.RequestTarget, property);
         }
         XEvent reply = default;
         reply.Type = Xlib.SelectionNotify;
@@ -251,6 +233,121 @@ internal sealed unsafe class X11Clipboard : IDisposable
         // SAFETY: reply is a fully initialized stack event; XSendEvent copies it.
         Xlib.XSendEvent(display, request.RequestRequestor, 0, 0, &reply);
         Xlib.XFlush(display);
+    }
+
+    /// <summary>How many requests for the contents (not TARGETS) have been answered; the clipboard manager handover waits for one.</summary>
+    internal int ServedContentRequests { get; private set; }
+
+    /// <summary>Writes <paramref name="item"/> converted to <paramref name="target"/> into the requestor's property.</summary>
+    private bool Convert(ClipboardItem item, nuint requestor, nuint target, nuint property)
+    {
+        bool ok = false;
+        if (target == Atoms.Targets)
+        {
+            _platform.SetProperty32(requestor, property, Xlib.XA_ATOM,
+                [Atoms.Targets, Atoms.Multiple, Atoms.SaveTargets, Atoms.Timestamp, Atoms.Utf8String, Atoms.TextPlainUtf8, Xlib.XA_STRING, Atoms.Text, Atoms.TextPlain]);
+            return true;
+        }
+        if (target == Atoms.Timestamp)
+        {
+            _platform.SetProperty32(requestor, property, Xlib.XA_CARDINAL, [Xlib.CurrentTime]);
+            return true;
+        }
+        if (target == Atoms.SaveTargets)
+        {
+            // ICCCM: the reply to SAVE_TARGETS (from a clipboard manager) is an empty NULL-typed property.
+            _platform.SetProperty32(requestor, property, _platform.Atom("NULL"), []);
+            return true;
+        }
+        if (target == Atoms.Utf8String || target == Atoms.TextPlainUtf8 || target == Atoms.Text)
+        {
+            nuint type = target == Atoms.Text ? Atoms.Utf8String : target;
+            ok = SendData(requestor, property, type, Encoding.UTF8.GetBytes(item.Text));
+        }
+        else if (target == Xlib.XA_STRING || target == Atoms.TextPlain)
+        {
+            ok = SendData(requestor, property, Xlib.XA_STRING, Encoding.Latin1.GetBytes(item.Text));
+        }
+        if (ok)
+        {
+            ServedContentRequests++;
+        }
+        return ok;
+    }
+
+    /// <summary>
+    /// MULTIPLE (ICCCM 2.6.2): the requestor's property holds (target, property) ATOM_PAIRs; each is
+    /// converted, and targets we can't convert are replaced with None in the list we write back.
+    /// </summary>
+    private bool ConvertMultiple(ClipboardItem item, nuint requestor, nuint property)
+    {
+        if (property == 0)
+        {
+            return false;
+        }
+        nuint[] pairs = _platform.GetProperty32(requestor, property, Xlib.AnyPropertyType);
+        if (pairs.Length < 2)
+        {
+            return false;
+        }
+        for (int i = 0; i + 1 < pairs.Length; i += 2)
+        {
+            nuint target = pairs[i];
+            nuint destination = pairs[i + 1];
+            // A nested MULTIPLE, or a pair without a property, can't be converted.
+            if (target == Atoms.Multiple || destination == 0 || !Convert(item, requestor, target, destination))
+            {
+                pairs[i] = 0;
+            }
+        }
+        _platform.SetProperty32(requestor, property, Atoms.AtomPair, pairs);
+        return true;
+    }
+
+    /// <summary>How long the exit handover waits for the clipboard manager (Rust waits 100 ms).</summary>
+    internal static TimeSpan HandoverTimeout { get; set; } = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// When we own CLIPBOARD and a clipboard manager runs, asks it to copy our contents
+    /// (ConvertSelection CLIPBOARD_MANAGER → SAVE_TARGETS) and serves its requests until it reports
+    /// back and has read the contents, or the timeout passes. Returns whether it took them.
+    /// </summary>
+    public bool HandOverToClipboardManager()
+    {
+        nint display = _platform.Display;
+        if (!IsOwner(X11Selection.Clipboard) || Xlib.XGetSelectionOwner(display, Atoms.ClipboardManager) == 0)
+        {
+            return false;
+        }
+        int servedBefore = ServedContentRequests;
+        nuint window = Window;
+        Xlib.XConvertSelection(display, Atoms.ClipboardManager, Atoms.SaveTargets, Atoms.GpuiSelection, window, Xlib.CurrentTime);
+        long deadline = Environment.TickCount64 + (long)HandoverTimeout.TotalMilliseconds;
+        bool notified = false;
+        while (true)
+        {
+            long remaining = deadline - Environment.TickCount64;
+            if (remaining <= 0 || !_platform.WaitForEvent((in XEvent e) =>
+                    (e.Type == Xlib.SelectionNotify && e.Window == window && e.NotifySelection == Atoms.ClipboardManager)
+                    || (e.Type == Xlib.SelectionRequest && e.Window == window),
+                    TimeSpan.FromMilliseconds(remaining), out XEvent evt))
+            {
+                return false;
+            }
+            if (evt.Type == Xlib.SelectionRequest)
+            {
+                HandleSelectionRequest(evt);
+            }
+            else
+            {
+                // Some managers report before they request the contents, so both must happen.
+                notified = true;
+            }
+            if (notified && ServedContentRequests > servedBefore)
+            {
+                return true;
+            }
+        }
     }
 
     private bool SendData(nuint requestor, nuint property, nuint type, byte[] data)
