@@ -30,6 +30,18 @@ public sealed class RenderImage
 
     public float ScaleFactor { get; }
 
+    /// <summary>
+    /// The parsed SVG behind a vector-only image, which is rasterized again at the size it's painted
+    /// at (Rust's <c>RenderImage::svg</c>); null for raster images and SVGs that embed raster images.
+    /// </summary>
+    public Svg.SvgDocument? Svg { get; init; }
+
+    /// <summary>Paint sizes this image's SVG was rasterized at, so dropping the image drops them too.</summary>
+    internal HashSet<Size<DevicePixels>> SvgRasterSizes { get; } = [];
+
+    /// <summary>Whether the decoded frames themselves were painted (always, for raster images).</summary>
+    internal bool BitmapPainted { get; set; }
+
     public int FrameCount => _frames.Length;
 
     public IReadOnlyList<DecodedFrame> Frames => _frames;

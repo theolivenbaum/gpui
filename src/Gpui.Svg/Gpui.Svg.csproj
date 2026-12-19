@@ -6,4 +6,8 @@
     <InternalsVisibleTo Include="Gpui.Svg.Tests" />
     <InternalsVisibleTo Include="Gpui" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="HarfBuzz.Net" />
+    <ProjectReference Include="../Gpui.Imaging/Gpui.Imaging.csproj" />
+  </ItemGroup>
 </Project>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="200" font-family="IBM Plex Sans" font-size="14">
+  <defs>
+    <linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#d00"/><stop offset="1" stop-color="#00d"/></linearGradient>
+  </defs>
+  <line x1="120" y1="0" x2="120" y2="200" stroke="#ccc"/>
+  <text x="120" y="16" text-anchor="start">Start</text>
+  <text x="120" y="32" text-anchor="middle">Middle</text>
+  <text x="120" y="48" text-anchor="end">End</text>
+  <text x="8" y="70" dx="0 4 8" dy="0 -3 6">Shifted</text>
+  <text x="130" y="70" rotate="0 15 30 45">Turns</text>
+  <text x="8" y="92" letter-spacing="3">Spaced</text>
+  <text x="120" y="92" word-spacing="10">a b c</text>
+  <text x="8" y="116" text-decoration="underline">Under</text>
+  <text x="70" y="116" text-decoration="overline" fill="#080">Over</text>
+  <text x="130" y="116" text-decoration="line-through">Through</text>
+  <text x="8" y="140">E=mc<tspan baseline-shift="super" font-size="9">2</tspan> H<tspan baseline-shift="sub" font-size="9">2</tspan>O</text>
+  <text x="130" y="140" fill="url(#g)" font-size="20" font-weight="bold">Grad</text>
+  <text x="8" y="168" fill="none" stroke="#00a" stroke-width="0.8" font-size="22">Outline</text>
+  <text x="130" y="168" xml:space="preserve">a   <tspan fill="#a00">b</tspan>  c</text>
+  <text x="8" y="192"><tspan x="8">one</tspan><tspan x="60" dy="-4">two</tspan> <tspan font-style="italic">three</tspan></text>
+  <text x="200" y="192" font-family="Lilex" font-size="12" dominant-baseline="central">mid</text>
+</svg>

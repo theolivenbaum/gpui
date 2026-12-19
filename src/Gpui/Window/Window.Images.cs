@@ -74,18 +74,34 @@ public sealed partial class Window
         {
             return;
         }
-        Bounds<ScaledPixels> visibleSnapped = SnapBounds(visible);
+        // Vector images are rasterized at the device-pixel size they're painted at.
+        Bounds<ScaledPixels>? svgBounds = data.Svg is not null ? SnapBounds(imageBounds) : null;
+        Bounds<ScaledPixels> visibleSnapped = svgBounds is { } sb ? SnapBounds(bounds).Intersect(sb) : SnapBounds(visible);
         ContentMask<ScaledPixels> mask = ScaledContentMask();
         if (visibleSnapped.Intersect(mask.Bounds).IsEmpty)
         {
             return;
         }
-        if (ImageTile(data, frameIndex) is not { } tile)
+        Size<DevicePixels>? svgSize = svgBounds is { } b ? ToDevice(b.Size) : null;
+        if ((svgSize is { } size && size.Width.Value > 0 && size.Height.Value > 0 ? SvgImageTile(data, size) : ImageTile(data, frameIndex)) is not { } tile)
         {
             return;
         }
         AtlasTile subTile = tile;
-        if (visible != imageBounds)
+        if (visible != imageBounds && svgBounds is { } svgSnapped && svgSize is { } paintSize && tile.Bounds.Size == paintSize)
+        {
+            // Crop at the device-pixel edges the sprite is drawn at, so the raster stays texel for texel.
+            var offset = new Point<DevicePixels>(
+                (int)MathF.Round(visibleSnapped.Origin.X.Value - svgSnapped.Origin.X.Value),
+                (int)MathF.Round(visibleSnapped.Origin.Y.Value - svgSnapped.Origin.Y.Value));
+            subTile = tile with
+            {
+                Bounds = new Bounds<DevicePixels>(
+                    new Point<DevicePixels>(tile.Bounds.Origin.X.Value + offset.X.Value, tile.Bounds.Origin.Y.Value + offset.Y.Value),
+                    ToDevice(visibleSnapped.Size)),
+            };
+        }
+        else if (visible != imageBounds)
         {
             // Show the part of the tile that corresponds to the visible region.
             float xRatio = (visible.Origin.X.Value - imageBounds.Origin.X.Value) / imageBounds.Size.Width.Value;
@@ -113,16 +129,38 @@ public sealed partial class Window
     }
 
     /// <summary>The atlas tile holding an image frame, uploading it on first use.</summary>
-    private AtlasTile? ImageTile(RenderImage data, int frameIndex) =>
-        PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForImage(data.Id.Value, frameIndex), _ =>
+    private AtlasTile? ImageTile(RenderImage data, int frameIndex)
+    {
+        data.BitmapPainted = true;
+        return PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForImage(data.Id.Value, frameIndex), _ =>
             data.Bytes(frameIndex) is { } bytes ? new RasterizedTile(data.Size(frameIndex), bytes) : null);
+    }
+
+    private static Size<DevicePixels> ToDevice(Size<ScaledPixels> size) =>
+        new((int)MathF.Round(size.Width.Value), (int)MathF.Round(size.Height.Value));
+
+    /// <summary>The atlas tile of a vector image rasterized for a paint size (Rust's <c>svg_raster</c>).</summary>
+    private AtlasTile? SvgImageTile(RenderImage data, Size<DevicePixels> size)
+    {
+        int maxDimension = PlatformWindow.SpriteAtlas.MaxTextureDimension;
+        Size<DevicePixels> rasterSize = ImageLoading.SvgPaintRasterSize(size, maxDimension);
+        data.SvgRasterSizes.Add(rasterSize);
+        Svg.SvgDocument document = data.Svg!;
+        return PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForSvgImage(data.Id.Value, rasterSize),
+            _ => ImageLoading.SvgRasterForPaint(document, rasterSize, maxDimension));
+    }
 
     /// <summary>Removes an image's frames from the atlas, e.g. when the image is dropped.</summary>
     public void DropImage(RenderImage data)
     {
-        for (int i = 0; i < data.FrameCount; i++)
+        // A vector image painted only at paint sizes never put its bitmap in the atlas.
+        for (int i = 0; i < (data.Svg is null || data.BitmapPainted ? data.FrameCount : 0); i++)
         {
             PlatformWindow.SpriteAtlas.Remove(AtlasKey.ForImage(data.Id.Value, i));
+        }
+        foreach (Size<DevicePixels> size in data.SvgRasterSizes)
+        {
+            PlatformWindow.SpriteAtlas.Remove(AtlasKey.ForSvgImage(data.Id.Value, size));
         }
     }
 

@@ -7,6 +7,8 @@ namespace Gpui;
 public enum LineJoin : byte
 {
     Miter,
+    /// <summary>A miter cut off at the miter limit instead of beveled past it.</summary>
+    MiterClip,
     Round,
     Bevel,
 }
@@ -173,6 +175,7 @@ public sealed partial class PathBuilder
             options.LineJoin switch
             {
                 LineJoin.Miter => StrokeLineJoin.Miter,
+                LineJoin.MiterClip => StrokeLineJoin.MiterClip,
                 LineJoin.Round => StrokeLineJoin.Round,
                 LineJoin.Bevel => StrokeLineJoin.Bevel,
             },

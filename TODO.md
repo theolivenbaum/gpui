@@ -56,7 +56,7 @@ Last updated: 2026-12-19 (Linux container session).
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
-| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA) | 🟡 text/filters/patterns ⬜ |
+| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net) | 🟡 filters/patterns ⬜ |
 | `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
@@ -198,7 +198,11 @@ Last updated: 2026-12-19 (Linux container session).
   `AssetCache.Remove`, `RetainAllImageCache.Remove/Clear`). Tests: `HttpImageTests` (fake handler, deterministic).
   ✅ Subtree image caches (GPUI's `image_cache` element): `Elements.ImageCache(provider)` / `Div.ImageCache(...)` with
   `IImageCacheProvider` (entities or `ImageCaches.RetainAll(id)`, kept in element state), `Window.WithImageCache`; an
-  `Img`'s own cache wins. ⬜ re-rasterizing SVG images at paint size, APNG.
+  `Img`'s own cache wins. ✅ Vector SVG images are rasterized again at their snapped paint size (`RenderImage.Svg`,
+  `ImageLoading.SvgRasterForPaint`/`SvgPaintRasterSize`: ≤ 4096² pixels and the atlas' side limit, 2× supersampled
+  up to 256², clipped sprites cropped texel for texel, rasters dropped with the image; SVGs embedding raster images
+  keep their bitmap), as Rust's `rasterize_for_paint`. Difference: rasterized synchronously during paint. Tests:
+  `SvgImageRasterTests`. ⬜ APNG.
 - ✅ Animations (`Elements/Animation.cs`, `Elements/Spring.cs`): `WithSpring` (`SpringAnimation.New(config).To(...)`,
   analytic `SpringConfig.Step/StepRamp/SettleTime/SampledEasing`, `SpringPlayback` running/paused/stopped/completed/
   cancelled, `AnimationPhase` interpolation incl. shortest-hue `Hsla`), `Animation.RepeatSynced()` (phase from
@@ -733,11 +737,33 @@ Last updated: 2026-12-19 (Linux container session).
   the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
   invariants (only "render twice → identical"), the comparison site. Fonts as in Rust, including `GpuiVisualTofu`
   and Noto Sans CJK SC (gitignored download, `fetch-cjk-font.sh`, run by CI; `text_scripts` skips without it).
-  Known differences the references record: no SVG `<text>`, no font-feature toggling.
+  Known differences the references record: no font-feature toggling.
   ✅ Cross-implementation check: `Original/` has the Rust renders at 1x light (`scripts/render-original-scenes.sh`);
   `OriginalParityTests` fails when a scene's share of pixels differing by > 32 grows 0.1% beyond `OriginalBudgets`
-  (all scenes now ≤ 1.9%, most < 0.6%; what remains is mostly glyph rasterization). ⬜ Left: SVG `<text>` (sprites),
-  Rust's visual-order wrapping of right-to-left paragraphs (text_scripts' wrapped Arabic card), `MiterClip`.
+  (all scenes now ≤ 1.9%, most < 0.6%; what remains is mostly glyph rasterization). ⬜ Left:
+  Rust's visual-order wrapping of right-to-left paragraphs (text_scripts' wrapped Arabic card).
+  ✅ Paths: curves and arcs were ~0.25 px inside the original's (chords of a quarter-pixel flattening; the original
+  covers quadratics exactly), now flattened within 0.02 px; filled cubics go through lyon's quadratic
+  approximation (0.25 px) first, as `Outline::cubic_to` does; `LineJoin.MiterClip` (tiny-skia's clipped miter, also
+  SVG `miter-clip`). `paths` 0.54% → 0.16%, `path_geometry` 0.24% → 0.16% (left: dash ends, miter tips). Tests:
+  `PathBuilderAccuracyTests`.
+  ✅ SVG `<text>` (`Gpui.Svg/Text`, ported from usvg 0.51's text-to-path conversion): white space rules (`xml:space`,
+  `tref`, `a`), chunks at absolute positions, spans per styled `tspan`, x/y/dx/dy/rotate lists, `text-anchor`,
+  HarfBuzz.Net shaping per bidi run with usvg's per-span font merging and fallback (all glyphs replaced when a
+  fallback covers everything), letter/word spacing, baselines (`baseline-shift`, `dominant-`/`alignment-baseline`),
+  decorations, kerning/small-caps, variable `wght`. Fonts come from an `ISvgFontResolver` (`SvgOptions`); GPUI's
+  `SvgFonts` resolves through the platform text system as Rust's does (generic families, the families after the
+  match as its first fallbacks, system UI font last) via new `IPlatformTextSystem.FindFontId`/`FontData`/
+  `FallbackFont`/`GenericFontFamily`. `sprites` 1.11% → 0.17%. Fixtures `text_*.svg` match resvg 0.51 renders
+  (`Fixtures/gen_resvg.sh`, with the repository's fonts); `SvgTextTests` port Rust's font tests. Not ported:
+  `textPath` (skipped), vertical writing modes, `textLength`/`lengthAdjust`, color/bitmap glyphs in SVG text.
+  ✅ SVG `<image>` (`ImageElement.cs`, usvg's placement: intrinsic/one-sided sizes, `preserveAspectRatio` with the
+  slice clip): data URLs by MIME type (or sniffed for text/plain), raster images decoded with Gpui.Imaging and
+  sampled with tiny-skia's bicubic filter (nearest for `optimizeSpeed`/`pixelated`), nested SVGs drawn unclipped
+  (clipped to their box under a group layer, as resvg's layer bounds do). Paths go through `ISvgImageResolver`:
+  none by default (Rust's `parse_svg`); SVG files loaded from paths get `SvgFileImages` (Rust's `load_svg`: next to
+  the document, ≤ 64 files, ≤ 128 MiB). `SvgDocument.ContainsRasterImage` keeps such SVG images as bitmaps.
+  Fixture `image.svg` matches resvg; tests in `SvgImageRasterTests`.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
@@ -806,5 +832,5 @@ Last updated: 2026-12-19 (Linux container session).
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
   every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
 - ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
-  CMYK JPEG ICC handling. SVG: `<text>` (via HarfBuzz.Net outlines), `<image>`, filters, patterns, markers,
+  CMYK JPEG ICC handling. SVG: filters, patterns, markers,
   `@media`/attribute/pseudo-class selectors.
