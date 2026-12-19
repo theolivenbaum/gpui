@@ -40,7 +40,7 @@ public static class TextScenes
 
     public static SceneSpec TextScripts() => SceneSpec.Elements(
         "text_scripts",
-        "Text in scripts beyond Latin, drawn by the bundled Noto fonts through font fallback from IBM Plex Sans, at 20 px. Hebrew and Arabic read right to left with Arabic letters joined; Latin words and digits inside right-to-left text keep their order; Devanagari vowel signs attach to their consonants. This port doesn't download Rust's 16 MB Noto Sans CJK font, so Chinese, Japanese and Korean show as .notdef boxes, like the Private Use Area characters in the last row, which no bundled font covers. The Arabic paragraph wraps in visual order and lands off its box: the port wraps right-to-left lines incorrectly (see TODO.md, Text).",
+        "Text in scripts beyond Latin, drawn by the bundled Noto fonts through font fallback from IBM Plex Sans, at 20 px. Hebrew and Arabic read right to left with Arabic letters joined; Latin words and digits inside right-to-left text keep their order; Devanagari vowel signs attach to their consonants. This port doesn't download Rust's 16 MB Noto Sans CJK font, so Chinese, Japanese and Korean show as .notdef boxes, like the Private Use Area characters in the last row, which no bundled font covers. The Arabic paragraph wraps at spaces with its first words, هذا نص, at the right end of the first line.",
         760, 620,
         (palette, _) => (_, _) => SceneRoot(palette, "text_scripts").Gap2()
             .Children(ScriptSamples.Select(s => (IIntoElement)LabeledRow(palette, s.Name, Div().TextSize(Px(20)).Child(s.Sample))))
@@ -148,7 +148,7 @@ public static class TextScenes
 
     public static SceneSpec TextShaping() => SceneSpec.Elements(
         "text_shaping",
-        "Shaping features with the bundled fonts. Rows: Lilex programming ligatures; the same with ligature features off (this port's font API passes no features, so it matches the first row); GpuiTestColor, whose \"A\" is a red color glyph and whose \"m\" is blank, with \"b\" falling back to Lilex (color glyphs are not drawn in color yet); GpuiTestColor falling back to GpuiTestFallback, whose Bold face alone has an \"x\"; combining accents next to the same letters precomposed, which must look identical; kerning pairs in IBM Plex Sans; and one line mixing fonts, weights and slants, whose runs must share a baseline.",
+        "Shaping features with the bundled fonts. Rows: Lilex programming ligatures; the same with ligature features off (this port's font API passes no features, so it matches the first row); GpuiTestColor, whose \"A\" is a red color glyph and whose \"m\" is blank, with \"b\" falling back to Lilex; GpuiTestColor falling back to GpuiTestFallback, whose Bold face alone has an \"x\"; combining accents next to the same letters precomposed, which must look identical; kerning pairs in IBM Plex Sans; and one line mixing fonts, weights and slants, whose runs must share a baseline.",
         900, 520,
         (palette, _) => (_, _) =>
         {

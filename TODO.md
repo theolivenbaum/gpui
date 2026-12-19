@@ -319,8 +319,7 @@ Last updated: 2026-12-19 (Linux container session).
   `GPUI_UPDATE_VISUAL_REFERENCES=1` rewrites them. Each scene is also Vulkan-rendered (lavapipe) and compared with
   the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
   invariants (only "render twice → identical"), the comparison site. Known differences the references record:
-  Arabic paragraph wrapping (RTL wrap bug, see Text), CJK as `.notdef` (no Noto CJK), no SVG `<text>`,
-  no color glyphs, no font-feature toggling, completions popover detail text wrapping in `kitchen_sink`.
+  CJK as `.notdef` (no Noto CJK), no SVG `<text>`, no font-feature toggling, completions popover detail text wrapping in `kitchen_sink`.
   ⬜ Fix the Vulkan slash-pattern decode precision (`patterns` differs from software by up to 26 levels).
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Remaining gaps to close:
   `frame/labels_200` is 2.8× Rust (per-glyph paint, text measure during layout), `layout/flex_grid` 1.5×,
