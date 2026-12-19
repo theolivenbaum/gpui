@@ -199,6 +199,25 @@ public sealed partial class App
 
     /// <summary>Deprecated action names and the names they stand for (Rust's <c>action_deprecated_aliases</c>).</summary>
     public IReadOnlyDictionary<string, string> ActionDeprecatedAliases => Actions.DeprecatedAliases;
+
+    /// <summary>Deprecation messages by action name (Rust's <c>action_deprecation_messages</c>).</summary>
+    public IReadOnlyDictionary<string, string> ActionDeprecationMessages => Actions.DeprecationMessages;
+
+    /// <summary>Documentation by action name (Rust's <c>action_documentation</c>).</summary>
+    public IReadOnlyDictionary<string, string> ActionDocumentation => Actions.Documentation;
+
+    /// <summary>
+    /// Every registered action name (deprecated aliases included, in <see cref="AllActionNames"/> order) with the JSON
+    /// schema of its parameters, null for actions without any (Rust's <c>action_schemas</c>). The nodes are new on
+    /// every call.
+    /// </summary>
+    public List<(string Name, System.Text.Json.Nodes.JsonNode? Schema)> ActionSchemas() => Actions.Schemas();
+
+    /// <summary>
+    /// The schema of the action named <paramref name="name"/> (Rust's <c>action_schema_by_name</c>): false when no action
+    /// has the name; true with a null schema when it has no parameters.
+    /// </summary>
+    public bool TryGetActionSchema(string name, out System.Text.Json.Nodes.JsonNode? schema) => Actions.TryGetSchema(name, out schema);
 }
 
 // Native drags (Rust's app/drag.rs): an element's drag that leaves the window is handed to the platform with its

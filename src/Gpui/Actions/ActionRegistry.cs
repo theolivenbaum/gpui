@@ -1,4 +1,7 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Schema;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Gpui;
 
@@ -15,6 +18,13 @@ public sealed record ActionRegistration(string Name, Type ActionType, Func<JsonE
     public string? DeprecationMessage { get; init; }
 
     public string? Documentation { get; init; }
+
+    /// <summary>
+    /// Builds the JSON schema of the action's parameters (Rust's <c>action_json_schema</c>), or null for actions without
+    /// parameters or JSON input (Rust returns <c>None</c> for unit structs and <c>no_json</c>). Called on every request,
+    /// so each caller gets nodes of its own.
+    /// </summary>
+    public Func<JsonNode>? JsonSchema { get; init; }
 }
 
 /// <summary>Why <see cref="App.BuildAction"/> failed (Rust's <c>ActionBuildError</c>).</summary>
@@ -45,6 +55,9 @@ public static class ActionRegistry
     private static readonly List<ActionRegistration> s_registrations = [];
     private static readonly Lock s_lock = new();
 
+    // Keymaps always pass an object ({} without parameters), so the root isn't nullable, as in schemars.
+    private static readonly JsonSchemaExporterOptions s_schemaOptions = new() { TreatNullObliviousAsNonNullable = true };
+
     /// <summary>Registers an action type. Names and aliases must be unique, as in Rust.</summary>
     public static void Register(ActionRegistration registration)
     {
@@ -74,6 +87,22 @@ public static class ActionRegistry
         TAction prototype = new();
         Register(new ActionRegistration(prototype.Name, typeof(TAction), _ => new TAction()));
     }
+
+    /// <summary>
+    /// Registers an action whose parameters are read with <paramref name="typeInfo"/> (from a source-generated
+    /// <see cref="System.Text.Json.Serialization.JsonSerializerContext"/>, so it works trimmed and AOT) and whose JSON
+    /// schema is exported from it (<see cref="JsonSchemaExporter"/>): the port's <c>#[derive(Action, Deserialize, JsonSchema)]</c>.
+    /// </summary>
+    public static void Register<TAction>(string name, JsonTypeInfo<TAction> typeInfo, IReadOnlyList<string>? deprecatedAliases = null,
+        string? documentation = null, string? deprecationMessage = null) where TAction : IAction =>
+        Register(new ActionRegistration(name, typeof(TAction),
+            data => data.Deserialize(typeInfo) ?? throw new JsonException($"null is not a valid \"{name}\""))
+        {
+            DeprecatedAliases = deprecatedAliases ?? [],
+            Documentation = documentation,
+            DeprecationMessage = deprecationMessage,
+            JsonSchema = () => JsonSchemaExporter.GetJsonSchemaAsNode(typeInfo, s_schemaOptions),
+        });
 
     /// <summary>Registers an action built from its JSON parameters under <paramref name="name"/>.</summary>
     public static void Register<TAction>(string name, Func<JsonElement, TAction> build) where TAction : IAction =>
@@ -106,6 +135,8 @@ internal sealed class LoadedActions
     private readonly Dictionary<string, string> _deprecatedAliases = [];
     private readonly List<string> _allNames = [];
     private readonly Dictionary<Type, string> _namesByType = [];
+    private readonly Dictionary<string, string> _documentation = [];
+    private readonly Dictionary<string, string> _deprecationMessages = [];
 
     public LoadedActions()
     {
@@ -121,7 +152,42 @@ internal sealed class LoadedActions
             }
             _allNames.Add(registration.Name);
             _namesByType[registration.ActionType] = registration.Name;
+            if (registration.DeprecationMessage is { } message)
+            {
+                _deprecationMessages[registration.Name] = message;
+            }
+            if (registration.Documentation is { } documentation)
+            {
+                _documentation[registration.Name] = documentation;
+            }
         }
+    }
+
+    public IReadOnlyDictionary<string, string> Documentation => _documentation;
+
+    public IReadOnlyDictionary<string, string> DeprecationMessages => _deprecationMessages;
+
+    /// <summary>Every name with its schema, in <see cref="AllNames"/> order (Rust's <c>action_schemas</c>).</summary>
+    public List<(string Name, JsonNode? Schema)> Schemas()
+    {
+        var schemas = new List<(string, JsonNode?)>(_allNames.Count);
+        foreach (string name in _allNames)
+        {
+            schemas.Add((name, _byName[name].JsonSchema?.Invoke()));
+        }
+        return schemas;
+    }
+
+    /// <summary>Rust's <c>action_schema_by_name</c>: false when no action has the name, else its schema or null.</summary>
+    public bool TryGetSchema(string name, out JsonNode? schema)
+    {
+        if (!_byName.TryGetValue(name, out ActionRegistration? registration))
+        {
+            schema = null;
+            return false;
+        }
+        schema = registration.JsonSchema?.Invoke();
+        return true;
     }
 
     /// <summary>The action of <paramref name="type"/> built with no parameters, or null when unregistered or it needs some.</summary>

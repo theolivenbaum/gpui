@@ -328,7 +328,12 @@ Last updated: 2026-12-19 (Linux container session).
   `ObserveReleaseIn`/`Context.OnReleaseIn`/`Context.ObserveReleaseIn` (skipped once the window closed); action registry
   (`ActionRegistry.Register`, no derive macros or reflection: register per process, e.g. in a module initializer; the app
   snapshots it at creation like `load_actions`), `App.BuildAction(name, JsonElement?)` (`ActionBuildException`: not
-  found / build error), `AllActionNames`, `ActionDeprecatedAliases`. Linux: credentials in the Secret Service over D-Bus
+  found / build error), `AllActionNames`, `ActionDeprecatedAliases`, `ActionDeprecationMessages`, `ActionDocumentation`,
+  ✅ action JSON schemas (`App.ActionSchemas()`/`TryGetActionSchema`, Rust's `action_schemas`/`action_schema_by_name`:
+  `ActionRegistration.JsonSchema`, or `ActionRegistry.Register(name, JsonTypeInfo<T>)` which deserializes and exports the
+  schema from a source-generated `JsonSerializerContext` with `JsonSchemaExporter`, AOT-safe; parameterless actions have
+  none, as Rust's unit structs; `ActionSchemaTests`, mutation-checked). Not ported: schemars' shared `$defs` generator
+  (each schema is self-contained). Linux: credentials in the Secret Service over D-Bus
   (`SecretService`, as `oo7`: default collection, `credential-key`/`username` attributes, prompts answered; deviations: no
   Flatpak file backend, `plain` session), restart via the same wait-then-exec bash script (no new process group),
   `register_url_scheme` fails ("unimplemented", as Rust), `window_stack` from `_NET_CLIENT_LIST_STACKING` on X11 (null on
@@ -410,8 +415,8 @@ Last updated: 2026-12-19 (Linux container session).
   across connections and both backends rank by them (ported `image_format.rs` tests in `ImageFormatTests`; X11
   `ImageReadsFollowTheClipboardImagePreferences` against a fake multi-format owner, mutation-checked). ⬜ Windows/macOS
   clipboards ignore them (`IPlatform` default).
-  ✅ `Window.DropImage`, `TextEllipsisMiddle` (`TextOverflow.TruncateMiddle`). ⬜ still missing, core: schemas for
-  actions (Rust's `schemars` JSON schemas); window: virtual keyboard, native tabs (macOS); elements: pressure/touch/back
+  ✅ `Window.DropImage`, `TextEllipsisMiddle` (`TextOverflow.TruncateMiddle`), action JSON schemas (above). ⬜ still
+  missing, core: window: virtual keyboard, native tabs (macOS); elements: pressure/touch/back
   gestures (only the macOS, iOS and web backends produce them; none on Linux), uniform child bounds for `UniformList` scroll
   handles (Rust's `ScrollHandle::set_uniform_children`: the base handle answers `bounds_for_item`/logical top and
   bottom for unrendered rows; cross-platform core, not a Linux backend item).
