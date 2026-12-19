@@ -19,6 +19,9 @@ public readonly record struct AtlasKey(AtlasKeyKind Kind, RenderGlyphParams Glyp
 
     public static AtlasKey ForImage(ulong imageId, int frame) => new(AtlasKeyKind.Image, default, imageId, default, frame);
 
+    /// <summary>A vector image rasterized at a paint size (Rust's <c>SvgRasterKey</c>).</summary>
+    public static AtlasKey ForSvgImage(ulong imageId, Size<DevicePixels> size) => new(AtlasKeyKind.Image, default, imageId, size, 0);
+
     public bool Equals(AtlasKey other) =>
         Kind == other.Kind && Glyph.Equals(other.Glyph) && Id == other.Id && Size == other.Size && Frame == other.Frame;
 
@@ -52,4 +55,7 @@ public interface IPlatformAtlas
     AtlasTile? GetOrInsertWith(in AtlasKey key, Func<AtlasKey, RasterizedTile?> build);
 
     void Remove(in AtlasKey key);
+
+    /// <summary>The largest tile side the atlas can hold (Rust's <c>max_texture_dimension</c>).</summary>
+    int MaxTextureDimension => int.MaxValue;
 }

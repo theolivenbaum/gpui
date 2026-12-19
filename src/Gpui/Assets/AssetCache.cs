@@ -362,6 +362,69 @@ public static class ImageLoading
         int width = Math.Clamp((int)MathF.Ceiling(document.Width * scale), 1, 8192);
         int height = Math.Clamp((int)MathF.Ceiling(document.Height * scale), 1, 8192);
         byte[] pixels = document.RenderBgra(width, height);
-        return new RenderImage([new Imaging.ImageFrame(width, height, pixels, TimeSpan.Zero)], width / document.Width);
+        // Vector-only SVGs are rasterized again at their painted size; SVGs with raster images keep
+        // this bitmap, to avoid decoding them during paint (Rust's `into_image`).
+        return new RenderImage([new Imaging.ImageFrame(width, height, pixels, TimeSpan.Zero)], width / document.Width)
+        {
+            Svg = document.ContainsRasterImage ? null : document,
+        };
+    }
+
+    /// <summary>
+    /// The atlas tile size for painting an SVG image at <paramref name="requested"/> device pixels:
+    /// at most 4096² pixels and <paramref name="maxDimension"/> per side (Rust's <c>paint_raster_size</c>).
+    /// </summary>
+    public static Size<DevicePixels> SvgPaintRasterSize(Size<DevicePixels> requested, int maxDimension)
+    {
+        const double MaxPaintPixels = 4096.0 * 4096.0;
+        double pixels = (double)requested.Width.Value * requested.Height.Value;
+        float width = requested.Width.Value, height = requested.Height.Value;
+        if (pixels > MaxPaintPixels)
+        {
+            double scale = Math.Sqrt(MaxPaintPixels / pixels);
+            width = (int)Math.Max(requested.Width.Value * scale, 1.0);
+            height = (int)Math.Max(requested.Height.Value * scale, 1.0);
+        }
+        float limit = Math.Min(8192, maxDimension);
+        if (Math.Max(width, height) > limit && width > 0 && height > 0)
+        {
+            (width, height) = width >= height
+                ? (limit, MathF.Max(MathF.Floor(height / width * limit), 1))
+                : (MathF.Max(MathF.Floor(width / height * limit), 1), limit);
+        }
+        return new Size<DevicePixels>((int)width, (int)height);
+    }
+
+    /// <summary>
+    /// Rasterizes an SVG image stretched to a paint size in premultiplied BGRA (Rust's
+    /// <c>rasterize_for_paint</c>): rasters up to 256² pixels are rendered at 2× and averaged down.
+    /// </summary>
+    public static RasterizedTile SvgRasterForPaint(SvgDocument document, Size<DevicePixels> requested, int maxDimension = 8192)
+    {
+        const long MaxSupersampledPixels = 256 * 256;
+        Size<DevicePixels> size = SvgPaintRasterSize(requested, maxDimension);
+        int w = Math.Max(1, size.Width.Value), h = Math.Max(1, size.Height.Value);
+        bool supersample = (long)w * h <= MaxSupersampledPixels && Math.Max(w, h) <= 8192 / 2;
+        if (!supersample)
+        {
+            return new RasterizedTile(new Size<DevicePixels>(w, h), document.RenderBgra(w, h));
+        }
+        byte[] big = document.RenderBgra(w * 2, h * 2);
+        byte[] small = new byte[w * h * 4];
+        int row = w * 2 * 4;
+        for (int y = 0; y < h; y++)
+        {
+            int top = y * 2 * row, bottom = top + row;
+            for (int x = 0; x < w; x++)
+            {
+                int s = x * 8, d = ((y * w) + x) * 4;
+                for (int c = 0; c < 4; c++)
+                {
+                    int sum = big[top + s + c] + big[top + s + 4 + c] + big[bottom + s + c] + big[bottom + s + 4 + c];
+                    small[d + c] = (byte)((sum + 2) / 4);
+                }
+            }
+        }
+        return new RasterizedTile(new Size<DevicePixels>(w, h), small);
     }
 }

@@ -159,7 +159,11 @@ Last updated: 2026-12-19 (Linux container session).
   `AssetCache.Remove`, `RetainAllImageCache.Remove/Clear`). Tests: `HttpImageTests` (fake handler, deterministic).
   ✅ Subtree image caches (GPUI's `image_cache` element): `Elements.ImageCache(provider)` / `Div.ImageCache(...)` with
   `IImageCacheProvider` (entities or `ImageCaches.RetainAll(id)`, kept in element state), `Window.WithImageCache`; an
-  `Img`'s own cache wins. ⬜ re-rasterizing SVG images at paint size, APNG.
+  `Img`'s own cache wins. ✅ Vector SVG images are rasterized again at their snapped paint size (`RenderImage.Svg`,
+  `ImageLoading.SvgRasterForPaint`/`SvgPaintRasterSize`: ≤ 4096² pixels and the atlas' side limit, 2× supersampled
+  up to 256², clipped sprites cropped texel for texel, rasters dropped with the image; SVGs embedding raster images
+  keep their bitmap), as Rust's `rasterize_for_paint`. Difference: rasterized synchronously during paint. Tests:
+  `SvgImageRasterTests`. ⬜ APNG.
 - ✅ Animations (`Elements/Animation.cs`, `Elements/Spring.cs`): `WithSpring` (`SpringAnimation.New(config).To(...)`,
   analytic `SpringConfig.Step/StepRamp/SettleTime/SampledEasing`, `SpringPlayback` running/paused/stopped/completed/
   cancelled, `AnimationPhase` interpolation incl. shortest-hue `Hsla`), `Animation.RepeatSynced()` (phase from

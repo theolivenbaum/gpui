@@ -268,7 +268,7 @@ public class ImageTests
         window.DrawIfDirty();
         PolychromeSprite sprite = Assert.Single(window.Scene.PolychromeSprites.AsSpan().ToArray());
         Assert.Equal(10, sprite.Bounds.Size.Width.Value); // laid out at intrinsic size
-        Assert.Equal(20, sprite.Tile.Bounds.Size.Width.Value); // rasterized at 2×
+        Assert.Equal(10, sprite.Tile.Bounds.Size.Width.Value); // rasterized again at the paint size (supersampled)
         Assert.Equal(0xFFFF0000u, Rasterize(window, renderer).GetPixel(5, 2));
     }
 

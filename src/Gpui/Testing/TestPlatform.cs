@@ -261,6 +261,9 @@ public sealed class TestAtlas : IPlatformAtlas
     }
 
     public void Remove(in AtlasKey key) => _tiles.Remove(key);
+
+    /// <summary>Whether a tile for <paramref name="key"/> is cached.</summary>
+    public bool Contains(in AtlasKey key) => _tiles.ContainsKey(key);
 }
 
 /// <summary>

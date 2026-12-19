@@ -36,6 +36,9 @@ public sealed class SvgDocument
     private object? _textLayout;
     private readonly Dictionary<SvgNode, LaidOutText?> _laidOutText = [];
 
+    /// <summary>Whether an <c>image</c> element embeds a raster (non-SVG) image (Rust's <c>contains_raster_image</c>).</summary>
+    public bool ContainsRasterImage { get; private set; }
+
     /// <summary>What the document may load: fonts for text, files for images.</summary>
     public SvgOptions Options { get; }
 
