@@ -193,6 +193,41 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
         vulkan.AssertNoValidationErrors();
     }
 
+    [Fact]
+    public void SrgbOnlySurfacesDrawThroughAUnormView()
+    {
+        (VulkanDevice device, string displayName) = Require();
+        Assert.SkipUnless(device.SupportsMutableSwapchainFormat, "No VK_KHR_swapchain_mutable_format");
+        nint display = XOpenDisplay(displayName);
+        Assert.NotEqual(0, display);
+        try
+        {
+            nuint root = XRootWindow(display, XDefaultScreen(display));
+            nuint window = XCreateSimpleWindow(display, root, 0, 0, 64, 32, 0, 0, 0xFFFFFF);
+            XMapWindow(display, window);
+            XSync(display, 0);
+            using (var presenter = VulkanSurfacePresenter.CreateXlib(device, display, window))
+            {
+                // Pretend the surface offers only sRGB formats, as some drivers do.
+                presenter.SurfaceFormatFilter = f => SurfaceFormats.IsSrgb(f.Format);
+                var scene = new Scene();
+                scene.Insert(new Quad { Bounds = Rect(0, 0, 64, 32), ContentMask = Mask(64, 32), Background = Rgb(0x808040) });
+                scene.Finish();
+                // Through an sRGB view, 0x80 would be encoded again to about 0xBC.
+                Assert.True(PresentUntil(() => presenter.Draw(scene, 64, 32), () => ReadPixel(display, window, 30, 15), 0x808040),
+                    $"mid gray came out as {ReadPixel(display, window, 30, 15):X6}");
+                Assert.True(SurfaceFormats.IsSrgb(presenter.Format), $"swapchain format {presenter.Format}");
+                Assert.False(SurfaceFormats.IsSrgb(presenter.ViewFormat), $"view format {presenter.ViewFormat}");
+            }
+            XDestroyWindow(display, window);
+        }
+        finally
+        {
+            XCloseDisplay(display);
+        }
+        vulkan.AssertNoValidationErrors();
+    }
+
     private sealed class Hello : IRender<Hello>
     {
         public IIntoElement Render(Window window, Context<Hello> cx) => Div().Size(Px(120)).Bg(Rgb(0x00ff00));

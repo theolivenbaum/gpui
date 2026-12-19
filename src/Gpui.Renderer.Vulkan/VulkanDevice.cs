@@ -56,6 +56,12 @@ public sealed unsafe class VulkanDevice : IDisposable
 
     public bool SupportsSwapchain { get; }
 
+    /// <summary>
+    /// VK_KHR_swapchain_mutable_format is enabled: an sRGB-only surface can be drawn through a
+    /// UNORM view, so the shaders' sRGB-encoded output is not encoded a second time.
+    /// </summary>
+    public bool SupportsMutableSwapchainFormat { get; }
+
     public bool ValidationEnabled { get; }
 
     /// <summary>Validation warnings and errors reported by the debug messenger.</summary>
@@ -123,6 +129,8 @@ public sealed unsafe class VulkanDevice : IDisposable
         Device = device;
         Api = new VkDeviceApi(instanceApi, device);
         SupportsSwapchain = deviceExtensions.Contains("VK_KHR_swapchain") && Api.HasSwapchain;
+        // Vulkan 1.1 has maintenance2; the extension also needs image_format_list (core only in 1.2).
+        SupportsMutableSwapchainFormat = SupportsSwapchain && deviceExtensions.Contains("VK_KHR_swapchain_mutable_format") && deviceExtensions.Contains("VK_KHR_image_format_list");
         VkQueue queue;
         // SAFETY: family/index 0 were requested at device creation.
         Api.GetDeviceQueue(device, family, 0, &queue);
@@ -224,12 +232,17 @@ public sealed unsafe class VulkanDevice : IDisposable
             (VkPhysicalDevice physical, uint family, VkPhysicalDeviceProperties props) = PickDevice(api, instance, options.PreferredDeviceName);
             HashSet<string> deviceAvailable = EnumerateDeviceExtensions(api, physical);
             var deviceExtensions = new List<string>();
-            foreach (string wanted in (ReadOnlySpan<string>)["VK_KHR_swapchain", "VK_KHR_portability_subset"])
+            foreach (string wanted in (ReadOnlySpan<string>)["VK_KHR_swapchain", "VK_KHR_portability_subset", "VK_KHR_image_format_list", "VK_KHR_swapchain_mutable_format"])
             {
                 if (deviceAvailable.Contains(wanted))
                 {
                     deviceExtensions.Add(wanted);
                 }
+            }
+            if (!deviceExtensions.Contains("VK_KHR_image_format_list") || !deviceExtensions.Contains("VK_KHR_swapchain"))
+            {
+                // VK_KHR_swapchain_mutable_format depends on both (and on maintenance2, core in 1.1).
+                deviceExtensions.Remove("VK_KHR_swapchain_mutable_format");
             }
             return new VulkanDevice(api, instance, physical, family, extensions, validation, &props, [.. deviceExtensions]);
         }
