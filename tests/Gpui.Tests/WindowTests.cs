@@ -232,3 +232,21 @@ public class ClickAcrossFramesTests
         Assert.Equal(1, cx.Update(app => window.RootView.Read(app).Clicks));
     }
 }
+
+public class FirstHoverTests
+{
+    private sealed class HoverView : IRender<HoverView>
+    {
+        public IIntoElement Render(Window window, Context<HoverView> cx) =>
+            Div().Size(Px(300)).Child(Div().WithId("target").Size(Px(50)).Mt(Px(100)).Bg(Rgb(0x0000ff)).Hover(s => s.Background = Rgb(0xff0000)));
+    }
+
+    [Fact]
+    public void TheFirstMouseMoveAppliesHoverStyles()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new HoverView()));
+        window.SimulateMouseMove(new Point<Pixels>(10, 110));
+        Assert.Contains(window.Scene.Quads.AsSpan().ToArray(), q => q.Background.SolidColor == (Hsla)Rgb(0xff0000));
+    }
+}
