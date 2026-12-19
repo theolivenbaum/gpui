@@ -19,6 +19,9 @@ namespace Gpui.Platform.Linux.Wayland;
 [SupportedOSPlatform("linux")]
 internal sealed unsafe class WaylandWindow : IPlatformWindow
 {
+    /// <summary>The GPUI window this native window belongs to.</summary>
+    internal WindowId Id { get; init; }
+
     private const int MaxBuffers = 4;
 
     private readonly WaylandPlatform _platform;
@@ -52,8 +55,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     private CursorStyle _cursor = CursorStyle.Arrow;
     private IPlatformInputHandler? _inputHandler;
     private WaylandVulkanPresenter? _vulkan;
-    private readonly string? _appId;
-    private readonly WindowBackgroundAppearance _background;
+    private string? _appId;
+    private WindowBackgroundAppearance _background;
     private nint _kdeBlur;
     private nint _backgroundEffect;
     private Size<Pixels> _blurSize;
@@ -123,6 +126,10 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             // The requested size may be zero on an axis left to the compositor; the drawable size is at least 1.
             RequestLayerSize(options.Bounds.Size);
         }
+        else if (options.Options.Kind == WindowKind.AnchoredPopup)
+        {
+            CreatePopup(options.Options);
+        }
         else
         {
             _xdgSurface = Proxy.Create(platform.WmBase, Op.XdgWmBaseGetXdgSurface, Protocol.XdgSurface, WlArgument.NewId, WlArgument.Ptr(_surface));
@@ -190,6 +197,142 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     }
 
     internal nint Surface => _surface;
+
+    // ---- xdg_popup (Rust's WaylandPopupSurfaceState) ----------------------------------------
+
+    private nint _popup;
+    private Gpui.Popup.PopupOptions? _popupOptions;
+    private WaylandWindow? _popupParent;
+    private uint _repositionToken;
+
+    /// <summary>The xdg_popup, for <see cref="WindowKind.AnchoredPopup"/> windows (tests).</summary>
+    internal nint PopupHandle => _popup;
+
+    /// <summary>Whether the popup asked for an input grab (tests).</summary>
+    internal bool PopupGrabbed { get; private set; }
+
+    /// <summary>Where the compositor placed the popup, relative to its parent's window geometry (xdg_popup.configure).</summary>
+    internal Point<Pixels> PopupPosition { get; private set; }
+
+    /// <summary>
+    /// An <c>xdg_popup</c> placed by an <c>xdg_positioner</c> relative to the parent window (Rust's popup branch of
+    /// <c>WaylandWindow::new</c>): a layer-shell parent takes a null xdg parent and adopts it with
+    /// <c>get_popup</c>; a grab uses the latest press serial, and none is requested before any press.
+    /// </summary>
+    private void CreatePopup(WindowOptions options)
+    {
+        Gpui.Popup.PopupOptions popup = options.Popup ?? throw new ArgumentException("An AnchoredPopup window needs WindowOptions.Popup.", nameof(options));
+        WaylandWindow parent = _platform.WindowById(popup.Parent) ?? throw new InvalidOperationException("popup parent window not found");
+        _popupOptions = popup;
+        _popupParent = parent;
+        // Popups have no decorations to draw: no inset, an opaque region when the background is opaque.
+        ServerSideDecorations = true;
+        _xdgSurface = Proxy.Create(_platform.WmBase, Op.XdgWmBaseGetXdgSurface, Protocol.XdgSurface, WlArgument.NewId, WlArgument.Ptr(_surface));
+        Proxy.AddListener(_xdgSurface, Listeners.XdgSurface, _self);
+        nint positioner = BuildPositioner(popup, _size, parent.ParentGeometry);
+        if (parent._layerSurface != 0)
+        {
+            _popup = Proxy.Create(_xdgSurface, Op.XdgSurfaceGetPopup, Protocol.XdgPopup, WlArgument.NewId, WlArgument.Ptr(0), WlArgument.Ptr(positioner));
+            Proxy.Send(parent._layerSurface, Op.LayerSurfaceGetPopup, WlArgument.Ptr(_popup));
+        }
+        else
+        {
+            _popup = Proxy.Create(_xdgSurface, Op.XdgSurfaceGetPopup, Protocol.XdgPopup, WlArgument.NewId, WlArgument.Ptr(parent._xdgSurface), WlArgument.Ptr(positioner));
+        }
+        Proxy.Destroy(positioner, Op.XdgPositionerDestroy);
+        Proxy.AddListener(_popup, Listeners.XdgPopup, _self);
+        // A grab must reference a press, or the compositor declines it and dismisses the popup at once.
+        if (popup.Grab && _platform.LatestPressSerial is var serial and not 0 && _platform.Seat != 0)
+        {
+            Proxy.Send(_popup, Op.XdgPopupGrab, WlArgument.Ptr(_platform.Seat), WlArgument.UInt(serial));
+            PopupGrabbed = true;
+        }
+    }
+
+    /// <summary>The parent's window geometry, which popup anchor rects are relative to (Rust's <c>window_geometry</c>).</summary>
+    private Bounds<Pixels> ParentGeometry
+    {
+        get
+        {
+            (int x, int y, int width, int height) = WindowGeometry is { Width: > 0 } geometry ? geometry : InsetByTiling(_size, Inset, _tiling);
+            return new Bounds<Pixels>(new Point<Pixels>(x, y), new Size<Pixels>(width, height));
+        }
+    }
+
+    /// <summary>Rust's <c>build_popup_positioner</c>: the anchor rect, translated to the parent's geometry and clamped into it.</summary>
+    private nint BuildPositioner(Gpui.Popup.PopupOptions options, Size<Pixels> size, Bounds<Pixels> parentGeometry)
+    {
+        nint positioner = Proxy.Create(_platform.WmBase, Op.XdgWmBaseCreatePositioner, Protocol.XdgPositioner, WlArgument.NewId);
+        // A zero or negative size is a protocol error.
+        Proxy.Send(positioner, Op.XdgPositionerSetSize, WlArgument.Int((int)MathF.Max(1, size.Width.Value)), WlArgument.Int((int)MathF.Max(1, size.Height.Value)));
+        Bounds<Pixels> rect = options.AnchorRect;
+        float ox = rect.Origin.X.Value - parentGeometry.Origin.X.Value, oy = rect.Origin.Y.Value - parentGeometry.Origin.Y.Value;
+        float gw = parentGeometry.Size.Width.Value, gh = parentGeometry.Size.Height.Value;
+        // A rect outside the geometry or with a zero size is a protocol error: keep at least one pixel inside.
+        float left = MathF.Max(MathF.Min(ox, gw - 1), 0), top = MathF.Max(MathF.Min(oy, gh - 1), 0);
+        float right = MathF.Max(MathF.Min(ox + rect.Size.Width.Value, gw), left + 1);
+        float bottom = MathF.Max(MathF.Min(oy + rect.Size.Height.Value, gh), top + 1);
+        Proxy.Send(positioner, Op.XdgPositionerSetAnchorRect, WlArgument.Int((int)left), WlArgument.Int((int)top),
+            WlArgument.Int((int)(right - left)), WlArgument.Int((int)(bottom - top)));
+        Proxy.Send(positioner, Op.XdgPositionerSetAnchor, WlArgument.UInt(PositionerAnchor(options.Anchor)));
+        Proxy.Send(positioner, Op.XdgPositionerSetGravity, WlArgument.UInt(PositionerGravity(options.Gravity)));
+        Proxy.Send(positioner, Op.XdgPositionerSetConstraintAdjustment, WlArgument.UInt((uint)options.ConstraintAdjustment));
+        Proxy.Send(positioner, Op.XdgPositionerSetOffset, WlArgument.Int((int)options.Offset.X.Value), WlArgument.Int((int)options.Offset.Y.Value));
+        return positioner;
+    }
+
+    /// <summary>xdg_positioner.anchor (Rust's <c>wayland_anchor</c>).</summary>
+    internal static uint PositionerAnchor(Gpui.Popup.PopupAnchor anchor) => anchor switch
+    {
+        Gpui.Popup.PopupAnchor.Center => 0,
+        Gpui.Popup.PopupAnchor.Top => 1,
+        Gpui.Popup.PopupAnchor.Bottom => 2,
+        Gpui.Popup.PopupAnchor.Left => 3,
+        Gpui.Popup.PopupAnchor.Right => 4,
+        Gpui.Popup.PopupAnchor.TopLeft => 5,
+        Gpui.Popup.PopupAnchor.BottomLeft => 6,
+        Gpui.Popup.PopupAnchor.TopRight => 7,
+        Gpui.Popup.PopupAnchor.BottomRight => 8,
+    };
+
+    /// <summary>xdg_positioner.gravity (Rust's <c>wayland_gravity</c>).</summary>
+    internal static uint PositionerGravity(Gpui.Popup.PopupGravity gravity) => gravity switch
+    {
+        Gpui.Popup.PopupGravity.Center => 0,
+        Gpui.Popup.PopupGravity.Top => 1,
+        Gpui.Popup.PopupGravity.Bottom => 2,
+        Gpui.Popup.PopupGravity.Left => 3,
+        Gpui.Popup.PopupGravity.Right => 4,
+        Gpui.Popup.PopupGravity.TopLeft => 5,
+        Gpui.Popup.PopupGravity.BottomLeft => 6,
+        Gpui.Popup.PopupGravity.TopRight => 7,
+        Gpui.Popup.PopupGravity.BottomRight => 8,
+    };
+
+    /// <summary>xdg_popup.configure: only the size matters, the position is the compositor's; xdg_surface.configure applies it.</summary>
+    internal void OnPopupConfigure(int x, int y, int width, int height)
+    {
+        PopupPosition = new Point<Pixels>(x, y);
+        _pendingTiling = default;
+        _pendingVisibility = WindowVisibility.Visible;
+        _pendingConfigure = (width, height, false, false, false);
+    }
+
+    /// <summary>xdg_popup.popup_done: the compositor dismissed the popup (a click elsewhere); it closes without asking.</summary>
+    internal void OnPopupDone() => _platform.Enqueue(new PendingEvent(this, PendingEventKind.Closed));
+
+    /// <summary>A popup's placement is the compositor's: resizing re-runs the positioner (xdg_popup v3 reposition).</summary>
+    private void RepositionPopup(Size<Pixels> size)
+    {
+        if (_popupOptions is not { } options || _popupParent is not { } parent || !Configured || Wl.wl_proxy_get_version(_popup) < 3)
+        {
+            return;
+        }
+        nint positioner = BuildPositioner(options, size, parent.ParentGeometry);
+        Proxy.Send(_popup, Op.XdgPopupReposition, WlArgument.Ptr(positioner), WlArgument.UInt(++_repositionToken));
+        Proxy.Destroy(positioner, Op.XdgPositionerDestroy);
+        _platform.Flush();
+    }
 
     internal bool IsDisposed => _disposed;
 
@@ -513,8 +656,25 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     /// </summary>
     private void UpdateBlur()
     {
-        if (_background != WindowBackgroundAppearance.Blurred || _disposed)
+        if (_disposed)
         {
+            return;
+        }
+        if (_background != WindowBackgroundAppearance.Blurred)
+        {
+            // No longer blurred: drop the blur (Rust's update_window).
+            if (_backgroundEffect != 0)
+            {
+                Proxy.Destroy(_backgroundEffect, Op.BackgroundEffectSurfaceDestroy);
+                _backgroundEffect = 0;
+                _blurSize = default;
+            }
+            else if (_platform.KdeBlurManager != 0 && _kdeBlur != 0)
+            {
+                Proxy.Send(_platform.KdeBlurManager, Op.KdeBlurManagerUnset, WlArgument.Ptr(_surface));
+                Proxy.Destroy(_kdeBlur, Op.KdeBlurRelease);
+                _kdeBlur = 0;
+            }
             return;
         }
         if (_platform.BackgroundEffectManager != 0)
@@ -540,6 +700,50 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             Proxy.Send(_kdeBlur, Op.KdeBlurCommit);
         }
     }
+
+    public WindowBackgroundAppearance BackgroundAppearance => _background;
+
+    /// <summary>
+    /// Changes the background (Rust's <c>set_background_appearance</c>): the buffer format and opaque region follow
+    /// <see cref="IsTransparent"/>, and the blur is added or removed.
+    /// </summary>
+    public void SetBackgroundAppearance(WindowBackgroundAppearance appearance)
+    {
+        if (_background == appearance)
+        {
+            return;
+        }
+        _background = appearance;
+        UpdateGeometry();
+        _blurSize = default;
+        UpdateBlur();
+        RequestFrame();
+    }
+
+    /// <summary>Sets the toplevel's app id (Rust's <c>set_app_id</c>).</summary>
+    public void SetAppId(string appId)
+    {
+        if (_toplevel != 0)
+        {
+            Proxy.SendString(_toplevel, Op.XdgToplevelSetAppId, appId);
+        }
+        _appId = appId;
+    }
+
+    /// <summary>Wayland windows can hand drags to the compositor (Rust's <c>can_start_external_drag</c>).</summary>
+    public bool CanStartExternalDrag => true;
+
+    /// <summary>Starts a <c>wl_data_device</c> drag offering the files as <c>text/uri-list</c> (Rust's <c>start_external_drag</c>).</summary>
+    public bool StartExternalDrag(ExternalDragPayload payload) => payload switch
+    {
+        ExternalDragPayload.Files files => !files.Paths.IsEmpty && _platform.Clipboard.StartDrag(this, [.. files.Paths.Paths.Select(p => p.Path)]),
+        _ => false,
+    };
+
+    /// <summary>Hidden while the toplevel has the <c>suspended</c> state (xdg-shell v6), as in Rust.</summary>
+    public WindowVisibility Visibility { get; private set; } = WindowVisibility.Visible;
+
+    private WindowVisibility _pendingVisibility = WindowVisibility.Visible;
 
     public void Minimize()
     {
@@ -637,6 +841,12 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
         if (_maximized || _fullscreen)
         {
+            return;
+        }
+        if (_popup != 0)
+        {
+            // The configure reply drives the buffer resize.
+            RepositionPopup(size);
             return;
         }
         var rounded = new Size<Pixels>(Math.Max(1, MathF.Round(size.Width.Value)), Math.Max(1, MathF.Round(size.Height.Value)));
@@ -789,6 +999,11 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             _needsCommit = false;
         }
     }
+
+    /// <summary>Renders <paramref name="scene"/> with the software renderer offscreen (Rust's <c>render_to_image</c>).</summary>
+    public BgraImage RenderToImage(Scene scene) => _vulkan is not null
+        ? throw new NotSupportedException("render_to_image needs the software renderer (the scene's sprites live in the Vulkan atlas)")
+        : _renderer.RenderToImage(scene, new Size<DevicePixels>(Math.Max(1, (int)MathF.Round(_size.Width.Value * ScaleFactor)), Math.Max(1, (int)MathF.Round(_size.Height.Value * ScaleFactor))));
 
     public void Draw(Scene scene)
     {
@@ -989,7 +1204,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     internal void OnToplevelConfigure(int width, int height, ReadOnlySpan<uint> states)
     {
-        bool maximized = false, fullscreen = false, activated = false;
+        bool maximized = false, fullscreen = false, activated = false, suspended = false;
         bool left = false, right = false, top = false, bottom = false;
         foreach (uint state in states)
         {
@@ -1002,9 +1217,11 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
                 case 6: right = true; break;
                 case 7: top = true; break;
                 case 8: bottom = true; break;
+                case 9: suspended = true; break;
                 default: break;
             }
         }
+        _pendingVisibility = suspended ? WindowVisibility.Hidden : WindowVisibility.Visible;
         _pendingTiling = maximized || fullscreen ? Tiling.Tiled : new Tiling(top, left, right, bottom);
         _pendingConfigure = (width, height, maximized, fullscreen, activated);
     }
@@ -1021,6 +1238,11 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         _maximized = maximized;
         _fullscreen = fullscreen;
         _tiling = _pendingTiling;
+        if (_pendingVisibility != Visibility)
+        {
+            Visibility = _pendingVisibility;
+            _platform.Enqueue(new PendingEvent(this, PendingEventKind.VisibilityChanged));
+        }
         Size<Pixels> size;
         if (maximized || fullscreen)
         {
@@ -1166,12 +1388,41 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     {
         _outputs.Add(output);
         UpdateScale();
+        UpdateDisplay();
     }
 
     internal void OnSurfaceLeave(nint output)
     {
         _outputs.Remove(output);
         UpdateScale();
+        UpdateDisplay();
+    }
+
+    /// <summary>The output the window is on: of those it entered, the one with the largest scale (Rust's <c>primary_output_scale</c>).</summary>
+    internal nint DisplayOutput { get; private set; }
+
+    /// <summary>
+    /// Picks the window's display among the entered outputs, keeping the current one unless another has a larger scale,
+    /// and keeping the one the surface last left while it is on no output; reports a change (Rust's display_changed).
+    /// </summary>
+    private void UpdateDisplay()
+    {
+        nint previous = DisplayOutput;
+        WaylandOutput? current = _outputs.Count == 0 || _outputs.Contains(previous)
+            ? _platform.Outputs.FirstOrDefault(o => o.ProxyHandle == previous)
+            : null;
+        foreach (WaylandOutput output in _platform.Outputs)
+        {
+            if (_outputs.Contains(output.ProxyHandle) && (current is null || output.Scale > current.Scale))
+            {
+                current = output;
+            }
+        }
+        DisplayOutput = current?.ProxyHandle ?? 0;
+        if (DisplayOutput != previous)
+        {
+            _platform.Enqueue(new PendingEvent(this, PendingEventKind.DisplayChanged));
+        }
     }
 
     internal void OnPreferredBufferScale(int scale)
@@ -1248,6 +1499,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         Proxy.Destroy(_viewport, Op.ViewportDestroy);
         Proxy.Destroy(_fractional, Op.FractionalScaleDestroy);
         Proxy.Destroy(_toplevel, Op.XdgToplevelDestroy);
+        Proxy.Destroy(_popup, Op.XdgPopupDestroy);
+        _popup = 0;
         Proxy.Destroy(_xdgSurface, Op.XdgSurfaceDestroy);
         Proxy.Destroy(_layerSurface, Op.LayerSurfaceDestroy);
         Proxy.Destroy(_surface, Op.SurfaceDestroy);

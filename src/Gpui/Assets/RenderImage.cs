@@ -30,6 +30,18 @@ public sealed class RenderImage
 
     public float ScaleFactor { get; }
 
+    /// <summary>
+    /// The parsed SVG behind a vector-only image, which is rasterized again at the size it's painted
+    /// at (Rust's <c>RenderImage::svg</c>); null for raster images and SVGs that embed raster images.
+    /// </summary>
+    public Svg.SvgDocument? Svg { get; init; }
+
+    /// <summary>Paint sizes this image's SVG was rasterized at, so dropping the image drops them too.</summary>
+    internal HashSet<Size<DevicePixels>> SvgRasterSizes { get; } = [];
+
+    /// <summary>Whether the decoded frames themselves were painted (always, for raster images).</summary>
+    internal bool BitmapPainted { get; set; }
+
     public int FrameCount => _frames.Length;
 
     public IReadOnlyList<DecodedFrame> Frames => _frames;
@@ -213,5 +225,22 @@ public abstract record ImageSource
             case FromRender or Custom:
                 break;
         }
+    }
+}
+
+/// <summary>Tightly packed, straight-alpha BGRA8 pixels in top-to-bottom row order (Rust's <c>BgraImage</c>).</summary>
+public sealed class BgraImage(Size<DevicePixels> size, byte[] pixels)
+{
+    /// <summary>Dimensions in device pixels.</summary>
+    public Size<DevicePixels> Size { get; } = size;
+
+    /// <summary>The BGRA8 bytes, row-major.</summary>
+    public byte[] Bytes { get; } = pixels;
+
+    /// <summary>The pixel at (<paramref name="x"/>, <paramref name="y"/>) as (B, G, R, A).</summary>
+    public (byte B, byte G, byte R, byte A) Pixel(int x, int y)
+    {
+        int i = ((y * Size.Width.Value) + x) * 4;
+        return (Bytes[i], Bytes[i + 1], Bytes[i + 2], Bytes[i + 3]);
     }
 }

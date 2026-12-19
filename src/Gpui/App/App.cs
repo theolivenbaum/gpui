@@ -378,7 +378,7 @@ public sealed partial class App : AppContextBase
     internal Subscription SubscribeCore(EntityId emitter, Type eventType, Func<object, App, bool> handler) =>
         _eventListeners.Insert(emitter, (eventType, handler), DeferCore);
 
-    internal void ObserveReleaseCore(EntityId entity, Action<object, App> callback)
+    internal Subscription ObserveReleaseCore(EntityId entity, Action<object, App> callback)
     {
         if (!_releaseListeners.TryGetValue(entity, out List<Action<object, App>>? list))
         {
@@ -386,6 +386,7 @@ public sealed partial class App : AppContextBase
             _releaseListeners.Add(entity, list);
         }
         list.Add(callback);
+        return new Subscription(() => list.Remove(callback));
     }
 
     // ---- Globals ---------------------------------------------------------------------------
@@ -470,6 +471,7 @@ public sealed partial class App : AppContextBase
     {
         if (_windows.Remove(id, out Window? window))
         {
+            EndPlatformDrag(id);
             window.Dispose();
             NotifyWindowClosed(id);
         }
@@ -513,7 +515,12 @@ public sealed partial class App : AppContextBase
 
     // ---- Actions ---------------------------------------------------------------------------
 
-    public void BindKeys(params KeyBinding[] bindings) => Keymap.Add(bindings);
+    /// <summary>Adds key bindings and redraws the windows (Rust's <c>bind_keys</c>).</summary>
+    public void BindKeys(params KeyBinding[] bindings)
+    {
+        Keymap.Add(bindings);
+        RefreshCore();
+    }
 
     private readonly Dictionary<Type, List<Action<IAction, App>>> _globalActionListeners = [];
 

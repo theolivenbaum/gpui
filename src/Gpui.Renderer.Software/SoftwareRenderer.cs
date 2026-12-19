@@ -68,6 +68,20 @@ public sealed class SoftwareRenderer
     /// <summary>Frames that dispatched band workers (tests).</summary>
     internal int ParallelFrames => _parallelFrames;
 
+    /// <summary>Renders <paramref name="scene"/> into a new <paramref name="size"/> image of straight-alpha BGRA (Rust's <c>render_scene_to_image</c>).</summary>
+    public BgraImage RenderToImage(Scene scene, Size<DevicePixels> size)
+    {
+        var target = new Framebuffer();
+        target.Resize(size.Width.Value, size.Height.Value);
+        Draw(scene, target);
+        byte[] rgba = target.ToRgbaBytes();
+        for (int i = 0; i < rgba.Length; i += 4)
+        {
+            (rgba[i], rgba[i + 2]) = (rgba[i + 2], rgba[i]);
+        }
+        return new BgraImage(new Size<DevicePixels>(target.Width, target.Height), rgba);
+    }
+
     public void Draw(Scene scene, Framebuffer target)
     {
         int height = target.Height;

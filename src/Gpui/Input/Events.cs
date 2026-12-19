@@ -216,18 +216,110 @@ public enum FileDropPhase : byte
     Pending,
     Submit,
     Exited,
+
+    /// <summary>A native drag this window started (an <see cref="ExternalDragPayload"/>) ended, dropped or cancelled.</summary>
+    Ended,
 }
 
-/// <summary>A completed click: the mouse went down and up on the same element.</summary>
-public sealed record ClickEvent(MouseDownEvent Down, MouseUpEvent Up)
+/// <summary>What a drag that leaves the window hands the platform (Rust's <c>ExternalDragPayload</c>).</summary>
+public abstract record ExternalDragPayload
 {
-    public Modifiers Modifiers => Up.Modifiers;
+    private ExternalDragPayload()
+    {
+    }
 
-    public Point<Pixels> Position => Up.Position;
+    /// <summary>Real on-disk paths, offered as an outbound file drag (<c>text/uri-list</c> on Linux).</summary>
+    public sealed record Files(FileDragPaths Paths) : ExternalDragPayload;
+}
 
-    public int ClickCount => Up.ClickCount;
+/// <summary>
+/// Paths for a native file drag, each with whether it is a directory (Rust's <c>FileDragPaths</c>). Relative paths are
+/// resolved against the current directory, because the receiving app would resolve them against its own; paths that
+/// can't be resolved, such as empty ones, are left out.
+/// </summary>
+public sealed class FileDragPaths
+{
+    private readonly List<(string Path, bool IsDirectory)> _paths = [];
 
-    public bool IsKeyboard => false;
+    public FileDragPaths(IEnumerable<(string Path, bool IsDirectory)> paths)
+    {
+        foreach ((string path, bool isDirectory) in paths)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                continue;
+            }
+            try
+            {
+                _paths.Add((System.IO.Path.GetFullPath(path), isDirectory));
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or System.IO.PathTooLongException)
+            {
+            }
+        }
+    }
+
+    public IReadOnlyList<(string Path, bool IsDirectory)> Paths => _paths;
+
+    public bool IsEmpty => _paths.Count == 0;
+}
+
+/// <summary>The key that activated a focused element (Rust's <c>KeyboardButton</c>).</summary>
+public enum KeyboardButton : byte
+{
+    Enter,
+    Space,
+}
+
+/// <summary>A click from pressing and releasing Enter or Space on a focused element (Rust's <c>KeyboardClickEvent</c>).</summary>
+public sealed record KeyboardClickEvent(KeyboardButton Button, Bounds<Pixels> Bounds);
+
+/// <summary>
+/// A completed click (Rust's <c>ClickEvent</c>): the mouse went down and up on the same element (<see cref="Down"/> and
+/// <see cref="Up"/>), or Enter/Space was pressed and released on the focused element (<see cref="Keyboard"/>).
+/// </summary>
+public sealed record ClickEvent
+{
+    public ClickEvent(MouseDownEvent down, MouseUpEvent up)
+    {
+        Down = down;
+        Up = up;
+    }
+
+    public ClickEvent(KeyboardClickEvent keyboard) => Keyboard = keyboard;
+
+    /// <summary>The press of a mouse click; null for keyboard clicks.</summary>
+    public MouseDownEvent? Down { get; }
+
+    /// <summary>The release of a mouse click; null for keyboard clicks.</summary>
+    public MouseUpEvent? Up { get; }
+
+    /// <summary>The key of a keyboard click; null for mouse clicks.</summary>
+    public KeyboardClickEvent? Keyboard { get; }
+
+    /// <summary>The modifiers at the mouse up; keyboard clicks never have modifiers.</summary>
+    public Modifiers Modifiers => Up?.Modifiers ?? Modifiers.None;
+
+    /// <summary>Where the mouse was released, or the bottom left of the clicked element for keyboard clicks.</summary>
+    public Point<Pixels> Position => Keyboard is { } keyboard ? keyboard.Bounds.BottomLeft : Up!.Position;
+
+    /// <summary>Where the mouse was released; null for keyboard clicks.</summary>
+    public Point<Pixels>? MousePosition => Up?.Position;
+
+    /// <summary>The click count of the mouse up; always 1 for keyboard clicks.</summary>
+    public int ClickCount => Up?.ClickCount ?? 1;
+
+    public bool IsKeyboard => Keyboard is not null;
+
+    public bool IsRightClick => Down is { Button: MouseButton.Right } && Up is { Button: MouseButton.Right };
+
+    public bool IsMiddleClick => Down is { Button: MouseButton.Middle } && Up is { Button: MouseButton.Middle };
+
+    /// <summary>Keyboard clicks, and left-button mouse clicks (Rust's <c>standard_click</c>).</summary>
+    public bool StandardClick => Keyboard is not null || (Down is { Button: MouseButton.Left } && Up is { Button: MouseButton.Left });
+
+    /// <summary>Whether this was the click that focused the window (Rust's <c>first_focus</c>); false for keyboard clicks.</summary>
+    public bool FirstFocus => Down?.FirstMouse ?? false;
 }
 
 /// <summary>What the platform should do with an event after GPUI saw it.</summary>

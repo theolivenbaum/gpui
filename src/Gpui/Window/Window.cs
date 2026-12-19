@@ -285,6 +285,7 @@ public sealed partial class Window : IDisposable
         ScaleFactor = PlatformWindow.ScaleFactor;
         ViewportSize = PlatformWindow.ContentSize;
         _nextFrame.Clear();
+        _requestedAutoscroll = null;
         // Hitbox ids keep increasing across frames: reused cached output keeps its hitboxes' ids.
         _drawGeneration++;
         _refreshing = _refreshRequested;
@@ -702,7 +703,8 @@ public sealed partial class Window : IDisposable
         return hitbox;
     }
 
-    internal bool IsHitboxHovered(HitboxId id) => CurrentFrameForQueries.HitTest.Hovered(id);
+    // The hitbox that captured the pointer counts as hovered wherever the pointer is (Rust's HitboxId::is_hovered).
+    internal bool IsHitboxHovered(HitboxId id) => _capturedHitbox == id || CurrentFrameForQueries.HitTest.Hovered(id);
 
     internal bool IsHitboxHoveredForScroll(HitboxId id) => CurrentFrameForQueries.HitTest.HoveredForScroll(id);
 
@@ -721,6 +723,12 @@ public sealed partial class Window : IDisposable
 
     private void UpdateCursorStyle()
     {
+        // A drag's cursor wins over the hovered element's (Rust's reset_cursor_style).
+        if (_app.ActiveDragCursorStyle is { } dragCursor)
+        {
+            PlatformWindow.SetCursorStyle(dragCursor);
+            return;
+        }
         CursorStyle style = CursorStyle.Arrow;
         List<(HitboxId Hitbox, CursorStyle Style)> styles = _renderedFrame.CursorStyles;
         for (int i = styles.Count - 1; i >= 0; i--)

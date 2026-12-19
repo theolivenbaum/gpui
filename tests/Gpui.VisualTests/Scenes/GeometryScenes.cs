@@ -40,7 +40,7 @@ public static class GeometryScenes
 
     public static SceneSpec PathGeometry() => SceneSpec.Elements(
         "path_geometry",
-        "Stroke caps on identical lines; joins on the same acute corner at miter limits 5 and 2. At limit 2, Miter bevels (this port has no MiterClip join; that column repeats Miter). The same cubic is stroked, dashed with the repeating 18,9,5 pattern, and filled. EvenOdd leaves holes in the star and both nested contours. NonZero fills the star center and the same-winding contours but leaves a hole for opposite windings.",
+        "Stroke caps on identical lines; joins on the same acute corner at miter limits 5 and 2. At limit 2, Miter bevels and MiterClip truncates the tip. The same cubic is stroked, dashed with the repeating 18,9,5 pattern, and filled. EvenOdd leaves holes in the star and both nested contours. NonZero fills the star center and the same-winding contours but leaves a hole for opposite windings.",
         624, 688,
         (palette, _) => (_, _) => SceneRoot(palette, "path_geometry")
             .Child(StrokeCaps(palette))
@@ -63,8 +63,7 @@ public static class GeometryScenes
 
     private static Div StrokeJoins(Palette palette)
     {
-        // Rust's fourth join, MiterClip, has no counterpart in the port's stroker: drawn as Miter.
-        LineJoin[] joins = [LineJoin.Miter, LineJoin.Miter, LineJoin.Round, LineJoin.Bevel];
+        LineJoin[] joins = [LineJoin.Miter, LineJoin.MiterClip, LineJoin.Round, LineJoin.Bevel];
         return Grid(palette, new Size<Pixels>(104, 96), ["Miter", "MiterClip", "Round", "Bevel"],
             new[] { ("Miter limit 5", 5f), ("Miter limit 2", 2f) }.Select(row => (row.Item1, joins.Select(join => (IIntoElement)PathCell(palette.Accent, o =>
                 PathBuilder.Fill().WithStyle(new StrokeOptions(16, join, LineCap.Butt, row.Item2)).MoveTo(P(o, 40, 84)).LineTo(P(o, 52, 42)).LineTo(P(o, 64, 84)))))));

@@ -323,4 +323,32 @@ public interface IPlatformTextSystem
 
     /// <summary>Shapes one line (no newlines) using the given font runs.</summary>
     LineLayout LayoutLine(ReadOnlySpan<char> text, Pixels fontSize, ReadOnlySpan<FontRun> runs);
+
+    /// <summary>
+    /// The face of exactly <paramref name="font"/>'s family, or null when the family isn't available
+    /// (Rust's <c>lookup_font</c> returning <c>Direct</c>; <see cref="FontId(Font)"/> falls back instead).
+    /// </summary>
+    FontId? FindFontId(Font font) => null;
+
+    /// <summary>The font file behind a face and the face's index in it (Rust's <c>font_data</c>), for SVG text.</summary>
+    FontData? FontData(FontId fontId) => null;
+
+    /// <summary>A face, not in <paramref name="excluded"/>, with a glyph for <paramref name="codepoint"/> (Rust's <c>fallback_font</c>).</summary>
+    FontId? FallbackFont(FontId baseFont, int codepoint, IReadOnlyList<FontId> excluded) => null;
+
+    /// <summary>The installed family for a CSS generic family (Rust's <c>generic_font_family</c>).</summary>
+    string? GenericFontFamily(GenericFontFamily family) => null;
+}
+
+/// <summary>A font file and the index of a face in it (Rust's <c>FontData</c>).</summary>
+public readonly record struct FontData(ReadOnlyMemory<byte> Data, int Index);
+
+/// <summary>CSS generic font families (Rust's <c>GenericFontFamily</c>).</summary>
+public enum GenericFontFamily : byte
+{
+    Serif,
+    SansSerif,
+    Monospace,
+    Cursive,
+    Fantasy,
 }

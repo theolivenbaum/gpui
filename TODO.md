@@ -21,6 +21,9 @@ Last updated: 2026-12-19 (Linux container session).
 3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes.
 4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs; no UI Automation provider (accessibility
    seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
+5. App/window APIs that are default no-ops on Windows (Rust implements them): credentials (Credential Manager),
+   `Restart`, `SetWindowAppearance` (dark title bars), `RegisterUrlScheme`, `HideCursorUntilMouseMoves`, `WindowStack`;
+   window `Visibility` (+ change callback), `SetBackgroundAppearance` (Mica/acrylic), `RenderToImage`.
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
@@ -29,6 +32,10 @@ Last updated: 2026-12-19 (Linux container session).
    `postEvent:atStart:` wake from background threads, `windowShouldClose:` close flow.
 4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal, no NSAccessibility
    (accessibility seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
+5. App/window APIs that are default no-ops on macOS (Rust implements them): `Hide/HideOtherApps/UnhideOtherApps`,
+   credentials (Keychain, incl. `WriteCredentialsIfNotExists`), `Restart`, `RegisterUrlScheme`, `OnOpenUrls`,
+   `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`, `SetEdited`,
+   `ShowCharacterPalette`, `SetBackgroundAppearance` (vibrancy), `RenderToImage`.
 
 ## Rust crate → C# project map
 
@@ -49,7 +56,7 @@ Last updated: 2026-12-19 (Linux container session).
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
-| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA) | 🟡 text/filters/patterns ⬜ |
+| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net) | 🟡 filters/patterns ⬜ |
 | `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
@@ -191,7 +198,11 @@ Last updated: 2026-12-19 (Linux container session).
   `AssetCache.Remove`, `RetainAllImageCache.Remove/Clear`). Tests: `HttpImageTests` (fake handler, deterministic).
   ✅ Subtree image caches (GPUI's `image_cache` element): `Elements.ImageCache(provider)` / `Div.ImageCache(...)` with
   `IImageCacheProvider` (entities or `ImageCaches.RetainAll(id)`, kept in element state), `Window.WithImageCache`; an
-  `Img`'s own cache wins. ⬜ re-rasterizing SVG images at paint size, APNG.
+  `Img`'s own cache wins. ✅ Vector SVG images are rasterized again at their snapped paint size (`RenderImage.Svg`,
+  `ImageLoading.SvgRasterForPaint`/`SvgPaintRasterSize`: ≤ 4096² pixels and the atlas' side limit, 2× supersampled
+  up to 256², clipped sprites cropped texel for texel, rasters dropped with the image; SVGs embedding raster images
+  keep their bitmap), as Rust's `rasterize_for_paint`. Difference: rasterized synchronously during paint. Tests:
+  `SvgImageRasterTests`. ⬜ APNG.
 - ✅ Animations (`Elements/Animation.cs`, `Elements/Spring.cs`): `WithSpring` (`SpringAnimation.New(config).To(...)`,
   analytic `SpringConfig.Step/StepRamp/SettleTime/SampledEasing`, `SpringPlayback` running/paused/stopped/completed/
   cancelled, `AnimationPhase` interpolation incl. shortest-hue `Hsla`), `Animation.RepeatSynced()` (phase from
@@ -272,19 +283,73 @@ Last updated: 2026-12-19 (Linux container session).
   for an `IView` keyed on a data entity (view_example's string-backed `Input`) notifying the data entity loops forever
   with an editor that observes it; upstream GPUI hangs the same way (checked by running the Rust example code in a scratch
   crate). Tests: `ViewAndTestSupportTests` (incl. `KeyedStateNotifyingDoesNotNotifyTheViewsDataEntity`).
-  ⬜ still missing, core: `App.hide/hide_other_apps/unhide_other_apps`, `restart`/`set_restart_path`, `app_path`, credentials, `register_url_scheme`, `read/write_primary` on `App` (the Linux
-  platforms have them), `set_cursor_hide_mode`, `text_rendering_mode`,
-  `should_auto_hide_scrollbars`, thermal/power/sleep notifications, `window_stack`,
-  `active_display/find_display`, `set_window_appearance`, `intercept_keystrokes`, action registry
-  (`all_action_names`, `build_action`, schemas: no derive macros), `clear_key_bindings`, `drop_image`,
-  `observe_release_in/on_release_in`, `on_app_restart`, `on_open_urls`; window: `visibility`/`observe_window_visibility`,
-  `observe_window_display`, `set_window_edited`, `set_app_id`, `set_background_appearance`,
-  `show_character_palette`, virtual keyboard, `capture_pointer/release_pointer`, `on_action_when`,
-  `bindings_for_action*`, `available_actions`, `request_autoscroll`, `transact`, `paint_layer`,
-  `paint_strikethrough`, `render_to_image`, `pixel_snap*`, `insets/inner_window_bounds`, native tabs (macOS); elements: scroll handles/anchors (`ScrollHandle`, `scroll_to_item`, `anchor_scroll`), keyboard
-  activation (Enter/Space clicks the focused element), `on_aux_click`, `on_drag_move`, `on_file_drop_exit`,
-  `block_mouse_except_scroll`, `text_ellipsis_middle`, `with_dynamic_prepaint_order`, pressure/touch/back
-  gestures, `debug`/`debug_below`. Most window items need platform-window methods.
+  ✅ App-level (`App.Platform.cs`, `Platform.AppServices.cs`): `Hide/HideOtherApps/UnhideOtherApps`, `Restart` (restart
+  callbacks first, then `IPlatform.Restart` with the path/arguments from `SetRestartPath/SetRestartArguments`, taken like
+  Rust), `OnAppRestart` (also `Context.OnAppRestart`), `AppPath`, `Write/ReadCredentials`, `WriteCredentialsIfNotExists`
+  (fails except on macOS/iOS, as in Rust), `DeleteCredentials`, `RegisterUrlScheme`, `OnOpenUrls`, `Read/WriteToPrimary`,
+  `CursorHideMode` (typing hides the cursor via `IPlatform.HideCursorUntilMouseMoves`; `OnTypingAndAction` also when a binding
+  dispatches), `IsCursorVisible`, `TextRenderingMode` (stored; no renderer does subpixel text yet), `ShouldAutoHideScrollbars`,
+  `WindowStack`, `ActiveDisplay`, `FindDisplay`, `SetWindowAppearance`, `InterceptKeystrokes` (before listeners and bindings;
+  stopping propagation skips dispatch and observers), `ClearKeyBindings` (and `BindKeys` now refreshes windows, as Rust),
+  `ObserveReleaseIn`/`Context.OnReleaseIn`/`Context.ObserveReleaseIn` (skipped once the window closed); action registry
+  (`ActionRegistry.Register`, no derive macros or reflection: register per process, e.g. in a module initializer; the app
+  snapshots it at creation like `load_actions`), `App.BuildAction(name, JsonElement?)` (`ActionBuildException`: not
+  found / build error), `AllActionNames`, `ActionDeprecatedAliases`. Linux: credentials in the Secret Service over D-Bus
+  (`SecretService`, as `oo7`: default collection, `credential-key`/`username` attributes, prompts answered; deviations: no
+  Flatpak file backend, `plain` session), restart via the same wait-then-exec bash script (no new process group),
+  `register_url_scheme` fails ("unimplemented", as Rust), `window_stack` from `_NET_CLIENT_LIST_STACKING` on X11 (null on
+  Wayland), cursor hiding on Wayland (null cursor until motion/enter/keyboard leave) and X11. Tests: `AppPlatformApiTests`,
+  Linux `AppServicesTests` (fake keyring on a private bus, restart script) and `OpenboxTests.WindowStack...`.
+  Deviation: an interceptor that stops propagation in Rust still runs the first key listener (it checks after calling);
+  the port runs none.
+  ✅ Window (`Window.Platform.cs`, `Platform.WindowServices.cs`): `Visibility`/`IsVisible` + `ObserveWindowVisibility`
+  (also on `Context`; only changes are reported), `ObserveWindowDisplay` (also on `Context`), `SetWindowEdited`,
+  `SetAppId`, `BackgroundAppearance`/`SetBackgroundAppearance`, `ShowCharacterPalette`, `InnerWindowBounds`, `Insets`
+  (`WindowInsets`), `CapturePointer/ReleasePointer/CapturedHitbox` (the captured hitbox counts as hovered; released on
+  mouse up), `OnActionWhen`, `BindingsForAction`, `BindingsForActionIn(action, focus)`, `BindingsForActionInContext`,
+  `HighestPrecedenceBindingForActionIn/InContext` (`Keymap.BindingsForActionInContext`: the winner for the binding's
+  keystrokes must have an equal action, as Rust; `HighestPrecedenceBindingFor` now uses the same rule), `AvailableActions`
+  (registered actions built without parameters, focus path then app-level), `Transact` (rolls back hitboxes,
+  deferred draws and accessibility nodes; element state and text layouts are kept for the retry), `RequestAutoscroll`/
+  `TakeAutoscroll` (`List` prepaints in a transaction and retries at the offset that reveals the requesting item, as
+  list.rs), `PaintLayer`, `PixelSnap(double)`, `PixelSnapBounds` (`PixelSnap(Pixels)`/`PixelSnapPoint` and
+  `PaintStrikethrough` already existed), `RenderToImage` (`BgraImage`; software renderer on X11/Wayland/headless,
+  `TestWindow.HeadlessRenderer` in tests). Linux: X11 visibility from map state, `_NET_WM_STATE_HIDDEN` and
+  `VisibilityNotify`, `SetAppId` (WM_CLASS), `SetBackgroundAppearance` (clear color; the visual is chosen at creation, as
+  Rust), `InnerWindowBounds` minus `_GTK_FRAME_EXTENTS`; X11 never reports display changes (as Rust). Wayland binds
+  xdg-shell v6 for the `suspended` state (visibility), `SetAppId`, `SetBackgroundAppearance` (opaque region, buffer format,
+  blur added/removed), display changes when the primary output (largest scale entered) changes. Tests:
+  `WindowPlatformApiTests`, Linux `WindowStateTests.MinimizingAndCovering...`, `WindowPropertyTests` (set_app_id),
+  Wayland `WaylandSwayTests` (background appearance, display).
+  ✅ Elements: full `ScrollHandle` (`ScrollHandle.cs`: `ScrollToItem`/`ScrollToTopOfItem`/`ScrollToBottom` applied at the
+  next prepaint with that frame's bounds, pending until the child exists; `BoundsForItem`, `ChildrenCount`, `TopItem`/
+  `BottomItem`, `LogicalScrollTop/Bottom`; ported interactivity.rs cases), `ScrollAnchor` + `Div.AnchorScroll` (nested
+  targets, applied on the next frame), keyboard activation (Enter/Space released on the focused element clicks it, unless
+  modified, another key was released or focus moved: `Window.FocusGeneration`; `ClickEvent` now also carries
+  `KeyboardClickEvent`, with Rust's `Position`/`MousePosition`/`ClickCount`/`IsRightClick`/`IsMiddleClick`/
+  `StandardClick`/`FirstFocus`), `OnAuxClick` (right/middle/navigation; mouse clicks now fire for the button that went
+  down, as Rust), `OnDragMove<T>` (`DragMoveEvent<T>`), `OnFileDropExit`, `BlockMouseExceptScroll`,
+  `WithDynamicPrepaintOrder`, `Debug()`/`DebugBelow()` (outline painted before the background, as Rust; the hover text
+  with the element id/source location is not ported), drag cursor styles (`App.ActiveDragCursorStyle`/
+  `SetActiveDragCursorStyle`; a drag's cursor wins over hovered elements), native drags (`Div.ExternalDragPayload<T>`,
+  `ExternalDragPayload.Files`/`FileDragPaths`, `IPlatformWindow.CanStartExternalDrag/StartExternalDrag`: a left drag
+  leaving the viewport is promoted once and suspended, restored as the app's drag when it re-enters its window, and ended
+  by `FileDropPhase.Ended`; Wayland starts a `wl_data_device` drag with `text/uri-list` and reports the end; X11 can't,
+  as in Rust). Tests: `ElementApiTests`, Wayland `WaylandSeatTests.DroppedFiles...` (now through `StartExternalDrag`).
+  Deviation: incoming OS file drags stay `FileDropEvent`s for listeners (Rust turns them into an `ExternalPaths` drag);
+  only a restored native drag is translated to mouse moves and a mouse up.
+  ✅ `WindowKind.AnchoredPopup` + `WindowOptions.Popup` (`Platform/Popup.cs`: `PopupOptions` parent/anchor rect/anchor/
+  gravity/constraint adjustment/offset/grab, `PopupNotSupportedException`): Wayland `xdg_popup` from an `xdg_positioner`
+  (anchor rect translated to the parent's window geometry and clamped inside it, as `build_popup_positioner`;
+  layer-shell parents adopt it with `get_popup`; grab with the latest press serial, none before any press; `popup_done`
+  closes it; resizing re-runs the positioner with `reposition` on xdg_popup v3+, a no-op before, as Rust; xdg-shell
+  is now bound at v6). X11, Windows and macOS reject it, as Rust does (the task suggested an override-redirect popup on
+  X11, but Rust's X11 backend returns `PopupNotSupportedError`, and the port follows Rust). Tests: Wayland
+  `WaylandPopupTests` (Sway: placement, clamping, layer-shell parent, unknown parent; its xdg_popup is v2, so the resize
+  case skips) and `WestonPopupTests` (placement and reposition), X11 `WindowPropertyTests.AnchoredPopupsAreNotSupportedOnX11`.
+  ⬜ still missing, core: thermal/power/sleep notifications, schemas for actions, `drop_image`; window: virtual keyboard,
+  native tabs (macOS); elements: `text_ellipsis_middle`, pressure/touch/back gestures, uniform child bounds for
+  `UniformList` scroll handles.
 - ✅ **Inspector** (GPUI's `inspector` feature; `Inspector/Inspector.cs`, `Window/Window.Inspector.cs`): `SourceLocation`
   (`[CallerFilePath]/[CallerLineNumber]` on `Elements.Div()`, Rust's `#[track_caller]`), `Element.SourceLocation`/
   `InspectorId`, `InspectorElementPath` (nearest id'd ancestor's global id + source location) and `InspectorElementId`
@@ -691,11 +756,33 @@ Last updated: 2026-12-19 (Linux container session).
   the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
   invariants (only "render twice → identical"), the comparison site. Fonts as in Rust, including `GpuiVisualTofu`
   and Noto Sans CJK SC (gitignored download, `fetch-cjk-font.sh`, run by CI; `text_scripts` skips without it).
-  Known differences the references record: no SVG `<text>`, no font-feature toggling.
+  Known differences the references record: no font-feature toggling.
   ✅ Cross-implementation check: `Original/` has the Rust renders at 1x light (`scripts/render-original-scenes.sh`);
   `OriginalParityTests` fails when a scene's share of pixels differing by > 32 grows 0.1% beyond `OriginalBudgets`
-  (all scenes now ≤ 1.9%, most < 0.6%; what remains is mostly glyph rasterization). ⬜ Left: SVG `<text>` (sprites),
-  Rust's visual-order wrapping of right-to-left paragraphs (text_scripts' wrapped Arabic card), `MiterClip`.
+  (all scenes now ≤ 1.9%, most < 0.6%; what remains is mostly glyph rasterization). ⬜ Left:
+  Rust's visual-order wrapping of right-to-left paragraphs (text_scripts' wrapped Arabic card).
+  ✅ Paths: curves and arcs were ~0.25 px inside the original's (chords of a quarter-pixel flattening; the original
+  covers quadratics exactly), now flattened within 0.02 px; filled cubics go through lyon's quadratic
+  approximation (0.25 px) first, as `Outline::cubic_to` does; `LineJoin.MiterClip` (tiny-skia's clipped miter, also
+  SVG `miter-clip`). `paths` 0.54% → 0.16%, `path_geometry` 0.24% → 0.16% (left: dash ends, miter tips). Tests:
+  `PathBuilderAccuracyTests`.
+  ✅ SVG `<text>` (`Gpui.Svg/Text`, ported from usvg 0.51's text-to-path conversion): white space rules (`xml:space`,
+  `tref`, `a`), chunks at absolute positions, spans per styled `tspan`, x/y/dx/dy/rotate lists, `text-anchor`,
+  HarfBuzz.Net shaping per bidi run with usvg's per-span font merging and fallback (all glyphs replaced when a
+  fallback covers everything), letter/word spacing, baselines (`baseline-shift`, `dominant-`/`alignment-baseline`),
+  decorations, kerning/small-caps, variable `wght`. Fonts come from an `ISvgFontResolver` (`SvgOptions`); GPUI's
+  `SvgFonts` resolves through the platform text system as Rust's does (generic families, the families after the
+  match as its first fallbacks, system UI font last) via new `IPlatformTextSystem.FindFontId`/`FontData`/
+  `FallbackFont`/`GenericFontFamily`. `sprites` 1.11% → 0.17%. Fixtures `text_*.svg` match resvg 0.51 renders
+  (`Fixtures/gen_resvg.sh`, with the repository's fonts); `SvgTextTests` port Rust's font tests. Not ported:
+  `textPath` (skipped), vertical writing modes, `textLength`/`lengthAdjust`, color/bitmap glyphs in SVG text.
+  ✅ SVG `<image>` (`ImageElement.cs`, usvg's placement: intrinsic/one-sided sizes, `preserveAspectRatio` with the
+  slice clip): data URLs by MIME type (or sniffed for text/plain), raster images decoded with Gpui.Imaging and
+  sampled with tiny-skia's bicubic filter (nearest for `optimizeSpeed`/`pixelated`), nested SVGs drawn unclipped
+  (clipped to their box under a group layer, as resvg's layer bounds do). Paths go through `ISvgImageResolver`:
+  none by default (Rust's `parse_svg`); SVG files loaded from paths get `SvgFileImages` (Rust's `load_svg`: next to
+  the document, ≤ 64 files, ≤ 128 MiB). `SvgDocument.ContainsRasterImage` keeps such SVG images as bitmaps.
+  Fixture `image.svg` matches resvg; tests in `SvgImageRasterTests`.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
@@ -772,5 +859,5 @@ Last updated: 2026-12-19 (Linux container session).
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
   every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
 - ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
-  CMYK JPEG ICC handling. SVG: `<text>` (via HarfBuzz.Net outlines), `<image>`, filters, patterns, markers,
+  CMYK JPEG ICC handling. SVG: filters, patterns, markers,
   `@media`/attribute/pseudo-class selectors.

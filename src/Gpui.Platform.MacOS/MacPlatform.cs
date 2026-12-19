@@ -108,6 +108,11 @@ public sealed unsafe class MacPlatform : IPlatform
 
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
     {
+        // Rust's macOS backend rejects anchored popups.
+        if (options.Options.Kind == WindowKind.AnchoredPopup)
+        {
+            throw new Gpui.Popup.PopupNotSupportedException();
+        }
         var window = new MacWindow(this, options);
         _windows.Add(window);
         return window;

@@ -86,8 +86,8 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             string family = font.Family;
             if (family == TextStyle.SystemUiFont)
             {
-                family = _collection.ResolveGenericFamily(GenericFontFamily.SystemUi)
-                    ?? _collection.ResolveGenericFamily(GenericFontFamily.SansSerif)
+                family = _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SystemUi)
+                    ?? _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif)
                     ?? family;
             }
             var query = new FontQuery(family, new OT.FontWeight((ushort)Math.Clamp(font.Weight.Value, 1, 1000)), ToStyle(font.Style), FontStretch.Normal);
@@ -103,7 +103,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                     }
                 }
             }
-            face ??= _collection.MatchFace(query with { Family = _collection.ResolveGenericFamily(GenericFontFamily.SansSerif) ?? family });
+            face ??= _collection.MatchFace(query with { Family = _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif) ?? family });
             face ??= _collection.Descriptors.Count > 0 ? _collection.LoadFace(_collection.Descriptors[0]) : null;
             if (face is null)
             {
@@ -112,6 +112,78 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             FontId id = IdFor(Instance(face, font.Weight.Value, font.Style));
             RecordFallbackChain(id, font.Fallbacks);
             return id;
+        }
+    }
+
+    public FontId? FindFontId(Font font)
+    {
+        lock (_lock)
+        {
+            string family = font.Family;
+            if (family == TextStyle.SystemUiFont)
+            {
+                family = _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SystemUi)
+                    ?? _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif)
+                    ?? family;
+            }
+            var query = new FontQuery(family, new OT.FontWeight((ushort)Math.Clamp(font.Weight.Value, 1, 1000)), ToStyle(font.Style), FontStretch.Normal);
+            if (_collection.MatchFace(query) is not { } face)
+            {
+                return null;
+            }
+            FontId id = IdFor(Instance(face, font.Weight.Value, font.Style));
+            if (font.Fallbacks is not null)
+            {
+                RecordFallbackChain(id, font.Fallbacks);
+            }
+            return id;
+        }
+    }
+
+    public FontData? FontData(FontId fontId)
+    {
+        FontFace face = Face(fontId);
+        return new FontData(face.Data, face.FaceIndex);
+    }
+
+    public FontId? FallbackFont(FontId baseFont, int codepoint, IReadOnlyList<FontId> excluded)
+    {
+        lock (_lock)
+        {
+            FontFace face = _faces[(int)baseFont.Value];
+            var faces = new List<FontFace>(excluded.Count + 1) { face };
+            foreach (FontId id in excluded)
+            {
+                faces.Add(_faces[(int)id.Value]);
+            }
+            // The font's own fallback families first (Rust's user fallback chain), then the collection.
+            if (_fallbackChains.TryGetValue(baseFont, out string[]? chain))
+            {
+                foreach (string family in chain)
+                {
+                    FontFace? candidate = _collection.MatchFace(new FontQuery(family, face.Weight, face.Style, FontStretch.Normal));
+                    if (candidate is not null && !faces.Contains(candidate) && candidate.HasGlyph(codepoint))
+                    {
+                        return IdFor(candidate);
+                    }
+                }
+            }
+            return _collection.FindFallback(codepoint, face.Weight, face.Style, faces) is { } fallback ? IdFor(fallback) : null;
+        }
+    }
+
+    public string? GenericFontFamily(Gpui.GenericFontFamily family)
+    {
+        lock (_lock)
+        {
+            return family switch
+            {
+                Gpui.GenericFontFamily.Serif => _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.Serif),
+                Gpui.GenericFontFamily.SansSerif => _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif),
+                Gpui.GenericFontFamily.Monospace => _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.Monospace),
+                // Rust's platforms map these to their sans-serif default too.
+                Gpui.GenericFontFamily.Cursive or Gpui.GenericFontFamily.Fantasy => _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif),
+            };
         }
     }
 

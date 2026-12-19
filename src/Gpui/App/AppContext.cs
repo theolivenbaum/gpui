@@ -106,7 +106,7 @@ public abstract class AppContextBase
     }
 
     /// <summary>Calls <paramref name="callback"/> when the entity is released.</summary>
-    public void ObserveRelease<T>(Entity<T> entity, Action<T, App> callback) where T : class =>
+    public Subscription ObserveRelease<T>(Entity<T> entity, Action<T, App> callback) where T : class =>
         Core.ObserveReleaseCore(entity.EntityId, (state, app) => callback((T)state, app));
 
     public Task<WindowHandle<TView>> OpenWindow<TView>(WindowOptions options, Func<Window, App, Entity<TView>> buildRootView)

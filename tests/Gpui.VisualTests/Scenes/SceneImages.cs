@@ -11,7 +11,7 @@ public static class SceneImages
     /// <summary>A multi-colored SVG.</summary>
     public static byte[] ColorSvg { get; } = File.ReadAllBytes(SceneRenderer.AssetPath("color.svg"));
 
-    /// <summary>SVG text in the bundled fonts (the port's SVG renderer doesn't draw <c>&lt;text&gt;</c> yet).</summary>
+    /// <summary>SVG text in the bundled fonts.</summary>
     public static byte[] TextSvg { get; } = """
         <svg xmlns="http://www.w3.org/2000/svg" width="344" height="40"
             font-family="IBM Plex Sans, Lilex" font-size="16" text-anchor="middle">

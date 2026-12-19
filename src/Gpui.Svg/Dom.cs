@@ -18,6 +18,47 @@ internal sealed class SvgNode(string name, SvgNode? parent)
 
     public string Text { get; set; } = "";
 
+    /// <summary>Character data inside a <c>text</c> element, kept in document order as a child node.</summary>
+    public const string TextNodeName = "#text";
+
+    public bool IsTextNode => Name == TextNodeName;
+
+    /// <summary>
+    /// The element's value of a presentation property, or an ancestor's when it inherits; a
+    /// non-inherited property can still come from the direct parent (usvg's <c>find_attribute</c>).
+    /// </summary>
+    public string? FindProp(string name, bool inherited = true)
+    {
+        if (!inherited)
+        {
+            return OwnProp(this, name) ?? (Parent is { } parent ? OwnProp(parent, name) : null);
+        }
+        for (SvgNode? n = this; n is not null; n = n.Parent)
+        {
+            if (OwnProp(n, name) is { } value)
+            {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static string? OwnProp(SvgNode node, string name) =>
+        node.Properties.TryGetValue(name, out string? value) && value != "inherit" ? value : null;
+
+    /// <summary>The nearest element (this one or an ancestor) that sets <paramref name="name"/>.</summary>
+    public SvgNode? FindPropNode(string name)
+    {
+        for (SvgNode? n = this; n is not null; n = n.Parent)
+        {
+            if (n.Properties.TryGetValue(name, out string? value) && value != "inherit")
+            {
+                return n;
+            }
+        }
+        return null;
+    }
+
     public string? Id => Attributes.GetValueOrDefault("id");
 
     public string? Attr(string name) => Attributes.GetValueOrDefault(name);
@@ -54,7 +95,27 @@ internal static class SvgParser
         "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
         "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "opacity", "color",
         "display", "visibility", "clip-path", "clip-rule", "mask", "stop-color", "stop-opacity", "mask-type",
+        "font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-variant", "font-kerning", "kerning",
+        "text-anchor", "letter-spacing", "word-spacing", "text-decoration", "dominant-baseline", "alignment-baseline",
+        "baseline-shift", "writing-mode", "direction", "unicode-bidi", "paint-order", "text-rendering", "font-optical-sizing",
+        "filter", "flood-color", "flood-opacity", "lighting-color", "color-interpolation-filters", "marker-start", "marker-mid",
+        "marker-end", "overflow", "image-rendering", "shape-rendering", "mix-blend-mode", "isolation",
     ];
+
+    /// <summary>Elements whose character data is kept (as <see cref="SvgNode.TextNodeName"/> children).</summary>
+    private static bool KeepsText(SvgNode? node) => node is { Name: "text" or "tspan" or "textPath" or "tref" or "a" } && InText(node);
+
+    private static bool InText(SvgNode node)
+    {
+        for (SvgNode? n = node; n is not null; n = n.Parent)
+        {
+            if (n.Name == "text")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     public static SvgNode Parse(TextReader text)
     {
@@ -159,9 +220,22 @@ internal static class SvgParser
                         break;
                     case XmlNodeType.Text:
                     case XmlNodeType.CDATA:
+                    case XmlNodeType.Whitespace:
+                    case XmlNodeType.SignificantWhitespace:
                         if (skipDepth < 0 && current is { Name: "style" })
                         {
                             current.Text += reader.Value;
+                        }
+                        else if (skipDepth < 0 && KeepsText(current))
+                        {
+                            if (current!.Children.Count > 0 && current.Children[^1].IsTextNode)
+                            {
+                                current.Children[^1].Text += reader.Value;
+                            }
+                            else
+                            {
+                                current.Children.Add(new SvgNode(SvgNode.TextNodeName, current) { Text = reader.Value });
+                            }
                         }
                         break;
                     default:
@@ -185,6 +259,7 @@ internal static class SvgParser
         // Stable sort: specificity, then source order.
         rules = [.. rules.Select((r, i) => (r, i)).OrderBy(p => p.r.Specificity).ThenBy(p => p.i).Select(p => p.r)];
         Cascade(root, rules);
+        TextWhitespace.Process(root);
         return root;
     }
 
@@ -231,7 +306,10 @@ internal static class SvgParser
         }
         foreach (SvgNode child in node.Children)
         {
-            Cascade(child, rules);
+            if (!child.IsTextNode)
+            {
+                Cascade(child, rules);
+            }
         }
     }
 }

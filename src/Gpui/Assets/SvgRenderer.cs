@@ -13,6 +13,14 @@ public sealed class SvgRenderer : IGlobal
     public const float SmoothScaleFactor = 2f;
 
     private readonly Dictionary<string, SvgDocument?> _documents = new(StringComparer.Ordinal);
+    private SvgOptions? _options;
+
+    /// <summary>
+    /// What documents parsed for the app may load (Rust's <c>parse_svg</c> resolvers): text uses the
+    /// app's fonts; images resolve data URLs only.
+    /// </summary>
+    public SvgOptions Options(App cx) =>
+        _options ??= new SvgOptions { FontResolver = new SvgFonts(cx.TextSystem.Platform) };
 
     /// <summary>The parsed document for an asset path (or for <paramref name="data"/>), or null if it can't be loaded.</summary>
     public SvgDocument? Document(string path, byte[]? data, App cx)
@@ -27,7 +35,7 @@ public sealed class SvgRenderer : IGlobal
         {
             try
             {
-                document = SvgDocument.Parse(bytes);
+                document = SvgDocument.Parse(bytes, Options(cx));
             }
             catch (SvgFormatException)
             {

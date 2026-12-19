@@ -219,7 +219,8 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         // The kiosk shell shows one toplevel, so the drag comes from this window itself (the outgoing
         // path, Rust's start_external_drag); Weston gives the drag to the surface under the pointer.
         string[] paths = ["/tmp/gpui drop/a file.txt", "/tmp/ünï.rs"];
-        Assert.True(platform.Clipboard.StartDrag(window, paths));
+        Assert.True(window.CanStartExternalDrag);
+        Assert.True(window.StartExternalDrag(new ExternalDragPayload.Files(new FileDragPaths(paths.Select(p => (p, false))))));
         RunUntil(platform, () => drops.Count >= 1, describe: () => $"offer {platform.Clipboard.DragOffer}\n{weston.ReadLog()}");
         Assert.Equal(FileDropPhase.Entered, drops[0].Phase);
         Assert.Equal(paths, drops[0].Paths);
@@ -230,11 +231,13 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         Assert.Equal(new Point<Pixels>(60, 70), drops.First(d => d.Phase == FileDropPhase.Pending).Position);
 
         _ = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mouseup", "1"]));
-        RunUntil(platform, () => drops[^1].Phase == FileDropPhase.Submit, describe: () => string.Join(", ", drops.Select(d => d.Phase)));
-        Assert.Equal(paths, drops[^1].Paths);
-        Assert.Equal(new Point<Pixels>(60, 70), drops[^1].Position);
+        RunUntil(platform, () => drops.Any(d => d.Phase == FileDropPhase.Submit), describe: () => string.Join(", ", drops.Select(d => d.Phase)));
+        FileDropEvent submit = drops.First(d => d.Phase == FileDropPhase.Submit);
+        Assert.Equal(paths, submit.Paths);
+        Assert.Equal(new Point<Pixels>(60, 70), submit.Position);
         Assert.Equal(0, platform.Clipboard.DragOffer);
-        // The source hears the drop was finished and goes away.
-        RunUntil(platform, () => !platform.Clipboard.IsDragging);
+        // The source hears the drop was finished, goes away, and the window hears the native drag ended.
+        RunUntil(platform, () => !platform.Clipboard.IsDragging && drops[^1].Phase == FileDropPhase.Ended,
+            describe: () => string.Join(", ", drops.Select(d => d.Phase)));
     }
 }

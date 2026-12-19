@@ -65,6 +65,42 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
     }
 
     [Fact]
+    public void BackgroundAppearanceChangesTheOpaqueRegionAndBufferFormat()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        WaylandWindow window = PresentedWindow(platform);
+        Assert.True(window.HasOpaqueRegion);
+        int frames = window.CommittedFrames;
+        window.SetBackgroundAppearance(WindowBackgroundAppearance.Transparent);
+        Assert.Equal(WindowBackgroundAppearance.Transparent, window.BackgroundAppearance);
+        RunUntil(platform, () => window.CommittedFrames > frames, describe: sway.ReadLog);
+        Assert.False(window.HasOpaqueRegion);
+        Assert.Equal(ShmFormat.Argb8888, window.LastCommittedBuffer!.Format);
+        frames = window.CommittedFrames;
+        window.SetBackgroundAppearance(WindowBackgroundAppearance.Opaque);
+        RunUntil(platform, () => window.CommittedFrames > frames, describe: sway.ReadLog);
+        Assert.True(window.HasOpaqueRegion);
+        Assert.Equal(ShmFormat.Xrgb8888, window.LastCommittedBuffer!.Format);
+    }
+
+    [Fact]
+    public void EnteringAnOutputReportsTheWindowsDisplay()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        WaylandWindow window = OpenRawWindow(platform);
+        int changes = 0;
+        window.Callbacks.DisplayChanged = () => changes++;
+        var scene = new Scene();
+        scene.Finish();
+        window.Callbacks.RequestFrame = () => window.Draw(scene);
+        window.RequestFrame();
+        RunUntil(platform, () => window.CommittedFrames > 0 && changes > 0, describe: sway.ReadLog);
+        Assert.Equal(1, changes);
+        Assert.Contains(platform.Outputs, o => o.ProxyHandle == window.DisplayOutput);
+        Assert.Equal(WindowVisibility.Visible, window.Visibility);
+    }
+
+    [Fact]
     public void PrimarySelectionWriteIsReadableByOtherClients()
     {
         Require("wl-paste");
