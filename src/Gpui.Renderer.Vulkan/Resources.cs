@@ -148,7 +148,7 @@ internal sealed unsafe class GpuImage : IDisposable
         api.AllocateMemory(device.Device, &alloc, null, &memory).Check("vkAllocateMemory");
         Memory = memory;
         api.BindImageMemory(device.Device, image, memory, 0).Check("vkBindImageMemory");
-        View = CreateView(device, image, format);
+        View = CreateView(device, image, format, (usage & VkImageUsageFlags.DepthStencilAttachment) != 0 ? VkImageSubresourceRange.Depth : VkImageSubresourceRange.Color);
     }
 
     public VkImage Image { get; }
@@ -166,7 +166,10 @@ internal sealed unsafe class GpuImage : IDisposable
     /// <summary>The layout the last recorded command left the image in.</summary>
     public VkImageLayout Layout { get; set; } = VkImageLayout.Undefined;
 
-    internal static VkImageView CreateView(VulkanDevice device, VkImage image, VkFormat format)
+    internal static VkImageView CreateView(VulkanDevice device, VkImage image, VkFormat format) =>
+        CreateView(device, image, format, VkImageSubresourceRange.Color);
+
+    internal static VkImageView CreateView(VulkanDevice device, VkImage image, VkFormat format, VkImageSubresourceRange range)
     {
         var info = new VkImageViewCreateInfo
         {
@@ -174,7 +177,7 @@ internal sealed unsafe class GpuImage : IDisposable
             Image = image,
             ViewType = VkConst.ImageViewType2D,
             Format = format,
-            SubresourceRange = VkImageSubresourceRange.Color,
+            SubresourceRange = range,
         };
         VkImageView view;
         // SAFETY: stack locals for the call.

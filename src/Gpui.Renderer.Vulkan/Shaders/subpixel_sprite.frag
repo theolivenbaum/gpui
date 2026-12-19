@@ -35,7 +35,7 @@ void main() {
     } else {
         texel = texture(atlas, v_tile_uv).rgb;
     }
-    if (globals.pad.x != 0.0) {
+    if (globals.subpixel_bgr != 0.0) {
         texel = texel.bgr;
     }
     vec3 color = clamp(sprite.color.rgb, 0.0, 1.0);

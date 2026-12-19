@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 out=Spirv.g.cs
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-shaders=(quad shadow underline mono_sprite poly_sprite path)
+shaders=(quad shadow underline mono_sprite poly_sprite path opaque_quad)
 # Fragment-only shaders reuse another vertex shader.
 fragment_only=(subpixel_sprite)
 {

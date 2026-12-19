@@ -100,6 +100,7 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
     private VkImage[] _images = [];
     private VkImageView[] _views = [];
     private VkFramebuffer[] _framebuffers = [];
+    private GpuImage? _depth;
     private VkSemaphore[] _renderFinished = [];
     private bool _stale = true;
     private bool _disposed;
@@ -446,16 +447,21 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         _views = new VkImageView[count];
         _framebuffers = new VkFramebuffer[count];
         _renderFinished = new VkSemaphore[count];
+        // One depth buffer for every swapchain image: the render pass's external dependency orders each frame's depth
+        // writes after the previous frame's.
+        _depth = new GpuImage(_device, extent.Width, extent.Height, ScenePipelines.DepthFormat, VkImageUsageFlags.DepthStencilAttachment);
+        VkImageView* attachments = stackalloc VkImageView[2];
+        attachments[1] = _depth.View;
         for (int i = 0; i < count; i++)
         {
             _views[i] = GpuImage.CreateView(_device, _images[i], formats.View);
-            VkImageView view = _views[i];
+            attachments[0] = _views[i];
             var fbInfo = new VkFramebufferCreateInfo
             {
                 SType = VkStructureType.FramebufferCreateInfo,
                 RenderPass = _scene.Pipelines.RenderPass,
-                AttachmentCount = 1,
-                PAttachments = &view,
+                AttachmentCount = 2,
+                PAttachments = attachments,
                 Width = extent.Width,
                 Height = extent.Height,
                 Layers = 1,
@@ -518,6 +524,8 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         _views = [];
         _renderFinished = [];
         _images = [];
+        _depth?.Dispose();
+        _depth = null;
     }
 
     public void Dispose()

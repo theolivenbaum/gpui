@@ -274,6 +274,12 @@ if (Gpui.Renderer.Vulkan.VulkanRenderer.TryCreate(out Gpui.Renderer.Vulkan.Vulka
         var framebuffer = new Framebuffer();
         framebuffer.Resize(1280, 800);
         Bench("port_only/vulkan_render_labels_1280x800", () => vulkan.Draw(window.Scene, framebuffer));
+        var cx2 = new TestAppContext(0, text);
+        var window2 = cx2.OpenWindow((_, app) => app.New(() => new Panels()), new Size<Pixels>(1280, 800));
+        window2.PlatformWindow.SpriteAtlas = vulkan!.Atlas;
+        window2.Window.Refresh();
+        window2.Window.Draw();
+        Bench("port_only/vulkan_render_panels_1280x800", () => vulkan.Draw(window2.Scene, framebuffer));
     }
 }
 else
@@ -348,6 +354,21 @@ static class PathScene
         }
         scene.Finish();
         return scene;
+    }
+}
+
+sealed class Panels : IRender<Panels>
+{
+    public IIntoElement Render(Window window, Context<Panels> cx)
+    {
+        Div root = Div().Flex().SizeFull().Bg(Rgb(0xf0f0f0)).P2();
+        Div panel = Div().Flex().FlexCol().SizeFull().Bg(Rgb(0xe0e0e0)).P2();
+        Div inner = Div().Flex().FlexWrap().SizeFull().Bg(Rgb(0xffffff)).Gap1().P1();
+        for (int i = 0; i < 1500; i++)
+        {
+            inner.Child(Div().W(Px(60)).H(Px(18)).Bg(Rgb(0x3366cc + (uint)(i % 64))));
+        }
+        return root.Child(panel.Child(inner));
     }
 }
 

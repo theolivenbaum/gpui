@@ -156,6 +156,37 @@ internal sealed unsafe class SceneRenderer : IDisposable
 
     public ScenePipelines Pipelines { get; }
 
+    /// <summary>How many opaque rectangles the last recorded frame drew in its opaque pass (diagnostics and tests).</summary>
+    public int OpaqueQuadsDrawn { get; private set; }
+
+    // Opaque rectangles in the scene being recorded (counted while uploading; the pass is skipped without any), and
+    // the index of the last one (-1 without any).
+    private int _opaqueQuads;
+    private int _lastOpaqueQuad = -1;
+
+    /// <summary>
+    /// Quad <c>i</c>'s depth is <c>(i + 1) * scale</c> (Rust's <c>quad_depth_scale</c>): a power of two, so every depth
+    /// is exact and the same in every shader that computes it.
+    /// </summary>
+    internal static float DepthScale(int quadCount) => 1f / BitOperations.RoundUpToPowerOf2((uint)Math.Min(quadCount, (1 << 24) - 1) + 1);
+
+    /// <summary>
+    /// Whether the opaque pass draws <paramref name="quad"/> (opaque_quad.vert's <c>is_opaque_rectangle</c>, and a
+    /// non-empty fully covered pixel rectangle).
+    /// </summary>
+    internal static bool IsOpaqueRectangle(in GpuQuad quad, uint width, uint height)
+    {
+        if (quad.Flags.X != 0 || quad.Color0.W < 1 || quad.CornerRadii != Vector4.Zero || quad.BorderWidths != Vector4.Zero)
+        {
+            return false;
+        }
+        float x0 = MathF.Max(MathF.Max(MathF.Ceiling(quad.Bounds.X), MathF.Ceiling(quad.Clip.X)), 0);
+        float y0 = MathF.Max(MathF.Max(MathF.Ceiling(quad.Bounds.Y), MathF.Ceiling(quad.Clip.Y)), 0);
+        float x1 = MathF.Min(MathF.Min(MathF.Floor(quad.Bounds.X + quad.Bounds.Z), MathF.Floor(quad.Clip.X + quad.Clip.Z)), width);
+        float y1 = MathF.Min(MathF.Min(MathF.Floor(quad.Bounds.Y + quad.Bounds.W), MathF.Floor(quad.Clip.Y + quad.Clip.W)), height);
+        return x1 > x0 && y1 > y0;
+    }
+
     /// <summary>Whether the panel is BGR (Rust's <c>set_subpixel_layout</c>).</summary>
     public bool SubpixelLayoutIsBgr { get; set; }
 
@@ -174,7 +205,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
     /// </summary>
     public void Record(FrameResources frame, Scene scene, VkFramebuffer framebuffer, uint width, uint height, uint clearColor)
     {
-        Upload(frame, scene, height);
+        Upload(frame, scene, width, height);
         VkDeviceApi api = _device.Api;
         VkCommandBuffer cmd = frame.CommandBuffer;
         // SAFETY: the frame's fence was waited on, so the command buffer is not pending.
@@ -185,47 +216,58 @@ internal sealed unsafe class SceneRenderer : IDisposable
         Atlas.FlushUploads(cmd, frame.Staging);
 
         // clearColor is premultiplied 0xAARRGGBB, like Framebuffer pixels.
-        var clear = new VkClearColorValue
+        VkClearValue* clear = stackalloc VkClearValue[2];
+        clear[0].Color = new VkClearColorValue
         {
             R = ((clearColor >> 16) & 0xFF) / 255f,
             G = ((clearColor >> 8) & 0xFF) / 255f,
             B = (clearColor & 0xFF) / 255f,
             A = (clearColor >> 24) / 255f,
         };
+        // Depth starts at 0: everything is in front of the cleared target (see ScenePipelines).
+        clear[1].Depth = 0;
         var passBegin = new VkRenderPassBeginInfo
         {
             SType = VkStructureType.RenderPassBeginInfo,
-            RenderPass = Pipelines.RenderPass,
+            // Without opaque rectangles nothing reads or writes depth: don't clear it.
+            RenderPass = _opaqueQuads > 0 ? Pipelines.RenderPass : Pipelines.RenderPassWithoutDepth,
             Framebuffer = framebuffer,
             RenderArea = new VkRect2D { Extent = new VkExtent2D { Width = width, Height = height } },
-            ClearValueCount = 1,
-            PClearValues = &clear,
+            ClearValueCount = 2,
+            PClearValues = clear,
         };
         api.CmdBeginRenderPass(cmd, &passBegin, VkConst.SubpassContentsInline);
         var viewport = new VkViewport { Width = width, Height = height, MaxDepth = 1 };
         var scissor = new VkRect2D { Extent = new VkExtent2D { Width = width, Height = height } };
         api.CmdSetViewport(cmd, 0, 1, &viewport);
         api.CmdSetScissor(cmd, 0, 1, &scissor);
-        var globals = new GpuGlobals(width, height, SubpixelLayoutIsBgr);
-        api.CmdPushConstants(cmd, Pipelines.Layout, VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment, 0, (uint)sizeof(GpuGlobals), &globals);
+        int quadCount = scene.Quads.Count;
+        float depthScale = DepthScale(quadCount);
+        var globals = new GpuGlobals(width, height, SubpixelLayoutIsBgr) { DepthScale = depthScale, QuadCount = (uint)quadCount };
+        const VkShaderStageFlags stages = VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment;
+        api.CmdPushConstants(cmd, Pipelines.Layout, stages, 0, (uint)sizeof(GpuGlobals), &globals);
         VkDescriptorSet instanceSet = frame.InstanceSet;
         api.CmdBindDescriptorSets(cmd, VkConst.PipelineBindPointGraphics, Pipelines.Layout, 0, 1, &instanceSet, 0, null);
 
+        // The opaque pass: fully covered pixels of opaque rectangles, front to back, with their depth.
         VkPipeline bound = default;
+        if (_opaqueQuads > 0)
+        {
+            api.CmdBindPipeline(cmd, VkConst.PipelineBindPointGraphics, Pipelines.OpaqueQuad);
+            bound = Pipelines.OpaqueQuad;
+            api.CmdDraw(cmd, 4, (uint)quadCount, 0, 0);
+        }
+        OpaqueQuadsDrawn = _opaqueQuads;
+
+        int quadCursor = 0;
+        float pushedDepth = 0;
         AtlasTextureId? boundTexture = null;
         uint subpixelBase = (uint)scene.MonochromeSprites.Count;
         foreach (PrimitiveBatch batch in scene.Batches())
         {
-            VkPipeline pipeline = batch.Kind switch
-            {
-                PrimitiveKind.Shadow => Pipelines.Shadow,
-                PrimitiveKind.Quad => Pipelines.Quad,
-                PrimitiveKind.Path => Pipelines.Path,
-                PrimitiveKind.Underline => Pipelines.Underline,
-                PrimitiveKind.MonochromeSprite => Pipelines.MonoSprite,
-                PrimitiveKind.SubpixelSprite => Pipelines.SubpixelSprite ?? Pipelines.MonoSprite,
-                PrimitiveKind.PolychromeSprite => Pipelines.PolySprite,
-            };
+            // Only an opaque rectangle painted later (index ≥ the quads painted before the batch) can cover a batch.
+            int cursor = batch.Kind == PrimitiveKind.Quad ? batch.Start : quadCursor;
+            VkPipeline pipeline = (cursor <= _lastOpaqueQuad ? Pipelines.Occludable : Pipelines.Unoccluded).For(batch.Kind);
             uint first = (uint)batch.Start;
             switch (batch.Kind)
             {
@@ -259,6 +301,21 @@ internal sealed unsafe class SceneRenderer : IDisposable
                 api.CmdBindPipeline(cmd, VkConst.PipelineBindPointGraphics, pipeline);
                 bound = pipeline;
             }
+            if (batch.Kind == PrimitiveKind.Quad)
+            {
+                // Quads take their depth from their index.
+                quadCursor = batch.Start + batch.Count;
+            }
+            else
+            {
+                // Above the quads painted before the batch, below (or level with) the next one.
+                float depth = (quadCursor + 1) * depthScale;
+                if (depth != pushedDepth)
+                {
+                    api.CmdPushConstants(cmd, Pipelines.Layout, stages, GpuGlobals.DepthOffset, sizeof(float), &depth);
+                    pushedDepth = depth;
+                }
+            }
             api.CmdDraw(cmd, 4, (uint)batch.Count, 0, first);
         }
         api.CmdEndRenderPass(cmd);
@@ -287,7 +344,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
         _device.Submit(info, fence);
     }
 
-    private void Upload(FrameResources frame, Scene scene, uint viewportHeight)
+    private void Upload(FrameResources frame, Scene scene, uint viewportWidth, uint viewportHeight)
     {
         GrowableBuffer[] buffers = frame.Buffers;
         int monoCount = scene.MonochromeSprites.Count + scene.SubpixelSprites.Count;
@@ -324,10 +381,21 @@ internal sealed unsafe class SceneRenderer : IDisposable
 
         Span<GpuQuad> quads = buffers[(int)InstanceBinding.Quads].Current.AsSpan<GpuQuad>(scene.Quads.Count);
         ReadOnlySpan<Quad> sceneQuads = scene.Quads.AsReadOnlySpan();
+        int opaque = 0, lastOpaque = -1;
         for (int i = 0; i < quads.Length; i++)
         {
-            GpuConvert.Write(sceneQuads[i], ref quads[i]);
+            // Converted on the stack: the instance buffer may be write-combined, too slow to read back.
+            GpuQuad quad = default;
+            GpuConvert.Write(sceneQuads[i], ref quad);
+            if (IsOpaqueRectangle(quad, viewportWidth, viewportHeight))
+            {
+                opaque++;
+                lastOpaque = i;
+            }
+            quads[i] = quad;
         }
+        _opaqueQuads = opaque;
+        _lastOpaqueQuad = lastOpaque;
         Span<GpuShadow> shadows = buffers[(int)InstanceBinding.Shadows].Current.AsSpan<GpuShadow>(scene.Shadows.Count);
         ReadOnlySpan<Shadow> sceneShadows = scene.Shadows.AsReadOnlySpan();
         for (int i = 0; i < shadows.Length; i++)

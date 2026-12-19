@@ -32,7 +32,9 @@ public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelp
         Assert.Equal(GpuMonoSprite.Size, Unsafe.SizeOf<GpuMonoSprite>());
         Assert.Equal(GpuPolySprite.Size, Unsafe.SizeOf<GpuPolySprite>());
         Assert.Equal(GpuPath.Size, Unsafe.SizeOf<GpuPath>());
-        Assert.Equal(16, Unsafe.SizeOf<GpuGlobals>());
+        // The push constants: viewport, subpixel BGR, batch depth, depth scale, quad count, padding (common.glsl Globals).
+        Assert.Equal(32, Unsafe.SizeOf<GpuGlobals>());
+        Assert.Equal(GpuGlobals.DepthOffset, (uint)System.Runtime.InteropServices.Marshal.OffsetOf<GpuGlobals>(nameof(GpuGlobals.Depth)));
     }
 
     private static OpenTypeTextSystem PlexOnly()

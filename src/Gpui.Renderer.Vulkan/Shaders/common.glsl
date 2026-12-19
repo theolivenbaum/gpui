@@ -10,6 +10,10 @@
 
 layout(push_constant) uniform Globals {
     vec2 viewport;
+    float subpixel_bgr;  // nonzero when the panel is BGR
+    float depth;         // the depth of the batch being drawn (quads use quad_depth instead)
+    float depth_scale;   // quad i is at depth (i + 1) * depth_scale
+    uint quad_count;
     vec2 pad;
 } globals;
 
@@ -87,8 +91,21 @@ vec2 unit_vertex() {
 }
 #endif
 
+// Every primitive's depth grows with paint order, so opaque rectangles drawn first (opaque_quad.vert) hide what was
+// painted before them (depth test GREATER; see ScenePipelines).
 vec4 to_device(vec2 position) {
-    return vec4(position / globals.viewport * 2.0 - 1.0, 0.0, 1.0);
+    return vec4(position / globals.viewport * 2.0 - 1.0, globals.depth, 1.0);
+}
+
+float quad_depth(uint index) {
+    return float(index + 1u) * globals.depth_scale;
+}
+
+// An opaque rectangle (Rust's is_opaque_rectangle): solid, fully opaque, no corners, no border. Where it covers a
+// pixel fully, quad.frag would write exactly its color, replacing what's below.
+bool is_opaque_rectangle(Quad quad) {
+    return quad.flags.x == 0u && quad.color0.a >= 1.0
+        && quad.corner_radii == vec4(0.0) && quad.border_widths == vec4(0.0);
 }
 
 // The pixel rectangle (x0, y0, x1, y1) covered by bounds ∩ clip ∩ viewport, like

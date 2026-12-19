@@ -18,18 +18,19 @@ public sealed class RenderComparison(VulkanFixture fixture, ITestOutputHelper ou
     /// by more than <paramref name="tolerance"/> in any channel.
     /// </summary>
     public DiffStats AssertMatches(string name, int width, int height, Action<Scene, IPlatformAtlas> build,
-        int tolerance = 3, double maxDifferingFraction = 0.005, uint clearColor = 0xFFFFFFFF) =>
+        int tolerance = 3, double maxDifferingFraction = 0.005, uint clearColor = 0xFFFFFFFF, Action<VulkanRenderer>? onDrawn = null) =>
         AssertMatchesScene(name, width, height, atlas =>
         {
             var scene = new Scene();
             build(scene, atlas);
             scene.Finish();
             return scene;
-        }, tolerance, maxDifferingFraction, clearColor);
+        }, tolerance, maxDifferingFraction, clearColor, onDrawn: onDrawn);
 
     /// <summary>As <see cref="AssertMatches"/>, for a finished scene produced per atlas (e.g. a window's).</summary>
     public DiffStats AssertMatchesScene(string name, int width, int height, Func<IPlatformAtlas, Scene> sceneFor,
-        int tolerance = 3, double maxDifferingFraction = 0.005, uint clearColor = 0xFFFFFFFF, bool subpixelBgr = false)
+        int tolerance = 3, double maxDifferingFraction = 0.005, uint clearColor = 0xFFFFFFFF, bool subpixelBgr = false,
+        Action<VulkanRenderer>? onDrawn = null)
     {
         VulkanRenderer vulkan = Renderer;
         var software = new SoftwareRenderer { ClearColor = clearColor, SubpixelLayoutIsBgr = subpixelBgr };
@@ -46,6 +47,8 @@ public sealed class RenderComparison(VulkanFixture fixture, ITestOutputHelper ou
             try
             {
                 vulkan.Draw(sceneFor(vulkan.Atlas), actual);
+                // Inside the lock: the renderer is shared with other tests.
+                onDrawn?.Invoke(vulkan);
             }
             finally
             {

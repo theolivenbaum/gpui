@@ -155,7 +155,7 @@ Last updated: 2026-12-19 (Linux container session).
   `SceneTests.UntransformedClipMatchesBoundsIntersect`, `BoundsTreeTests.VectorSubtreeChoiceMatchesScalarOnTiesAndInfinities`
   (mutation-checked). Tried and dropped: a branch-free or vectorized `PickSubtree` (both slower than the
   well-predicted scalar scan).
-- ⬜ Quad splitting (`insert_quad` interior/strip split) — only a GPU optimization; software renderer doesn't need it.
+- n/a Quad splitting (`insert_quad` interior/strip split): a GPU optimization; the Vulkan renderer gets the same effect from its opaque pass's depth (Renderers), the software renderer doesn't need it.
 - ✅ **Cached views** (`AnyView.Cached(style)` / `Entity<T>.Cached(style)`, `Window.Caching.cs`): port of the
   classic GPUI design (`reuse_prepaint`/`reuse_paint` over `PrepaintIndex`/`PaintIndex` ranges of append-only frame
   buffers) rather than upstream's newer `frame_records.rs` record tree. A cached view is laid out from its style,
@@ -739,10 +739,18 @@ Last updated: 2026-12-19 (Linux container session).
     (`CachedViewTests.AForcedFrameRendersCachedViewsAgain`, mutation-checked).
   - ✅ Wayland windows use it with `GPUI_RENDERER=vulkan` (`Wayland/WaylandVulkanPresenter.cs`; frame callback requested
     before the present so pacing still works), tested on headless Weston + lavapipe with screenshots. ⬜ Win32/Metal surfaces.
-  - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer (wgpu's `opaque_quads`
-    pipeline + Depth32 buffer with per-quad depths); surfaces (video) primitive. Not done: on lavapipe the label
-    frame (2.7 ms) is dominated by submit/readback and glyph sprites, so the gain can't be measured here; worth
-    doing once a real GPU is available to measure overdraw.
+  - ✅ Opaque pass / depth-based overdraw reduction (wgpu's `opaque_quads` pipeline + Depth32 buffer with per-quad
+    depths; `ScenePipelines`, `opaque_quad.vert`): every primitive's depth grows with paint order (quad `i` at
+    `(i + 1)·2⁻ⁿ`, exact; other batches at the next quad's depth), tested GREATER. The opaque pass first writes the
+    *fully covered* pixels of opaque rectangles (solid, alpha 1, no corners/border; pixel squares inside bounds and
+    mask, so the output equals the quad shader's) front to back without blending; what they cover is rejected before
+    shading, the quad's own interior included, so the quad pass shades only edge strips (this replaces Rust's
+    `insert_quad` interior/strip split). Batches with no opaque rectangle painted after them use pipelines without a
+    depth test, and frames without opaque rectangles use a compatible render pass that doesn't clear depth (lavapipe
+    pays for every tested fragment). `port_only/vulkan_render_panels_1280x800` 9.0 → 6.1 ms, labels 2.42 → 2.46 ms,
+    paths unchanged (benchmarks README). Tests: `PixelParityTests.OpaqueQuadsOccludeOnlyWhatWasPaintedBeforeThem`
+    (interleaved kinds, layers, fractional bounds and masks; mutation-checked),
+    `TheOpaquePassTakesOnlyRectanglesThatCoverAWholePixel`. ⬜ Surfaces (video) primitive.
   - ✅ Subpixel sprites: `subpixel_sprite.frag` (mono sprite vertex shader) with SRC1_COLOR/ONE_MINUS_SRC1_COLOR blending
     and an RGB write mask, BGRA8 subpixel atlas textures, `dualSrcBlend` enabled when present
     (`VulkanDevice.SupportsDualSourceBlending`), the BGR flag in the push constants.

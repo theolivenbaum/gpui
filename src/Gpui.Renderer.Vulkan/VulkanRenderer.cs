@@ -15,6 +15,8 @@ public sealed unsafe class VulkanRenderer : IDisposable
     private readonly bool _ownsDevice;
     private readonly SceneRenderer _scene;
     private GpuImage? _target;
+    // The opaque pass's depth buffer (ScenePipelines.DepthFormat), the target's size.
+    private GpuImage? _depth;
     private VkFramebuffer _framebuffer;
     private MappedBuffer? _readback;
     private bool _disposed;
@@ -69,6 +71,9 @@ public sealed unsafe class VulkanRenderer : IDisposable
     /// <summary>Whether the panel's subpixels are blue-green-red (Rust's <c>set_subpixel_layout</c>).</summary>
     public bool SubpixelLayoutIsBgr { get; set; }
 
+    /// <summary>How many opaque rectangles the last frame drew in its opaque pass (see <see cref="ScenePipelines"/>).</summary>
+    public int OpaqueQuadsDrawn => _scene.OpaqueQuadsDrawn;
+
     /// <summary>Renders <paramref name="scene"/> at <paramref name="target"/>'s size and reads the result into it.</summary>
     public void Draw(Scene scene, Framebuffer target)
     {
@@ -111,13 +116,14 @@ public sealed unsafe class VulkanRenderer : IDisposable
         DestroyTarget();
         VkDeviceApi api = Device.Api;
         _target = new GpuImage(Device, width, height, TargetFormat, VkImageUsageFlags.ColorAttachment | VkImageUsageFlags.TransferSrc);
-        VkImageView view = _target.View;
+        _depth = new GpuImage(Device, width, height, ScenePipelines.DepthFormat, VkImageUsageFlags.DepthStencilAttachment);
+        VkImageView* views = stackalloc VkImageView[2] { _target.View, _depth.View };
         var info = new VkFramebufferCreateInfo
         {
             SType = VkStructureType.FramebufferCreateInfo,
             RenderPass = _scene.Pipelines.RenderPass,
-            AttachmentCount = 1,
-            PAttachments = &view,
+            AttachmentCount = 2,
+            PAttachments = views,
             Width = width,
             Height = height,
             Layers = 1,
@@ -139,6 +145,8 @@ public sealed unsafe class VulkanRenderer : IDisposable
         }
         _target?.Dispose();
         _target = null;
+        _depth?.Dispose();
+        _depth = null;
         _readback?.Dispose();
         _readback = null;
     }

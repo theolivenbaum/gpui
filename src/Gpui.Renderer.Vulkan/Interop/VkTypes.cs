@@ -80,6 +80,7 @@ public enum VkStructureType
     PipelineViewportStateCreateInfo = 22,
     PipelineRasterizationStateCreateInfo = 23,
     PipelineMultisampleStateCreateInfo = 24,
+    PipelineDepthStencilStateCreateInfo = 25,
     PipelineColorBlendStateCreateInfo = 26,
     PipelineDynamicStateCreateInfo = 27,
     GraphicsPipelineCreateInfo = 28,
@@ -118,6 +119,7 @@ public enum VkFormat
     A8B8G8R8UnormPack32 = 51,
     A8B8G8R8SrgbPack32 = 57,
     A2B10G10R10UnormPack32 = 64,
+    D32Sfloat = 126,
 }
 
 public enum VkImageLayout
@@ -125,6 +127,7 @@ public enum VkImageLayout
     Undefined = 0,
     General = 1,
     ColorAttachmentOptimal = 2,
+    DepthStencilAttachmentOptimal = 3,
     ShaderReadOnlyOptimal = 5,
     TransferSrcOptimal = 6,
     TransferDstOptimal = 7,
@@ -177,6 +180,7 @@ public enum VkImageUsageFlags : uint
     TransferDst = 0x2,
     Sampled = 0x4,
     ColorAttachment = 0x10,
+    DepthStencilAttachment = 0x20,
 }
 
 [Flags]
@@ -201,6 +205,8 @@ public enum VkPipelineStageFlags : uint
     TopOfPipe = 0x1,
     VertexShader = 0x8,
     FragmentShader = 0x80,
+    EarlyFragmentTests = 0x100,
+    LateFragmentTests = 0x200,
     ColorAttachmentOutput = 0x400,
     Transfer = 0x1000,
     BottomOfPipe = 0x2000,
@@ -215,6 +221,8 @@ public enum VkAccessFlags : uint
     ShaderRead = 0x20,
     ColorAttachmentRead = 0x80,
     ColorAttachmentWrite = 0x100,
+    DepthStencilAttachmentRead = 0x200,
+    DepthStencilAttachmentWrite = 0x400,
     TransferRead = 0x800,
     TransferWrite = 0x1000,
     HostRead = 0x2000,
@@ -257,6 +265,8 @@ public static class VkConst
     public const uint SubpassExternal = ~0u;
     public const ulong WholeSize = ~0ul;
     public const uint ImageAspectColor = 0x1;
+    public const uint ImageAspectDepth = 0x2;
+    public const uint CompareOpGreater = 4;
     public const uint ImageType2D = 1;
     public const uint ImageViewType2D = 1;
     public const uint ImageTilingOptimal = 0;
@@ -639,6 +649,8 @@ public struct VkImageSubresourceRange
     public uint LayerCount;
 
     public static VkImageSubresourceRange Color => new() { AspectMask = VkConst.ImageAspectColor, LevelCount = 1, LayerCount = 1 };
+
+    public static VkImageSubresourceRange Depth => new() { AspectMask = VkConst.ImageAspectDepth, LevelCount = 1, LayerCount = 1 };
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -882,6 +894,49 @@ public struct VkClearColorValue
     public float A;
 }
 
+/// <summary>VkClearValue: a color, or a depth (and stencil) in the same 16 bytes.</summary>
+[StructLayout(LayoutKind.Explicit, Size = 16)]
+public struct VkClearValue
+{
+    [FieldOffset(0)]
+    public VkClearColorValue Color;
+
+    [FieldOffset(0)]
+    public float Depth;
+
+    [FieldOffset(4)]
+    public uint Stencil;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VkStencilOpState
+{
+    public uint FailOp;
+    public uint PassOp;
+    public uint DepthFailOp;
+    public uint CompareOp;
+    public uint CompareMask;
+    public uint WriteMask;
+    public uint Reference;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VkPipelineDepthStencilStateCreateInfo
+{
+    public VkStructureType SType;
+    public void* PNext;
+    public uint Flags;
+    public uint DepthTestEnable;
+    public uint DepthWriteEnable;
+    public uint DepthCompareOp;
+    public uint DepthBoundsTestEnable;
+    public uint StencilTestEnable;
+    public VkStencilOpState Front;
+    public VkStencilOpState Back;
+    public float MinDepthBounds;
+    public float MaxDepthBounds;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct VkRenderPassBeginInfo
 {
@@ -891,7 +946,7 @@ public unsafe struct VkRenderPassBeginInfo
     public VkFramebuffer Framebuffer;
     public VkRect2D RenderArea;
     public uint ClearValueCount;
-    public VkClearColorValue* PClearValues;
+    public VkClearValue* PClearValues;
 }
 
 [StructLayout(LayoutKind.Sequential)]

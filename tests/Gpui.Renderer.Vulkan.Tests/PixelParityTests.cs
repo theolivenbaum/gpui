@@ -20,6 +20,60 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         s.Insert(new Quad { Bounds = Rect(50.5f, 5.25f, 30.5f, 50.75f), ContentMask = Mask(96, 64), Background = Rgba(0x00aa00c0) });
     }, tolerance: 1, maxDifferingFraction: 0);
 
+    // Opaque rectangles (solid, fully opaque, no corners or border) draw their fully covered pixels in an opaque pass
+    // with depth first (Rust's `opaque_quads`), and everything painted before them is depth-tested away where they
+    // cover it. The output must not change: interleaved kinds, layers, fractional bounds and masks, translucent quads
+    // above and below, and sprites between quads.
+    [Fact]
+    public void OpaqueQuadsOccludeOnlyWhatWasPaintedBeforeThem() => _compare.AssertMatches(nameof(OpaqueQuadsOccludeOnlyWhatWasPaintedBeforeThem), 200, 160, (s, atlas) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(200, 160);
+        AtlasTile ring = atlas.GetOrInsertWith(AtlasKey.ForSvg(2, new(new(24), new(24))), _ => RingCoverage(24))!.Value;
+        s.Insert(new Quad { Bounds = Rect(0, 0, 200, 160), ContentMask = mask, Background = Rgb(0xf0f0f0) });
+        s.Insert(new Shadow { Bounds = Rect(10, 10, 80, 60), ContentMask = mask, Color = Rgba(0x00000088), BlurRadius = new(6), ShapeBounds = Rect(20, 20, 60, 40) });
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(30, 30, 24, 24), ContentMask = mask, Color = Rgb(0x0000ff), Transformation = TransformationMatrix.Unit });
+        // Covers part of the sprite and shadow, with fractional edges.
+        s.Insert(new Quad { Bounds = Rect(40.5f, 35.25f, 60.5f, 40.75f), ContentMask = mask, Background = Rgb(0xcc3300) });
+        s.Insert(new Underline { Bounds = Rect(20, 50, 120, 4), ContentMask = mask, Color = Rgb(0x00aa00), Thickness = new(2), Wavy = true });
+        s.PushLayer();
+        // Opaque but clipped by a fractional mask, then translucent and rounded ones over it.
+        s.Insert(new Quad { Bounds = Rect(90, 20, 100, 100), ContentMask = Mask(70.5f, 60.25f, 100.25f, 30.5f), Background = Rgb(0x336699) });
+        s.Insert(new Quad { Bounds = Rect(120, 40, 50, 50), ContentMask = mask, Background = Rgba(0xffffff80) });
+        s.Insert(new Quad { Bounds = Rect(100, 90, 60, 40), ContentMask = mask, Background = Rgb(0x445566), CornerRadii = Corners<ScaledPixels>.All(new(8)) });
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(130.6f, 100.4f, 24, 24), ContentMask = mask, Color = Rgba(0xff000099), Transformation = TransformationMatrix.Unit });
+        s.PopLayer();
+        // Bordered (not opaque) and gradient (not opaque) quads over opaque ones.
+        s.Insert(new Quad { Bounds = Rect(10, 100, 70, 50), ContentMask = mask, Background = Rgb(0x112233), BorderColor = Rgb(0xffcc00), BorderWidths = Edges<ScaledPixels>.All(new(3)) });
+        s.Insert(new Quad { Bounds = Rect(5, 120, 190, 10), ContentMask = mask, Background = Rgb(0x00ffff) });
+        s.Insert(new Quad { Bounds = Rect(0, 140, 200, 20), ContentMask = mask, Background = Background.LinearGradient(90, new LinearColorStop(Rgb(0xff0000), 0), new LinearColorStop(Rgb(0x0000ff), 1)) });
+    }, tolerance: 1, maxDifferingFraction: 0.002, onDrawn: renderer => Assert.Equal(4, renderer.OpaqueQuadsDrawn));
+
+    // Which quads the opaque pass draws: solid, alpha 1, no corners or border, and at least one pixel fully covered.
+    [Fact]
+    public void TheOpaquePassTakesOnlyRectanglesThatCoverAWholePixel()
+    {
+        static bool Opaque(Quad quad)
+        {
+            GpuQuad gpu = default;
+            GpuConvert.Write(quad, ref gpu);
+            return SceneRenderer.IsOpaqueRectangle(gpu, 100, 100);
+        }
+        ContentMask<ScaledPixels> mask = Mask(100, 100);
+        Assert.True(Opaque(new Quad { Bounds = Rect(10, 10, 20, 20), ContentMask = mask, Background = Rgb(0xff0000) }));
+        Assert.True(Opaque(new Quad { Bounds = Rect(10.5f, 10.5f, 2, 2), ContentMask = mask, Background = Rgb(0xff0000) }));
+        Assert.False(Opaque(new Quad { Bounds = Rect(10.5f, 10.5f, 1, 1), ContentMask = mask, Background = Rgb(0xff0000) }));
+        Assert.False(Opaque(new Quad { Bounds = Rect(10, 10, 20, 20), ContentMask = Mask(0.5f, 20, 10.25f, 0), Background = Rgb(0xff0000) }));
+        Assert.False(Opaque(new Quad { Bounds = Rect(150, 10, 20, 20), ContentMask = Mask(200, 100), Background = Rgb(0xff0000) }));
+        Assert.False(Opaque(new Quad { Bounds = Rect(10, 10, 20, 20), ContentMask = mask, Background = Rgba(0xff0000fe) }));
+        Assert.False(Opaque(new Quad { Bounds = Rect(10, 10, 20, 20), ContentMask = mask, Background = Rgb(0xff0000), CornerRadii = Corners<ScaledPixels>.All(new(1)) }));
+        Assert.False(Opaque(new Quad { Bounds = Rect(10, 10, 20, 20), ContentMask = mask, Background = Rgb(0xff0000), BorderWidths = new Edges<ScaledPixels>(new(0), new(0), new(1), new(0)) }));
+        Assert.False(Opaque(new Quad { Bounds = Rect(10, 10, 20, 20), ContentMask = mask, Background = Background.LinearGradient(0, new LinearColorStop(Rgb(0), 0), new LinearColorStop(Rgb(0xffffff), 1)) }));
+        // Depths are exact multiples of a power of two, the same in every shader.
+        Assert.Equal(1f / 8, SceneRenderer.DepthScale(7));
+        Assert.Equal(1f / 16, SceneRenderer.DepthScale(8));
+        Assert.Equal(1f, SceneRenderer.DepthScale(0));
+    }
+
     [Fact]
     public void RoundedAndBorderedQuads() => _compare.AssertMatches(nameof(RoundedAndBorderedQuads), 160, 120, (s, _) =>
     {
