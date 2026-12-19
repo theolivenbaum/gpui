@@ -555,6 +555,10 @@ Last updated: 2026-12-19 (Linux container session).
   invariants (only "render twice → identical"), the comparison site. Fonts as in Rust, including `GpuiVisualTofu`
   and Noto Sans CJK SC (gitignored download, `fetch-cjk-font.sh`, run by CI; `text_scripts` skips without it).
   Known differences the references record: no SVG `<text>`, no font-feature toggling.
+  ✅ Cross-implementation check: `Original/` has the Rust renders at 1x light (`scripts/render-original-scenes.sh`);
+  `OriginalParityTests` fails when a scene's share of pixels differing by > 32 grows 0.1% beyond `OriginalBudgets`
+  (all scenes now ≤ 1.9%, most < 0.6%; what remains is mostly glyph rasterization). ⬜ Left: SVG `<text>` (sprites),
+  Rust's visual-order wrapping of right-to-left paragraphs (text_scripts' wrapped Arabic card), `MiterClip`.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`

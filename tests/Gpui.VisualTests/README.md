@@ -17,6 +17,14 @@ GPUI_VISUAL_OUTPUT=dir ...       # where failures write <stem>.actual.png and <s
 After updating, look at the changed PNGs (each scene's description in `Scenes/` says what correct
 output looks like) before committing them. References cover 1x and 1.5x of each scene's variants.
 
+`Original/` holds the original Rust GPUI's renders of the same scenes (1x, light backdrop; wgpu on
+lavapipe), written by `scripts/render-original-scenes.sh` (builds and runs Rust's `render_scenes` with
+`CARGO_TARGET_DIR` outside the repository, then imports the PNGs through
+`GPUI_IMPORT_ORIGINAL_RENDERS`). `OriginalParityTests` compares the port's software renders with them
+using upstream's cross-platform metric, the share of pixels in which some channel differs by more than
+32, and fails when a scene's share grows more than 0.1% (upstream's margin) beyond its entry in
+`OriginalBudgets.cs`. Lower an entry when a change brings the port closer to the original.
+
 Fonts are Rust's: the bundled IBM Plex Sans, Lilex, Noto Arabic/Hebrew/Devanagari, the test fonts,
 `GpuiVisualTofu` (ending every fallback list) and Noto Sans CJK SC, a 16 MB download kept out of git
 (`bash .references/gpui/crates/gpui_visual_tests/fonts/fetch-cjk-font.sh`, which CI runs). Without it,
