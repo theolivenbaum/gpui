@@ -31,6 +31,9 @@ public interface IPlatformDisplay
     Bounds<Pixels> VisibleBounds { get; }
 
     float ScaleFactor { get; }
+
+    /// <summary>The display's refresh interval, or null where unknown (Rust's <c>refresh_interval</c>).</summary>
+    TimeSpan? RefreshInterval => null;
 }
 
 public enum WindowKind : byte

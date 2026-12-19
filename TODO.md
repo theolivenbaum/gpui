@@ -379,6 +379,12 @@ Last updated: 2026-12-19 (Linux container session).
   inhibition with the portal's `Inhibit` (suspend flag, closed with `Request.Close` when the guard is disposed). Thermal
   state stays nominal on Linux, as Rust. Tests: `PowerTests`, Linux `SystemPowerTests` (fake logind, daemons and portal
   on a private bus; mutation-checked).
+  ✅ `App.ObserveDisplays` (Rust's `observe_displays`): `DisplayEvent.Added/Removed/Changed` (`DisplayChanges.Bounds/
+  RefreshInterval`) from snapshots taken when the platform calls `IPlatform.OnDisplaysChanged`, removals first; windows
+  on a changed display notify their display observers. `IPlatformDisplay.RefreshInterval` (default null). Wayland reports
+  after an output's `done` and when a complete output's global leaves (`wl_output.mode` refresh in mHz → interval);
+  `LinuxPlatform` reports after a mode switch; X11 reports nothing, as Rust. Tests: `DisplayObservationTests`, Sway
+  `WaylandDisplayEventTests` (create_output, mode change, unplug; mutation-checked).
   ⬜ still missing, core: schemas for actions, `drop_image`; window: virtual keyboard,
   native tabs (macOS); elements: `text_ellipsis_middle`, pressure/touch/back gestures, uniform child bounds for
   `UniformList` scroll handles.

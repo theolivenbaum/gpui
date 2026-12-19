@@ -7,8 +7,13 @@ public sealed partial class App
     private readonly List<(ulong Id, Action<App> Callback)> _systemSleepObservers = [];
     private readonly List<(ulong Id, Action<App> Callback)> _systemWakeObservers = [];
 
+    private readonly List<(ulong Id, Action<DisplayEvent, App> Callback)> _displayObservers = [];
+    private Dictionary<DisplayId, (Bounds<Pixels> Bounds, TimeSpan? RefreshInterval)> _displays = [];
+
     private void InitPower()
     {
+        _displays = ReadDisplays();
+        PlatformCore.OnDisplaysChanged(() => Updating(DisplaysChanged));
         PowerMode = PlatformCore.PowerMode;
         PlatformCore.OnThermalStateChange(() => NotifySettingsObservers(_thermalStateObservers, refresh: false));
         PlatformCore.OnSystemSleep(() => NotifySettingsObservers(_systemSleepObservers, refresh: false));
@@ -34,6 +39,85 @@ public sealed partial class App
 
     /// <summary>Calls <paramref name="callback"/> when the system wakes from sleep (Rust's <c>on_system_wake</c>).</summary>
     public Subscription OnSystemWake(Action<App> callback) => AddSettingsObserver(_systemWakeObservers, callback);
+
+    /// <summary>
+    /// Calls <paramref name="callback"/> when a display is connected, disconnected, or its bounds or refresh interval
+    /// change (Rust's <c>observe_displays</c>). Windows on a changed display also notify their display observers.
+    /// </summary>
+    public Subscription ObserveDisplays(Action<DisplayEvent, App> callback)
+    {
+        ulong id = _nextSettingsObserverId++;
+        _displayObservers.Add((id, callback));
+        return new Subscription(() => _displayObservers.RemoveAll(o => o.Id == id));
+    }
+
+    private Dictionary<DisplayId, (Bounds<Pixels> Bounds, TimeSpan? RefreshInterval)> ReadDisplays()
+    {
+        var displays = new Dictionary<DisplayId, (Bounds<Pixels>, TimeSpan?)>();
+        foreach (IPlatformDisplay display in PlatformCore.Displays)
+        {
+            displays[display.Id] = (display.Bounds, display.RefreshInterval);
+        }
+        return displays;
+    }
+
+    /// <summary>The events that turn one snapshot of the displays into the next (Rust's <c>display_events</c>): removals first.</summary>
+    internal static List<DisplayEvent> DisplayEvents(
+        IReadOnlyDictionary<DisplayId, (Bounds<Pixels> Bounds, TimeSpan? RefreshInterval)> previous,
+        IReadOnlyDictionary<DisplayId, (Bounds<Pixels> Bounds, TimeSpan? RefreshInterval)> current)
+    {
+        var events = new List<DisplayEvent>();
+        foreach (DisplayId id in previous.Keys)
+        {
+            if (!current.ContainsKey(id))
+            {
+                events.Add(new DisplayEvent.Removed(id));
+            }
+        }
+        foreach ((DisplayId id, (Bounds<Pixels> bounds, TimeSpan? refresh)) in current)
+        {
+            if (!previous.TryGetValue(id, out (Bounds<Pixels> Bounds, TimeSpan? RefreshInterval) before))
+            {
+                events.Add(new DisplayEvent.Added(id));
+                continue;
+            }
+            DisplayChanges changes = (bounds != before.Bounds ? DisplayChanges.Bounds : DisplayChanges.None)
+                | (refresh != before.RefreshInterval ? DisplayChanges.RefreshInterval : DisplayChanges.None);
+            if (changes != DisplayChanges.None)
+            {
+                events.Add(new DisplayEvent.Changed(id, changes));
+            }
+        }
+        return events;
+    }
+
+    private void DisplaysChanged()
+    {
+        Dictionary<DisplayId, (Bounds<Pixels> Bounds, TimeSpan? RefreshInterval)> current = ReadDisplays();
+        List<DisplayEvent> events = DisplayEvents(_displays, current);
+        _displays = current;
+        foreach (DisplayEvent displayEvent in events)
+        {
+            if (displayEvent is not DisplayEvent.Changed changed)
+            {
+                continue;
+            }
+            foreach (Window window in Windows.ToArray())
+            {
+                if (window.Display?.Id == changed.Id)
+                {
+                    window.NotifyDisplayObservers();
+                }
+            }
+        }
+        foreach (DisplayEvent displayEvent in events)
+        {
+            foreach ((_, Action<DisplayEvent, App> callback) in _displayObservers.ToArray())
+            {
+                callback(displayEvent, this);
+            }
+        }
+    }
 
     /// <summary>Prevents App Nap-style throttling while the guard is held; doesn't prevent idle sleep (Rust's <c>prevent_app_nap</c>).</summary>
     public ActivityGuard PreventAppNap(string reason) => PlatformCore.PreventAppNap(reason);

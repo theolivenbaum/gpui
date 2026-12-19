@@ -49,9 +49,44 @@ public sealed class ActivityGuard(Action release) : IDisposable
     public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
 }
 
+/// <summary>The display properties a <see cref="DisplayEvent"/> reports as changed (Rust's <c>DisplayChanges</c>).</summary>
+[Flags]
+public enum DisplayChanges : byte
+{
+    None = 0,
+
+    /// <summary><see cref="IPlatformDisplay.Bounds"/> changed.</summary>
+    Bounds = 1 << 0,
+
+    /// <summary><see cref="IPlatformDisplay.RefreshInterval"/> changed.</summary>
+    RefreshInterval = 1 << 1,
+}
+
+/// <summary>What changed among the connected displays (Rust's <c>DisplayEvent</c>).</summary>
+public abstract record DisplayEvent
+{
+    private DisplayEvent()
+    {
+    }
+
+    /// <summary>A display was connected.</summary>
+    public sealed record Added(DisplayId Id) : DisplayEvent;
+
+    /// <summary>A display was disconnected; the platform moves its windows elsewhere.</summary>
+    public sealed record Removed(DisplayId Id) : DisplayEvent;
+
+    /// <summary>A connected display's properties changed.</summary>
+    public sealed record Changed(DisplayId Id, DisplayChanges Changes) : DisplayEvent;
+}
+
 // Power, thermal and sleep notifications from platform.rs's `Platform` trait, with Rust's defaults.
 public partial interface IPlatform
 {
+    /// <summary>Registers the callback invoked when displays may have been connected, removed or changed (Rust's <c>on_displays_changed</c>).</summary>
+    void OnDisplaysChanged(Action callback)
+    {
+    }
+
     /// <summary>The system's thermal state; <see cref="Gpui.ThermalState.Nominal"/> where unavailable (Rust's <c>thermal_state</c>).</summary>
     ThermalState ThermalState => ThermalState.Nominal;
 

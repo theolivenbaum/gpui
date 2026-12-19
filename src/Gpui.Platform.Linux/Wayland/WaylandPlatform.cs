@@ -685,6 +685,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             KeyboardLayoutChanges++;
             _keyboardLayoutChanged?.Invoke();
         }
+        if (_displaysChangePending)
+        {
+            // An output's properties were completed, or an output left (Rust's `report_displays_changed`).
+            _displaysChangePending = false;
+            _displaysChanged?.Invoke();
+        }
         foreach (WaylandWindow window in _windows.Values)
         {
             window.UpdateScale();
@@ -825,7 +831,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 EnsureDataDevice();
                 break;
             case "wl_output":
-                _outputs.Add(new WaylandOutput(Bind(name, Protocol.Output, version, Protocol.OutputVersion), name));
+                _outputs.Add(new WaylandOutput(Bind(name, Protocol.Output, version, Protocol.OutputVersion), name, () => _displaysChangePending = true));
                 break;
             case "wl_data_device_manager":
                 DataDeviceManager = Bind(name, Protocol.DataDeviceManager, version, Protocol.DataDeviceManagerVersion);
@@ -887,6 +893,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             WaylandOutput output = _outputs[index];
             _outputs.RemoveAt(index);
+            // Only an output GPUI saw complete was reported, so only its removal is a change (Rust's `was_complete`).
+            _displaysChangePending |= output.Ready;
             output.Dispose();
         }
         else if (name == _seatName && Seat != 0)
@@ -1551,6 +1559,10 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     }
 
     private Action? _keyboardLayoutChanged;
+    private Action? _displaysChanged;
+    private bool _displaysChangePending;
+
+    public void OnDisplaysChanged(Action callback) => _displaysChanged = callback;
     private bool _keyboardLayoutChangePending;
 
     public void OnKeyboardLayoutChange(Action callback) => _keyboardLayoutChanged = callback;

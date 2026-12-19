@@ -16,8 +16,13 @@ internal sealed unsafe class WaylandOutput : IPlatformDisplay, IDisposable
     /// <summary><c>wl_output.subpixel</c>'s horizontal BGR value.</summary>
     public const int SubpixelHorizontalBgr = 3;
 
-    public WaylandOutput(nint proxy, uint globalName)
+    private readonly Action? _changed;
+    private int _pendingRefresh;
+
+    /// <param name="changed">Called after each complete set of properties (<c>done</c>), to report display changes.</param>
+    public WaylandOutput(nint proxy, uint globalName, Action? changed = null)
     {
+        _changed = changed;
         ProxyHandle = proxy;
         GlobalName = globalName;
         _self = GCHandle.Alloc(this);
@@ -76,12 +81,21 @@ internal sealed unsafe class WaylandOutput : IPlatformDisplay, IDisposable
         if ((flags & 1) != 0)
         {
             _pendingMode = (width, height);
+            _pendingRefresh = refresh;
             if (Wl.wl_proxy_get_version(ProxyHandle) < 2)
             {
                 Mode = _pendingMode;
+                RefreshInterval = RefreshIntervalFromMillihertz(refresh);
             }
         }
     }
+
+    /// <summary>The current mode's refresh interval; null when the compositor sends 0 (virtual outputs), as Rust.</summary>
+    public TimeSpan? RefreshInterval { get; private set; }
+
+    /// <summary>A <c>wl_output.mode</c> refresh rate in millihertz as an interval (Rust's <c>refresh_interval_from_millihertz</c>).</summary>
+    public static TimeSpan? RefreshIntervalFromMillihertz(int millihertz) =>
+        millihertz > 0 ? TimeSpan.FromSeconds(1000.0 / millihertz) : null;
 
     internal void OnScale(int factor) => _pendingScale = Math.Max(1, factor);
 
@@ -91,7 +105,9 @@ internal sealed unsafe class WaylandOutput : IPlatformDisplay, IDisposable
         Mode = _pendingMode;
         Scale = _pendingScale;
         Subpixel = _pendingSubpixel;
+        RefreshInterval = RefreshIntervalFromMillihertz(_pendingRefresh);
         Ready = true;
+        _changed?.Invoke();
     }
 
     public void Dispose()

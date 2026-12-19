@@ -57,3 +57,43 @@ public class PowerTests
         Assert.False(nap.IsReleased);
     }
 }
+
+/// <summary>Rust's <c>observe_displays</c>: added, removed and changed displays, and windows on changed ones.</summary>
+public class DisplayObservationTests
+{
+    [Fact]
+    public void DisplayEventsReportRemovalsThenAdditionsAndChanges()
+    {
+        var cx = new TestAppContext(0);
+        var events = new List<DisplayEvent>();
+        using Subscription subscription = cx.Update(app => app.ObserveDisplays((e, _) => events.Add(e)));
+        var primary = (TestDisplay)cx.Platform.Displays[0];
+        TestWindowHandle<Empty> window = cx.OpenWindow((_, app) => app.New(() => new Empty()));
+        int windowDisplayChanges = 0;
+        using Subscription windowObserver = cx.Update(app => window.Window.ObserveWindowDisplay((_, _) => windowDisplayChanges++));
+
+        // Nothing changed: nothing is reported.
+        cx.Platform.SimulateDisplaysChanged();
+        Assert.Empty(events);
+
+        var second = new TestDisplay { Id = new DisplayId(2), Bounds = new(new(1920, 0), new(1280, 1024)) };
+        cx.Platform.Displays = [primary, second];
+        cx.Platform.SimulateDisplaysChanged();
+        Assert.Equal([new DisplayEvent.Added(new DisplayId(2))], events);
+        Assert.Equal(0, windowDisplayChanges);
+
+        events.Clear();
+        primary.RefreshInterval = TimeSpan.FromSeconds(1 / 60.0);
+        second.Bounds = new(new(1920, 0), new(1920, 1200));
+        cx.Platform.Displays = [primary];
+        cx.Platform.SimulateDisplaysChanged();
+        Assert.Equal([new DisplayEvent.Removed(new DisplayId(2)), new DisplayEvent.Changed(new DisplayId(1), DisplayChanges.RefreshInterval)], events);
+        // The window is on the changed display.
+        Assert.Equal(1, windowDisplayChanges);
+    }
+
+    private sealed class Empty : IRender<Empty>
+    {
+        public IIntoElement Render(Window window, Context<Empty> cx) => Div();
+    }
+}

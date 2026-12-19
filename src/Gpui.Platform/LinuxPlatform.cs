@@ -216,6 +216,10 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
         }
         // Its activation token is spent by the connection.
         _environment = environment is null ? null : environment with { ActivationToken = null };
+        if (_displaysChanged is { } displays)
+        {
+            connection.OnDisplaysChanged(displays);
+        }
         if (_keyboardLayoutChanged is { } keyboard)
         {
             connection.OnKeyboardLayoutChange(keyboard);
@@ -274,8 +278,10 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
             IPlatform previous = Current;
             Install(pending.Connection, pending.Environment);
             (previous as IDisposable)?.Dispose();
-            // The app caches the keyboard layout, which belongs to the connection.
+            // The app caches the keyboard layout and the displays, which belong to the connection (Rust's
+            // `apply_pending_mode`).
             _keyboardLayoutChanged?.Invoke();
+            _displaysChanged?.Invoke();
             pending.Done.SetResult();
         }
     }
@@ -389,6 +395,14 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
     {
         _keyboardLayoutChanged = callback;
         _connection?.OnKeyboardLayoutChange(callback);
+    }
+
+    private Action? _displaysChanged;
+
+    public void OnDisplaysChanged(Action callback)
+    {
+        _displaysChanged = callback;
+        _connection?.OnDisplaysChanged(callback);
     }
 
     public void RevealPath(string path) => Current.RevealPath(path);
