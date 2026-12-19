@@ -3,11 +3,11 @@ using Gpui.Imaging;
 namespace Gpui.Svg.Tests;
 
 /// <summary>
-/// Filter fixtures (Fixtures/exact) rendered at their own size and compared pixel for pixel with
+/// Fixtures/exact (filters, patterns, markers, …) rendered at their own size and compared pixel for pixel with
 /// resvg 0.51 (gen_resvg.sh): their shapes are pixel-aligned, so the source graphic is exact and
-/// any difference comes from the filter kernels.
+/// any difference comes from filter kernels, pattern sampling and the like.
 /// </summary>
-public class FilterTests
+public class ExactRenderTests
 {
     private static string Dir => Path.Combine(AppContext.BaseDirectory, "Fixtures", "exact");
 

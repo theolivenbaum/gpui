@@ -56,7 +56,7 @@ Last updated: 2026-12-19 (Linux container session).
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
-| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net; filters via a port of `filtra`) | 🟡 patterns/markers ⬜ |
+| `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net; filters via a port of `filtra`) | 🟡 markers ⬜ |
 | `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
@@ -775,10 +775,16 @@ Last updated: 2026-12-19 (Linux container session).
   conversion tables), usvg's invalid-reference rules, and resvg's layer (content rendered without rotation/skew,
   clipped to the region and ≤ 5× the canvas, drawn back through the rest). Solid paints round their alpha to 8 bits
   as resvg does. Fixtures `Fixtures/exact/f_*.svg` (pixel-aligned shapes, rendered at 1x by `gen_resvg.sh`) match
-  resvg byte for byte (`FilterTests`; one fixture ±1 from group-opacity rounding). Differences: the oracle binary
+  resvg byte for byte (`ExactRenderTests`; one fixture ±1 from group-opacity rounding). Differences: the oracle binary
   uses filtra 0.1.0, which differs from GPUI's 0.1.1 only in `feConvolveMatrix`'s bias (0.1.1, ported, scales it
   by alpha); BackgroundImage/FillPaint inputs act as SourceGraphic and `kernelUnitLength`/blur `edgeMode` are
   ignored, as in filtra.
+  ✅ SVG patterns (`SvgRenderer.Patterns.cs`): usvg's conversion (`patternUnits`/`patternContentUnits`, `viewBox` +
+  `preserveAspectRatio`, `patternTransform`, `href` inheritance of attributes and children, the fallback for invalid
+  patterns and shapes without a bounding box, self-references) and resvg's tile pixmap (size rounded from the
+  scale of the transform, nothing painted when it rounds to 0) sampled with tiny-skia's repeating bicubic filter,
+  nearest when the pattern is only translated (now also for images, as tiny-skia does). Nested patterns, strokes.
+  Fixtures `exact/p_*.svg` match resvg byte for byte; `patterns.svg` at 3x.
   ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
   software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
@@ -847,5 +853,5 @@ Last updated: 2026-12-19 (Linux container session).
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
   every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
 - ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
-  CMYK JPEG ICC handling. SVG: patterns, markers,
+  CMYK JPEG ICC handling. SVG: markers,
   `@media`/attribute/pseudo-class selectors.

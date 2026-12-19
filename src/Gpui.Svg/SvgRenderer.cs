@@ -581,6 +581,8 @@ internal sealed partial class SvgRenderer : IDisposable
     private void DrawRaster(Layer layer, SvgImageContent image, SvgTransform t, bool smooth)
     {
         SvgTransform inverse = t.Invert();
+        // tiny-skia samples the nearest texel when the image is only translated.
+        smooth &= !(inverse.A == 1 && inverse.B == 0 && inverse.C == 0 && inverse.D == 1);
         int iw = image.Width, ih = image.Height;
         byte[] src = image.Bgra!;
         Vector2[] corners = [t.Apply(Vector2.Zero), t.Apply(new Vector2(iw, 0)), t.Apply(new Vector2(iw, ih)), t.Apply(new Vector2(0, ih))];
@@ -747,7 +749,23 @@ internal sealed partial class SvgRenderer : IDisposable
                 color = state.Color;
                 break;
             case PaintKind.Server:
-                gradient = Gradient.Resolve(_doc, paint.ServerId!, bounds, ctm, state.Color);
+                if (_doc.Ids.TryGetValue(paint.ServerId!, out SvgNode? server) && server.Name == "pattern")
+                {
+                    switch (ResolvePattern(server, bounds, ctm))
+                    {
+                        case { } tile:
+                            CompositePattern(target, minY, maxY, tile, opacity);
+                            return;
+                        case null when _patternPaintsNothing:
+                            return;
+                        case null:
+                            break;
+                    }
+                }
+                else
+                {
+                    gradient = Gradient.Resolve(_doc, paint.ServerId!, bounds, ctm, state.Color);
+                }
                 if (gradient is null)
                 {
                     switch (paint.FallbackKind)
