@@ -11,15 +11,52 @@ public readonly record struct PrimitiveBatch(PrimitiveKind Kind, int Start, int 
 /// renderer can draw each run with one pipeline. Buffers are reused frame to frame.
 /// </summary>
 /// <remarks>
-/// TODO(port): the Rust scene assigns draw orders with a bounds tree so that non-overlapping
-/// primitives share an order and batch together. This port currently assigns a strictly
-/// increasing order, which is always correct but batches less.
+/// Draw orders come from a <see cref="BoundsTree"/>, as in GPUI: a primitive's order is one
+/// above the greatest order among the primitives it overlaps, or shares that order when the
+/// overlapped primitive's kind is drawn first anyway (see <see cref="MaxSharedKind"/>). So
+/// primitives that don't overlap share orders and batch together, while overlapping ones keep
+/// their paint order.
 /// </remarks>
 public sealed class Scene
 {
-    private uint _nextOrder;
-    private int _layerDepth;
+    private readonly BoundsTree _primitiveBounds = new();
     private readonly PooledList<(ulong Key, int Index)> _sortKeys = new();
+    private readonly PooledList<ulong> _packedSortKeys = new();
+    private readonly PooledList<int> _sortIndices = new();
+    private ulong[] _radixScratch = [];
+
+    // Layers (GPUI's `push_layer`/`pop_layer`). While any layer is open, primitives are staged
+    // here and only receive a draw order when the outermost layer pops: each layer is inserted
+    // into the bounds tree once, with the union of its primitives' bounds.
+    private readonly PooledList<int> _layerStack = new();
+    private readonly PooledList<Layer> _layers = new();
+    private readonly PooledList<LayerRun> _layerRuns = new();
+    private readonly PooledList<(PrimitiveKind Kind, int Index)> _layerPrimitives = new();
+    private readonly PooledList<Shadow> _layerShadows = new();
+    private readonly PooledList<Quad> _layerQuads = new();
+    private readonly PooledList<PaintedPath> _layerPaths = new();
+    private readonly PooledList<Underline> _layerUnderlines = new();
+    private readonly PooledList<MonochromeSprite> _layerMonochromeSprites = new();
+    private readonly PooledList<SubpixelSprite> _layerSubpixelSprites = new();
+    private readonly PooledList<PolychromeSprite> _layerPolychromeSprites = new();
+
+    /// <summary>A layer being recorded. Its primitives are runs of <see cref="_layerPrimitives"/>.</summary>
+    private struct Layer
+    {
+        public Bounds<ScaledPixels> Bounds;
+        public PrimitiveKind MaxKind;
+        public PrimitiveKind MaxSharedKind;
+        public int FirstRun;
+        public int LastRun;
+    }
+
+    /// <summary>A contiguous range of <see cref="_layerPrimitives"/>, linked to the layer's next run.</summary>
+    private struct LayerRun
+    {
+        public int Start;
+        public int End;
+        public int Next;
+    }
 
     public PooledList<Shadow> Shadows { get; } = new();
     public PooledList<Quad> Quads { get; } = new();
@@ -40,8 +77,12 @@ public sealed class Scene
 
     public void Clear()
     {
-        _nextOrder = 0;
-        _layerDepth = 0;
+        _primitiveBounds.Clear();
+        _layerStack.Clear();
+        _layers.Clear();
+        _layerRuns.Clear();
+        _layerPrimitives.Clear();
+        ClearLayerStaging();
         Shadows.Clear();
         Quads.Clear();
         Paths.Clear();
@@ -53,77 +94,206 @@ public sealed class Scene
         PathContourEnds.Clear();
     }
 
-    public void PushLayer() => _layerDepth++;
+    private void ClearLayerStaging()
+    {
+        _layerShadows.Clear();
+        _layerQuads.Clear();
+        _layerPaths.Clear();
+        _layerUnderlines.Clear();
+        _layerMonochromeSprites.Clear();
+        _layerSubpixelSprites.Clear();
+        _layerPolychromeSprites.Clear();
+    }
+
+    /// <summary>
+    /// The greatest kind whose topmost overlapped primitive a primitive of
+    /// <paramref name="kind"/> may share a draw order with.
+    /// </summary>
+    /// <remarks>
+    /// Overlapping primitives are drawn in paint order. But, to improve batching, primitives that
+    /// share a draw order are drawn by kind, then by atlas texture, and only then in paint order.
+    /// So a primitive can only share the draw order of the topmost primitive it overlaps if that
+    /// primitive's kind is at most the one returned here. Otherwise, it needs a new draw order.
+    /// </remarks>
+    internal static PrimitiveKind MaxSharedKind(PrimitiveKind kind) => kind switch
+    {
+        PrimitiveKind.MonochromeSprite => PrimitiveKind.Underline,
+        PrimitiveKind.SubpixelSprite => PrimitiveKind.MonochromeSprite,
+        PrimitiveKind.PolychromeSprite => PrimitiveKind.SubpixelSprite,
+        PrimitiveKind.Shadow or PrimitiveKind.Quad or PrimitiveKind.Path or PrimitiveKind.Underline => kind,
+    };
+
+    public void PushLayer()
+    {
+        _layerStack.Add(_layers.Count);
+        _layers.Add(new Layer
+        {
+            Bounds = default,
+            MaxKind = PrimitiveKind.Shadow,
+            // GPUI starts at its greatest kind (`NativeView`); every recorded primitive lowers it.
+            MaxSharedKind = PrimitiveKind.PolychromeSprite,
+            FirstRun = -1,
+            LastRun = -1,
+        });
+    }
 
     public void PopLayer()
     {
-        if (_layerDepth == 0)
+        if (_layerStack.Count == 0)
         {
             throw new InvalidOperationException("Unbalanced scene layers.");
         }
-        _layerDepth--;
+        _layerStack.RemoveLast();
+        if (_layerStack.Count == 0)
+        {
+            for (int i = 0; i < _layers.Count; i++)
+            {
+                InsertLayer(_layers[i]);
+            }
+            _layers.Clear();
+            _layerRuns.Clear();
+            _layerPrimitives.Clear();
+            ClearLayerStaging();
+        }
     }
 
-    private DrawOrder NextOrder() => new(_nextOrder++);
-
-    public void Insert(Shadow shadow)
+    private void InsertLayer(in Layer layer)
     {
-        if (Clipped(shadow.Bounds, shadow.ContentMask))
+        if (layer.FirstRun < 0)
         {
             return;
         }
-        shadow.Order = NextOrder();
-        Shadows.Add(shadow);
+        DrawOrder order = new(_primitiveBounds.Insert(layer.Bounds, layer.MaxKind, layer.MaxSharedKind));
+        for (int run = layer.FirstRun; run >= 0; run = _layerRuns[run].Next)
+        {
+            for (int i = _layerRuns[run].Start; i < _layerRuns[run].End; i++)
+            {
+                (PrimitiveKind kind, int index) = _layerPrimitives[i];
+                switch (kind)
+                {
+                    case PrimitiveKind.Shadow: Push(Shadows, _layerShadows[index], order); break;
+                    case PrimitiveKind.Quad: Push(Quads, _layerQuads[index], order); break;
+                    case PrimitiveKind.Path: Push(Paths, _layerPaths[index], order); break;
+                    case PrimitiveKind.Underline: Push(Underlines, _layerUnderlines[index], order); break;
+                    case PrimitiveKind.MonochromeSprite: Push(MonochromeSprites, _layerMonochromeSprites[index], order); break;
+                    case PrimitiveKind.SubpixelSprite: Push(SubpixelSprites, _layerSubpixelSprites[index], order); break;
+                    case PrimitiveKind.PolychromeSprite: Push(PolychromeSprites, _layerPolychromeSprites[index], order); break;
+                }
+            }
+        }
+    }
+
+    private static void Push<T>(PooledList<T> list, in T primitive, DrawOrder order) where T : struct, IOrderedPrimitive
+    {
+        ref T slot = ref list.AddRef();
+        slot = primitive;
+        slot.Order = order;
+    }
+
+    /// <summary>
+    /// Assigns <paramref name="primitive"/> a draw order and adds it to <paramref name="list"/>,
+    /// or stages it in <paramref name="staging"/> while a layer is open (GPUI's
+    /// <c>try_insert_primitive</c>).
+    /// </summary>
+    private void InsertPrimitive<T>(in T primitive, PrimitiveKind kind, Bounds<ScaledPixels> clippedBounds, PooledList<T> list, PooledList<T> staging)
+        where T : struct, IOrderedPrimitive
+    {
+        if (_layerStack.Count > 0)
+        {
+            ref Layer layer = ref _layers[_layerStack[_layerStack.Count - 1]];
+            layer.Bounds = Join(layer.Bounds, clippedBounds);
+            layer.MaxKind = kind > layer.MaxKind ? kind : layer.MaxKind;
+            PrimitiveKind shared = MaxSharedKind(kind);
+            layer.MaxSharedKind = shared < layer.MaxSharedKind ? shared : layer.MaxSharedKind;
+            int index = _layerPrimitives.Count;
+            _layerPrimitives.Add((kind, staging.Count));
+            staging.Add(primitive);
+            if (layer.LastRun >= 0 && _layerRuns[layer.LastRun].End == index)
+            {
+                _layerRuns[layer.LastRun].End++;
+            }
+            else
+            {
+                int run = _layerRuns.Count;
+                _layerRuns.Add(new LayerRun { Start = index, End = index + 1, Next = -1 });
+                if (layer.LastRun >= 0)
+                {
+                    _layerRuns[layer.LastRun].Next = run;
+                }
+                else
+                {
+                    layer.FirstRun = run;
+                }
+                layer.LastRun = run;
+            }
+        }
+        else
+        {
+            DrawOrder order = new(_primitiveBounds.Insert(clippedBounds, kind, MaxSharedKind(kind)));
+            Push(list, primitive, order);
+        }
+    }
+
+    /// <summary>GPUI's <c>Bounds::join</c>: the union, ignoring empty bounds.</summary>
+    private static Bounds<ScaledPixels> Join(Bounds<ScaledPixels> a, Bounds<ScaledPixels> b) =>
+        a.IsEmpty ? b : b.IsEmpty ? a : a.Union(b);
+
+    /// <summary>
+    /// The primitive's bounds after its transformation, clipped to its content mask, or
+    /// <c>false</c> when nothing of it is visible.
+    /// </summary>
+    private static bool TryClip(Bounds<ScaledPixels> bounds, TransformationMatrix transformation, ContentMask<ScaledPixels> mask, out Bounds<ScaledPixels> clipped)
+    {
+        clipped = transformation.TransformBounds(bounds).Intersect(mask.Bounds);
+        return !clipped.IsEmpty;
+    }
+
+    public void Insert(Shadow shadow)
+    {
+        if (TryClip(shadow.Bounds, TransformationMatrix.Unit, shadow.ContentMask, out Bounds<ScaledPixels> clipped))
+        {
+            InsertPrimitive(shadow, PrimitiveKind.Shadow, clipped, Shadows, _layerShadows);
+        }
     }
 
     public void Insert(Quad quad)
     {
-        if (Clipped(quad.Bounds, quad.ContentMask))
+        if (TryClip(quad.Bounds, TransformationMatrix.Unit, quad.ContentMask, out Bounds<ScaledPixels> clipped))
         {
-            return;
+            InsertPrimitive(quad, PrimitiveKind.Quad, clipped, Quads, _layerQuads);
         }
-        quad.Order = NextOrder();
-        Quads.Add(quad);
     }
 
     public void Insert(Underline underline)
     {
-        if (Clipped(underline.Bounds, underline.ContentMask))
+        if (TryClip(underline.Bounds, TransformationMatrix.Unit, underline.ContentMask, out Bounds<ScaledPixels> clipped))
         {
-            return;
+            InsertPrimitive(underline, PrimitiveKind.Underline, clipped, Underlines, _layerUnderlines);
         }
-        underline.Order = NextOrder();
-        Underlines.Add(underline);
     }
 
     public void Insert(MonochromeSprite sprite)
     {
-        if (sprite.Transformation.IsUnit && Clipped(sprite.Bounds, sprite.ContentMask))
+        if (TryClip(sprite.Bounds, sprite.Transformation, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
-            return;
+            InsertPrimitive(sprite, PrimitiveKind.MonochromeSprite, clipped, MonochromeSprites, _layerMonochromeSprites);
         }
-        sprite.Order = NextOrder();
-        MonochromeSprites.Add(sprite);
     }
 
     public void Insert(SubpixelSprite sprite)
     {
-        if (sprite.Transformation.IsUnit && Clipped(sprite.Bounds, sprite.ContentMask))
+        if (TryClip(sprite.Bounds, sprite.Transformation, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
-            return;
+            InsertPrimitive(sprite, PrimitiveKind.SubpixelSprite, clipped, SubpixelSprites, _layerSubpixelSprites);
         }
-        sprite.Order = NextOrder();
-        SubpixelSprites.Add(sprite);
     }
 
     public void Insert(PolychromeSprite sprite)
     {
-        if (Clipped(sprite.Bounds, sprite.ContentMask))
+        if (TryClip(sprite.Bounds, TransformationMatrix.Unit, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
-            return;
+            InsertPrimitive(sprite, PrimitiveKind.PolychromeSprite, clipped, PolychromeSprites, _layerPolychromeSprites);
         }
-        sprite.Order = NextOrder();
-        PolychromeSprites.Add(sprite);
     }
 
     /// <summary>Inserts a path whose contours (closed polylines in scaled pixels) are given.</summary>
@@ -141,13 +311,12 @@ public sealed class Scene
             max = Vector2.Max(max, v);
         }
         var bounds = Bounds<ScaledPixels>.FromCorners(new(new(min.X), new(min.Y)), new(new(max.X), new(max.Y)));
-        if (Clipped(bounds, contentMask))
+        if (!TryClip(bounds, TransformationMatrix.Unit, contentMask, out Bounds<ScaledPixels> clipped))
         {
             return;
         }
         var path = new PaintedPath
         {
-            Order = NextOrder(),
             Bounds = bounds,
             ContentMask = contentMask,
             Color = color,
@@ -159,16 +328,13 @@ public sealed class Scene
         };
         PathVertices.AddRange(vertices);
         PathContourEnds.AddRange(contourEnds);
-        Paths.Add(path);
+        InsertPrimitive(path, PrimitiveKind.Path, clipped, Paths, _layerPaths);
     }
-
-    private static bool Clipped(Bounds<ScaledPixels> bounds, ContentMask<ScaledPixels> mask) =>
-        bounds.Intersect(mask.Bounds).IsEmpty;
 
     /// <summary>Sorts primitives into paint order. Call once after painting.</summary>
     public void Finish()
     {
-        if (_layerDepth != 0)
+        if (_layerStack.Count != 0)
         {
             throw new InvalidOperationException("Unbalanced scene layers.");
         }
@@ -199,17 +365,115 @@ public sealed class Scene
         {
             return;
         }
-        _sortKeys.Clear();
+        // Sort small keys holding each primitive's index instead of the primitives themselves, so
+        // ties keep paint order (GPUI's `sort_in_place`). When the (order, minor) key and the
+        // index fit in 64 bits together, which is the common case, pack them into one integer.
+        ulong maxMajor = 0, maxMinor = 0;
         for (int i = 0; i < span.Length; i++)
         {
-            _sortKeys.Add((key(span[i]), i));
+            ulong k = key(span[i]);
+            maxMajor = Math.Max(maxMajor, k >> 32);
+            maxMinor = Math.Max(maxMinor, k & uint.MaxValue);
         }
-        _sortKeys.AsSpan().Sort();
-        using var scratch = new SpanOwner<T>(span.Length);
-        span.CopyTo(scratch.Span);
-        for (int i = 0; i < span.Length; i++)
+        int minorBits = 64 - BitOperations.LeadingZeroCount(maxMinor);
+        int indexBits = 64 - BitOperations.LeadingZeroCount((ulong)span.Length - 1);
+        int majorBits = 64 - BitOperations.LeadingZeroCount(maxMajor);
+        _sortIndices.Clear();
+        if (majorBits + minorBits + indexBits <= 64)
         {
-            span[i] = scratch.Span[_sortKeys[i].Index];
+            _packedSortKeys.Clear();
+            for (int i = 0; i < span.Length; i++)
+            {
+                ulong k = key(span[i]);
+                _packedSortKeys.Add(((((k >> 32) << minorBits) | (k & uint.MaxValue)) << indexBits) | (uint)i);
+            }
+            RadixSort(_packedSortKeys.AsSpan(), indexBits, indexBits + majorBits + minorBits);
+            ulong indexMask = (1UL << indexBits) - 1;
+            foreach (ulong packed in _packedSortKeys)
+            {
+                _sortIndices.Add((int)(packed & indexMask));
+            }
+        }
+        else
+        {
+            _sortKeys.Clear();
+            for (int i = 0; i < span.Length; i++)
+            {
+                _sortKeys.Add((key(span[i]), i));
+            }
+            _sortKeys.AsSpan().Sort();
+            foreach ((ulong _, int index) in _sortKeys)
+            {
+                _sortIndices.Add(index);
+            }
+        }
+
+        // `sources[target]` is the source index for `target`. Follow each cycle of that
+        // permutation, marking visited slots by pointing them at themselves, so each primitive
+        // moves once.
+        Span<int> sources = _sortIndices.AsSpan();
+        for (int start = 0; start < span.Length; start++)
+        {
+            if (sources[start] == start)
+            {
+                continue;
+            }
+            T displaced = span[start];
+            int target = start;
+            while (true)
+            {
+                int source = sources[target];
+                sources[target] = target;
+                if (source == start)
+                {
+                    span[target] = displaced;
+                    break;
+                }
+                span[target] = span[source];
+                target = source;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sorts <paramref name="keys"/> by bits <paramref name="lowBit"/>..<paramref name="highBit"/>
+    /// with a stable least-significant-digit radix sort. The bits below are the original indices,
+    /// which are already ascending, so stability keeps ties in paint order.
+    /// </summary>
+    private void RadixSort(Span<ulong> keys, int lowBit, int highBit)
+    {
+        if (_radixScratch.Length < keys.Length)
+        {
+            _radixScratch = new ulong[Math.Max(keys.Length, _radixScratch.Length * 2)];
+        }
+        Span<ulong> source = keys;
+        Span<ulong> destination = _radixScratch.AsSpan(0, keys.Length);
+        Span<int> offsets = stackalloc int[256];
+        for (int shift = lowBit; shift < highBit; shift += 8)
+        {
+            offsets.Clear();
+            foreach (ulong key in source)
+            {
+                offsets[(int)((key >> shift) & 0xff)]++;
+            }
+            int total = 0;
+            for (int digit = 0; digit < 256; digit++)
+            {
+                int count = offsets[digit];
+                offsets[digit] = total;
+                total += count;
+            }
+            foreach (ulong key in source)
+            {
+                destination[offsets[(int)((key >> shift) & 0xff)]++] = key;
+            }
+            Span<ulong> swap = source;
+            source = destination;
+            destination = swap;
+        }
+        if (source != keys)
+        {
+            source.CopyTo(keys);
         }
     }
 
@@ -234,24 +498,44 @@ public sealed class Scene
         public bool MoveNext()
         {
             Scene s = _scene;
-            // Pick the kind whose next primitive has the lowest order; ties go to the earlier kind.
-            PrimitiveKind kind = PrimitiveKind.Shadow;
-            uint best = uint.MaxValue;
-            bool any = false;
-            Consider(ref any, ref best, ref kind, _shadow < s.Shadows.Count, _shadow < s.Shadows.Count ? s.Shadows[_shadow].Order.Value : 0, PrimitiveKind.Shadow);
-            Consider(ref any, ref best, ref kind, _quad < s.Quads.Count, _quad < s.Quads.Count ? s.Quads[_quad].Order.Value : 0, PrimitiveKind.Quad);
-            Consider(ref any, ref best, ref kind, _path < s.Paths.Count, _path < s.Paths.Count ? s.Paths[_path].Order.Value : 0, PrimitiveKind.Path);
-            Consider(ref any, ref best, ref kind, _underline < s.Underlines.Count, _underline < s.Underlines.Count ? s.Underlines[_underline].Order.Value : 0, PrimitiveKind.Underline);
-            Consider(ref any, ref best, ref kind, _mono < s.MonochromeSprites.Count, _mono < s.MonochromeSprites.Count ? s.MonochromeSprites[_mono].Order.Value : 0, PrimitiveKind.MonochromeSprite);
-            Consider(ref any, ref best, ref kind, _subpixel < s.SubpixelSprites.Count, _subpixel < s.SubpixelSprites.Count ? s.SubpixelSprites[_subpixel].Order.Value : 0, PrimitiveKind.SubpixelSprite);
-            Consider(ref any, ref best, ref kind, _poly < s.PolychromeSprites.Count, _poly < s.PolychromeSprites.Count ? s.PolychromeSprites[_poly].Order.Value : 0, PrimitiveKind.PolychromeSprite);
+            // GPUI sorts each kind's next (order, kind), with exhausted kinds at u32::MAX, and
+            // batches the first kind while its primitives stay below the second.
+            Span<uint> orders =
+            [
+                _shadow < s.Shadows.Count ? s.Shadows[_shadow].Order.Value : uint.MaxValue,
+                _quad < s.Quads.Count ? s.Quads[_quad].Order.Value : uint.MaxValue,
+                _path < s.Paths.Count ? s.Paths[_path].Order.Value : uint.MaxValue,
+                _underline < s.Underlines.Count ? s.Underlines[_underline].Order.Value : uint.MaxValue,
+                _mono < s.MonochromeSprites.Count ? s.MonochromeSprites[_mono].Order.Value : uint.MaxValue,
+                _subpixel < s.SubpixelSprites.Count ? s.SubpixelSprites[_subpixel].Order.Value : uint.MaxValue,
+                _poly < s.PolychromeSprites.Count ? s.PolychromeSprites[_poly].Order.Value : uint.MaxValue,
+            ];
+            bool any = _shadow < s.Shadows.Count || _quad < s.Quads.Count || _path < s.Paths.Count || _underline < s.Underlines.Count
+                || _mono < s.MonochromeSprites.Count || _subpixel < s.SubpixelSprites.Count || _poly < s.PolychromeSprites.Count;
             if (!any)
             {
                 return false;
             }
 
-            // The batch extends while this kind's orders stay below every other kind's next order.
-            uint limit = NextOrderExcluding(kind);
+            // Kinds are indexed in ascending kind order, so strict `<` breaks ties by kind.
+            int first = 0;
+            for (int k = 1; k < orders.Length; k++)
+            {
+                if (orders[k] < orders[first])
+                {
+                    first = k;
+                }
+            }
+            int second = first == 0 ? 1 : 0;
+            for (int k = second + 1; k < orders.Length; k++)
+            {
+                if (k != first && orders[k] < orders[second])
+                {
+                    second = k;
+                }
+            }
+            var kind = (PrimitiveKind)first;
+            var limit = new BatchLimit(orders[second], (PrimitiveKind)second);
             Current = kind switch
             {
                 PrimitiveKind.Shadow => Take(s.Shadows, ref _shadow, limit, kind, static (in Shadow x) => x.Order.Value, null),
@@ -265,40 +549,23 @@ public sealed class Scene
             return true;
         }
 
-        private static void Consider(ref bool any, ref uint best, ref PrimitiveKind kind, bool has, uint order, PrimitiveKind candidate)
+        /// <summary>The (order, kind) of the next primitive of any other kind.</summary>
+        private readonly record struct BatchLimit(uint Order, PrimitiveKind Kind)
         {
-            if (has && (!any || order < best))
-            {
-                any = true;
-                best = order;
-                kind = candidate;
-            }
-        }
-
-        private readonly uint NextOrderExcluding(PrimitiveKind excluded)
-        {
-            Scene s = _scene;
-            uint min = uint.MaxValue;
-            if (excluded != PrimitiveKind.Shadow && _shadow < s.Shadows.Count) min = Math.Min(min, s.Shadows[_shadow].Order.Value);
-            if (excluded != PrimitiveKind.Quad && _quad < s.Quads.Count) min = Math.Min(min, s.Quads[_quad].Order.Value);
-            if (excluded != PrimitiveKind.Path && _path < s.Paths.Count) min = Math.Min(min, s.Paths[_path].Order.Value);
-            if (excluded != PrimitiveKind.Underline && _underline < s.Underlines.Count) min = Math.Min(min, s.Underlines[_underline].Order.Value);
-            if (excluded != PrimitiveKind.MonochromeSprite && _mono < s.MonochromeSprites.Count) min = Math.Min(min, s.MonochromeSprites[_mono].Order.Value);
-            if (excluded != PrimitiveKind.SubpixelSprite && _subpixel < s.SubpixelSprites.Count) min = Math.Min(min, s.SubpixelSprites[_subpixel].Order.Value);
-            if (excluded != PrimitiveKind.PolychromeSprite && _poly < s.PolychromeSprites.Count) min = Math.Min(min, s.PolychromeSprites[_poly].Order.Value);
-            return min;
+            /// <summary>Whether a primitive of <paramref name="kind"/> at <paramref name="order"/> is drawn before this.</summary>
+            public bool DrawsBefore(uint order, PrimitiveKind kind) => order < Order || (order == Order && kind < Kind);
         }
 
         private delegate uint OrderOf<T>(in T item);
 
         private delegate AtlasTextureId TextureOf<T>(in T item);
 
-        private static PrimitiveBatch Take<T>(PooledList<T> list, ref int cursor, uint limit, PrimitiveKind kind, OrderOf<T> order, TextureOf<T>? texture)
+        private static PrimitiveBatch Take<T>(PooledList<T> list, ref int cursor, BatchLimit limit, PrimitiveKind kind, OrderOf<T> order, TextureOf<T>? texture)
         {
             int start = cursor;
             AtlasTextureId textureId = texture is null ? default : texture(list[start]);
             int end = start + 1;
-            while (end < list.Count && order(list[end]) < limit && (texture is null || texture(list[end]) == textureId))
+            while (end < list.Count && limit.DrawsBefore(order(list[end]), kind) && (texture is null || texture(list[end]) == textureId))
             {
                 end++;
             }

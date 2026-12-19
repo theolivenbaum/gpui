@@ -21,8 +21,8 @@ Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3
 
 | Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
 |---|---:|---:|---:|---:|
-| `frame/boxes_1000` | 1.33 ms | 1.27 ms | 0.95× | 4.6 KB |
-| `frame/labels_200` | 883.6 µs | 2.44 ms | 2.76× | 10.1 KB |
+| `frame/boxes_1000` | 1.33 ms | 2.28 ms | 1.71× | 5.0 KB |
+| `frame/labels_200` | 883.6 µs | 3.30 ms | 3.74× | 10.8 KB |
 | `layout/flex_grid_100x10` | 621.7 µs | 912.6 µs | 1.47× | 0 B |
 | `layout/nested_wrap_d5_b4` | 7.39 ms | 3.35 ms | 0.45× | 0 B |
 | `port_only/software_render_labels_1280x800` | — | 838.4 µs | — | 0 B |
@@ -45,7 +45,9 @@ Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3
 
 ## Reading the results
 
-- **Whole frames:** `boxes_1000` is on par with Rust. `labels_200` is 2.8× slower: per-glyph paint
+- **Whole frames:** see the note in [RESULTS.md](RESULTS.md) on the bounds-tree port, which made both
+  frame benchmarks slower (tree work and non-monotonic sprite sorting) in exchange for GPUI's batching.
+  Before it, `boxes_1000` was on par with Rust and `labels_200` was 2.8× slower: per-glyph paint
   work (cache lookups, sprite emission) and text measurement during layout are the remaining gaps.
   Both frame benchmarks are allocation-light in C# (≈5–10 KB per frame) thanks to per-frame element
   pooling, which mirrors Rust's element arena.

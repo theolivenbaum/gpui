@@ -62,13 +62,18 @@ Last updated: 2026-12-18 (Linux container session).
 - Elements: `Div` (styles, hover/active/focus styles, click, mouse down/up/move, scroll wheel, overflow scrolling,
   key down/up, actions, focus tracking, occlusion), `TextElement` (wrapping, line clamp, alignment), `Canvas`,
   `Empty`, views (`IRender<T>`, `AnyView`), components (`IRenderOnce`).
-- Scene: all primitive structs, paint ordering, allocation-free batch enumeration, paths (flattened).
+- Scene: all primitive structs, bounds-tree draw orders and layers, allocation-free batch enumeration, paths (flattened).
 - Text: `TextSystem` (font id/metrics caching, two-frame line layout cache, word wrapping), `ShapedLine`/`WrappedLine` painting
   with backgrounds/underline/strikethrough.
 - Testing: `TestAppContext`, `TestPlatform`, `TestWindow` (simulate mouse/keys/scroll), deterministic `TestDispatcher` with `SEED`.
 
 ### To do (roughly in priority order)
-- ⬜ **Bounds tree** for draw orders (`scene/bounds_tree.rs`) so non-overlapping primitives batch together.
+- ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA
+  lanes (Vector256/Vector128 scans, scalar fallback), three size tiers, max-key pruning, dropping/overwriting of
+  contained bounds; `Scene` assigns orders through it (`MaxSharedKind`) and inserts layers as one order each,
+  like `push_layer`/`pop_layer`. The batch iterator compares `(order, kind)` like Rust. All Rust tests ported
+  (`BoundsTreeTests`, `SceneTests`). Not ported: native-view layer splitting and `PaintOperation` replay
+  (`FlatLayer`), since the port has neither native views nor recorded paint operations yet.
 - ⬜ Quad splitting (`insert_quad` interior/strip split) — only a GPU optimization; software renderer doesn't need it.
 - ⬜ **Cached views / `View::cached`** with reuse keys and append-only frame buffers (`window/frame_records.rs`).
 - ✅ Elements: `UniformList`, `List` (Fenwick height index instead of `SumTree`), `Anchored`, `Deferred`,

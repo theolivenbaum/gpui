@@ -3,6 +3,9 @@
     <RootNamespace>Gpui</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Gpui.Util/Gpui.Util.csproj" />
     <ProjectReference Include="../Gpui.Scheduler/Gpui.Scheduler.csproj" />
     <ProjectReference Include="../Gpui.Layout/Gpui.Layout.csproj" />

@@ -1,10 +1,33 @@
 | Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
 |---|---:|---:|---:|---:|
-| `frame/boxes_1000` | 1.33 ms | 1.27 ms | 0.95× | 4.6 KB |
-| `frame/labels_200` | 883.6 µs | 2.44 ms | 2.76× | 10.1 KB |
+| `frame/boxes_1000` | 1.33 ms | 2.28 ms | 1.71× | 5.0 KB |
+| `frame/labels_200` | 883.6 µs | 3.30 ms | 3.74× | 10.8 KB |
 | `layout/flex_grid_100x10` | 621.7 µs | 912.6 µs | 1.47× | 0 B |
 | `layout/nested_wrap_d5_b4` | 7.39 ms | 3.35 ms | 0.45× | 0 B |
 | `port_only/software_render_labels_1280x800` | — | 838.4 µs | — | 0 B |
 | `text/layout_line_code_ligatures` | 60.1 µs | 33.1 µs | 0.55× | 4.5 KB |
 | `text/layout_line_latin_80` | 27.8 µs | 19.9 µs | 0.72× | 5.3 KB |
 | `text/rasterize_glyph_16px_2x` | 6.5 µs | 9.2 µs | 1.41× | 472 B |
+
+### Bounds tree draw orders (frame rows re-measured)
+
+The two `frame/*` rows were re-measured after porting GPUI's `BoundsTree` (draw orders from a paged
+R-tree instead of a counter); the other rows and the Rust column are from the earlier full run.
+C# only, 8 interleaved runs of the build before and after the change on the same (shared, noisy)
+container; median of the per-run medians:
+
+| Benchmark | Before | After | Change | Tiered PGO off: before → after |
+|---|---:|---:|---:|---:|
+| `frame/boxes_1000` | 1.49 ms | 2.28 ms | +0.79 ms | 2.15 → 2.30 ms (+7%) |
+| `frame/labels_200` | 2.45 ms | 3.30 ms | +0.85 ms | 4.46 → 5.00 ms (+12%) |
+
+- `labels_200` pays for ~8k glyph sprites going through the tree (search + insert, ≈ 0.2 µs each;
+  neighbouring glyph bounds overlap, so orders climb along each row) and for sorting sprites whose
+  orders are no longer monotonic (a stable radix sort keeps that at ≈ 0.1 ms per 10k sprites).
+- `boxes_1000` barely uses the tree (every box lies inside the root's background quad, so it is
+  answered by the max-leaf shortcut and dropped): a scene-only microbenchmark of its 2,001 quads
+  costs 20 → 50 µs. Most of the PGO-on gap is profile-guided-optimization variance in code the
+  change didn't touch (layout); with PGO off the difference is 0.15 ms.
+- In exchange, non-overlapping primitives share draw orders, so renderers get fewer, larger batches:
+  a 40-card test scene (shadows, translucent bordered quads, text) goes from 161 to 45 batches with
+  byte-identical software-renderer output.

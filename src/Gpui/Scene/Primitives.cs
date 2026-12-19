@@ -8,6 +8,12 @@ public readonly record struct DrawOrder(uint Value) : IComparable<DrawOrder>
     public int CompareTo(DrawOrder other) => Value.CompareTo(other.Value);
 }
 
+/// <summary>A primitive with a draw order, so the scene can assign it generically.</summary>
+internal interface IOrderedPrimitive
+{
+    DrawOrder Order { get; set; }
+}
+
 /// <summary>A 32-bit boolean, matching shader layouts where <c>bool</c> is four bytes.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly record struct PaddedBool32(uint Value)
@@ -36,9 +42,12 @@ public enum BorderStyle : uint
 }
 
 [StructLayout(LayoutKind.Sequential)]
-public struct Quad
+public struct Quad : IOrderedPrimitive
 {
     public DrawOrder Order;
+
+    DrawOrder IOrderedPrimitive.Order { readonly get => Order; set => Order = value; }
+
     public BorderStyle BorderStyle;
     public Bounds<ScaledPixels> Bounds;
     public ContentMask<ScaledPixels> ContentMask;
@@ -49,9 +58,12 @@ public struct Quad
 }
 
 [StructLayout(LayoutKind.Sequential)]
-public struct Shadow
+public struct Shadow : IOrderedPrimitive
 {
     public DrawOrder Order;
+
+    DrawOrder IOrderedPrimitive.Order { readonly get => Order; set => Order = value; }
+
     public ScaledPixels BlurRadius;
     public Bounds<ScaledPixels> Bounds;
     public Corners<ScaledPixels> CornerRadii;
@@ -65,9 +77,12 @@ public struct Shadow
 }
 
 [StructLayout(LayoutKind.Sequential)]
-public struct Underline
+public struct Underline : IOrderedPrimitive
 {
     public DrawOrder Order;
+
+    DrawOrder IOrderedPrimitive.Order { readonly get => Order; set => Order = value; }
+
     public ScaledPixels WaveThickness;
     public Bounds<ScaledPixels> Bounds;
     public ContentMask<ScaledPixels> ContentMask;
@@ -104,6 +119,28 @@ public readonly record struct TransformationMatrix(float M00, float M01, float M
         (M10 * other.Tx) + (M11 * other.Ty) + Ty);
 
     public (float X, float Y) Apply(float x, float y) => ((M00 * x) + (M01 * y) + Tx, (M10 * x) + (M11 * y) + Ty);
+
+    /// <summary>The axis-aligned bounds of the transformed rectangle (GPUI's <c>transform_bounds</c>).</summary>
+    public Bounds<ScaledPixels> TransformBounds(Bounds<ScaledPixels> bounds)
+    {
+        if (IsUnit)
+        {
+            return bounds;
+        }
+        Point<ScaledPixels> first = Transform(bounds.Origin);
+        Point<ScaledPixels> topRight = Transform(bounds.TopRight);
+        Point<ScaledPixels> bottomLeft = Transform(bounds.BottomLeft);
+        Point<ScaledPixels> bottomRight = Transform(bounds.BottomRight);
+        Point<ScaledPixels> topLeft = first.Min(topRight).Min(bottomLeft).Min(bottomRight);
+        Point<ScaledPixels> lowerRight = first.Max(topRight).Max(bottomLeft).Max(bottomRight);
+        return Bounds<ScaledPixels>.FromCorners(topLeft, lowerRight);
+    }
+
+    private Point<ScaledPixels> Transform(Point<ScaledPixels> corner)
+    {
+        (float x, float y) = Apply(corner.X.Value, corner.Y.Value);
+        return new(new(x), new(y));
+    }
 }
 
 public enum AtlasTextureKind : uint
@@ -123,9 +160,12 @@ public readonly record struct TileId(uint Value);
 public readonly record struct AtlasTile(AtlasTextureId TextureId, TileId TileId, uint Padding, Bounds<DevicePixels> Bounds);
 
 [StructLayout(LayoutKind.Sequential)]
-public struct MonochromeSprite
+public struct MonochromeSprite : IOrderedPrimitive
 {
     public DrawOrder Order;
+
+    DrawOrder IOrderedPrimitive.Order { readonly get => Order; set => Order = value; }
+
     private readonly uint _pad;
     public AtlasTile Tile;
     public Bounds<ScaledPixels> Bounds;
@@ -135,9 +175,12 @@ public struct MonochromeSprite
 }
 
 [StructLayout(LayoutKind.Sequential)]
-public struct SubpixelSprite
+public struct SubpixelSprite : IOrderedPrimitive
 {
     public DrawOrder Order;
+
+    DrawOrder IOrderedPrimitive.Order { readonly get => Order; set => Order = value; }
+
     private readonly uint _pad;
     public AtlasTile Tile;
     public Bounds<ScaledPixels> Bounds;
@@ -147,9 +190,12 @@ public struct SubpixelSprite
 }
 
 [StructLayout(LayoutKind.Sequential)]
-public struct PolychromeSprite
+public struct PolychromeSprite : IOrderedPrimitive
 {
     public DrawOrder Order;
+
+    DrawOrder IOrderedPrimitive.Order { readonly get => Order; set => Order = value; }
+
     private readonly uint _pad;
     public AtlasTile Tile;
     public PaddedBool32 Grayscale;
@@ -171,9 +217,12 @@ public enum FillRule : uint
 /// scene's shared vertex buffer at <see cref="VertexStart"/>..+<see cref="VertexCount"/>;
 /// <see cref="ContourEnds"/> records where each contour ends (exclusive, relative to start).
 /// </summary>
-public struct PaintedPath
+public struct PaintedPath : IOrderedPrimitive
 {
     public DrawOrder Order;
+
+    DrawOrder IOrderedPrimitive.Order { readonly get => Order; set => Order = value; }
+
     public Bounds<ScaledPixels> Bounds;
     public ContentMask<ScaledPixels> ContentMask;
     public Background Color;
@@ -184,7 +233,13 @@ public struct PaintedPath
     public int ContourCount;
 }
 
-/// <summary>Discriminates primitive kinds; the order is the paint order within one draw order.</summary>
+/// <summary>
+/// Discriminates primitive kinds; the order is the paint order within one draw order.
+/// </summary>
+/// <remarks>
+/// GPUI also has <c>Surface</c> and <c>NativeView</c> after <see cref="PolychromeSprite"/>; the
+/// port has neither primitive yet.
+/// </remarks>
 public enum PrimitiveKind : byte
 {
     Shadow,

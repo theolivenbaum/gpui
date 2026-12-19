@@ -82,7 +82,9 @@ public class InteractionTests
         Quad tip = Assert.Single(QuadsWithColor(window, 0x00ff00));
         Assert.Equal((11f, 11f), (tip.Bounds.Origin.X.Value, tip.Bounds.Origin.Y.Value));
         Quad button = Assert.Single(QuadsWithColor(window, 0x0000ff));
-        Assert.True(tip.Order.Value > button.Order.Value);
+        // Quads are drawn in list order (sorted by draw order); overlapping quads may share an order.
+        Quad[] quads = window.Scene.Quads.AsSpan().ToArray();
+        Assert.True(Array.IndexOf(quads, tip) > Array.IndexOf(quads, button));
 
         window.SimulateMouseMove(new Point<Pixels>(200, 200));
         Assert.Empty(QuadsWithColor(window, 0x00ff00));

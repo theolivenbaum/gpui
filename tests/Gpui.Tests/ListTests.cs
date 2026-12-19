@@ -142,7 +142,8 @@ public class ListTests
         Quad popup = quads.Single(q => q.Background.SolidColor == (Hsla)Rgb(0x0000ff));
         Quad sibling = quads.Single(q => q.Background.SolidColor == (Hsla)Rgb(0x000002));
         Assert.Equal((20f, 30f), (popup.Bounds.Origin.X.Value, popup.Bounds.Origin.Y.Value));
-        Assert.True(popup.Order.Value > sibling.Order.Value);
+        // Quads are drawn in list order (sorted by draw order); overlapping quads may share an order.
+        Assert.True(Array.IndexOf(quads, popup) > Array.IndexOf(quads, sibling));
     }
 
     [Fact]
