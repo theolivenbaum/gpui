@@ -26,7 +26,7 @@ public static class OriginalBudgets
         ["quad_borders@1x-light"] = 0.00,
         ["quad_corners@1x-light"] = 0.00,
         ["shadows@1x-light"] = 0.00,
-        ["sprites@1x-light"] = 0.01, // icon and SVG text rasterization
+        ["sprites@1x-light"] = 0.00,
         ["states.active@1x-light"] = 0.00,
         ["states.focus_visible@1x-light"] = 0.00,
         ["states.hover@1x-light"] = 0.00,
@@ -39,7 +39,7 @@ public static class OriginalBudgets
         ["text_shaping@1x-light"] = 0.07, // color glyph edges in the color glyph and face fallback rows
         ["text_sizes@1x-light"] = 0.00,
         ["text_subpixel@1x-light"] = 0.00,
-        ["text_wrap@1x-light"] = 0.07,
+        ["text_wrap@1x-light"] = 0.00,
         ["underlines@1x-light"] = 0.00,
     };
 }

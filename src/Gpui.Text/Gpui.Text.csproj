@@ -6,5 +6,6 @@
   <ItemGroup>
     <ProjectReference Include="../Gpui/Gpui.csproj" />
     <PackageReference Include="HarfBuzz.Net" />
+    <InternalsVisibleTo Include="Gpui.Tests" />
   </ItemGroup>
 </Project>
