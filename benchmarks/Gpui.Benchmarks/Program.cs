@@ -13,12 +13,19 @@ using static Gpui.Units;
 using L = Gpui.Layout;
 
 var filter = args.Length > 0 ? args[0] : null;
+// GPUI_BENCH_LIST prints the benchmark names instead of running them (run.sh runs each in its own process).
+bool listOnly = Environment.GetEnvironmentVariable("GPUI_BENCH_LIST") is not null;
 
 void Bench(string name, Action body)
 {
     // A filter ending in '$' must match the whole name.
     if (filter is not null && !(filter.EndsWith('$') ? name == filter[..^1] : name.Contains(filter, StringComparison.Ordinal)))
     {
+        return;
+    }
+    if (listOnly)
+    {
+        Console.WriteLine(name);
         return;
     }
     TimeSpan warmup = TimeSpan.FromMilliseconds(500);
