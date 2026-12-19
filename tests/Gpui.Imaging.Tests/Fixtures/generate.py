@@ -101,7 +101,8 @@ def png(name, color_type, depth, pixels, interlace=False, plte=None, trns=None):
 
 
 def to8(v, depth):
-    return v >> 8 if depth == 16 else v * 255 // ((1 << depth) - 1)
+    # 16-bit samples round to 8 bits as the image crate does: round(v * 255 / 65535).
+    return (v + 128) // 257 if depth == 16 else v * 255 // ((1 << depth) - 1)
 
 
 def ref_from_samples(name, color_type, depth, pixels, plte=None, trns_key=None, palette_alpha=None):

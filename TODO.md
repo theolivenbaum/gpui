@@ -202,7 +202,8 @@ Last updated: 2026-12-19 (Linux container session).
   `ImageLoading.SvgRasterForPaint`/`SvgPaintRasterSize`: ≤ 4096² pixels and the atlas' side limit, 2× supersampled
   up to 256², clipped sprites cropped texel for texel, rasters dropped with the image; SVGs embedding raster images
   keep their bitmap), as Rust's `rasterize_for_paint`. Difference: rasterized synchronously during paint. Tests:
-  `SvgImageRasterTests`. ⬜ APNG.
+  `SvgImageRasterTests`. PNGs (APNGs too) show their default image, as Rust GPUI decodes PNG as a still
+  image; `PngDecoder.DecodeAnimation` is there for callers that want the frames.
 - ✅ Animations (`Elements/Animation.cs`, `Elements/Spring.cs`): `WithSpring` (`SpringAnimation.New(config).To(...)`,
   analytic `SpringConfig.Step/StepRamp/SettleTime/SampledEasing`, `SpringPlayback` running/paused/stopped/completed/
   cancelled, `AnimationPhase` interpolation incl. shortest-hue `Hsla`), `Animation.RepeatSynced()` (phase from
@@ -873,5 +874,16 @@ Last updated: 2026-12-19 (Linux container session).
   animation (`ANIM`/`ANMF`, offsets, blend/no-blend, dispose to transparent). Fixtures from Pillow/libwebp
   (`Fixtures/generate_webp.py`) decode bit-exactly; `WebPSyntheticTests` builds streams for every VP8L predictor,
   every alpha filter and frame blending. ⬜ Faster paths (the VP8 decoder is scalar, allocation-light, not SIMD).
-- ⬜ Imaging: APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
-  CMYK JPEG ICC handling.
+- ✅ Imaging: APNG (`PngDecoder.DecodeAnimation`, the `image` crate's `ApngDecoder` over png 0.18: fcTL/fdAT sequence
+  and bounds checks, blend source/over in straight RGBA8 with `Rgba::blend`'s float truncation, dispose
+  none/background/previous, delays, `num_plays` as the loop count, frames until the first error; 16-bit APNGs are
+  an error as there). PNG chunk CRCs are checked like png (critical chunks fail, bad ancillary chunks are
+  skipped); 16-bit samples go to 8 bits as `(v + 128) / 257`. Matched to a Rust oracle
+  (`tests/Gpui.Imaging.Tests/tools/imgoracle`, image 0.25.10): GIF and PNG fixtures are exact. Tests: `ApngTests`,
+  `JpegProcessesMatchZuneJpeg`.
+  Not done, because image 0.25.10 doesn't either (matched, not exceeded): PNG `gAMA`/`cHRM`/`sRGB`/`iCCP` are
+  ignored (pixels are presumed sRGB); JPEG ICC profiles (CMYK included) are not applied; zune-jpeg 0.5 decodes
+  only 8-bit SOF0/SOF1/SOF2, so 12-bit, arithmetic-coded (SOF9–11), lossless (SOF3) and hierarchical JPEGs are
+  errors here too.
+  ⬜ JPEG pixels are within ±4 of libjpeg (Pillow fixtures, float IDCT) and of zune-jpeg, not bit-exact with
+  zune-jpeg; porting zune-jpeg's integer IDCT, color conversion and upsampler would make them exact.
