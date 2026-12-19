@@ -958,15 +958,9 @@ public sealed partial class Window : IDisposable
         }
         if (subpixel)
         {
-            SubpixelSprite lcd = default;
-            lcd.Tile = entry.Tile;
-            lcd.Bounds = new Bounds<ScaledPixels>(
-                new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
-                new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
-            lcd.ContentMask = ScaledContentMask();
-            lcd.Color = color.Opacity(ElementOpacity);
-            lcd.Transformation = TransformationMatrix.Unit;
-            Scene.Insert(lcd);
+            // Out of line: inlined, the second sprite build made the JIT spill the grayscale path's
+            // locals and frames with text slowed by a quarter.
+            PaintSubpixelGlyph(in entry, qx, qy, color);
             return;
         }
         MonochromeSprite sprite = default;
@@ -978,6 +972,20 @@ public sealed partial class Window : IDisposable
         sprite.Color = color.Opacity(ElementOpacity);
         sprite.Transformation = TransformationMatrix.Unit;
         Scene.Insert(sprite);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void PaintSubpixelGlyph(in GlyphCacheEntry entry, float qx, float qy, Hsla color)
+    {
+        SubpixelSprite lcd = default;
+        lcd.Tile = entry.Tile;
+        lcd.Bounds = new Bounds<ScaledPixels>(
+            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
+        lcd.ContentMask = ScaledContentMask();
+        lcd.Color = color.Opacity(ElementOpacity);
+        lcd.Transformation = TransformationMatrix.Unit;
+        Scene.Insert(lcd);
     }
 
     /// <summary>Paints a color (emoji) glyph whose baseline origin is <paramref name="origin"/>.</summary>
