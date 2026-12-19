@@ -271,15 +271,17 @@ Last updated: 2026-12-19 (Linux container session).
   drag/shift-click selection, platform clipboard, IME marked text, keystroke log; typing verified on X11 under Xvfb),
   UniformList, ListExample, Scrollable, DragDrop, TabStop (verified on X11), Anchor, Popover, Shadow, Gradient, Opacity,
   Pattern, Painting, Text, TextWrapper, TextLayout, Tree, DataTable, FocusVisible, WindowDemo (window.rs), WindowShadow,
-  GridLayout. Known differences: Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
+  GridLayout, Animation (springs: click-to-retarget knob, damping slider, phase-morphing bar, bouncing spinner),
+  SvgAnimation (100 timed-transformation spinners + 100 pulses, toggles to `WithAnimation` + `RepeatSynced`), GifViewer,
+  ActiveStateBug (tests in `AnimationExampleTests`). Known differences: SvgAnimation's render counter climbs in timed
+  mode too (no retained-scene sprite animation); Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
   `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
   changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
   implemented by `TextElement` yet); Text's emoji/CJK fall back to tofu without system fonts.
-  ⬜ Skipped (missing features): animation (spring animations), svg_animation (`TimedTransformation`, `repeat_synced`),
-  image_gallery/image_loading (HTTP image loading; could use `file://`), gif_viewer, a11y, native_view,
+  ⬜ Skipped: image_gallery/image_loading (HTTP image loading; could use `file://`), a11y, native_view,
   native_view_appkit_field, set_menus (native menus), system_notifications, layer_shell, mouse_pressure (pressure
-  events), window_positioning, window_movable, move_entity_between_windows, toggle_headless, on_window_close_quit,
-  active_state_bug, ownership_post, paths_bench, testing, view_example.
+  events), window_positioning, window_movable, move_entity_between_windows, toggle_headless, on_window_close_quit
+  (needs `App.OnWindowClosed`), ownership_post, paths_bench, testing, view_example.
 - ⬜ Imaging: WebP (lossless VP8L, then lossy VP8 + alpha + animation), APNG, 12-bit/arithmetic JPEG, PNG gamma/iCCP,
   CMYK JPEG ICC handling. SVG: `<text>` (via HarfBuzz.Net outlines), `<image>`, filters, patterns, markers,
   `@media`/attribute/pseudo-class selectors.

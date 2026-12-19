@@ -23,5 +23,9 @@
     <ProjectReference Include="../../examples/ListExample/ListExample.csproj" />
     <ProjectReference Include="../../examples/Scrollable/Scrollable.csproj" />
     <ProjectReference Include="../../examples/UniformList/UniformList.csproj" />
+    <ProjectReference Include="../../examples/Animation/Animation.csproj" />
+    <ProjectReference Include="../../examples/SvgAnimation/SvgAnimation.csproj" />
+    <ProjectReference Include="../../examples/GifViewer/GifViewer.csproj" />
+    <ProjectReference Include="../../examples/ActiveStateBug/ActiveStateBug.csproj" />
   </ItemGroup>
 </Project>
