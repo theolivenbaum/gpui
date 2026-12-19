@@ -65,4 +65,85 @@ public partial class Div
         _tooltipShowDelay = delay;
         return this;
     }
+
+    /// <summary>
+    /// Enter or Space pressed and released on the focused element clicks it (GPUI's keyboard activation): the key up
+    /// clicks only when the key down was the last key event and focus didn't move in between. Needs an id.
+    /// </summary>
+    private void RegisterKeyboardClick(Bounds<Pixels> bounds, Window window)
+    {
+        if (_clickListeners is not { } clicks || _state is not { } state || _focusHandle is not { } focus || !focus.IsFocused(window))
+        {
+            return;
+        }
+        Bounds<Pixels> clickBounds = _hitbox?.Bounds ?? bounds;
+        window.OnKeyEvent<KeyDownEvent>((e, phase, w, _) =>
+        {
+            if (phase == DispatchPhase.Bubble && !w.DefaultPrevented)
+            {
+                Keystroke stroke = e.Keystroke;
+                bool activation = stroke.Key is "enter" or "space" && stroke.Modifiers == Modifiers.None;
+                state.PendingKeyboardDown = activation ? w.FocusGeneration : null;
+            }
+        });
+        window.OnKeyEvent<KeyUpEvent>((e, phase, w, cx) =>
+        {
+            if (phase != DispatchPhase.Bubble || w.DefaultPrevented)
+            {
+                return;
+            }
+            Keystroke stroke = e.Keystroke;
+            KeyboardButton? button = stroke.Key switch
+            {
+                "enter" => KeyboardButton.Enter,
+                "space" => KeyboardButton.Space,
+                _ => null,
+            };
+            if (button is { } pressed && stroke.Modifiers == Modifiers.None)
+            {
+                ulong? pending = state.PendingKeyboardDown;
+                state.PendingKeyboardDown = null;
+                if (pending != w.FocusGeneration)
+                {
+                    return;
+                }
+                var click = new ClickEvent(new KeyboardClickEvent(pressed, clickBounds));
+                foreach (var handler in clicks)
+                {
+                    handler(click, w, cx);
+                }
+            }
+            else
+            {
+                // Releasing any other key mid-press means this isn't a clean activation.
+                state.PendingKeyboardDown = null;
+            }
+        });
+    }
+
+    /// <summary>
+    /// Called for every mouse move while a drag of <typeparamref name="T"/> is active, inside or outside this element, as
+    /// long as the element is painted (GPUI's <c>on_drag_move</c>): for resize handles and other non-drop drags.
+    /// </summary>
+    public Div OnDragMove<T>(Action<DragMoveEvent<T>, Window, App> handler) where T : class =>
+        AddMouseRegistration((hitbox, window) => window.OnMouseEvent<MouseMoveEvent>((e, phase, w, cx) =>
+        {
+            if (phase == DispatchPhase.Capture && cx.ActiveDragValue<T>() is { } value)
+            {
+                handler(new DragMoveEvent<T>(e, hitbox.Bounds, value), w, cx);
+            }
+        }));
+
+    /// <summary>Called when files being dragged from another app leave the window over this element (GPUI's <c>on_file_drop_exit</c>).</summary>
+    public Div OnFileDropExit(Action<FileDropEvent, Window, App> handler) =>
+        AddMouseRegistration((hitbox, window) => window.OnMouseEvent<FileDropEvent>((e, phase, w, cx) =>
+        {
+            if (phase == DispatchPhase.Bubble && e.Phase == FileDropPhase.Exited && hitbox.IsHovered(w))
+            {
+                handler(e, w, cx);
+            }
+        }));
 }
+
+/// <summary>A mouse move during a drag of <typeparamref name="T"/> (GPUI's <c>DragMoveEvent</c>).</summary>
+public sealed record DragMoveEvent<T>(MouseMoveEvent Event, Bounds<Pixels> Bounds, T Drag) where T : class;

@@ -60,6 +60,16 @@ public partial interface IPlatformWindow
     /// <summary>The regions obscured by system UI and the keyboard (Rust's <c>insets</c>; zero on desktops).</summary>
     WindowInsets Insets => default;
 
+    /// <summary>Whether the window can hand a drag to the platform (Rust's <c>can_start_external_drag</c>).</summary>
+    bool CanStartExternalDrag => false;
+
+    /// <summary>
+    /// Starts a native drag of <paramref name="payload"/> while the pointer button is held (Rust's
+    /// <c>start_external_drag</c>); true if it started. The platform reports its end with a
+    /// <see cref="FileDropEvent"/> in <see cref="FileDropPhase.Ended"/>.
+    /// </summary>
+    bool StartExternalDrag(ExternalDragPayload payload) => false;
+
     /// <summary>
     /// Renders <paramref name="scene"/> offscreen at the window's size without presenting it (Rust's <c>render_to_image</c>,
     /// for visual tests). Default: not supported.

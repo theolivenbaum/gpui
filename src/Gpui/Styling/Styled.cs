@@ -158,6 +158,10 @@ public static partial class StyledExtensions
     public static T CursorMove<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.ClosedHand);
     public static T CursorNotAllowed<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.OperationNotAllowed);
     public static T DebugOutline<T>(this T s) where T : IStyled { s.Style.Debug = true; return s; }
+    /// <summary>Draws a red debug outline around this element (Rust's <c>debug</c>).</summary>
+    public static T Debug<T>(this T s) where T : IStyled { s.Style.Debug = true; return s; }
+    /// <summary>Draws a red debug outline around this element and every element painted inside it (Rust's <c>debug_below</c>).</summary>
+    public static T DebugBelow<T>(this T s) where T : IStyled { s.Style.DebugBelow = true; return s; }
 
     // Shadows (values from gpui_macros, matching Tailwind)
     public static T Shadow<T>(this T s, params BoxShadow[] shadows) where T : IStyled { s.Style.BoxShadow = shadows; return s; }

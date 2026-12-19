@@ -91,10 +91,14 @@ public sealed partial class Window
                 MousePosition = mouse.Position;
                 Modifiers = mouse.Modifiers;
                 DispatchMouseEvent(mouse);
+                if (mouse is MouseMoveEvent move)
+                {
+                    // After the listeners: the last chance for drag listeners to see the pointer leave.
+                    PromoteExternalDragToPlatform(move);
+                }
                 break;
             case FileDropEvent drop:
-                MousePosition = drop.Position;
-                DispatchMouseEvent(drop);
+                DispatchFileDrop(drop);
                 break;
             case KeyDownEvent keyDown:
                 Modifiers = keyDown.Keystroke.Modifiers;
@@ -125,6 +129,57 @@ public sealed partial class Window
                 break;
         }
         return new DispatchEventResult(_propagateEvent, _defaultPrevented);
+    }
+
+    /// <summary>
+    /// Native drags (Rust's dispatch of <c>FileDropEvent</c>): a drag this window handed to the platform comes back as
+    /// the active drag when it re-enters, its motion and release then act as a mouse drag (so drop listeners see it),
+    /// and its end clears it. Other file drops are dispatched to listeners as they are.
+    /// </summary>
+    private void DispatchFileDrop(FileDropEvent drop)
+    {
+        switch (drop.Phase)
+        {
+            case FileDropPhase.Entered:
+                _app.EnterPlatformFileDrag(Id);
+                break;
+            case FileDropPhase.Exited:
+                _app.ExitPlatformFileDrag(Id);
+                Refresh();
+                break;
+            case FileDropPhase.Ended:
+                _app.EndPlatformDrag(Id);
+                Refresh();
+                break;
+            case FileDropPhase.Pending:
+            case FileDropPhase.Submit:
+                break;
+        }
+        MousePosition = drop.Position;
+        if (_app.HasRestoredPlatformDrag(Id) && drop.Phase is FileDropPhase.Entered or FileDropPhase.Pending or FileDropPhase.Submit)
+        {
+            if (drop.Phase == FileDropPhase.Submit)
+            {
+                _app.Activate(true);
+                DispatchMouseEvent(new MouseUpEvent(MouseButton.Left, drop.Position, Modifiers.None, 1));
+            }
+            else
+            {
+                DispatchMouseEvent(new MouseMoveEvent(drop.Position, MouseButton.Left, Modifiers.None));
+            }
+            return;
+        }
+        DispatchMouseEvent(drop);
+    }
+
+    /// <summary>A left-button drag that leaves the window is offered to the platform (Rust's <c>promote_external_drag_to_platform</c>).</summary>
+    private void PromoteExternalDragToPlatform(MouseMoveEvent move)
+    {
+        if (move.PressedButton != MouseButton.Left || new Bounds<Pixels>(default, ViewportSize).Contains(move.Position) || !PlatformWindow.CanStartExternalDrag)
+        {
+            return;
+        }
+        _app.PromoteActiveDrag(this);
     }
 
     private readonly HitTest _previousHitTest = new();
@@ -189,6 +244,11 @@ public sealed partial class Window
             // The preview follows the cursor.
             Refresh();
         }
+        // After the listeners, so a drag they start shows its cursor in this event (Rust's reset_cursor_style).
+        if (_app.ActiveDragCursorStyle is not null)
+        {
+            UpdateCursorStyle();
+        }
     }
 
     /// <summary>The mouse-down that started the current press, for click detection.</summary>
@@ -204,13 +264,18 @@ public sealed partial class Window
         }
         _focusedId = handle.Id;
         _focusedHandle = new WeakReference<FocusHandle>(handle);
+        FocusGeneration++;
         ResolveFocusPath(_renderedFrame);
         SyncNativeViewFocus();
         Refresh();
     }
 
+    /// <summary>Incremented whenever focus moves (Rust's <c>focus_generation</c>), so a key press can tell focus didn't change.</summary>
+    internal ulong FocusGeneration { get; private set; }
+
     public void Blur()
     {
+        FocusGeneration++;
         _focusedId = null;
         _focusedHandle = null;
         _renderedFrame.FocusPath.Clear();

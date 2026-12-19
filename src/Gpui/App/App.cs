@@ -471,6 +471,7 @@ public sealed partial class App : AppContextBase
     {
         if (_windows.Remove(id, out Window? window))
         {
+            EndPlatformDrag(id);
             window.Dispose();
             NotifyWindowClosed(id);
         }

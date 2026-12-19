@@ -51,4 +51,16 @@ public sealed partial class TestWindow
         HeadlessRenderer is { } renderer
             ? renderer(scene, new Size<DevicePixels>((int)MathF.Round(Bounds.Size.Width.Value * ScaleFactor), (int)MathF.Round(Bounds.Size.Height.Value * ScaleFactor)))
             : throw new NotSupportedException("render_to_image not available: no HeadlessRenderer configured");
+
+    /// <summary>Whether the window offers native drags (off by default, like platforms that can't).</summary>
+    public bool CanStartExternalDrag { get; set; }
+
+    /// <summary>The payloads of the native drags GPUI started.</summary>
+    public List<ExternalDragPayload> ExternalDrags { get; } = [];
+
+    public bool StartExternalDrag(ExternalDragPayload payload)
+    {
+        ExternalDrags.Add(payload);
+        return CanStartExternalDrag;
+    }
 }

@@ -10,7 +10,11 @@ public sealed class ActiveDrag(object value, Func<Window, App, IIntoElement> ren
     /// <summary>The cursor's position relative to the dragged element's origin when the drag started.</summary>
     public Point<Pixels> CursorOffset { get; } = cursorOffset;
 
-    public CursorStyle? CursorStyle { get; } = cursorStyle;
+    /// <summary>The cursor shown while dragging (Rust's <c>AnyDrag::cursor_style</c>); <see cref="App.SetActiveDragCursorStyle"/> changes it.</summary>
+    public CursorStyle? CursorStyle { get; internal set; } = cursorStyle;
+
+    /// <summary>Resolves the payload offered to the platform if the drag leaves the window; taken when asked (Rust's <c>external_payload_source</c>).</summary>
+    internal Func<Window, App, ExternalDragPayload?>? ExternalPayloadSource { get; set; }
 }
 
 /// <summary>A tooltip requested by a hovered element: its contents and the mouse position when it was shown.</summary>

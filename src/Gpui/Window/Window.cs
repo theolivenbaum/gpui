@@ -682,6 +682,12 @@ public sealed partial class Window : IDisposable
 
     private void UpdateCursorStyle()
     {
+        // A drag's cursor wins over the hovered element's (Rust's reset_cursor_style).
+        if (_app.ActiveDragCursorStyle is { } dragCursor)
+        {
+            PlatformWindow.SetCursorStyle(dragCursor);
+            return;
+        }
         CursorStyle style = CursorStyle.Arrow;
         List<(HitboxId Hitbox, CursorStyle Style)> styles = _renderedFrame.CursorStyles;
         for (int i = styles.Count - 1; i >= 0; i--)

@@ -46,6 +46,8 @@ public struct Style
     /// <summary>Where this element sits in its parent grid.</summary>
     public GridLocation? GridLocation;
     public bool Debug;
+    /// <summary>Draws a debug outline around this element and every element painted inside it (Rust's <c>debug_below</c>).</summary>
+    public bool DebugBelow;
 
     public static Style Default => new()
     {
@@ -126,6 +128,7 @@ public struct Style
         GridRows = refinement.GridRows ?? GridRows;
         GridLocation = refinement.GridLocation ?? GridLocation;
         Debug = refinement.Debug ?? Debug;
+        DebugBelow = refinement.DebugBelow ?? DebugBelow;
     }
 }
 
@@ -195,6 +198,7 @@ public sealed class StyleRefinement : IStyled
     public GridTemplate? GridRows;
     public GridLocation? GridLocation;
     public bool? Debug;
+    public bool? DebugBelow;
 
     private TextStyleRefinement? _text;
 
@@ -262,6 +266,7 @@ public sealed class StyleRefinement : IStyled
         GridRows = null;
         GridLocation = null;
         Debug = null;
+        DebugBelow = null;
         _text = null;
     }
 
@@ -324,6 +329,7 @@ public sealed class StyleRefinement : IStyled
         GridRows = other.GridRows ?? GridRows;
         GridLocation = other.GridLocation ?? GridLocation;
         Debug = other.Debug ?? Debug;
+        DebugBelow = other.DebugBelow ?? DebugBelow;
         if (other._text is { } text)
         {
             TextMut.Refine(text);

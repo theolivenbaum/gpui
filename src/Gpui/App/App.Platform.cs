@@ -154,6 +154,12 @@ public sealed partial class App
 
 public sealed partial class App
 {
+    /// <summary>
+    /// Set while painting the subtree of an element styled <c>DebugBelow</c>: every element inside paints a debug outline
+    /// (Rust's <c>DebugBelow</c> global).
+    /// </summary>
+    internal bool DebugBelow { get; set; }
+
     // Loaded when the app is created, like Rust's ActionRegistry::default().
     private readonly LoadedActions _actions = new();
 
@@ -185,4 +191,84 @@ public sealed partial class App
 
     /// <summary>Deprecated action names and the names they stand for (Rust's <c>action_deprecated_aliases</c>).</summary>
     public IReadOnlyDictionary<string, string> ActionDeprecatedAliases => Actions.DeprecatedAliases;
+}
+
+// Native drags (Rust's app/drag.rs): an element's drag that leaves the window is handed to the platform with its
+// external payload and suspended; it comes back as the active drag if the pointer re-enters the source window, and
+// ends when the platform reports the native session over.
+public sealed partial class App
+{
+    // The window a native drag started from, and the suspended drag (null once it was restored in that window).
+    private (WindowId Source, ActiveDrag? Suspended)? _platformDrag;
+
+    /// <summary>The cursor style of the drag in progress (Rust's <c>active_drag_cursor_style</c>).</summary>
+    public CursorStyle? ActiveDragCursorStyle => ActiveDrag?.CursorStyle;
+
+    /// <summary>Changes the cursor shown while the current drag lasts (Rust's <c>set_active_drag_cursor_style</c>); false without a drag.</summary>
+    public bool SetActiveDragCursorStyle(CursorStyle style, Window window)
+    {
+        if (ActiveDrag is not { } drag)
+        {
+            return false;
+        }
+        drag.CursorStyle = style;
+        window.Refresh();
+        return true;
+    }
+
+    /// <summary>Whether a native drag started from <paramref name="window"/> was restored there as the active drag.</summary>
+    internal bool HasRestoredPlatformDrag(WindowId window) => _platformDrag is { Suspended: null } drag && drag.Source == window && ActiveDrag is not null;
+
+    /// <summary>Hands the active drag to the platform with its external payload, if it has one (Rust's <c>promote_active_drag</c>).</summary>
+    internal void PromoteActiveDrag(Window window)
+    {
+        if (ActiveDrag is not { ExternalPayloadSource: { } source } drag)
+        {
+            return;
+        }
+        // Asked at most once per drag gesture.
+        drag.ExternalPayloadSource = null;
+        if (source(window, this) is not { } payload || !window.PlatformWindow.StartExternalDrag(payload))
+        {
+            return;
+        }
+        ActiveDrag = null;
+        _platformDrag = (window.Id, drag);
+        window.Refresh();
+    }
+
+    /// <summary>The native drag re-entered <paramref name="window"/>: restore it if it started there (Rust's <c>enter_platform_file_drag</c>).</summary>
+    internal void EnterPlatformFileDrag(WindowId window)
+    {
+        if (_platformDrag is { Suspended: { } drag } platform && platform.Source == window)
+        {
+            ActiveDrag = drag;
+            _platformDrag = (window, null);
+        }
+    }
+
+    /// <summary>The restored native drag left <paramref name="window"/> again: suspend it (Rust's <c>exit_platform_file_drag</c>).</summary>
+    internal void ExitPlatformFileDrag(WindowId window)
+    {
+        if (HasRestoredPlatformDrag(window))
+        {
+            _platformDrag = (window, ActiveDrag);
+            ActiveDrag = null;
+        }
+    }
+
+    /// <summary>The native session started from <paramref name="window"/> ended (Rust's <c>end_platform_drag</c>); false if there was none.</summary>
+    internal bool EndPlatformDrag(WindowId window)
+    {
+        if (_platformDrag is not { } platform || platform.Source != window)
+        {
+            return false;
+        }
+        if (platform.Suspended is null)
+        {
+            ActiveDrag = null;
+        }
+        _platformDrag = null;
+        return true;
+    }
 }

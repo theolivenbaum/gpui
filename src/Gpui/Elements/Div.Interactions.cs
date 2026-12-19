@@ -27,7 +27,11 @@ public partial class Div
     private List<(DispatchPhase Phase, Action<PinchEvent, Window, App> Handler)>? _pinchListeners;
     private List<(DispatchPhase Phase, Action<MousePressureEvent, Window, App> Handler)>? _pressureListeners;
 
-    private sealed record DragListener(object Value, Func<Point<Pixels>, Window, App, IIntoElement> Render);
+    private sealed record DragListener(object Value, Func<Point<Pixels>, Window, App, IIntoElement> Render)
+    {
+        /// <summary>Resolves what to hand the platform if the drag leaves the window (GPUI's <c>external_drag_payload</c>).</summary>
+        public Func<Window, App, ExternalDragPayload?>? ExternalPayload { get; set; }
+    }
 
     private void ResetInteractions()
     {
@@ -111,6 +115,22 @@ public partial class Div
     public Div OnDrag<T>(T value, Func<T, Point<Pixels>, Window, App, IIntoElement> render) where T : class
     {
         _dragListener = new DragListener(value, (offset, window, app) => render(value, offset, window, app));
+        return this;
+    }
+
+    /// <summary>
+    /// Resolves a payload (e.g. files) to offer the platform if a drag started by this element leaves the window: the
+    /// drag then continues as a native one other apps can take (GPUI's <c>external_drag_payload</c>). It is asked at most
+    /// once per drag, when the pointer leaves the window. Call it after <see cref="OnDrag{T}"/>, with the same type.
+    /// Supported where the platform window can start drags (Wayland, Windows and macOS in Rust; not X11).
+    /// </summary>
+    public Div ExternalDragPayload<T>(Func<T, Window, App, ExternalDragPayload?> resolve) where T : class
+    {
+        if (_dragListener is not { Value: T value } drag)
+        {
+            throw new InvalidOperationException("ExternalDragPayload must be called after OnDrag, with the same dragged value type.");
+        }
+        drag.ExternalPayload = (window, app) => resolve(value, window, app);
         return this;
     }
 
@@ -324,7 +344,10 @@ public partial class Div
                 state.DragStart = null;
                 state.Pressed = false;
                 Point<Pixels> cursorOffset = e.Position - origin;
-                cx.ActiveDrag = new ActiveDrag(drag.Value, (rw, ra) => drag.Render(cursorOffset, rw, ra), cursorOffset, cursor);
+                cx.ActiveDrag = new ActiveDrag(drag.Value, (rw, ra) => drag.Render(cursorOffset, rw, ra), cursorOffset, cursor)
+                {
+                    ExternalPayloadSource = drag.ExternalPayload,
+                };
                 w.Refresh();
                 w.StopPropagation();
             });

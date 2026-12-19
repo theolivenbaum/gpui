@@ -590,6 +590,16 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         _appId = appId;
     }
 
+    /// <summary>Wayland windows can hand drags to the compositor (Rust's <c>can_start_external_drag</c>).</summary>
+    public bool CanStartExternalDrag => true;
+
+    /// <summary>Starts a <c>wl_data_device</c> drag offering the files as <c>text/uri-list</c> (Rust's <c>start_external_drag</c>).</summary>
+    public bool StartExternalDrag(ExternalDragPayload payload) => payload switch
+    {
+        ExternalDragPayload.Files files => !files.Paths.IsEmpty && _platform.Clipboard.StartDrag(this, [.. files.Paths.Paths.Select(p => p.Path)]),
+        _ => false,
+    };
+
     /// <summary>Hidden while the toplevel has the <c>suspended</c> state (xdg-shell v6), as in Rust.</summary>
     public WindowVisibility Visibility { get; private set; } = WindowVisibility.Visible;
 

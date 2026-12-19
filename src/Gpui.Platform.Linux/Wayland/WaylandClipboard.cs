@@ -54,6 +54,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
     // Outgoing drag (Rust's ExternalDrag).
     private nint _dragSource;
     private byte[]? _dragSourceBytes;
+    private WaylandWindow? _dragSourceWindow;
 
     private sealed record Offer(WaylandSelection Kind, List<string> MimeTypes);
 
@@ -327,6 +328,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         Proxy.Send(_platform.DataDevice, Op.DataDeviceStartDrag, WlArgument.Ptr(source), WlArgument.Ptr(window.Surface), WlArgument.Ptr(0), WlArgument.UInt(serial));
         _dragSource = source;
         _dragSourceBytes = Encoding.UTF8.GetBytes(FormatUriList(paths));
+        _dragSourceWindow = window;
         _platform.Flush();
         return true;
     }
@@ -341,12 +343,21 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         }
     }
 
-    /// <summary>wl_data_source.dnd_finished / cancelled for the drag source.</summary>
+    /// <summary>
+    /// wl_data_source.dnd_finished / cancelled for the drag source: the session is over, which the source window hears
+    /// as a <see cref="FileDropPhase.Ended"/> drop event (Rust's <c>FileDropEvent::Ended</c>).
+    /// </summary>
     internal void OnDragSourceDone(nint source)
     {
         if (source == _dragSource)
         {
+            WaylandWindow? window = _dragSourceWindow;
+            _dragSourceWindow = null;
             CancelDrag();
+            if (window is not null)
+            {
+                _platform.Enqueue(new PendingEvent(window, PendingEventKind.Input, new FileDropEvent(window.MousePosition, [], FileDropPhase.Ended)));
+            }
         }
     }
 
@@ -389,7 +400,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
     {
         if (kind == WaylandSelection.Clipboard && source == _dragSource)
         {
-            CancelDrag();
+            OnDragSourceDone(source);
             return;
         }
         Proxy.Destroy(source, kind == WaylandSelection.Primary ? Op.PrimarySelectionSourceDestroy : Op.DataSourceDestroy);

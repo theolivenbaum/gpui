@@ -10,30 +10,12 @@ internal sealed class InteractiveState
     public Point<Pixels>? DragStart;
     // The press a click is waiting to complete; kept across frames (GPUI's pending_mouse_down).
     public MouseDownEvent? PendingClick;
+    // The focus generation at which Enter/Space went down on the focused element (GPUI's pending_keyboard_down).
+    public ulong? PendingKeyboardDown;
     public bool TooltipPending;
     public int TooltipGeneration;
     public bool TooltipHidePending;
     public int TooltipHideGeneration;
-}
-
-/// <summary>
-/// Shares a scrollable <see cref="Div"/>'s scroll offset with code outside it (GPUI's <c>ScrollHandle</c>):
-/// set the offset before the div is drawn, read where it scrolled to after. Attach with <see cref="Div.TrackScroll"/>.
-/// </summary>
-public sealed class ScrollHandle
-{
-    /// <summary>The scroll offset: negative <c>Y</c> scrolls down. Clamped to the content when the div is next prepainted.</summary>
-    public Point<Pixels> Offset { get; private set; }
-
-    /// <summary>The tracked div's bounds from its last prepaint.</summary>
-    public Bounds<Pixels> Bounds { get; internal set; }
-
-    /// <summary>How far the content can scroll (positive), from the last prepaint.</summary>
-    public Size<Pixels> MaxOffset { get; internal set; }
-
-    public void SetOffset(Point<Pixels> offset) => Offset = offset;
-
-    internal void Update(Point<Pixels> offset) => Offset = offset;
 }
 
 /// <summary>
@@ -51,6 +33,7 @@ public partial class Div : Element, IStyled
     private StyleRefinement? _inFocusStyle;
     private StyleRefinement? _focusVisibleStyle;
     private List<Action<ClickEvent, Window, App>>? _clickListeners;
+    private List<Action<ClickEvent, Window, App>>? _auxClickListeners;
     private List<(MouseButton Button, Action<MouseDownEvent, Window, App> Handler)>? _mouseDownListeners;
     private List<(MouseButton Button, Action<MouseUpEvent, Window, App> Handler)>? _mouseUpListeners;
     private List<Action<MouseMoveEvent, Window, App>>? _mouseMoveListeners;
@@ -91,6 +74,7 @@ public partial class Div : Element, IStyled
         ImageCache(new EntityImageCacheProvider<TCache>(cache));
 
     private ScrollHandle? _scrollHandle;
+    private ScrollAnchor? _scrollAnchor;
 
     /// <summary>Shares this div's scroll offset with <paramref name="handle"/> (GPUI's <c>track_scroll</c>). The div needs an id.</summary>
     public Div TrackScroll(ScrollHandle handle)
@@ -99,10 +83,22 @@ public partial class Div : Element, IStyled
         return this;
     }
 
+    /// <summary>Makes this div the element <paramref name="anchor"/> scrolls its ancestor to (GPUI's <c>anchor_scroll</c>).</summary>
+    public Div AnchorScroll(ScrollAnchor? anchor)
+    {
+        _scrollAnchor = anchor;
+        return this;
+    }
+
+    // The children's bounds handed to a tracked scroll handle, reused across frames.
+    [ThreadStatic]
+    private static List<Bounds<Pixels>>? t_childBounds;
+
     protected override void Reset()
     {
         base.Reset();
         _scrollHandle = null;
+        _scrollAnchor = null;
         _children.Clear();
         _childLayouts.Clear();
         _id = null;
@@ -114,6 +110,9 @@ public partial class Div : Element, IStyled
         _inFocusStyle = null;
         _focusVisibleStyle = null;
         _clickListeners = null;
+        _auxClickListeners = null;
+        _blockMouseExceptScroll = false;
+        _prepaintOrder = null;
         _mouseDownListeners = null;
         _mouseUpListeners = null;
         _mouseMoveListeners = null;
@@ -291,8 +290,38 @@ public partial class Div : Element, IStyled
         return this;
     }
 
+    private bool _blockMouseExceptScroll;
+    private Func<Window, App, IReadOnlyList<int>>? _prepaintOrder;
+
+    /// <summary>
+    /// Blocks mouse interaction with elements behind this one, except scrolling (GPUI's <c>block_mouse_except_scroll</c>):
+    /// prefer it to <see cref="Occlude"/> so scrollable content behind still scrolls.
+    /// </summary>
+    public Div BlockMouseExceptScroll()
+    {
+        _blockMouseExceptScroll = true;
+        return this;
+    }
+
+    /// <summary>Called for completed right, middle and navigation button clicks (GPUI's <c>on_aux_click</c>). The div needs an id.</summary>
+    public Div OnAuxClick(Action<ClickEvent, Window, App> handler)
+    {
+        (_auxClickListeners ??= []).Add(handler);
+        return this;
+    }
+
+    /// <summary>
+    /// Prepaints the children in the order <paramref name="order"/> returns at prepaint time, each index once (GPUI's
+    /// <c>with_dynamic_prepaint_order</c>), e.g. so a child whose prepaint scrolls goes before one that reads the scroll.
+    /// </summary>
+    public Div WithDynamicPrepaintOrder(Func<Window, App, IReadOnlyList<int>> order)
+    {
+        _prepaintOrder = order;
+        return this;
+    }
+
     private bool IsInteractive =>
-        _clickListeners is not null || _mouseDownListeners is not null || _mouseUpListeners is not null || _mouseMoveListeners is not null
+        _clickListeners is not null || _auxClickListeners is not null || _blockMouseExceptScroll || _mouseDownListeners is not null || _mouseUpListeners is not null || _mouseMoveListeners is not null
         || _scrollListeners is not null || _hoverStyle is not null || _activeStyle is not null || _hoverListener is not null
         || _focusHandle is not null || _occlude || Style.MouseCursor is not null || HasExtendedInteractivity
         || _extraMouseRegistrations is not null
@@ -379,10 +408,31 @@ public partial class Div : Element, IStyled
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
         _hitbox = IsInteractive || IsScrollable
-            ? window.InsertHitbox(bounds, _occlude ? HitboxBehavior.BlockMouse : HitboxBehavior.Normal)
+            ? window.InsertHitbox(bounds, _occlude ? HitboxBehavior.BlockMouse : _blockMouseExceptScroll ? HitboxBehavior.BlockMouseExceptScroll : HitboxBehavior.Normal)
             : null;
 
         ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
+        _scrollAnchor?.Update(bounds.Origin, window);
+        bool scrollToBottom = false;
+        if (_scrollHandle is { } scrollHandle)
+        {
+            // Rust's Div::prepaint hands the handle its children's bounds (before this div's scroll).
+            List<Bounds<Pixels>> children = t_childBounds ??= [];
+            children.Clear();
+            foreach (LayoutId child in _childLayouts)
+            {
+                children.Add(window.LayoutBounds(child));
+            }
+            scrollHandle.SetChildren(children);
+            if (_state is not null && IsScrollable)
+            {
+                // Scrolling to an item needs this frame's bounds and overflow (Rust's clamp_scroll_position).
+                scrollHandle.Overflow = new PointOf<Overflow>(_style.Overflow.X, _style.Overflow.Y);
+                scrollHandle.Bounds = bounds;
+                scrollToBottom = scrollHandle.TakeScrollToBottom();
+                scrollHandle.ScrollToActiveItem();
+            }
+        }
         if (_state is not null && _scrollHandle is { } handle)
         {
             _state.ScrollOffset = handle.Offset;
@@ -394,6 +444,10 @@ public partial class Div : Element, IStyled
             // Clamp in case content shrank.
             Point<Pixels> max = MaxScroll(bounds);
             scroll = scroll.Clamp(new Point<Pixels>(-max.X, -max.Y), default);
+            if (scrollToBottom)
+            {
+                scroll = new Point<Pixels>(scroll.X, -max.Y);
+            }
             _state.ScrollOffset = scroll;
             if (_scrollHandle is { } tracked)
             {
@@ -415,9 +469,23 @@ public partial class Div : Element, IStyled
         bool pushedCache = window.PushImageCache(_imageCache);
         try
         {
-            foreach (Element child in _children)
+            if (_prepaintOrder is { } order)
             {
-                child.PrepaintInternal(window, cx);
+                // Rust's with_dynamic_prepaint_order: children prepaint in the order the function gives.
+                foreach (int index in order(window, cx))
+                {
+                    if (index >= 0 && index < _children.Count)
+                    {
+                        _children[index].PrepaintInternal(window, cx);
+                    }
+                }
+            }
+            else
+            {
+                foreach (Element child in _children)
+                {
+                    child.PrepaintInternal(window, cx);
+                }
             }
         }
         finally
@@ -464,6 +532,7 @@ public partial class Div : Element, IStyled
         {
             window.PushDispatchNode(_keyContext, _focusHandle);
             RegisterKeyListeners(window, cx);
+            RegisterKeyboardClick(bounds, window);
         }
         if (HasPaintTimeStyles)
         {
@@ -559,6 +628,15 @@ public partial class Div : Element, IStyled
     private void PaintBackground(Bounds<Pixels> bounds, Window window, out Corners<Pixels> radii)
     {
         ref Style style = ref _style;
+        // Rust's Style::paint: debug_below turns outlines on for this subtree (DebugBelow global, cleared after the border).
+        if (style.DebugBelow)
+        {
+            window.App.DebugBelow = true;
+        }
+        if (style.Debug || window.App.DebugBelow)
+        {
+            window.PaintQuad(PaintQuad.Outline(bounds, Hsla.Red));
+        }
         Pixels rem = window.RemSize;
         Corners<AbsoluteLength> r = style.CornerRadii;
         radii = new Corners<Pixels>(r.TopLeft.ToPixels(rem), r.TopRight.ToPixels(rem), r.BottomRight.ToPixels(rem), r.BottomLeft.ToPixels(rem))
@@ -577,7 +655,7 @@ public partial class Div : Element, IStyled
         }
     }
 
-    /// <summary>Border and debug outline: the part of Rust's <c>Style::paint</c> after the children.</summary>
+    /// <summary>The border: the part of Rust's <c>Style::paint</c> after the children.</summary>
     private void PaintBorder(Bounds<Pixels> bounds, Corners<Pixels> radii, Window window)
     {
         ref Style style = ref _style;
@@ -589,9 +667,9 @@ public partial class Div : Element, IStyled
             Hsla color = style.BorderColor ?? default;
             window.PaintQuad(new PaintQuad(bounds, radii, color with { A = 0 }, widths, color, style.BorderStyle));
         }
-        if (style.Debug)
+        if (style.DebugBelow)
         {
-            window.PaintQuad(PaintQuad.Outline(bounds, Hsla.Red));
+            window.App.DebugBelow = false;
         }
     }
 
@@ -689,21 +767,25 @@ public partial class Div : Element, IStyled
 
         FocusHandle? focus = _focusHandle;
         List<Action<ClickEvent, Window, App>>? clicks = _clickListeners;
+        List<Action<ClickEvent, Window, App>>? auxClicks = _auxClickListeners;
+        bool hasClicks = clicks is not null || auxClicks is not null;
         bool hasActiveStyle = _activeStyle is not null;
-        if (clicks is not null || focus is not null || hasActiveStyle)
+        if (hasClicks || focus is not null || hasActiveStyle)
         {
             // Without an id there's no cross-frame state, so a frame drawn mid-press loses the click (as in GPUI).
             MouseDownEvent? localPending = null;
             window.OnMouseEvent<MouseDownEvent>((e, phase, w, cx) =>
             {
-                if (phase != DispatchPhase.Bubble || e.Button != MouseButton.Left || !hitbox.IsHovered(w))
+                // Non-primary buttons only start clicks for aux-click listeners (Rust's has_aux_click_listeners).
+                if (phase != DispatchPhase.Bubble || (e.Button != MouseButton.Left && auxClicks is null) || !hitbox.IsHovered(w))
                 {
                     return;
                 }
+                bool primary = e.Button == MouseButton.Left;
                 if (state is not null)
                 {
                     state.PendingClick = e;
-                    if (clicks is not null)
+                    if (hasClicks)
                     {
                         // GPUI redraws when a clickable element with an id is pressed and released (its
                         // `window.refresh()` doesn't re-render cached views, so this is an invalidation here).
@@ -713,6 +795,10 @@ public partial class Div : Element, IStyled
                 else
                 {
                     localPending = e;
+                }
+                if (!primary)
+                {
+                    return;
                 }
                 if (focus is not null && !w.DefaultPrevented)
                 {
@@ -744,19 +830,24 @@ public partial class Div : Element, IStyled
                 MouseDownEvent? pendingDown = state is not null ? state.PendingClick : localPending;
                 if (state is not null)
                 {
-                    if (state.PendingClick is not null && clicks is not null)
+                    if (state.PendingClick is not null && hasClicks)
                     {
                         w.Invalidate();
                     }
                     state.PendingClick = null;
                 }
                 localPending = null;
-                if (pendingDown is { } down && e.Button == MouseButton.Left && hitbox.IsHovered(w) && clicks is not null && !cx.HasActiveDrag)
+                if (pendingDown is { } down && hitbox.IsHovered(w) && !cx.HasActiveDrag)
                 {
-                    var click = new ClickEvent(down, e);
-                    foreach (var handler in clicks)
+                    // The left button clicks; right, middle and navigation buttons aux-click (Rust's MouseUp bubble).
+                    List<Action<ClickEvent, Window, App>>? listeners = down.Button == MouseButton.Left ? clicks : auxClicks;
+                    if (listeners is not null)
                     {
-                        handler(click, w, cx);
+                        var click = new ClickEvent(down, e);
+                        foreach (var handler in listeners)
+                        {
+                            handler(click, w, cx);
+                        }
                     }
                 }
             });

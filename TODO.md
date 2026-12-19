@@ -285,11 +285,26 @@ Last updated: 2026-12-19 (Linux container session).
   blur added/removed), display changes when the primary output (largest scale entered) changes. Tests:
   `WindowPlatformApiTests`, Linux `WindowStateTests.MinimizingAndCovering...`, `WindowPropertyTests` (set_app_id),
   Wayland `WaylandSwayTests` (background appearance, display).
+  ✅ Elements: full `ScrollHandle` (`ScrollHandle.cs`: `ScrollToItem`/`ScrollToTopOfItem`/`ScrollToBottom` applied at the
+  next prepaint with that frame's bounds, pending until the child exists; `BoundsForItem`, `ChildrenCount`, `TopItem`/
+  `BottomItem`, `LogicalScrollTop/Bottom`; ported interactivity.rs cases), `ScrollAnchor` + `Div.AnchorScroll` (nested
+  targets, applied on the next frame), keyboard activation (Enter/Space released on the focused element clicks it, unless
+  modified, another key was released or focus moved: `Window.FocusGeneration`; `ClickEvent` now also carries
+  `KeyboardClickEvent`, with Rust's `Position`/`MousePosition`/`ClickCount`/`IsRightClick`/`IsMiddleClick`/
+  `StandardClick`/`FirstFocus`), `OnAuxClick` (right/middle/navigation; mouse clicks now fire for the button that went
+  down, as Rust), `OnDragMove<T>` (`DragMoveEvent<T>`), `OnFileDropExit`, `BlockMouseExceptScroll`,
+  `WithDynamicPrepaintOrder`, `Debug()`/`DebugBelow()` (outline painted before the background, as Rust; the hover text
+  with the element id/source location is not ported), drag cursor styles (`App.ActiveDragCursorStyle`/
+  `SetActiveDragCursorStyle`; a drag's cursor wins over hovered elements), native drags (`Div.ExternalDragPayload<T>`,
+  `ExternalDragPayload.Files`/`FileDragPaths`, `IPlatformWindow.CanStartExternalDrag/StartExternalDrag`: a left drag
+  leaving the viewport is promoted once and suspended, restored as the app's drag when it re-enters its window, and ended
+  by `FileDropPhase.Ended`; Wayland starts a `wl_data_device` drag with `text/uri-list` and reports the end; X11 can't,
+  as in Rust). Tests: `ElementApiTests`, Wayland `WaylandSeatTests.DroppedFiles...` (now through `StartExternalDrag`).
+  Deviation: incoming OS file drags stay `FileDropEvent`s for listeners (Rust turns them into an `ExternalPaths` drag);
+  only a restored native drag is translated to mouse moves and a mouse up.
   ⬜ still missing, core: thermal/power/sleep notifications, schemas for actions, `drop_image`; window: virtual keyboard,
-  native tabs (macOS); elements: scroll handles/anchors (`ScrollHandle`, `scroll_to_item`, `anchor_scroll`), keyboard
-  activation (Enter/Space clicks the focused element), `on_aux_click`, `on_drag_move`, `on_file_drop_exit`,
-  `block_mouse_except_scroll`, `text_ellipsis_middle`, `with_dynamic_prepaint_order`, pressure/touch/back
-  gestures, `debug`/`debug_below`.
+  native tabs (macOS); elements: `text_ellipsis_middle`, pressure/touch/back gestures, uniform child bounds for
+  `UniformList` scroll handles.
 - ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Complex-UI test bed: Zed's `ui` crate was considered but is GPL-3.0-or-later (removed from `.references` pending
   the owner's decision). Don't fetch or port it without that decision.
