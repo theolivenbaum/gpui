@@ -42,7 +42,7 @@ Last updated: 2026-12-19 (Linux container session).
 | Rust crate (`.references/gpui/crates`) | C# project | Status |
 |---|---|---|
 | `gpui_util`, `gpui_shared_string` | `Gpui.Util` (pooled collections, FxHash); strings are `string` | 🟡 |
-| `gpui_scheduler` | `Gpui.Scheduler` (executors, `TestDispatcher` = `TestScheduler` incl. sessions, blocking, determinism checks, pending traces, `MainThreadDispatcher`, pooled timers) | 🟡 dedicated executors ⬜ |
+| `gpui_scheduler` | `Gpui.Scheduler` (executors, `TestDispatcher` = `TestScheduler` incl. sessions, blocking, determinism checks, pending traces, `MainThreadDispatcher`, pooled timers, dedicated executors) | ✅ (dedicated executors: `Dedicated.cs`, below) |
 | `taffy` (dependency) | `Gpui.Layout` (Taffy 0.16.1 flex/block/grid/leaf/out-of-flow, the version GPUI ships; 1449 fixture tests) | ✅ (features GPUI's style can't express: n/a, see Layout) |
 | `gpui` | `Gpui` | 🟡 see below |
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
@@ -112,7 +112,18 @@ Last updated: 2026-12-19 (Linux container session).
   `TestSchedulerParityTests` (ports of `tests.rs`: foreground ordering, randomize order, block/parking/timeouts incl.
   the off-thread deadlock regression, same-session blocking, non-determinism detection, priority scheduling,
   spawn_blocking incl. `spawn_blocking_can_wait_for_test_thread`; mutation-checked). Not ported: waker-drop detection
-  (no wakers in .NET), `spawn_dedicated`/`DedicatedExecutor`, `set_num_cpus`.
+  (no wakers in .NET), `set_num_cpus`.
+  ✅ Dedicated executors (`Gpui.Scheduler/Dedicated.cs`, gpui_scheduler's `spawn_dedicated`/`DedicatedBuilder`/
+  `DedicatedExecutor`, `ThreadPriority`): `BackgroundExecutor`/`ForegroundExecutor.Dedicated().Name(..).Priority(..)
+  .Spawn(executor => …)` / `.Executor()`, `SpawnDedicated`, `SpawnDedicatedWithPriority`, `DedicatedExecutor()`. The
+  work gets a `ForegroundExecutor` pinned to its session. Real dispatchers run the session on its own thread
+  (`IDispatcher.SpawnDedicatedThread`, named `spawn_dedicated session N` by default; `ThreadPriority.High` → highest
+  .NET priority, the rest default as on Linux in Rust), which exits once every task spawned on the session has
+  completed (detached children included) and a live `DedicatedExecutor` handle keeps it; the test dispatcher runs it
+  as a fresh session on its loop (deterministic per seed). Disposing (or collecting) a `DedicatedExecutor` cancels its
+  queued and later spawns. Not ported: cancel-on-drop of the root task (.NET tasks have no drop). Tests:
+  `DedicatedExecutorTests` (ports of the `tests.rs` dedicated tests and gpui's `platform_scheduler.rs` thread tests;
+  mutation-checked).
   ✅ `#[gpui::property_test]`: `GpuiTest.Property(strategy, (cx, input) => …)` over a proptest port
   (`Testing/PropertyTest.cs`: `Strategy.Range/RangeInclusive/Bool/UInt64/Index/Just/Select/Vec/Tuple`, `Map`,
   `NoShrink`; value trees with proptest's binary-search integer shrinking, vec element removal then element shrinking,

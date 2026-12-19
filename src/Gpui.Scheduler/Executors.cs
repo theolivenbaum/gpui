@@ -16,18 +16,21 @@ public sealed class DispatcherSynchronizationContext : SynchronizationContext
     private readonly ExecutorKind _kind;
     private readonly Priority _priority;
     private readonly SessionId _session;
+    private readonly DedicatedThread? _thread;
 
-    internal DispatcherSynchronizationContext(IDispatcher dispatcher, ExecutorKind kind, Priority priority, SessionId session)
+    internal DispatcherSynchronizationContext(IDispatcher dispatcher, ExecutorKind kind, Priority priority, SessionId session, DedicatedThread? thread)
     {
         _dispatcher = dispatcher;
         _kind = kind;
         _priority = priority;
         _session = session;
+        _thread = thread;
     }
 
-    public override void Post(SendOrPostCallback d, object? state)
+    public override void Post(SendOrPostCallback d, object? state) => Queue(new Runnable(s_invoke, (d, state, this)));
+
+    internal void Queue(Runnable runnable)
     {
-        var runnable = new Runnable(s_invoke, (d, state, this));
         switch (_kind)
         {
             case ExecutorKind.Foreground:
@@ -35,6 +38,9 @@ public sealed class DispatcherSynchronizationContext : SynchronizationContext
                 break;
             case ExecutorKind.Background:
                 _dispatcher.Dispatch(runnable, _priority);
+                break;
+            case ExecutorKind.Dedicated:
+                _thread!.Post(runnable);
                 break;
         }
     }
@@ -77,45 +83,27 @@ internal enum ExecutorKind : byte
 {
     Foreground,
     Background,
+    /// <summary>A dedicated session's own thread (<see cref="DedicatedThread"/>).</summary>
+    Dedicated,
 }
 
 /// <summary>Schedules <see cref="Task"/>s onto a dispatcher with the matching synchronization context.</summary>
 internal sealed class DispatcherTaskScheduler : TaskScheduler
 {
-    private readonly IDispatcher _dispatcher;
-    private readonly ExecutorKind _kind;
-    private readonly Priority _priority;
-    private readonly SessionId _session;
     private readonly DispatcherSynchronizationContext _context;
     private readonly Action<object?> _execute;
     private readonly Action<object?> _tryExecute;
 
-    public DispatcherTaskScheduler(IDispatcher dispatcher, ExecutorKind kind, Priority priority, SessionId session = default)
+    public DispatcherTaskScheduler(IDispatcher dispatcher, ExecutorKind kind, Priority priority, SessionId session = default, DedicatedThread? thread = null)
     {
-        _dispatcher = dispatcher;
-        _kind = kind;
-        _priority = priority;
-        _session = session;
-        _context = new DispatcherSynchronizationContext(dispatcher, kind, priority, session);
+        _context = new DispatcherSynchronizationContext(dispatcher, kind, priority, session, thread);
         _tryExecute = state => TryExecuteTask((Task)state!);
         _execute = state => _context.RunInline(_tryExecute, state);
     }
 
     public DispatcherSynchronizationContext Context => _context;
 
-    protected override void QueueTask(Task task)
-    {
-        var runnable = new Runnable(_execute, task);
-        switch (_kind)
-        {
-            case ExecutorKind.Foreground:
-                _dispatcher.DispatchOnMainThread(runnable, _priority, _session);
-                break;
-            case ExecutorKind.Background:
-                _dispatcher.Dispatch(runnable, _priority);
-                break;
-        }
-    }
+    protected override void QueueTask(Task task) => _context.Queue(new Runnable(_execute, task));
 
     protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => false;
 
@@ -146,6 +134,19 @@ public sealed class ForegroundExecutor
         _factory = new TaskFactory(CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskContinuationOptions.None, _scheduler);
     }
 
+    /// <summary>The executor of a dedicated session on a real dispatcher: its work runs on <paramref name="thread"/>.</summary>
+    internal ForegroundExecutor(IDispatcher dispatcher, DedicatedThread thread)
+    {
+        Dispatcher = dispatcher;
+        Session = dispatcher.AllocateSessionId();
+        DedicatedThread = thread;
+        _scheduler = new DispatcherTaskScheduler(dispatcher, ExecutorKind.Dedicated, Priority.Medium, Session, thread);
+        _factory = new TaskFactory(CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskContinuationOptions.None, _scheduler);
+    }
+
+    /// <summary>The thread of a dedicated session (<see cref="BackgroundExecutor.SpawnDedicated{T}"/>), null otherwise.</summary>
+    internal DedicatedThread? DedicatedThread { get; }
+
     public IDispatcher Dispatcher { get; }
 
     /// <summary>The foreground session this executor queues work in.</summary>
@@ -157,9 +158,30 @@ public sealed class ForegroundExecutor
 
     public TaskScheduler TaskScheduler => _scheduler;
 
-    public Task Spawn(Func<Task> work) => PendingTraces.Track(Dispatcher, _factory.StartNew(work).Unwrap());
+    public Task Spawn(Func<Task> work) => PendingTraces.Track(Dispatcher, KeepDedicatedThread(_factory.StartNew(work).Unwrap()));
 
-    public Task<T> Spawn<T>(Func<Task<T>> work) => PendingTraces.Track(Dispatcher, _factory.StartNew(work).Unwrap());
+    public Task<T> Spawn<T>(Func<Task<T>> work) => PendingTraces.Track(Dispatcher, KeepDedicatedThread(_factory.StartNew(work).Unwrap()));
+
+    // A dedicated thread stays until every task spawned on it has completed (detached children included).
+    private TTask KeepDedicatedThread<TTask>(TTask task) where TTask : Task
+    {
+        if (DedicatedThread is { } thread && !task.IsCompleted)
+        {
+            thread.BeginWork();
+            task.ContinueWith(static (_, state) => ((DedicatedThread)state!).EndWork(), thread, CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+        return task;
+    }
+
+    /// <summary>Configures work on a dedicated thread, or a fresh session in tests (gpui_scheduler's <c>LocalExecutor::dedicated</c>).</summary>
+    public DedicatedBuilder Dedicated() => new(Dispatcher);
+
+    /// <inheritdoc cref="DedicatedBuilder.Spawn{T}(Func{ForegroundExecutor, Task{T}})"/>
+    public Task<T> SpawnDedicated<T>(Func<ForegroundExecutor, Task<T>> work) => Dedicated().Spawn(work);
+
+    /// <inheritdoc cref="DedicatedBuilder.Spawn(Func{ForegroundExecutor, Task})"/>
+    public Task SpawnDedicated(Func<ForegroundExecutor, Task> work) => Dedicated().Spawn(work);
 
     private TestDispatcher TestDispatcher =>
         Dispatcher as TestDispatcher ?? throw new InvalidOperationException("This method can only be called on a test executor.");
@@ -214,8 +236,17 @@ public sealed class ForegroundExecutor
     }
 
     /// <summary>Queues a synchronous callback on the main thread.</summary>
-    public void Post(Action<object?> callback, object? state) =>
-        Dispatcher.DispatchOnMainThread(new Runnable(s => _scheduler.Context.RunInline(callback, s), state), Priority.Medium);
+    public void Post(Action<object?> callback, object? state)
+    {
+        if (DedicatedThread is null)
+        {
+            Dispatcher.DispatchOnMainThread(new Runnable(s => _scheduler.Context.RunInline(callback, s), state), Priority.Medium);
+        }
+        else
+        {
+            _scheduler.Context.Queue(new Runnable(s => _scheduler.Context.RunInline(callback, s), state));
+        }
+    }
 
     /// <summary>Completes after <paramref name="delay"/> of dispatcher time (virtual in tests).</summary>
     public ValueTask Timer(TimeSpan delay) => TimerSource.Start(Dispatcher, delay);
@@ -252,6 +283,29 @@ public sealed class BackgroundExecutor
 
     public Task<T> Spawn<T>(Func<Task<T>> work, Priority priority = Priority.Medium) =>
         PendingTraces.Track(Dispatcher, _factories[(int)priority].StartNew(work).Unwrap());
+
+    /// <summary>Configures work on a dedicated thread, or a fresh session in tests (gpui's <c>BackgroundExecutor::dedicated</c>).</summary>
+    public DedicatedBuilder Dedicated() => new(Dispatcher);
+
+    /// <inheritdoc cref="DedicatedBuilder.Spawn{T}(Func{ForegroundExecutor, Task{T}})"/>
+    public Task<T> SpawnDedicated<T>(Func<ForegroundExecutor, Task<T>> work) => Dedicated().Spawn(work);
+
+    /// <inheritdoc cref="DedicatedBuilder.Spawn(Func{ForegroundExecutor, Task})"/>
+    public Task SpawnDedicated(Func<ForegroundExecutor, Task> work) => Dedicated().Spawn(work);
+
+    /// <summary>Like <see cref="SpawnDedicated{T}"/>, requesting an OS scheduling priority (Rust's <c>spawn_dedicated_with_priority</c>).</summary>
+    public Task<T> SpawnDedicatedWithPriority<T>(ThreadPriority priority, Func<ForegroundExecutor, Task<T>> work) =>
+        Dedicated().Priority(priority).Spawn(work);
+
+    /// <inheritdoc cref="SpawnDedicatedWithPriority{T}"/>
+    public Task SpawnDedicatedWithPriority(ThreadPriority priority, Func<ForegroundExecutor, Task> work) =>
+        Dedicated().Priority(priority).Spawn(work);
+
+    /// <summary>
+    /// Starts a dedicated session shared by everything spawned on the returned executor (gpui's
+    /// <c>dedicated_executor</c>). For a single task or a named thread, use <see cref="Dedicated"/>.
+    /// </summary>
+    public DedicatedExecutor DedicatedExecutor() => Dedicated().Executor();
 
     /// <summary>Runs CPU-bound synchronous work in the background.</summary>
     public Task<T> Run<T>(Func<T> work, Priority priority = Priority.Medium) =>
