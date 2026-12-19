@@ -318,6 +318,14 @@ internal sealed unsafe class X11Window : IPlatformWindow
     /// </summary>
     public bool IsSubpixelRenderingSupported => _vulkan?.SupportsSubpixelRendering ?? true;
 
+    /// <summary>
+    /// What renders the window (Rust's <c>gpu_specs</c>): the Vulkan device, or GPUI's software renderer (software
+    /// emulated by definition; Rust has no software renderer to report).
+    /// </summary>
+    public GpuSpecs? GpuSpecs => _vulkan?.GpuSpecs ?? SoftwareRendererSpecs;
+
+    internal static readonly GpuSpecs SoftwareRendererSpecs = new(true, "GPUI software renderer", "Gpui.Renderer.Software", "");
+
     // ---- Window management ---------------------------------------------------------------------
 
     private Gpui.Platform.Linux.Accessibility.AtSpiWindow? _a11y;
@@ -1560,6 +1568,17 @@ internal sealed unsafe class X11Window : IPlatformWindow
         Dispatch(new KeyUpEvent(X11Keys.Keystroke(keysym, text, keycode, Modifiers)));
     }
 
+    public Capslock Capslock => _platform.Capslock;
+
+    /// <summary>Caps Lock toggled (an XKB state notification): GPUI hears it as a modifiers change, as in Rust.</summary>
+    internal void OnCapslockChanged(Capslock capslock)
+    {
+        if (!IsBlocked)
+        {
+            Dispatch(new ModifiersChangedEvent(Modifiers, capslock));
+        }
+    }
+
     /// <summary>Key events carry the state before the key; apply the key's own modifier.</summary>
     private void UpdateModifiers(nuint keysym, uint stateBefore, bool pressed)
     {
@@ -1569,7 +1588,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         Modifiers = after;
         if (after != before)
         {
-            Dispatch(new ModifiersChangedEvent(after));
+            Dispatch(new ModifiersChangedEvent(after, _platform.Capslock));
         }
     }
 

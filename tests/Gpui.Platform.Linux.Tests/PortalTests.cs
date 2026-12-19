@@ -378,6 +378,8 @@ public sealed class X11PortalTests(XvfbFixture xvfb, DBusDaemonFixture dbus) : I
         var window = app.OpenWindow(() => new GlyphsView(), new WindowOptions { WindowBounds = WindowBounds.Windowed(new Bounds<Pixels>(new Point<Pixels>(0, 0), new Size<Pixels>(240, 60))) });
         // The software renderer blends per channel, so the window supports subpixel text (as Rust's GPU windows do).
         Assert.True(app.Invoke(a => window.X11(a).IsSubpixelRenderingSupported));
+        // Rust's gpu_specs: the software renderer is software emulated.
+        Assert.True(app.Invoke(a => window.Window(a).GpuSpecs!.IsSoftwareEmulated));
         app.WaitUntil(_ => app.Platform.TextSystem.RecommendedRenderingMode(default, Px(24)) == TextRenderingMode.Grayscale, "the portal's grayscale mode was read");
         app.WaitUntil(a => window.Window(a).RenderedScene.MonochromeSprites.Count > 0 && window.Window(a).RenderedScene.SubpixelSprites.Count == 0, "the text is grayscale");
         int frame = window.FrameCount;

@@ -167,7 +167,11 @@ public sealed record KeyDownEvent(Keystroke Keystroke, bool IsHeld = false) : Pl
 
 public sealed record KeyUpEvent(Keystroke Keystroke) : PlatformInput;
 
-public sealed record ModifiersChangedEvent(Modifiers Modifiers) : PlatformInput;
+/// <summary>The state of the capslock key (Rust's <c>Capslock</c>).</summary>
+public readonly record struct Capslock(bool On);
+
+/// <summary>The modifier keys or capslock changed (Rust's <c>ModifiersChangedEvent</c>).</summary>
+public sealed record ModifiersChangedEvent(Modifiers Modifiers, Capslock Capslock = default) : PlatformInput;
 
 public abstract record MouseEvent(Point<Pixels> Position, Modifiers Modifiers) : PlatformInput;
 

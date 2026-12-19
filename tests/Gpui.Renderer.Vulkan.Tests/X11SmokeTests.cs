@@ -320,6 +320,16 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
             try
             {
                 Assert.IsType<VulkanAtlas>(window.SpriteAtlas);
+                // Rust's gpu_specs, from the adapter: lavapipe is a CPU device with driver properties.
+                GpuSpecs specs = Assert.IsType<GpuSpecs>(window.GpuSpecs);
+                VulkanDevice device = vulkan.Require();
+                Assert.Equal((device.DeviceType == Gpui.Renderer.Vulkan.Interop.VkPhysicalDeviceType.Cpu, device.DeviceName), (specs.IsSoftwareEmulated, specs.DeviceName));
+                Assert.Equal(device.DriverName, specs.DriverName);
+                if (device.DeviceName.Contains("llvmpipe", StringComparison.Ordinal))
+                {
+                    Assert.True(specs.IsSoftwareEmulated);
+                    Assert.False(string.IsNullOrEmpty(specs.DriverName), "lavapipe reports its driver name (Vulkan 1.2+)");
+                }
                 // A glyph-free scene drawn through the window's Draw (the path GPUI's Window uses).
                 var scene = new Scene();
                 scene.Insert(new Quad { Bounds = Rect(0, 0, 120, 90), ContentMask = Mask(120, 90), Background = Rgb(0x00ff00) });

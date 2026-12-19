@@ -53,6 +53,12 @@ public sealed unsafe class VulkanDevice : IDisposable
 
     public VkPhysicalDeviceType DeviceType { get; }
 
+    /// <summary>The driver's name (Vulkan 1.2 driver properties; "" before 1.2), as wgpu's adapter <c>driver</c>.</summary>
+    public string DriverName { get; } = "";
+
+    /// <summary>The driver's version information (as wgpu's adapter <c>driver_info</c>; "" before 1.2).</summary>
+    public string DriverInfo { get; } = "";
+
     public uint MaxImageDimension2D { get; }
 
     /// <summary>Instance extensions that were enabled.</summary>
@@ -92,6 +98,18 @@ public sealed unsafe class VulkanDevice : IDisposable
         InstanceExtensions = instanceExtensions;
         ValidationEnabled = validation;
         DeviceName = Utf8(props->DeviceName, 256);
+        if (props->ApiVersion >= VkConst.ApiVersion12 && instanceApi.GetPhysicalDeviceProperties2 != null)
+        {
+            VkPhysicalDeviceDriverProperties driver = default;
+            driver.SType = VkStructureType.PhysicalDeviceDriverProperties;
+            VkPhysicalDeviceProperties2 properties2 = default;
+            properties2.SType = VkStructureType.PhysicalDeviceProperties2;
+            properties2.PNext = &driver;
+            // SAFETY: both structs live on the stack for the call; the device is Vulkan 1.2, which has driver properties.
+            instanceApi.GetPhysicalDeviceProperties2(physical, &properties2);
+            DriverName = Utf8(driver.DriverName, 256);
+            DriverInfo = Utf8(driver.DriverInfo, 256);
+        }
         DeviceType = props->DeviceType;
         MaxImageDimension2D = props->MaxImageDimension2D;
         if (validation && instanceApi.CreateDebugUtilsMessengerExt != null)

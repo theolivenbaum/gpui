@@ -97,3 +97,43 @@ public class DisplayObservationTests
         public IIntoElement Render(Window window, Context<Empty> cx) => Div();
     }
 }
+
+/// <summary>Rust's <c>Window::capslock</c>: taken from modifier changes and, on activation, from the platform window.</summary>
+public class CapslockTests
+{
+    private sealed class Empty : IRender<Empty>
+    {
+        public IIntoElement Render(Window window, Context<Empty> cx) => Div();
+    }
+
+    [Fact]
+    public void TheWindowFollowsModifierChanges()
+    {
+        var cx = new TestAppContext(0);
+        TestWindowHandle<Empty> window = cx.OpenWindow((_, app) => app.New(() => new Empty()));
+        Assert.False(window.Window.Capslock.On);
+        cx.Update(_ => window.Window.DispatchEvent(new ModifiersChangedEvent(Modifiers.Shift, new Capslock(true))));
+        Assert.True(window.Window.Capslock.On);
+        Assert.Equal(Modifiers.Shift, window.Window.Modifiers);
+        cx.Update(_ => window.Window.DispatchEvent(new ModifiersChangedEvent(Modifiers.None)));
+        Assert.False(window.Window.Capslock.On);
+    }
+}
+
+/// <summary>Rust's <c>platform_info</c> and <c>path_for_auxiliary_executable</c>.</summary>
+public class PlatformInfoTests
+{
+    [Fact]
+    public void PlatformInfoAndAuxiliaryExecutables()
+    {
+        var cx = new TestAppContext(0);
+        PlatformInfo info = cx.Update(app => app.PlatformInfo);
+        Assert.Equal(PlatformTarget.Native, info.Target);
+        Assert.Equal(OperatingSystem.IsLinux() ? OperatingSystemKind.Linux : info.Os, info.Os);
+        string helper = cx.Update(app => app.PathForAuxiliaryExecutable("helper"));
+        Assert.Equal(Path.GetDirectoryName(Environment.ProcessPath), Path.GetDirectoryName(helper));
+        Assert.Equal(OperatingSystem.IsWindows() ? "helper.exe" : "helper", Path.GetFileName(helper));
+        Assert.Throws<ArgumentException>(() => cx.Update(app => app.PathForAuxiliaryExecutable("../escape")));
+        Assert.Throws<ArgumentException>(() => cx.Update(app => app.PathForAuxiliaryExecutable("")));
+    }
+}

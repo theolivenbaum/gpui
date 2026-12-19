@@ -555,6 +555,10 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     private const int XkbNewKeyboardNotify = 0, XkbMapNotify = 1, XkbStateNotify = 2;
     private const uint XkbGroupStateMasks = 0xF0; // XkbGroupState|GroupBase|GroupLatch|GroupLock
+    private const uint XkbModifierStateMask = 0x1;
+
+    /// <summary>The keyboard's Caps Lock state, from XKB state notifications.</summary>
+    internal Capslock Capslock { get; private set; }
 
     /// <summary>The XKB event code, or -1 without XKB.</summary>
     internal int XkbEventBase { get; private set; } = -1;
@@ -588,6 +592,19 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     /// </summary>
     private void HandleXkbEvent(in XEvent evt)
     {
+        if (evt.XkbType == XkbStateNotify && (evt.XkbChanged & XkbModifierStateMask) != 0)
+        {
+            // Caps Lock is the core Lock modifier, effective mods as Rust's `capslock_from_xkb`.
+            var capslock = new Capslock((evt.XkbMods & Xlib.LockMask) != 0);
+            if (capslock != Capslock)
+            {
+                Capslock = capslock;
+                if (FocusedWindow is { } focused)
+                {
+                    focused.OnCapslockChanged(capslock);
+                }
+            }
+        }
         if (evt.XkbType == XkbStateNotify && (evt.XkbChanged & XkbGroupStateMasks) == 0)
         {
             return;

@@ -1539,17 +1539,22 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         return keystroke;
     }
 
+    private Capslock _capslock;
+
     internal void OnModifiers(uint serial, uint depressed, uint latched, uint locked, uint group)
     {
         uint oldLayout = _keyboard.LayoutIndex;
         Modifiers modifiers = _keyboard.UpdateMask(depressed, latched, locked, group);
-        if (modifiers != _modifiers)
+        Capslock capslock = _keyboard.Capslock;
+        if (modifiers != _modifiers || capslock != _capslock)
         {
             _modifiers = modifiers;
+            _capslock = capslock;
             if (_keyboardWindow is { } window)
             {
                 window.Modifiers = modifiers;
-                EnqueueInput(window, new ModifiersChangedEvent(modifiers));
+                window.Capslock = capslock;
+                EnqueueInput(window, new ModifiersChangedEvent(modifiers, capslock));
             }
         }
         if (_keyboard.LayoutIndex != oldLayout)

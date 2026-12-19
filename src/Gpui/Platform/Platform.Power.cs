@@ -79,9 +79,71 @@ public abstract record DisplayEvent
     public sealed record Changed(DisplayId Id, DisplayChanges Changes) : DisplayEvent;
 }
 
+/// <summary>The host operating system (Rust's <c>OperatingSystem</c>).</summary>
+public enum OperatingSystemKind : byte
+{
+    Mac,
+    Windows,
+    Linux,
+    FreeBsd,
+    Ios,
+    Android,
+    Unknown,
+}
+
+/// <summary>How the application is delivered (Rust's <c>PlatformTarget</c>).</summary>
+public enum PlatformTarget : byte
+{
+    /// <summary>A native application, including headless execution.</summary>
+    Native,
+
+    /// <summary>An application running in a browser.</summary>
+    Web,
+}
+
+/// <summary>The host operating system and the kind of application (Rust's <c>PlatformInfo</c>).</summary>
+public readonly record struct PlatformInfo(OperatingSystemKind Os, PlatformTarget Target)
+{
+    public bool IsMac => Os == OperatingSystemKind.Mac;
+
+    /// <summary>This process's operating system, natively.</summary>
+    public static PlatformInfo Current => new(
+        System.OperatingSystem.IsMacOS() ? OperatingSystemKind.Mac
+        : System.OperatingSystem.IsWindows() ? OperatingSystemKind.Windows
+        : System.OperatingSystem.IsLinux() ? OperatingSystemKind.Linux
+        : System.OperatingSystem.IsFreeBSD() ? OperatingSystemKind.FreeBsd
+        : System.OperatingSystem.IsIOS() ? OperatingSystemKind.Ios
+        : System.OperatingSystem.IsAndroid() ? OperatingSystemKind.Android
+        : OperatingSystemKind.Unknown,
+        PlatformTarget.Native);
+}
+
 // Power, thermal and sleep notifications from platform.rs's `Platform` trait, with Rust's defaults.
 public partial interface IPlatform
 {
+    /// <summary>The host operating system and application target (Rust's <c>platform_info</c>).</summary>
+    PlatformInfo PlatformInfo => PlatformInfo.Current;
+
+    /// <summary>
+    /// A helper executable beside the running one, not checked for existence (Rust's
+    /// <c>path_for_auxiliary_executable</c> on Linux/Windows: <c>sibling_executable</c>; Windows adds <c>.exe</c>).
+    /// Throws for a name that isn't a bare file name.
+    /// </summary>
+    string PathForAuxiliaryExecutable(string name)
+    {
+        if (name.Length == 0 || Path.GetFileName(name) != name || name.Contains('\0', StringComparison.Ordinal)
+            || (System.OperatingSystem.IsWindows() && name.Contains(':', StringComparison.Ordinal)))
+        {
+            throw new ArgumentException($"expected an executable filename, got \"{name}\"", nameof(name));
+        }
+        string directory = Path.GetDirectoryName(Environment.ProcessPath) ?? System.AppContext.BaseDirectory;
+        if (System.OperatingSystem.IsWindows() && !name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            name += ".exe";
+        }
+        return Path.Combine(directory, name);
+    }
+
     /// <summary>Registers the callback invoked when displays may have been connected, removed or changed (Rust's <c>on_displays_changed</c>).</summary>
     void OnDisplaysChanged(Action callback)
     {

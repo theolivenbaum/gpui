@@ -44,6 +44,7 @@ public sealed partial class Window : IDisposable
         ViewportSize = PlatformWindow.ContentSize;
         MousePosition = PlatformWindow.MousePosition;
         Modifiers = PlatformWindow.Modifiers;
+        Capslock = PlatformWindow.Capslock;
         IsActive = PlatformWindow.IsActive;
         HookPlatformCallbacks();
         if (options.Titlebar?.Title is { } title)
@@ -86,6 +87,9 @@ public sealed partial class Window : IDisposable
     public Point<Pixels> MousePosition { get; private set; }
 
     public Modifiers Modifiers { get; private set; }
+
+    /// <summary>The capslock state (Rust's <c>capslock</c>): from modifier changes, and the platform's when the window activates.</summary>
+    public Capslock Capslock { get; private set; }
 
     public bool IsActive { get; private set; }
 

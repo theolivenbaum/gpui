@@ -385,6 +385,17 @@ Last updated: 2026-12-19 (Linux container session).
   after an output's `done` and when a complete output's global leaves (`wl_output.mode` refresh in mHz → interval);
   `LinuxPlatform` reports after a mode switch; X11 reports nothing, as Rust. Tests: `DisplayObservationTests`, Sway
   `WaylandDisplayEventTests` (create_output, mode change, unplug; mutation-checked).
+  ✅ More of the platform diff (Linux `impl Platform`/`impl PlatformWindow` against the port, 2026-12): `Capslock` (in
+  `ModifiersChangedEvent`, `Window.Capslock`, `IPlatformWindow.Capslock`; X11 from XKB state notifications' effective
+  Lock, Wayland from `xkb_state` (`capslock_from_xkb`); E2E `KeyboardTests.CapsLockIsReportedWithTheModifiers` under Xvfb,
+  Wayland translation test), `Window.GpuSpecs`/`GpuSpecs` (Vulkan: device name, CPU device type, Vulkan 1.2 driver
+  name/info, wgpu's adapter fields; the software renderer reports itself as software emulated), `Window.SetClientCornerRadii`
+  (Wayland: the ext-background-effect blur region is the inset window area with rounded corners, a port of
+  `add_rounded_rect` and its tests; 🧪 no compositor here has the protocol), `App.PlatformInfo` (`OperatingSystemKind`,
+  `PlatformTarget`), `App.PathForAuxiliaryExecutable` (Rust's `sibling_executable`). n/a on Linux: `add_recent_document`
+  (no-op there), `on_reopen` (stored, never called off macOS). ⬜ `set_clipboard_image_preferences`: upstream's
+  open-ended `ImageFormat` (TIFF/ICO/PNM, any MIME type) with `ClipboardImagePreferences` ranking the offered formats;
+  the port's `ImageFormat` is the older closed enum, so this needs that redesign first.
   ⬜ still missing, core: schemas for actions, `drop_image`; window: virtual keyboard,
   native tabs (macOS); elements: `text_ellipsis_middle`, pressure/touch/back gestures, uniform child bounds for
   `UniformList` scroll handles.

@@ -119,6 +119,12 @@ public sealed partial class App
         }
     }
 
+    /// <summary>The host operating system and application target the platform reports (Rust's <c>platform_info</c>).</summary>
+    public PlatformInfo PlatformInfo => PlatformCore.PlatformInfo;
+
+    /// <summary>A helper executable beside the running one, not checked for existence (Rust's <c>path_for_auxiliary_executable</c>).</summary>
+    public string PathForAuxiliaryExecutable(string name) => PlatformCore.PathForAuxiliaryExecutable(name);
+
     /// <summary>Prevents App Nap-style throttling while the guard is held; doesn't prevent idle sleep (Rust's <c>prevent_app_nap</c>).</summary>
     public ActivityGuard PreventAppNap(string reason) => PlatformCore.PreventAppNap(reason);
 

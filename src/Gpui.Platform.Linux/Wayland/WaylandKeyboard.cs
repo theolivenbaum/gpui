@@ -230,8 +230,12 @@ internal sealed unsafe class WaylandKeyboard : IDisposable
         }
         Xkb.xkb_state_update_mask(_state, depressed, latched, locked, 0, 0, group);
         Modifiers = ReadModifiers();
+        Capslock = new Capslock(ModActive("Lock"u8));
         return Modifiers;
     }
+
+    /// <summary>Whether Caps Lock is effective (Rust's <c>capslock_from_xkb</c>: <c>XKB_MOD_NAME_CAPS</c>, effective mods).</summary>
+    public Capslock Capslock { get; private set; }
 
     /// <summary>Feeds a key press or release into the state directly (tests; compositors send masks instead).</summary>
     public Modifiers UpdateKey(uint evdevKey, bool pressed)
@@ -240,6 +244,7 @@ internal sealed unsafe class WaylandKeyboard : IDisposable
         {
             Xkb.xkb_state_update_key(_state, evdevKey + MinKeycode, pressed ? Xkb.KeyDown : Xkb.KeyUp);
             Modifiers = ReadModifiers();
+            Capslock = new Capslock(ModActive("Lock"u8));
         }
         return Modifiers;
     }

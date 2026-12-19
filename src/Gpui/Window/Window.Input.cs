@@ -36,6 +36,7 @@ public sealed partial class Window
         callbacks.ActiveStatusChange = active =>
         {
             IsActive = active;
+            Capslock = PlatformWindow.Capslock;
             Refresh();
             NotifyObservers(_activationObservers);
         };
@@ -139,6 +140,7 @@ public sealed partial class Window
                 break;
             case ModifiersChangedEvent changed:
                 Modifiers = changed.Modifiers;
+                Capslock = changed.Capslock;
                 DispatchKeyEvent(changed);
                 break;
             default:

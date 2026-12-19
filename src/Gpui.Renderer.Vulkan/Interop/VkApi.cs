@@ -87,6 +87,7 @@ internal sealed unsafe class VkInstanceApi
     public delegate* unmanaged<VkInstance, uint*, VkPhysicalDevice*, VkResult> EnumeratePhysicalDevices;
     public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties*, void> GetPhysicalDeviceProperties;
     public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceFeatures*, void> GetPhysicalDeviceFeatures;
+    public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties2*, void> GetPhysicalDeviceProperties2;
     public delegate* unmanaged<VkPhysicalDevice, uint*, VkQueueFamilyProperties*, void> GetPhysicalDeviceQueueFamilyProperties;
     public delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceMemoryProperties*, void> GetPhysicalDeviceMemoryProperties;
     public delegate* unmanaged<VkPhysicalDevice, byte*, uint*, VkExtensionProperties*, VkResult> EnumerateDeviceExtensionProperties;
@@ -118,6 +119,7 @@ internal sealed unsafe class VkInstanceApi
         EnumeratePhysicalDevices = (delegate* unmanaged<VkInstance, uint*, VkPhysicalDevice*, VkResult>)Require(i, "vkEnumeratePhysicalDevices");
         GetPhysicalDeviceProperties = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties*, void>)Require(i, "vkGetPhysicalDeviceProperties");
         GetPhysicalDeviceFeatures = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceFeatures*, void>)Require(i, "vkGetPhysicalDeviceFeatures");
+        GetPhysicalDeviceProperties2 = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceProperties2*, void>)VkLoader.Load(i, "vkGetPhysicalDeviceProperties2");
         GetPhysicalDeviceQueueFamilyProperties = (delegate* unmanaged<VkPhysicalDevice, uint*, VkQueueFamilyProperties*, void>)Require(i, "vkGetPhysicalDeviceQueueFamilyProperties");
         GetPhysicalDeviceMemoryProperties = (delegate* unmanaged<VkPhysicalDevice, VkPhysicalDeviceMemoryProperties*, void>)Require(i, "vkGetPhysicalDeviceMemoryProperties");
         EnumerateDeviceExtensionProperties = (delegate* unmanaged<VkPhysicalDevice, byte*, uint*, VkExtensionProperties*, VkResult>)Require(i, "vkEnumerateDeviceExtensionProperties");

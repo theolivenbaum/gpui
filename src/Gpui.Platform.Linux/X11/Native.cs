@@ -243,6 +243,9 @@ internal struct XEvent
     [FieldOffset(40)] public int XkbType;
     [FieldOffset(48)] public uint XkbChanged;
 
+    // XkbStateNotifyEvent: the effective modifier mask (`mods`).
+    [FieldOffset(68)] public uint XkbMods;
+
     // XGenericEventCookie
     [FieldOffset(32)] public int CookieExtension;
     [FieldOffset(36)] public int CookieEvType;

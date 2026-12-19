@@ -59,7 +59,6 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
     private WindowBackgroundAppearance _background;
     private nint _kdeBlur;
     private nint _backgroundEffect;
-    private Size<Pixels> _blurSize;
     private readonly List<nint> _activationTokens = [];
     private nint _layerSurface;
     private readonly Gpui.LayerShell.Anchor _layerAnchor;
@@ -537,6 +536,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
 
     public Modifiers Modifiers { get; internal set; }
 
+    public Capslock Capslock { get; internal set; }
+
     public bool IsActive { get; internal set; }
 
     public bool IsHovered { get; internal set; }
@@ -671,6 +672,75 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
         RequestFrame();
     }
 
+    private (int X, int Y, int Width, int Height) _blurArea;
+    private Corners<Pixels> _blurRadii;
+    private Corners<Pixels> _clientCornerRadii;
+
+    /// <summary>The rectangles of the last blur region sent (tests).</summary>
+    internal List<(int X, int Y, int Width, int Height)> BlurRegion { get; } = [];
+
+    /// <summary>
+    /// The corner radii the app draws its window with, so the blur matches the window's shape (Rust's
+    /// <c>set_client_corner_radii</c>; Wayland only).
+    /// </summary>
+    public void SetClientCornerRadii(Corners<Pixels> radii)
+    {
+        if (radii != _clientCornerRadii)
+        {
+            _clientCornerRadii = radii;
+            UpdateBlur();
+            RequestFrame();
+        }
+    }
+
+    /// <summary>
+    /// Covers <paramref name="area"/> with its corners rounded by <paramref name="radii"/> (clamped to half the area) in
+    /// one-pixel rows for the corners and one rectangle between them, as Rust's <c>add_rounded_rect</c>: a corner row is
+    /// inset by the pixels whose centers lie outside the circle.
+    /// </summary>
+    internal static void AddRoundedRect((int X, int Y, int Width, int Height) area, Corners<Pixels> radii, Action<int, int, int, int> addRectangle)
+    {
+        if (area.Width <= 0 || area.Height <= 0)
+        {
+            return;
+        }
+        int Clamp(Pixels radius) => Math.Min(Math.Min(Math.Max((int)radius.Value, 0), area.Width / 2), area.Height / 2);
+        int topLeft = Clamp(radii.TopLeft), topRight = Clamp(radii.TopRight);
+        int bottomLeft = Clamp(radii.BottomLeft), bottomRight = Clamp(radii.BottomRight);
+        static int CornerInset(int radius, int row)
+        {
+            if (row >= radius)
+            {
+                return 0;
+            }
+            double y = radius - (row + 0.5);
+            double x = Math.Sqrt(((double)radius * radius) - (y * y));
+            return (int)Math.Ceiling(radius - x - 0.5);
+        }
+        foreach ((int leftRadius, int rightRadius, bool bottom) in ((int, int, bool)[])[(topLeft, topRight, false), (bottomLeft, bottomRight, true)])
+        {
+            for (int row = 0; row < Math.Max(leftRadius, rightRadius); row++)
+            {
+                int leftInset = CornerInset(leftRadius, row);
+                int rightInset = CornerInset(rightRadius, row);
+                int width = area.Width - leftInset - rightInset;
+                if (width <= 0)
+                {
+                    continue;
+                }
+                int y = bottom ? area.Y + area.Height - row - 1 : area.Y + row;
+                addRectangle(area.X + leftInset, y, width, 1);
+            }
+        }
+        int topHeight = Math.Max(topLeft, topRight);
+        int bottomHeight = Math.Max(bottomLeft, bottomRight);
+        int height = area.Height - topHeight - bottomHeight;
+        if (height > 0)
+        {
+            addRectangle(area.X, area.Y + topHeight, area.Width, height);
+        }
+    }
+
     /// <summary>
     /// Blurred backgrounds: ext-background-effect-v1 when present, else KDE's blur protocol (as Rust's
     /// update_window). The blur region follows the window size.
@@ -688,7 +758,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
             {
                 Proxy.Destroy(_backgroundEffect, Op.BackgroundEffectSurfaceDestroy);
                 _backgroundEffect = 0;
-                _blurSize = default;
+                _blurArea = default;
             }
             else if (_platform.KdeBlurManager != 0 && _kdeBlur != 0)
             {
@@ -705,11 +775,19 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
                 _backgroundEffect = Proxy.Create(_platform.BackgroundEffectManager, Op.BackgroundEffectManagerGetBackgroundEffect,
                     Protocol.BackgroundEffectSurface, WlArgument.NewId, WlArgument.Ptr(_surface));
             }
-            if (_blurSize != _size)
+            // Rust's update_window: the window area without the client inset, its corners rounded as the app drew them.
+            (int X, int Y, int Width, int Height) area = InsetByTiling(_size, Inset, _tiling);
+            if (_blurArea != area || _blurRadii != _clientCornerRadii)
             {
-                _blurSize = _size;
+                _blurArea = area;
+                _blurRadii = _clientCornerRadii;
                 nint region = Proxy.Create(_platform.Compositor, Op.CompositorCreateRegion, Protocol.Region, WlArgument.NewId);
-                Proxy.Send(region, Op.RegionAdd, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int((int)_size.Width.Value), WlArgument.Int((int)_size.Height.Value));
+                BlurRegion.Clear();
+                AddRoundedRect(area, _clientCornerRadii, (x, y, w, h) =>
+                {
+                    BlurRegion.Add((x, y, w, h));
+                    Proxy.Send(region, Op.RegionAdd, WlArgument.Int(x), WlArgument.Int(y), WlArgument.Int(w), WlArgument.Int(h));
+                });
                 Proxy.Send(_backgroundEffect, Op.BackgroundEffectSurfaceSetBlurRegion, WlArgument.Ptr(region));
                 Proxy.Destroy(region, Op.RegionDestroy);
             }
@@ -736,7 +814,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
         }
         _background = appearance;
         UpdateGeometry();
-        _blurSize = default;
+        _blurArea = default;
         UpdateBlur();
         RequestFrame();
     }
@@ -1462,6 +1540,14 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTa
     /// dual-source blending (Rust: the GPU context's <c>supports_dual_source_blending</c>).
     /// </summary>
     public bool IsSubpixelRenderingSupported => _vulkan?.SupportsSubpixelRendering ?? true;
+
+    /// <summary>
+    /// What renders the window (Rust's <c>gpu_specs</c>): the Vulkan device, or GPUI's software renderer (software
+    /// emulated by definition; Rust has no software renderer to report).
+    /// </summary>
+    public GpuSpecs? GpuSpecs => _vulkan?.GpuSpecs ?? SoftwareRendererSpecs;
+
+    internal static readonly GpuSpecs SoftwareRendererSpecs = new(true, "GPUI software renderer", "Gpui.Renderer.Software", "");
 
     internal void OnPreferredBufferScale(int scale)
     {
