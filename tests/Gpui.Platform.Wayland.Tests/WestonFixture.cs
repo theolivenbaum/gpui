@@ -29,6 +29,9 @@ public abstract class WestonFixture : CompositorFixture
     /// <summary>The Xvfb keymap's xkb variant (Weston's X11 backend uses the X server's keymap), or null for the default.</summary>
     protected virtual string? XkbVariant => null;
 
+    /// <summary>The shell module: kiosk (toplevels fill the output) unless a fixture needs floating windows.</summary>
+    protected virtual string Shell => "kiosk-shell.so";
+
     /// <summary>The headless output's integer scale.</summary>
     public virtual int Scale => 1;
 
@@ -105,7 +108,7 @@ public abstract class WestonFixture : CompositorFixture
         [
             WithSeat ? "--backend=x11-backend.so" : "--backend=headless-backend.so",
             "--renderer=pixman", $"--width={OutputWidth}", $"--height={OutputHeight}",
-            $"--socket={socketName}", "--idle-time=0", "--shell=kiosk-shell.so",
+            $"--socket={socketName}", "--idle-time=0", $"--shell={Shell}",
             "--no-config", "--debug",
             "--modules=systemd-notify.so", $"--log={LogPath}",
             .. (Scale != 1 ? (string[])[$"--scale={Scale}"] : []),
@@ -207,6 +210,25 @@ public abstract class WestonFixture : CompositorFixture
 public sealed class HeadlessWeston : WestonFixture
 {
     protected override bool WithSeat => false;
+}
+
+/// <summary>
+/// Weston's desktop shell on the headless backend: floating toplevels that can be maximized, and (like
+/// every Weston 13 shell) no xdg-decoration, so windows draw client-side decorations.
+/// </summary>
+public sealed class DesktopWeston : WestonFixture
+{
+    protected override bool WithSeat => false;
+
+    protected override string Shell => "desktop-shell.so";
+}
+
+/// <summary>The desktop shell with a seat (X11 backend in Xvfb): interactive moves and resizes driven by xdotool.</summary>
+public sealed class DesktopSeatWeston : WestonFixture
+{
+    protected override bool WithSeat => true;
+
+    protected override string Shell => "desktop-shell.so";
 }
 
 /// <summary>A headless output at scale 2, for HiDPI buffers.</summary>

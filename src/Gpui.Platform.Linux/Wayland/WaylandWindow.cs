@@ -27,7 +27,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     private readonly Framebuffer _framebuffer = new();
     private readonly List<ShmBuffer> _buffers = [];
     private readonly HashSet<nint> _outputs = [];
-    private readonly ShmFormat _format;
+    private Pixels? _clientInset;
     private readonly bool _resizable;
     private nint _surface;
     private nint _xdgSurface;
@@ -63,11 +63,6 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         _platform = platform;
         _self = GCHandle.Alloc(this);
         _size = new Size<Pixels>(Math.Max(1, MathF.Round(options.Bounds.Size.Width.Value)), Math.Max(1, MathF.Round(options.Bounds.Size.Height.Value)));
-        _format = options.Options.WindowBackground == WindowBackgroundAppearance.Opaque ? ShmFormat.Xrgb8888 : ShmFormat.Argb8888;
-        if (_format == ShmFormat.Argb8888)
-        {
-            _renderer.ClearColor = 0;
-        }
         _resizable = options.Options.IsResizable;
         _appId = options.Options.AppId;
         _background = options.Options.WindowBackground;
@@ -127,7 +122,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         if (platform.UseVulkan)
         {
             _vulkan = WaylandVulkanPresenter.TryCreate(platform.Display, _surface);
-            if (_vulkan is not null && _format == ShmFormat.Argb8888)
+            if (_vulkan is not null && IsTransparent)
             {
                 _vulkan.ClearColor = 0;
             }
@@ -149,6 +144,105 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     internal bool ServerSideDecorations { get; private set; }
 
+    /// <summary>
+    /// Client-side decorations draw shadows and rounded corners outside the window's geometry, so the
+    /// buffer has alpha then, as it does for non-opaque backgrounds (Rust's <c>is_transparent</c>).
+    /// </summary>
+    internal bool IsTransparent => !ServerSideDecorations || _background != WindowBackgroundAppearance.Opaque;
+
+    private ShmFormat Format => IsTransparent ? ShmFormat.Argb8888 : ShmFormat.Xrgb8888;
+
+    /// <summary>The invisible border around client-side decorations (0 with server-side ones), Rust's <c>inset</c>.</summary>
+    internal Pixels Inset => ServerSideDecorations ? new Pixels(0) : _clientInset ?? new Pixels(0);
+
+    /// <summary>The xdg window geometry last sent: the surface minus the inset on untiled edges (tests).</summary>
+    internal (int X, int Y, int Width, int Height) WindowGeometry { get; private set; }
+
+    /// <summary>Whether an opaque region covers the window (only opaque, server-decorated windows promise one).</summary>
+    internal bool HasOpaqueRegion { get; private set; }
+
+    /// <summary>The surface bounds minus <paramref name="inset"/> on each untiled edge (Rust's <c>inset_by_tiling</c>).</summary>
+    internal static (int X, int Y, int Width, int Height) InsetByTiling(Size<Pixels> size, Pixels inset, Tiling tiling)
+    {
+        float x = 0, y = 0, width = size.Width.Value, height = size.Height.Value, i = inset.Value;
+        if (!tiling.Top)
+        {
+            y += i;
+            height -= i;
+        }
+        if (!tiling.Bottom)
+        {
+            height -= i;
+        }
+        if (!tiling.Left)
+        {
+            x += i;
+            width -= i;
+        }
+        if (!tiling.Right)
+        {
+            width -= i;
+        }
+        return ((int)x, (int)y, Math.Max(1, (int)width), Math.Max(1, (int)height));
+    }
+
+    /// <summary>
+    /// A configure's size is the window geometry; the surface adds the inset on untiled edges
+    /// (Rust's <c>windowed_size</c>). Maximized and fullscreen sizes are tiled, so they're the surface.
+    /// </summary>
+    internal static Size<Pixels> WindowedSize(int width, int height, Pixels inset, Tiling tiling)
+    {
+        float w = width, h = height, i = inset.Value;
+        h += (tiling.Top ? 0 : i) + (tiling.Bottom ? 0 : i);
+        w += (tiling.Left ? 0 : i) + (tiling.Right ? 0 : i);
+        return new Size<Pixels>(w, h);
+    }
+
+    /// <summary>Sends the window geometry and the opaque region for the current size, inset and tiling (Rust's <c>update_window</c>).</summary>
+    private void UpdateGeometry()
+    {
+        if (_disposed || !Configured)
+        {
+            return;
+        }
+        var geometry = InsetByTiling(_size, Inset, _tiling);
+        if (geometry != WindowGeometry)
+        {
+            WindowGeometry = geometry;
+            Proxy.Send(_xdgSurface, Op.XdgSurfaceSetWindowGeometry, WlArgument.Int(geometry.X), WlArgument.Int(geometry.Y),
+                WlArgument.Int(geometry.Width), WlArgument.Int(geometry.Height));
+        }
+        bool opaque = !IsTransparent;
+        if (opaque)
+        {
+            nint region = Proxy.Create(_platform.Compositor, Op.CompositorCreateRegion, Protocol.Region, WlArgument.NewId);
+            Proxy.Send(region, Op.RegionAdd, WlArgument.Int(geometry.X), WlArgument.Int(geometry.Y), WlArgument.Int(geometry.Width), WlArgument.Int(geometry.Height));
+            Proxy.Send(_surface, Op.SurfaceSetOpaqueRegion, WlArgument.Ptr(region));
+            Proxy.Destroy(region, Op.RegionDestroy);
+        }
+        else if (HasOpaqueRegion)
+        {
+            Proxy.Send(_surface, Op.SurfaceSetOpaqueRegion, WlArgument.Ptr(0));
+        }
+        HasOpaqueRegion = opaque;
+        _renderer.ClearColor = IsTransparent ? 0 : 0xFFFFFFFF;
+        if (_vulkan is { } vulkan)
+        {
+            vulkan.ClearColor = IsTransparent ? 0 : 0xFFFFFFFF;
+        }
+    }
+
+    /// <summary>The invisible resize border client-side decorations draw around the window (Rust's <c>set_client_inset</c>).</summary>
+    public void SetClientInset(Pixels inset)
+    {
+        if (_clientInset != inset)
+        {
+            _clientInset = inset;
+            UpdateGeometry();
+            RequestFrame();
+        }
+    }
+
     /// <summary>The last buffer committed to the compositor (tests read its pixels).</summary>
     internal ShmBuffer? LastCommittedBuffer { get; private set; }
 
@@ -168,7 +262,14 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public WindowBounds WindowBounds => _fullscreen ? Gpui.WindowBounds.Fullscreen(Bounds)
         : _maximized ? Gpui.WindowBounds.Maximized(Bounds)
-        : Gpui.WindowBounds.Windowed(Bounds);
+        : Gpui.WindowBounds.Windowed(InnerBounds());
+
+    /// <summary>The windowed bounds without the client-side inset (Rust's <c>inner_window_bounds</c>).</summary>
+    private Bounds<Pixels> InnerBounds()
+    {
+        float i = Inset.Value;
+        return new Bounds<Pixels>(new Point<Pixels>(i, i), new Size<Pixels>(Math.Max(1, _size.Width.Value - (2 * i)), Math.Max(1, _size.Height.Value - (2 * i))));
+    }
 
     public Size<Pixels> ContentSize => _size;
 
@@ -277,6 +378,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             // No xdg-decoration: the client always draws its own.
             ServerSideDecorations = false;
         }
+        UpdateGeometry();
         RequestFrame();
     }
 
@@ -317,6 +419,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     public void Minimize() => Proxy.Send(_toplevel, Op.XdgToplevelSetMinimized);
 
     private Tiling _tiling;
+    private Tiling _pendingTiling;
+    private Size<Pixels>? _restoreSize;
 
     public bool IsMaximized => _maximized;
 
@@ -394,6 +498,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             {
                 SetSizeLimits(_size, _size);
             }
+            UpdateGeometry();
             _platform.Enqueue(new PendingEvent(this, PendingEventKind.Resize));
         }
     }
@@ -619,9 +724,9 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         for (int i = _buffers.Count - 1; i >= 0; i--)
         {
             ShmBuffer candidate = _buffers[i];
-            if (candidate.Width != width || candidate.Height != height)
+            if (candidate.Width != width || candidate.Height != height || candidate.Format != Format)
             {
-                // Stale size: the compositor keeps its own mapping, so it can go even while busy.
+                // Stale size or format: the compositor keeps its own mapping, so it can go even while busy.
                 if (candidate == LastCommittedBuffer)
                 {
                     LastCommittedBuffer = null;
@@ -642,7 +747,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         {
             return null;
         }
-        var created = ShmBuffer.Create(_platform.Shm, width, height, _format);
+        var created = ShmBuffer.Create(_platform.Shm, width, height, Format);
         _buffers.Add(created);
         return created;
     }
@@ -676,7 +781,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
                 default: break;
             }
         }
-        _tiling = maximized || fullscreen ? Tiling.Tiled : new Tiling(top, left, right, bottom);
+        _pendingTiling = maximized || fullscreen ? Tiling.Tiled : new Tiling(top, left, right, bottom);
         _pendingConfigure = (width, height, maximized, fullscreen, activated);
     }
 
@@ -684,10 +789,29 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     {
         Proxy.Send(_xdgSurface, Op.XdgSurfaceAckConfigure, WlArgument.UInt(serial));
         var (width, height, maximized, fullscreen, _) = _pendingConfigure;
+        bool wasTiled = _maximized || _fullscreen;
+        if (!wasTiled && (maximized || fullscreen) && Configured)
+        {
+            _restoreSize = _size;
+        }
         _maximized = maximized;
         _fullscreen = fullscreen;
-        // 0 means "you choose": keep our size.
-        var size = new Size<Pixels>(width > 0 ? width : _size.Width, height > 0 ? height : _size.Height);
+        _tiling = _pendingTiling;
+        Size<Pixels> size;
+        if (maximized || fullscreen)
+        {
+            size = new Size<Pixels>(width > 0 ? width : _size.Width, height > 0 ? height : _size.Height);
+        }
+        else if (width > 0 && height > 0)
+        {
+            // Floating sizes are window geometry, which excludes the inset.
+            size = WindowedSize(width, height, Inset, _tiling);
+        }
+        else
+        {
+            // 0 means "you choose": the size before maximizing, else ours (Rust's windowed_size fallback).
+            size = wasTiled && _restoreSize is { } restore ? restore : _size;
+        }
         bool first = !Configured;
         Configured = true;
         _needsCommit = true;
@@ -697,11 +821,23 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             _platform.Enqueue(new PendingEvent(this, PendingEventKind.Resize));
             UpdateBlur();
         }
+        UpdateGeometry();
     }
 
     internal void OnToplevelClose() => _platform.Enqueue(new PendingEvent(this, PendingEventKind.CloseRequested));
 
-    internal void OnDecorationConfigure(uint mode) => ServerSideDecorations = mode == 2;
+    /// <summary>The compositor chose a decoration mode; it applies with the next configure, which follows.</summary>
+    internal void OnDecorationConfigure(uint mode)
+    {
+        bool server = mode == 2;
+        if (server != ServerSideDecorations)
+        {
+            ServerSideDecorations = server;
+            // Transparency and the inset change with the mode (Rust calls appearance_changed here).
+            _platform.Enqueue(new PendingEvent(this, PendingEventKind.AppearanceChanged));
+            UpdateGeometry();
+        }
+    }
 
     internal void OnSurfaceEnter(nint output)
     {

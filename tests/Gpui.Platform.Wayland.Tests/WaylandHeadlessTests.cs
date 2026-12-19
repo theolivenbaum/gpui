@@ -56,7 +56,8 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
         // The pixels we handed the compositor.
         ShmBuffer buffer = window.LastCommittedBuffer!;
         Assert.Equal((WestonFixture.OutputWidth, WestonFixture.OutputHeight), (buffer.Width, buffer.Height));
-        Assert.Equal(ShmFormat.Xrgb8888, buffer.Format);
+        // Weston 13 has no xdg-decoration, so the window draws its own decorations and keeps alpha (as Rust).
+        Assert.Equal(ShmFormat.Argb8888, buffer.Format);
         Assert.Equal(0xFF0000u, buffer.Pixels[(5 * buffer.Width) + 5] & 0xFFFFFF);
         Assert.Equal(0x0000FFu, buffer.Pixels[(20 * buffer.Width) + 20] & 0xFFFFFF);
         Assert.Equal(0xFF0000u, buffer.Pixels[(40 * buffer.Width) + 40] & 0xFFFFFF);

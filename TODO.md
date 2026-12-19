@@ -345,7 +345,13 @@ Last updated: 2026-12-19 (Linux container session).
   Sway 1.9 (`apt-get install sway`; tests skip without it) for primary selection, xdg-activation, text-input-v3 with a test
   input method (`SeatClient`: input-method-v2 + virtual keyboard/pointer), xdg-decoration, fractional scale and cursor
   shapes. All mutation-checked.
-  ⬜ client-side decorations and resize edges when the compositor has no xdg-decoration, popups/layer-shell, touch, pointer
+  ✅ Client-side decorations when the compositor has no xdg-decoration (or picks client mode): `SetClientInset` keeps the
+  inset out of `xdg_surface.set_window_geometry` on untiled edges, floating configure sizes get it added back (Rust's
+  `inset_by_tiling`/`windowed_size`), restore size after unmaximize, ARGB buffers and no opaque region with CSD (opaque
+  region for opaque server-decorated windows), `WindowBounds` without the inset, decoration mode changes →
+  `AppearanceChanged`. E2E on Weston's desktop shell (`DesktopWeston`: maximize/restore; `DesktopSeatWeston`: an
+  interactive resize from the bottom-right edge with xdotool).
+  ⬜ popups/layer-shell (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch, pointer
   gestures, cursor animation, damage tracking, text-input surrounding
   text/delete_surrounding_text, keyboard layout change callback (GPUI has no `on_keyboard_layout_change` yet), changing
   the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog, system bell.

@@ -15,6 +15,7 @@ internal enum PendingEventKind : byte
     HoverChanged,
     CloseRequested,
     Ime,
+    AppearanceChanged,
 }
 
 /// <summary>Work recorded by a protocol listener, delivered to GPUI once dispatch has returned.</summary>
@@ -583,6 +584,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 case PendingEventKind.HoverChanged:
                     window.IsHovered = pending.Flag;
                     window.Callbacks.HoverStatusChange?.Invoke(pending.Flag);
+                    break;
+                case PendingEventKind.AppearanceChanged:
+                    window.Callbacks.AppearanceChanged?.Invoke();
                     break;
                 case PendingEventKind.CloseRequested:
                     if (window.Callbacks.ShouldClose?.Invoke() ?? true)
