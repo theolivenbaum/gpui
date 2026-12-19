@@ -756,7 +756,12 @@ Last updated: 2026-12-19 (Linux container session).
   match as its first fallbacks, system UI font last) via new `IPlatformTextSystem.FindFontId`/`FontData`/
   `FallbackFont`/`GenericFontFamily`. `sprites` 1.11% → 0.17%. Fixtures `text_*.svg` match resvg 0.51 renders
   (`Fixtures/gen_resvg.sh`, with the repository's fonts); `SvgTextTests` port Rust's font tests. Not ported:
-  `textPath` (skipped), vertical writing modes, `textLength`/`lengthAdjust`, color/bitmap glyphs in SVG text.
+  vertical writing modes, color/bitmap glyphs in SVG text.
+  ✅ SVG `textPath` (usvg's text flow: `href` to any shape with its transform, SVG 2 `path`, `startOffset` with
+  percentages and `pathLength`, anchors, `dx`/`dy`/`rotate` and baselines per cluster, clusters past either end
+  hidden, decorations broken per glyph; arc lengths with a port of kurbo 0.13's Gauss-Legendre quadrature and ITP
+  inverse, `CubicArclen.cs`) and `textLength`/`lengthAdjust` (spacing and glyph scaling). Fixture `text_path.svg`
+  matches resvg; `TextPathTests`.
   ✅ SVG `<image>` (`ImageElement.cs`, usvg's placement: intrinsic/one-sided sizes, `preserveAspectRatio` with the
   slice clip): data URLs by MIME type (or sniffed for text/plain), raster images decoded with Gpui.Imaging and
   sampled with tiny-skia's bicubic filter (nearest for `optimizeSpeed`/`pixelated`), nested SVGs drawn unclipped
