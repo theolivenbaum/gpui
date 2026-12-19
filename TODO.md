@@ -808,10 +808,15 @@ Last updated: 2026-12-19 (Linux container session).
   `Activate`/`Deactivate`. Tests (`Gpui.Platform.Linux.Tests/AccessibilityTests`, mutation-checked): a real at-spi2-core
   stack (`at-spi-bus-launcher` + `at-spi2-registryd` on a private session bus, `GSETTINGS_BACKEND=memory`) with an X11 app
   under Xvfb, walked and driven by a C# AT-SPI client (roles, names, states, extents, hit test, actions, focus, events) and
-  by libatspi through python3-pyatspi when installed; lazy start/stop through `IsEnabled`. Wayland checked by hand
-  (Weston + pyatspi dump of `examples/Accessibility`), no automated Wayland test. ⬜ Text caret/selection/attributes and
-  `Text` change events, `EditableText`, `Selection`/`Table` interfaces, relations (labelled-by), `Cache.GetItems` contents,
-  registered-event filtering (`GetRegisteredEvents`), window screen position on Wayland (unknown to clients: reported as 0,0).
+  by libatspi through python3-pyatspi when installed; lazy start/stop through `IsEnabled`. ✅ Wayland automated:
+  `WaylandAccessibilityTests` (headless Weston + the real at-spi2-core stack: tree, extents, click action; window and
+  screen extents agree because Wayland hides window positions). ✅ `Selection` as accesskit_atspi_common implements it
+  (ComboBox/Grid/ListBox/Menu/MenuBar/RadioGroup/TabList/Toolbar/Tree containers, item-like descendants as items,
+  select/deselect = click a selectable child, select-all/clear unsupported, `SelectionChanged` from the container;
+  `ListBoxesExposeTheirSelection`, mutation-checked). n/a for parity: text caret/selection/attributes, `Text` change
+  events and `EditableText` (GPUI builds no AccessKit text runs, so AccessKit exposes no `Text` for GPUI nodes; the port's
+  basic `Text` is an extension), `Table` and `Cache.GetItems` (AccessKit's Unix adapter implements neither), relations
+  (GPUI sets no labelled-by/controls), registered-event filtering (AccessKit doesn't filter either).
   🧪 against Orca itself (not installed here).
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
   ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend

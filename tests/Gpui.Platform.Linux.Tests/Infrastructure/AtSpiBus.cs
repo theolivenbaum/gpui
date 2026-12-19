@@ -215,6 +215,10 @@ public sealed class AtSpiClient : IAsyncDisposable
     private Task<DBusMessage> Call(AtSpiRef target, string iface, string member, string signature = "", params object[] body) =>
         Bus.CallAsync(DBusMessage.MethodCall(target.Bus, target.Path, iface, member, signature, body), TimeSpan.FromSeconds(10));
 
+    /// <summary>Calls any method on an accessible.</summary>
+    public Task<DBusMessage> CallAsync(AtSpiRef target, string iface, string member, string signature = "", params object[] body) =>
+        Call(target, iface, member, signature, body);
+
     public async Task<object> PropertyAsync(AtSpiRef target, string iface, string name) =>
         ((DBusVariant)(await Call(target, "org.freedesktop.DBus.Properties", "Get", "ss", iface, name)).Body[0]).Value;
 

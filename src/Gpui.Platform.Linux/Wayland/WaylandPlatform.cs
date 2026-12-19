@@ -340,7 +340,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     internal Gpui.Platform.Linux.DBus.FreedesktopNotifications Notifications { get; }
 
     /// <summary>The AT-SPI bridge (connects to the accessibility bus only once assistive technology is enabled).</summary>
-    internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; } = new();
+    /// <summary>The AT-SPI bridge (tests may replace it, e.g. with one on a private session bus, before opening windows).</summary>
+    internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; set; } = new();
 
     private WindowAppearance _appearance = WindowAppearance.Light;
     private IDisposable? _appearanceWatch;

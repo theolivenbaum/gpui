@@ -168,6 +168,67 @@ public sealed class AccessibilityTests(AtSpiFixture fixture) : IClassFixture<AtS
         events.WaitFor(e => e.Path == toggle.Path && e.Member == "StateChanged" && e.Detail == "checked" && e.Detail1 == 1, "the check was announced");
     }
 
+    private sealed class ListView : IRender<ListView>
+    {
+        public int Selected;
+
+        public IIntoElement Render(Window window, Context<ListView> cx)
+        {
+            Entity<ListView> self = cx.Entity;
+            Div list = Div().WithId("list").Role(Role.ListBox).AriaLabel("Fruits").SizeFull().Flex().FlexCol();
+            string[] names = ["Apple", "Banana", "Cherry"];
+            for (int i = 0; i < names.Length; i++)
+            {
+                int index = i;
+                list = list.Child(Div().WithId(names[i]).Role(Role.ListBoxOption).AriaLabel(names[i]).AriaSelected(Selected == i).H(Px(20))
+                    .OnClick((_, _, app) => self.Update(app, (v, c) =>
+                    {
+                        v.Selected = index;
+                        c.Notify();
+                    }))
+                    .Child(names[i]));
+            }
+            return list;
+        }
+    }
+
+    // accesskit_atspi_common's Selection interface on containers with selectable children: selected items are counted and
+    // listed, selecting a child clicks it, and the container announces selection changes.
+    [Fact]
+    public async Task ListBoxesExposeTheirSelection()
+    {
+        (string session, string accessibilityBus) = fixture.Bus.Require();
+        await fixture.Bus.SetEnabledAsync(true);
+        using X11TestApp app = X11TestApp.Start(fixture.Server, new X11PlatformOptions { ScaleFactor = 1, SessionBusAddress = session });
+        TestWindow<ListView> window = app.OpenWindow(() => new ListView(), Options);
+        AtSpiBridge bridge = app.Platform.Accessibility;
+        await bridge.Activated.WaitAsync(X11TestApp.DefaultTimeout);
+        await using AtSpiClient client = await AtSpiClient.ConnectAsync(accessibilityBus);
+        AtSpiRef application = await client.WaitForApplicationAsync(bridge.BusName);
+        AtSpiRef frame = Assert.Single(await client.ChildrenAsync(application));
+        AtSpiRef list = await WaitForNameAsync(client, frame, "Fruits");
+        const string selection = "org.a11y.atspi.Selection";
+        Assert.Contains(selection, await client.InterfacesAsync(list));
+        AtSpiRef apple = await WaitForNameAsync(client, frame, "Apple");
+        AtSpiRef cherry = await WaitForNameAsync(client, frame, "Cherry");
+        Assert.DoesNotContain(selection, await client.InterfacesAsync(apple));
+        Assert.Equal(1, (int)await client.PropertyAsync(list, selection, "NSelectedChildren"));
+        Assert.Equal(apple, AtSpiRef.From((await client.CallAsync(list, selection, "GetSelectedChild", "i", 0)).Body[0]));
+        Assert.True((bool)(await client.CallAsync(list, selection, "IsChildSelected", "i", 0)).Body[0]);
+        Assert.False((bool)(await client.CallAsync(list, selection, "IsChildSelected", "i", 2)).Body[0]);
+
+        using AtSpiClient.EventLog events = await client.RecordEventsAsync();
+        Assert.True((bool)(await client.CallAsync(list, selection, "SelectChild", "i", 2)).Body[0]);
+        X11TestApp.Poll(() => window.Read(v => v.Selected) == 2, "the click selected the cherry");
+        await WaitUntilAsync(async () => (bool)(await client.CallAsync(list, selection, "IsChildSelected", "i", 2)).Body[0], "the cherry is selected");
+        events.WaitFor(e => e.Path == list.Path && e.Member == "SelectionChanged", "the list announced the selection change");
+        Assert.Equal(cherry, AtSpiRef.From((await client.CallAsync(list, selection, "GetSelectedChild", "i", 0)).Body[0]));
+        // Already selected: nothing to do. Select-all and clear-selection aren't supported, as in AccessKit.
+        Assert.True((bool)(await client.CallAsync(list, selection, "SelectChild", "i", 2)).Body[0]);
+        Assert.False((bool)(await client.CallAsync(list, selection, "SelectAll")).Body[0]);
+        Assert.False((bool)(await client.CallAsync(list, selection, "ClearSelection")).Body[0]);
+    }
+
     [Fact]
     public async Task TheBridgeStartsOnlyOnceAssistiveTechnologyIsEnabled()
     {

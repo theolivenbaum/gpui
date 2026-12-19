@@ -18,6 +18,7 @@ internal static class AtSpi
     public const string Action = "org.a11y.atspi.Action";
     public const string Text = "org.a11y.atspi.Text";
     public const string Value = "org.a11y.atspi.Value";
+    public const string Selection = "org.a11y.atspi.Selection";
     public const string Socket = "org.a11y.atspi.Socket";
     public const string Cache = "org.a11y.atspi.Cache";
     public const string ObjectEvents = "org.a11y.atspi.Event.Object";
