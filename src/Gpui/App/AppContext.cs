@@ -54,6 +54,12 @@ public abstract class AppContextBase
 
     public Task<TResult> Spawn<TResult>(Func<AsyncApp, Task<TResult>> work) => Core.SpawnCore(work);
 
+    /// <summary>Spawns work on the background executor (GPUI's <c>background_spawn</c>).</summary>
+    public Task BackgroundSpawn(Func<Task> work) => Core.BackgroundExecutorCore.Spawn(work);
+
+    /// <summary>Spawns work producing a value on the background executor (GPUI's <c>background_spawn</c>).</summary>
+    public Task<TResult> BackgroundSpawn<TResult>(Func<Task<TResult>> work) => Core.BackgroundExecutorCore.Spawn(work);
+
     public void SetGlobal<TGlobal>(TGlobal value) where TGlobal : class, IGlobal => Core.SetGlobalCore(value);
 
     public TGlobal Global<TGlobal>() where TGlobal : class, IGlobal => Core.GlobalCore<TGlobal>();

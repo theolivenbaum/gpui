@@ -262,6 +262,19 @@ public sealed partial class App : AppContextBase
         }
     }
 
+    /// <summary>Re-renders <paramref name="view"/> in the windows showing it, without notifying its observers.</summary>
+    internal void InvalidateView(EntityId view)
+    {
+        foreach (Window window in _windows.Values)
+        {
+            window.InvalidateIfRendered(view);
+        }
+        if (_pendingUpdates == 0)
+        {
+            FlushEffects();
+        }
+    }
+
     internal void EmitCore(EntityId emitter, Type eventType, object evt) => PushEffect(new Effect.Emit(emitter, eventType, evt));
 
     internal void DeferCore(Action<App> callback) => PushEffect(new Effect.Defer(callback));

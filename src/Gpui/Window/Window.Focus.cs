@@ -33,7 +33,8 @@ public sealed partial class Window
     /// <summary>Whether the last input was from the keyboard, for <c>FocusVisible</c> styles.</summary>
     public bool LastInputWasKeyboard { get; private set; }
 
-    private Subscription AddFocusListener(Func<WindowFocusEvent, Window, App, bool> listener)
+    /// <summary>Adds a focus listener; it is removed when it returns false.</summary>
+    internal Subscription AddFocusListener(Func<WindowFocusEvent, Window, App, bool> listener)
     {
         ulong id = _nextFocusListenerId++;
         _focusListeners.Add((id, listener));

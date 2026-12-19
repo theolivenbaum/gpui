@@ -73,6 +73,13 @@ public sealed class FocusHandle
 
     public bool IsFocused(Window window) => window.FocusedId == Id;
 
+    /// <summary>
+    /// Dispatches <paramref name="action"/> on the element that rendered this handle in the last frame, even if
+    /// it isn't focused (GPUI's <c>FocusHandle::dispatch_action</c>). Does nothing if the handle wasn't rendered.
+    /// </summary>
+    public void DispatchAction(IAction action, Window window, App cx) =>
+        cx.Updating(() => window.DispatchActionOn(Id, action));
+
     /// <summary>True if this handle or a descendant in the dispatch tree is focused.</summary>
     public bool ContainsFocused(Window window) => window.FocusPathContains(Id);
 }

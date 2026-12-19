@@ -72,6 +72,19 @@ Last updated: 2026-12-19 (Linux container session).
 - Text: `TextSystem` (font id/metrics caching, two-frame line layout cache, word wrapping), `ShapedLine`/`WrappedLine` painting
   with backgrounds/underline/strikethrough.
 - Testing: `TestAppContext`, `TestPlatform`, `TestWindow` (simulate mouse/keys/scroll), deterministic `TestDispatcher` with `SEED`.
+  Added for testing.rs/view_example: `TestAppContext` is an app context (entity APIs take it: `counter.Update(cx, …)`,
+  `ReadWith`, `cx.New`), several apps can share one dispatcher (`new TestAppContext(dispatcher)`, `NewApp`), `Executor`,
+  `Read/ReadEntity`, `AddWindow/AddWindowView/AddEmptyWindow`, `DispatchAction`, `OnQuit/Quit`; `VisualTestContext`
+  (`FromWindow`, `Update` (draws), `ReadEntity`, `RunUntilParked`, `DispatchAction`, `SimulateKeystrokes/Input/Event/
+  MouseMove/Down/Up/Click/Scroll`, `Entity.UpdateIn(vcx, …)`; `TestWindowHandle` now delegates to it); `GpuiTest.Run`
+  (the `#[gpui::test]` macro: one `TestAppContext` per context parameter on a shared dispatcher, seeded `Random` for
+  `StdRng`, async bodies driven on the foreground executor (`block_test`), `iterations`/explicit `seeds`/`maxRetries`,
+  `ITERATIONS`/`SEED` env vars via `CalculateSeeds` (port of `seeds.rs`), failing-seed report, teardown: run until
+  parked, forbid parking, quit, drain); `TestDispatcher.AllowParking/ForbidParking/DrainTasks` + `BackgroundExecutor.
+  AllowParking/ForbidParking/RunUntilParked/AdvanceClock` (blocking on a task parks for outside work, advancing the clock
+  by real time, 15 s timeout, as gpui_scheduler's `park`; "Parking forbidden" otherwise). Tests: `ViewAndTestSupportTests`,
+  `ParkingTests` (mutation-checked). Not ported: the scheduler's wrong-thread non-determinism detection, pending-task
+  traces, `spawn_blocking` pools, per-session foreground ordering, `#[gpui::property_test]` (proptest).
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA
@@ -199,6 +212,14 @@ Last updated: 2026-12-19 (Linux container session).
   `CaptureAnyMouseDown/Up`, `CaptureKeyDown/Up`, `OnModifiersChanged`, `TooltipDelay` (GPUI's
   `tooltip_show_delay`), `HoverableTooltip`; styled `FlexGrow0/1`, `FlexShrink1`, `FlexNowrap`, `SelfFlexStart/End`,
   `SelfBaseline`, `ContentNormal`, `ScrollbarWidth`, `TextAlign`. Tests: `AppWindowApiTests`.
+  ✅ Added for view_example/testing.rs: `IView` (GPUI's `View` trait for components with props: an entity id makes it a
+  reactive boundary with its own element-id space, otherwise it is isolated under its type name; `ViewComponent`
+  element), `Context.OnFocus/OnBlur(handle, window, …)` (weak, like GPUI's), `FocusHandle.DispatchAction` (dispatches on
+  the element that rendered the handle, focused or not), `AppContextBase.BackgroundSpawn`, `Entity.ReadWith`. Deviation:
+  `Window.UseState`'s observer re-renders the current view (`App.InvalidateView`) instead of notifying its entity, because
+  for an `IView` keyed on a data entity (view_example's string-backed `Input`) notifying the data entity loops forever
+  with an editor that observes it; upstream GPUI hangs the same way (checked by running the Rust example code in a scratch
+  crate). Tests: `ViewAndTestSupportTests` (incl. `KeyedStateNotifyingDoesNotNotifyTheViewsDataEntity`).
   ⬜ still missing, core: `App.hide/hide_other_apps/unhide_other_apps`, `restart`/`set_restart_path`, `app_path`, credentials, `register_url_scheme`, `read/write_primary` on `App` (the Linux
   platforms have them), `set_cursor_hide_mode`, `text_rendering_mode`,
   `should_auto_hide_scrollbars`, thermal/power/sleep notifications, `window_stack`,

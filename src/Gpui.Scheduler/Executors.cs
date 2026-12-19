@@ -193,4 +193,19 @@ public sealed class BackgroundExecutor
     public ValueTask Timer(TimeSpan delay) => TimerSource.Start(Dispatcher, delay);
 
     public TimeSpan Now => Dispatcher.Now;
+
+    private TestDispatcher TestDispatcher =>
+        Dispatcher as TestDispatcher ?? throw new InvalidOperationException("This method can only be called on a test executor.");
+
+    /// <summary>Test executors only: lets blocking on a task park, waiting for outside work (GPUI's <c>allow_parking</c>).</summary>
+    public void AllowParking() => TestDispatcher.AllowParking();
+
+    /// <summary>Test executors only: makes parking fail again (GPUI's <c>forbid_parking</c>).</summary>
+    public void ForbidParking() => TestDispatcher.ForbidParking();
+
+    /// <summary>Test executors only: runs queued work until none is runnable (GPUI's <c>run_until_parked</c>).</summary>
+    public void RunUntilParked() => TestDispatcher.RunUntilParked();
+
+    /// <summary>Test executors only: advances the virtual clock, firing due timers (GPUI's <c>advance_clock</c>).</summary>
+    public void AdvanceClock(TimeSpan duration) => TestDispatcher.AdvanceClock(duration);
 }
