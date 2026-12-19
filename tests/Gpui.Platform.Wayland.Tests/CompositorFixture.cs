@@ -30,6 +30,11 @@ public abstract class CompositorFixture : IAsyncLifetime
         }
     }
 
+    /// <summary>Called by <c>Connect</c> before a test connects; a fixture may reset the compositor here.</summary>
+    public virtual void PrepareForTest()
+    {
+    }
+
     /// <summary>Runs a Wayland/X client tool against this compositor and returns its exit code and stdout.</summary>
     public async Task<(int ExitCode, string Output)> RunToolAsync(string tool, IEnumerable<string> args, string? stdin = null, double timeoutSeconds = 10)
     {

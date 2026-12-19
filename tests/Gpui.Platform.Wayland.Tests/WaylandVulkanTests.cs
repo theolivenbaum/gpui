@@ -36,7 +36,9 @@ public sealed class WaylandVulkanTests(HeadlessWeston weston) : IClassFixture<He
         Assert.Null(window.LastCommittedBuffer);
         Assert.IsType<Gpui.Renderer.Vulkan.VulkanAtlas>(window.SpriteAtlas);
 
-        await CheckScreenshot(platform);
+        // The screenshot comes first: after its awaits the test may continue on another thread, where
+        // pumping the platform's main-thread queue isn't allowed.
+        var (exit, output, png) = TakeScreenshot(platform);
 
         // Frame pacing still works: the frame callback requested before vkQueuePresentKHR belongs to
         // the commit Mesa makes, so the compositor answers it and the next frame can be drawn.
@@ -45,18 +47,29 @@ public sealed class WaylandVulkanTests(HeadlessWeston weston) : IClassFixture<He
         window.Callbacks.RequestFrame = () => window.Draw(EmptyScene());
         window.RequestFrame();
         RunUntil(platform, () => window.CommittedFrames > frames && !window.FrameCallbackPending);
+
+        await CheckScreenshot(exit, output, png);
     }
 
-    private async Task CheckScreenshot(WaylandPlatform platform)
+    private (int Exit, string Output, string? ShotDir) TakeScreenshot(WaylandPlatform platform)
     {
         if (CompositorFixture.FindOnPath("weston-screenshooter") is null || CompositorFixture.FindOnPath("convert") is null)
         {
-            return;
+            return (0, "", null);
         }
         string shotDir = Directory.CreateTempSubdirectory("gpui-wl-vk-").FullName;
+        var (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("sh", ["-c", "cd \"$0\" && exec weston-screenshooter", shotDir]));
+        return (exit, output, shotDir);
+    }
+
+    private async Task CheckScreenshot(int exit, string output, string? shotDir)
+    {
+        if (shotDir is null)
+        {
+            return;
+        }
         try
         {
-            var (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("sh", ["-c", "cd \"$0\" && exec weston-screenshooter", shotDir]));
             Assert.True(exit == 0, output);
             string png = Assert.Single(Directory.GetFiles(shotDir, "*.png"));
             Assert.Equal(0xFF0000u, await PngPixelAsync(weston, png, 5, 5));

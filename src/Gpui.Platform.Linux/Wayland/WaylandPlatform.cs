@@ -272,7 +272,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             }
             else
             {
-                ThrowProtocolError();
+                ThrowProtocolError(errno);
             }
         }
         else
@@ -281,10 +281,32 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         }
     }
 
-    private void ThrowProtocolError()
+    private unsafe void ThrowProtocolError(int errno = 0)
     {
         int error = Wl.wl_display_get_error(_display);
-        throw new InvalidOperationException($"The Wayland connection failed (error {error}). A protocol error is logged with WAYLAND_DEBUG=1.");
+        if (error == 0 && errno == Posix.EPIPE)
+        {
+            // The compositor closed the connection, usually right after sending wl_display.error:
+            // read it so the exception names the protocol error instead of the broken pipe.
+            if (Wl.wl_display_prepare_read(_display) == 0)
+            {
+                Wl.wl_display_read_events(_display);
+            }
+            Wl.wl_display_dispatch_pending(_display);
+            error = Wl.wl_display_get_error(_display);
+        }
+        string detail = "";
+        if (error == Posix.EPROTO)
+        {
+            // SAFETY: both out pointers are locals; libwayland writes the failing interface (owned by
+            // its static tables) and object id.
+            WlInterface* iface = null;
+            uint id = 0;
+            uint code = Wl.wl_display_get_protocol_error(_display, &iface, &id);
+            string name = iface is null ? "?" : Marshal.PtrToStringUTF8((nint)iface->Name) ?? "?";
+            detail = $": {name}#{id} error {code}";
+        }
+        throw new InvalidOperationException($"The Wayland connection failed (error {error}, errno {errno}){detail}. A protocol error is logged with WAYLAND_DEBUG=1.");
     }
 
     private void WakeLoop()

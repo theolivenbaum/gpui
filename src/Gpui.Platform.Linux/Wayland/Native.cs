@@ -22,6 +22,7 @@ internal static unsafe partial class Wl
     [LibraryImport(Lib)] public static partial int wl_display_read_events(nint display);
     [LibraryImport(Lib)] public static partial int wl_display_dispatch_pending(nint display);
     [LibraryImport(Lib)] public static partial int wl_display_get_error(nint display);
+    [LibraryImport(Lib)] public static partial uint wl_display_get_protocol_error(nint display, WlInterface** iface, uint* id);
 
     /// <summary>The non-variadic marshaller (libwayland ≥ 1.20). <paramref name="args"/> holds one entry per signature argument.</summary>
     [LibraryImport(Lib)] public static partial nint wl_proxy_marshal_array_flags(nint proxy, uint opcode, WlInterface* iface, uint version, uint flags, WlArgument* args);
@@ -194,6 +195,8 @@ internal static unsafe partial class Posix
     public const short POLLERR = 8;
     public const short POLLHUP = 16;
     public const int EAGAIN = 11;
+    public const int EPIPE = 32;
+    public const int EPROTO = 71;
     public const int EINTR = 4;
     public static readonly void* MAP_FAILED = (void*)-1;
 

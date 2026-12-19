@@ -34,6 +34,41 @@ public abstract class WestonFixture : CompositorFixture
 
     public override string LogPath => Path.Combine(RuntimeDir, "weston.log");
 
+    private string? _lastTest;
+
+    /// <summary>
+    /// Without a seat, Weston 13's kiosk shell keeps a dangling pointer to the active surface tree
+    /// after that window is destroyed (<c>desktop_surface_removed</c> only resets it through the
+    /// seat's focus), and the next window's first commit can crash the compositor. Seatless
+    /// fixtures therefore start a fresh Weston for each test after the first.
+    /// </summary>
+    public override void PrepareForTest()
+    {
+        string? test = TestContext.Current.Test?.UniqueID;
+        if (WithSeat || !OperatingSystem.IsLinux() || test == _lastTest)
+        {
+            return;
+        }
+        if (_lastTest is not null)
+        {
+            StopWeston();
+            StartAsync().GetAwaiter().GetResult();
+            SkipIfUnavailable();
+        }
+        _lastTest = test;
+    }
+
+    private void StopWeston()
+    {
+        if (_process is { HasExited: false })
+        {
+            _process.Kill(entireProcessTree: true);
+            _process.WaitForExit(5000);
+        }
+        _process?.Dispose();
+        _process = null;
+    }
+
     public override async ValueTask InitializeAsync()
     {
         if (!OperatingSystem.IsLinux())
@@ -157,12 +192,7 @@ public abstract class WestonFixture : CompositorFixture
 
     public override ValueTask DisposeAsync()
     {
-        if (_process is { HasExited: false })
-        {
-            _process.Kill(entireProcessTree: true);
-            _process.WaitForExit(5000);
-        }
-        _process?.Dispose();
+        StopWeston();
         if (_xvfb is { HasExited: false })
         {
             _xvfb.Kill();

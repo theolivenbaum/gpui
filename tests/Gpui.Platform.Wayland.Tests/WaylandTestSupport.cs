@@ -14,6 +14,7 @@ internal static class WaylandTestSupport
     public static WaylandPlatform Connect(CompositorFixture fixture)
     {
         fixture.SkipIfUnavailable();
+        fixture.PrepareForTest();
         return new WaylandPlatform(TestTextSystem, fixture.SocketPath);
     }
 
