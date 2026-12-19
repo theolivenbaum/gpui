@@ -23,6 +23,7 @@ Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3
 |---|---:|---:|---:|---:|
 | `frame/boxes_1000` | 1.33 ms | 2.28 ms | 1.71× | 5.0 KB |
 | `frame/labels_200` | 883.6 µs | 3.30 ms | 3.74× | 10.8 KB |
+| `frame/labels_200_cached` | 307.9 µs | 843.0 µs | 2.74× | 11.1 KB |
 | `layout/flex_grid_100x10` | 621.7 µs | 912.6 µs | 1.47× | 0 B |
 | `layout/nested_wrap_d5_b4` | 7.39 ms | 3.35 ms | 0.45× | 0 B |
 | `port_only/software_render_labels_1280x800` | — | 838.4 µs | — | 0 B |
@@ -45,6 +46,7 @@ port, plus bidi and script itemization per line); the other rows predate it.
 | `text/rasterize_glyph_16px_2x` | Raster bounds + rasterize 'g' at 16 px, 2× scale |
 | `frame/boxes_1000` | Re-render a view of 1,000 bordered, rounded divs: render + layout + prepaint + paint into a Scene |
 | `frame/labels_200` | Re-render a view of 200 flex rows with two text labels each (~10k glyphs) |
+| `frame/labels_200_cached` | The same rows, each a cached view (`Entity.Cached` / `Entity::cached`, 23 px tall): the root re-renders and lays out 200 empty boxes, every row replays last frame's prepaint/paint output |
 | `port_only/software_render_labels_1280x800` | C# only: CPU-rasterize a 60-row label scene to a 1280×800 framebuffer. GPUI has no CPU renderer to compare with. |
 | `port_only/vulkan_render_labels_1280x800` | C# only: the same scene on the Vulkan renderer, including submit, wait and readback of the 1280×800 target. Skipped without a Vulkan device. In this container the device is lavapipe (Vulkan on the CPU), so the number measures llvmpipe, not a GPU. |
 

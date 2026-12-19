@@ -22,6 +22,14 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     private Dictionary<TextKey, (TextRun[] Runs, WrappedLine[] Lines)> _currentText = [];
     private Dictionary<TextKey, (TextRun[] Runs, WrappedLine[] Lines)> _previousText = [];
 
+    // The keys put into the current frame's caches, in order (GPUI's `LineLayoutIndex`), so a
+    // cached view that reuses last frame's output can carry its layouts into this frame.
+    private List<LineKey> _currentLineKeys = [];
+    private List<LineKey> _previousLineKeys = [];
+    private List<TextKey> _currentTextKeys = [];
+    private List<TextKey> _previousTextKeys = [];
+    private ulong _generation;
+
     public IPlatformTextSystem Platform { get; } = platform;
 
     public void AddFonts(IEnumerable<ReadOnlyMemory<byte>> fonts)
@@ -99,10 +107,12 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         if (_previousFrame.Remove(key, out layout))
         {
             _currentFrame.Add(key, layout);
+            _currentLineKeys.Add(key);
             return layout;
         }
         layout = Platform.LayoutLine(text, fontSize, runs);
         _currentFrame.Add(key, layout);
+        _currentLineKeys.Add(key);
         return layout;
     }
 
@@ -113,6 +123,48 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         _currentFrame.Clear();
         (_previousText, _currentText) = (_currentText, _previousText);
         _currentText.Clear();
+        (_previousLineKeys, _currentLineKeys) = (_currentLineKeys, _previousLineKeys);
+        _currentLineKeys.Clear();
+        (_previousTextKeys, _currentTextKeys) = (_currentTextKeys, _previousTextKeys);
+        _currentTextKeys.Clear();
+        _generation++;
+    }
+
+    /// <summary>The position in this frame's layout caches (GPUI's <c>layout_index</c>).</summary>
+    public LineLayoutIndex LayoutIndex() => new(_generation, _currentLineKeys.Count, _currentTextKeys.Count);
+
+    /// <summary>
+    /// Keeps the layouts used between <paramref name="start"/> and <paramref name="end"/> of the
+    /// previous frame cached for this one, because the output that used them was reused
+    /// (GPUI's <c>reuse_layouts</c>). Ranges from older frames are ignored.
+    /// </summary>
+    public void ReuseLayouts(LineLayoutIndex start, LineLayoutIndex end)
+    {
+        if (start.Generation + 1 != _generation || end.Generation != start.Generation)
+        {
+            return;
+        }
+        // Every key is listed again (even one already carried over), so the positions of
+        // ranges nested in this one move by the same offset. Layouts only ever help: a range
+        // that doesn't line up (another window drew in between) just reuses less.
+        for (int i = Math.Max(start.Lines, 0); i < end.Lines && i < _previousLineKeys.Count; i++)
+        {
+            LineKey key = _previousLineKeys[i];
+            if (_previousFrame.Remove(key, out LineLayout? layout))
+            {
+                _currentFrame.Add(key, layout);
+            }
+            _currentLineKeys.Add(key);
+        }
+        for (int i = Math.Max(start.Texts, 0); i < end.Texts && i < _previousTextKeys.Count; i++)
+        {
+            TextKey key = _previousTextKeys[i];
+            if (_previousText.Remove(key, out var text))
+            {
+                _currentText[key] = text;
+            }
+            _currentTextKeys.Add(key);
+        }
     }
 
     private static ulong HashRuns(ReadOnlySpan<FontRun> runs)
@@ -125,6 +177,9 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         }
         return hasher.Finish();
     }
+
+    /// <summary>A position in the text system's per-frame layout caches.</summary>
+    public readonly record struct LineLayoutIndex(ulong Generation, int Lines, int Texts);
 
     private readonly record struct LineKey(string Text, Pixels FontSize, ulong RunsHash);
 
@@ -156,9 +211,14 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         if (_previousText.Remove(key, out hit) && runs.SequenceEqual(hit.Runs))
         {
             _currentText[key] = hit;
+            _currentTextKeys.Add(key);
             return hit.Lines;
         }
         WrappedLine[] lines = ShapeTextUncached(text, fontSize, runs, wrapWidth, lineClamp);
+        if (!_currentText.ContainsKey(key))
+        {
+            _currentTextKeys.Add(key);
+        }
         _currentText[key] = (runs.ToArray(), lines);
         return lines;
     }

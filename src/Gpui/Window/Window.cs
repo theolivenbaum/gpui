@@ -124,18 +124,32 @@ public sealed partial class Window : IDisposable
         }
     }
 
-    /// <summary>Alias for <see cref="Invalidate"/>, as GPUI's <c>window.refresh()</c>.</summary>
-    public void Refresh() => Invalidate();
+    /// <summary>
+    /// Schedules a redraw that renders every view again, cached ones included (GPUI's
+    /// <c>window.refresh()</c>). Use <see cref="Invalidate"/> or notify a view to let cached views
+    /// that didn't change reuse their last output.
+    /// </summary>
+    public void Refresh()
+    {
+        _refreshRequested = true;
+        Invalidate();
+    }
 
     internal void InvalidateIfRendered(EntityId entity)
     {
         if (_renderedViews.Contains(entity))
         {
-            Invalidate();
+            MarkViewNotified(entity);
         }
     }
 
-    internal void RecordRenderedView(EntityId entity) => _nextFrame.RenderedViews.Add(entity);
+    /// <summary>Records that <paramref name="entity"/> is rendered inside the view being rendered.</summary>
+    internal void RecordRenderedView(EntityId entity) =>
+        _nextFrame.AddViewEdge(entity, _renderingViews.Count > 0 ? _renderingViews.Peek() : null);
+
+    internal void PushRenderingView(EntityId view) => _renderingViews.Push(view);
+
+    internal void PopRenderingView() => _renderingViews.Pop();
 
     internal T WithRenderingView<T>(EntityId view, Func<T> render)
     {
@@ -157,10 +171,21 @@ public sealed partial class Window : IDisposable
         Invalidate();
     }
 
-    /// <summary>Redraws again right after the current frame, for animations.</summary>
-    public void RequestAnimationFrame() => _requestAnimationFrame = true;
+    /// <summary>
+    /// Redraws again right after the current frame, for animations. The view being drawn renders
+    /// again then, even if it's cached (GPUI notifies the current view on the next frame).
+    /// </summary>
+    public void RequestAnimationFrame()
+    {
+        _requestAnimationFrame = true;
+        if (_renderingViews.Count > 0)
+        {
+            _animationFrameViews.Add(_renderingViews.Peek());
+        }
+    }
 
     private bool _requestAnimationFrame;
+    private readonly List<EntityId> _animationFrameViews = [];
 
     // ---- Drawing ---------------------------------------------------------------------------
 
@@ -186,6 +211,7 @@ public sealed partial class Window : IDisposable
         _drawing = true;
         _dirty = false;
         _requestAnimationFrame = false;
+        _animationFrameViews.Clear();
         try
         {
             _app.Updating(DrawCore);
@@ -213,6 +239,11 @@ public sealed partial class Window : IDisposable
         }
         if (_requestAnimationFrame)
         {
+            foreach (EntityId view in _animationFrameViews)
+            {
+                _notifiedViews.Add(view);
+            }
+            _animationFrameViews.Clear();
             Invalidate();
         }
     }
@@ -222,7 +253,11 @@ public sealed partial class Window : IDisposable
         ScaleFactor = PlatformWindow.ScaleFactor;
         ViewportSize = PlatformWindow.ContentSize;
         _nextFrame.Clear();
-        _nextHitboxId = 0;
+        // Hitbox ids keep increasing across frames: reused cached output keeps its hitboxes' ids.
+        _drawGeneration++;
+        _refreshing = _refreshRequested;
+        _refreshRequested = false;
+        ComputeDirtyViews();
         if (!ReferenceEquals(_glyphCacheAtlas, PlatformWindow.SpriteAtlas))
         {
             _glyphCacheAtlas = PlatformWindow.SpriteAtlas;
@@ -245,6 +280,8 @@ public sealed partial class Window : IDisposable
             ElementArena.Exit(previousArena);
         }
 
+        _dirtyViews.Clear();
+        _refreshing = false;
         _nextFrame.Scene.Finish();
         ResolveFocusPath(_nextFrame);
         (_renderedFrame, _nextFrame) = (_nextFrame, _renderedFrame);
@@ -266,7 +303,7 @@ public sealed partial class Window : IDisposable
         _phase = DrawPhase.Prepaint;
         root.PrepaintInternal(this, _app);
         PrepaintDeferredDraws();
-        int overlayDeferredStart = _deferredDraws.Count;
+        int overlayDeferredStart = _nextFrame.DeferredDraws.Count;
         PrepaintOverlay();
         PrepaintDeferredDraws(overlayDeferredStart);
 
@@ -278,15 +315,12 @@ public sealed partial class Window : IDisposable
         root.PaintInternal(this, _app);
         PaintDeferredDraws(0, overlayDeferredStart);
         PaintOverlay();
-        PaintDeferredDraws(overlayDeferredStart, _deferredDraws.Count);
-        _deferredDraws.Clear();
+        PaintDeferredDraws(overlayDeferredStart, _nextFrame.DeferredDraws.Count);
         PopDispatchNode();
         _phase = DrawPhase.None;
     }
 
     // ---- Deferred draws ---------------------------------------------------------------------
-
-    private readonly List<(Element Element, int Priority, Point<Pixels> Offset, TextStyle TextStyle, GlobalElementId[] IdStack)> _deferredDraws = [];
 
     /// <summary>
     /// Queues an already laid-out element to be prepainted and painted after the main tree,
@@ -295,34 +329,28 @@ public sealed partial class Window : IDisposable
     public void DeferDraw(Element element, int priority)
     {
         AssertPhase(DrawPhase.Prepaint, nameof(DeferDraw));
-        _deferredDraws.Add((element, priority, ElementOffset, TextStyle(), [.. _elementIdStack]));
+        _nextFrame.DeferredDraws.Add(new DeferredDraw
+        {
+            Element = element,
+            Priority = priority,
+            Offset = ElementOffset,
+            TextStyle = TextStyle(),
+            IdStack = [.. _elementIdStack],
+            View = _renderingViews.Count > 0 ? _renderingViews.Peek() : null,
+        });
     }
 
     private void PrepaintDeferredDraws(int start = 0)
     {
         // Deferred elements may defer more, so loop until drained.
-        for (int i = start; i < _deferredDraws.Count; i++)
+        for (int i = start; i < _nextFrame.DeferredDraws.Count; i++)
         {
-            var draw = _deferredDraws[i];
-            RestoreDeferredContext(draw.IdStack, draw.TextStyle, () =>
-            {
-                bool pushed = PushElementOffset(draw.Offset);
-                try
-                {
-                    draw.Element.PrepaintInternal(this, _app);
-                }
-                finally
-                {
-                    if (pushed)
-                    {
-                        PopElementOffset();
-                    }
-                }
-            });
+            PrepaintDeferredDraw(i);
         }
     }
 
     private readonly List<int> _paintOrder = [];
+    private Comparison<int>? _deferredOrder;
 
     /// <summary>Paints deferred draws <paramref name="start"/>..<paramref name="end"/>, lowest priority first (stable).</summary>
     private void PaintDeferredDraws(int start, int end)
@@ -332,18 +360,12 @@ public sealed partial class Window : IDisposable
         {
             _paintOrder.Add(i);
         }
-        _paintOrder.Sort((a, b) => _deferredDraws[a].Priority != _deferredDraws[b].Priority
-            ? _deferredDraws[a].Priority.CompareTo(_deferredDraws[b].Priority)
+        _paintOrder.Sort(_deferredOrder ??= (a, b) => _nextFrame.DeferredDraws[a].Priority != _nextFrame.DeferredDraws[b].Priority
+            ? _nextFrame.DeferredDraws[a].Priority.CompareTo(_nextFrame.DeferredDraws[b].Priority)
             : a.CompareTo(b));
         foreach (int i in _paintOrder)
         {
-            var draw = _deferredDraws[i];
-            RestoreDeferredContext(draw.IdStack, draw.TextStyle, () =>
-            {
-                Scene.PushLayer();
-                draw.Element.PaintInternal(this, _app);
-                Scene.PopLayer();
-            });
+            PaintDeferredDraw(i);
         }
         _paintOrder.Clear();
     }
@@ -401,6 +423,7 @@ public sealed partial class Window : IDisposable
         }
         (TResult result, TState newState) = update((TState?)state);
         _nextFrame.ElementStates[key] = newState;
+        _nextFrame.AccessedElementStates.Add(key);
         return result;
     }
 
@@ -571,6 +594,7 @@ public sealed partial class Window : IDisposable
         ContentMask<Pixels> mask = ContentMask;
         var hitbox = new Hitbox(new HitboxId(_nextHitboxId++), bounds.Intersect(mask.Bounds), mask, behavior);
         _nextFrame.Hitboxes.Add(hitbox);
+        _nextFrame.HitboxOwners.Add(CurrentView);
         return hitbox;
     }
 

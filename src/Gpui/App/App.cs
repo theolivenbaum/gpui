@@ -314,7 +314,7 @@ public sealed partial class App : AppContextBase
             case Effect.RefreshWindows:
                 foreach (Window window in _windows.Values)
                 {
-                    window.Invalidate();
+                    window.Refresh();
                 }
                 break;
             case Effect.NotifyGlobalObservers notify:

@@ -2,7 +2,7 @@
 
 Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but untested (needs the target OS)
 
-Last updated: 2026-12-18 (Linux container session).
+Last updated: 2026-12-19 (Linux container session).
 
 ## Validation status by platform
 
@@ -78,7 +78,23 @@ Last updated: 2026-12-18 (Linux container session).
   (`BoundsTreeTests`, `SceneTests`). Not ported: native-view layer splitting and `PaintOperation` replay
   (`FlatLayer`), since the port has neither native views nor recorded paint operations yet.
 - ⬜ Quad splitting (`insert_quad` interior/strip split) — only a GPU optimization; software renderer doesn't need it.
-- ⬜ **Cached views / `View::cached`** with reuse keys and append-only frame buffers (`window/frame_records.rs`).
+- ✅ **Cached views** (`AnyView.Cached(style)` / `Entity<T>.Cached(style)`, `Window.Caching.cs`): port of the
+  classic GPUI design (`reuse_prepaint`/`reuse_paint` over `PrepaintIndex`/`PaintIndex` ranges of append-only frame
+  buffers) rather than upstream's newer `frame_records.rs` record tree. A cached view is laid out from its style,
+  renders in prepaint, and otherwise replays last frame's hitboxes (ids now increase across frames), deferred
+  draws, element states, view tree edges, arena elements (kept alive while their listeners are reused), scene
+  paint operations (`Scene.Replay`, new op log), mouse listeners, dispatch nodes (re-parented, focus re-registered),
+  cursor styles, input handlers, tab stop operations, window-control hitboxes and line/text layout cache keys
+  (`TextSystem.ReuseLayouts`). Reuse key: bounds, content mask, text style, rem size, scale factor (paint opacity
+  mismatch redraws next frame). Nested cached views inside a replayed range get their ranges shifted.
+  Dirty tracking: notify marks the view and its ancestors dirty (`ComputeDirtyViews` over last frame's view
+  edges); `Window.Refresh()` now means "re-render everything" (focus, resize, activation, appearance,
+  `App.Refresh`), `Invalidate()` redraws with caching; hover changes dirty the views owning the hitboxes entered or
+  left, and `Div` hover styles notify the current view as in GPUI; `RequestAnimationFrame` re-renders the requesting
+  view. Tests: `CachedViewTests` (17, mutation-checked). Bench: `frame/labels_200_cached` (both sides).
+  ⬜ Not ported: upstream's outer-group bindings (a `GroupHover` inside a cached child of the group's view doesn't
+  update until that child re-renders), a11y/inspector bypass, accessed-entity tracking (notifying a model a cached
+  view reads doesn't re-render it: the view must observe the model and notify itself), `ImageCacheElement`.
 - ✅ Elements: `UniformList`, `List` (Fenwick height index instead of `SumTree`), `Anchored`, `Deferred`,
   `WithAnimation`/`WithAnimations` (oneshot chains, repeat, easing, steps, max fps), tooltips (500 ms delay, window-edge
   flip), drag & drop (`OnDrag`/`OnDrop`/`DragOver`/`CanDrop`, 2 px threshold, preview overlay), `Group`/`GroupHover`/

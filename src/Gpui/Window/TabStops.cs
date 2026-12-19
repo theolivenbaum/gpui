@@ -15,6 +15,35 @@ internal sealed class TabStopMap
     private readonly List<int> _paths = [];
     private bool _sorted;
 
+    // Every insert and group change in order (GPUI's `TabStopOperation`), so a cached view can
+    // replay its range into the next frame's map.
+    private readonly List<(FocusHandle? Handle, int TabIndex)> _operations = [];
+    private const int EndGroupMarker = int.MinValue;
+
+    /// <summary>How many operations were recorded: a position to replay from.</summary>
+    public int OperationCount => _operations.Count;
+
+    /// <summary>Replays operations <paramref name="start"/>..<paramref name="end"/> of <paramref name="source"/>.</summary>
+    public void Replay(TabStopMap source, int start, int end)
+    {
+        for (int i = start; i < end; i++)
+        {
+            (FocusHandle? handle, int tabIndex) = source._operations[i];
+            if (handle is not null)
+            {
+                Insert(handle);
+            }
+            else if (tabIndex == EndGroupMarker)
+            {
+                EndGroup();
+            }
+            else
+            {
+                BeginGroup(tabIndex);
+            }
+        }
+    }
+
     private readonly record struct Node(int PathStart, int PathLength, int InsertionIndex, bool TabStop);
 
     private int Compare(Node a, Node b)
@@ -30,6 +59,7 @@ internal sealed class TabStopMap
 
     public void Insert(FocusHandle handle)
     {
+        _operations.Add((handle, 0));
         int start = _paths.Count;
         _paths.AddRange(_currentPath);
         _paths.Add(handle.TabIndex);
@@ -41,18 +71,21 @@ internal sealed class TabStopMap
 
     public void BeginGroup(int tabIndex)
     {
+        _operations.Add((null, tabIndex == EndGroupMarker ? EndGroupMarker + 1 : tabIndex));
         _insertionHistory.Add(null);
         _currentPath.Add(tabIndex);
     }
 
     public void EndGroup()
     {
+        _operations.Add((null, EndGroupMarker));
         _insertionHistory.Add(null);
         _currentPath.RemoveAt(_currentPath.Count - 1);
     }
 
     public void Clear()
     {
+        _operations.Clear();
         _currentPath.Clear();
         _insertionHistory.Clear();
         _byId.Clear();

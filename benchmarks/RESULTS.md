@@ -9,6 +9,22 @@
 | `text/layout_line_latin_80` | 27.8 µs | 19.9 µs | 0.72× | 5.3 KB |
 | `text/rasterize_glyph_16px_2x` | 6.5 µs | 9.2 µs | 1.41× | 472 B |
 
+### Cached views (`frame/labels_200_cached`)
+
+Added with the cached view port; 3 interleaved runs on the shared container (load average ≈ 6 on
+4 vCPUs, so the uncached C# row read 4.0–4.6 ms in the same runs, against 3.30 ms above):
+
+| Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
+|---|---:|---:|---:|---:|
+| `frame/labels_200_cached` | 307.9 µs | 843.0 µs | 2.74× | 11.1 KB |
+
+- A reused row costs one `Scene` replay of its paint operations (re-inserting each sprite into the
+  bounds tree, ≈ 0.4 ms for the ~2k visible glyphs) plus copying its hitboxes, listeners, dispatch
+  nodes and element states; layout and text shaping are skipped. Rust's `Scene::replay` does the same.
+- The steady-state frame allocates ≈ 11 KB (not profiled yet). The reuse path itself writes into
+  reused buffers, and view elements come from the frame arena; the uncached `labels_200` allocates
+  ≈ 200 KB per frame since HarfBuzz.Net 0.1.0-preview.2 (the 10.8 KB above predates it).
+
 ### Bounds tree draw orders (frame rows re-measured)
 
 The two `frame/*` rows were re-measured after porting GPUI's `BoundsTree` (draw orders from a paged

@@ -40,6 +40,32 @@ public sealed class Scene
     private readonly PooledList<SubpixelSprite> _layerSubpixelSprites = new();
     private readonly PooledList<PolychromeSprite> _layerPolychromeSprites = new();
 
+    // The paint operation log (GPUI's `paint_operations`): every primitive and layer change in
+    // paint order, append-only, so a range recorded by a cached view can be replayed into the
+    // next frame's scene. The primitive lists above are sorted by `Finish`, so primitives are
+    // logged separately.
+    private readonly PooledList<(PaintOperationKind Kind, int Index)> _operations = new();
+    private readonly PooledList<Shadow> _opShadows = new();
+    private readonly PooledList<Quad> _opQuads = new();
+    private readonly PooledList<PaintedPath> _opPaths = new();
+    private readonly PooledList<Underline> _opUnderlines = new();
+    private readonly PooledList<MonochromeSprite> _opMonochromeSprites = new();
+    private readonly PooledList<SubpixelSprite> _opSubpixelSprites = new();
+    private readonly PooledList<PolychromeSprite> _opPolychromeSprites = new();
+
+    private enum PaintOperationKind : byte
+    {
+        Shadow,
+        Quad,
+        Path,
+        Underline,
+        MonochromeSprite,
+        SubpixelSprite,
+        PolychromeSprite,
+        PushLayer,
+        PopLayer,
+    }
+
     /// <summary>A layer being recorded. Its primitives are runs of <see cref="_layerPrimitives"/>.</summary>
     private struct Layer
     {
@@ -75,8 +101,19 @@ public sealed class Scene
     public int Count =>
         Shadows.Count + Quads.Count + Paths.Count + Underlines.Count + MonochromeSprites.Count + SubpixelSprites.Count + PolychromeSprites.Count;
 
+    /// <summary>How many paint operations were recorded: a position to replay from (GPUI's <c>Scene::len</c>).</summary>
+    public int PaintOperationCount => _operations.Count;
+
     public void Clear()
     {
+        _operations.Clear();
+        _opShadows.Clear();
+        _opQuads.Clear();
+        _opPaths.Clear();
+        _opUnderlines.Clear();
+        _opMonochromeSprites.Clear();
+        _opSubpixelSprites.Clear();
+        _opPolychromeSprites.Clear();
         _primitiveBounds.Clear();
         _layerStack.Clear();
         _layers.Clear();
@@ -125,6 +162,7 @@ public sealed class Scene
 
     public void PushLayer()
     {
+        _operations.Add((PaintOperationKind.PushLayer, 0));
         _layerStack.Add(_layers.Count);
         _layers.Add(new Layer
         {
@@ -143,6 +181,7 @@ public sealed class Scene
         {
             throw new InvalidOperationException("Unbalanced scene layers.");
         }
+        _operations.Add((PaintOperationKind.PopLayer, 0));
         _layerStack.RemoveLast();
         if (_layerStack.Count == 0)
         {
@@ -252,6 +291,7 @@ public sealed class Scene
     {
         if (TryClip(shadow.Bounds, TransformationMatrix.Unit, shadow.ContentMask, out Bounds<ScaledPixels> clipped))
         {
+            Log(_opShadows, shadow, PaintOperationKind.Shadow);
             InsertPrimitive(shadow, PrimitiveKind.Shadow, clipped, Shadows, _layerShadows);
         }
     }
@@ -260,6 +300,7 @@ public sealed class Scene
     {
         if (TryClip(quad.Bounds, TransformationMatrix.Unit, quad.ContentMask, out Bounds<ScaledPixels> clipped))
         {
+            Log(_opQuads, quad, PaintOperationKind.Quad);
             InsertPrimitive(quad, PrimitiveKind.Quad, clipped, Quads, _layerQuads);
         }
     }
@@ -268,6 +309,7 @@ public sealed class Scene
     {
         if (TryClip(underline.Bounds, TransformationMatrix.Unit, underline.ContentMask, out Bounds<ScaledPixels> clipped))
         {
+            Log(_opUnderlines, underline, PaintOperationKind.Underline);
             InsertPrimitive(underline, PrimitiveKind.Underline, clipped, Underlines, _layerUnderlines);
         }
     }
@@ -276,6 +318,7 @@ public sealed class Scene
     {
         if (TryClip(sprite.Bounds, sprite.Transformation, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
+            Log(_opMonochromeSprites, sprite, PaintOperationKind.MonochromeSprite);
             InsertPrimitive(sprite, PrimitiveKind.MonochromeSprite, clipped, MonochromeSprites, _layerMonochromeSprites);
         }
     }
@@ -284,6 +327,7 @@ public sealed class Scene
     {
         if (TryClip(sprite.Bounds, sprite.Transformation, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
+            Log(_opSubpixelSprites, sprite, PaintOperationKind.SubpixelSprite);
             InsertPrimitive(sprite, PrimitiveKind.SubpixelSprite, clipped, SubpixelSprites, _layerSubpixelSprites);
         }
     }
@@ -292,6 +336,7 @@ public sealed class Scene
     {
         if (TryClip(sprite.Bounds, TransformationMatrix.Unit, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
+            Log(_opPolychromeSprites, sprite, PaintOperationKind.PolychromeSprite);
             InsertPrimitive(sprite, PrimitiveKind.PolychromeSprite, clipped, PolychromeSprites, _layerPolychromeSprites);
         }
     }
@@ -328,7 +373,51 @@ public sealed class Scene
         };
         PathVertices.AddRange(vertices);
         PathContourEnds.AddRange(contourEnds);
+        Log(_opPaths, path, PaintOperationKind.Path);
         InsertPrimitive(path, PrimitiveKind.Path, clipped, Paths, _layerPaths);
+    }
+
+    private void Log<T>(PooledList<T> list, in T primitive, PaintOperationKind kind) where T : struct
+    {
+        _operations.Add((kind, list.Count));
+        list.Add(primitive);
+    }
+
+    /// <summary>
+    /// Re-inserts paint operations <paramref name="start"/>..<paramref name="end"/> of
+    /// <paramref name="previous"/> (the last frame's scene) into this scene, assigning fresh draw
+    /// orders. Port of GPUI's <c>Scene::replay</c>, used when a cached view reuses its paint.
+    /// </summary>
+    public void Replay(Scene previous, int start, int end)
+    {
+        if (ReferenceEquals(previous, this))
+        {
+            throw new ArgumentException("A scene can't replay its own operations.", nameof(previous));
+        }
+        for (int i = start; i < end; i++)
+        {
+            (PaintOperationKind kind, int index) = previous._operations[i];
+            switch (kind)
+            {
+                case PaintOperationKind.Shadow: Insert(previous._opShadows[index]); break;
+                case PaintOperationKind.Quad: Insert(previous._opQuads[index]); break;
+                case PaintOperationKind.Underline: Insert(previous._opUnderlines[index]); break;
+                case PaintOperationKind.MonochromeSprite: Insert(previous._opMonochromeSprites[index]); break;
+                case PaintOperationKind.SubpixelSprite: Insert(previous._opSubpixelSprites[index]); break;
+                case PaintOperationKind.PolychromeSprite: Insert(previous._opPolychromeSprites[index]); break;
+                case PaintOperationKind.Path:
+                {
+                    ref PaintedPath path = ref previous._opPaths[index];
+                    InsertPath(
+                        previous.PathVertices.AsReadOnlySpan().Slice(path.VertexStart, path.VertexCount),
+                        previous.PathContourEnds.AsReadOnlySpan().Slice(path.ContourStart, path.ContourCount),
+                        path.Color, path.FillRule, path.ContentMask);
+                    break;
+                }
+                case PaintOperationKind.PushLayer: PushLayer(); break;
+                case PaintOperationKind.PopLayer: PopLayer(); break;
+            }
+        }
     }
 
     /// <summary>Sorts primitives into paint order. Call once after painting.</summary>
