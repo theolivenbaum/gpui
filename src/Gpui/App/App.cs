@@ -33,6 +33,7 @@ public sealed partial class App : AppContextBase
         SyncedAnimationEpoch = ForegroundExecutorCore.Now;
         InitAppMenus();
         InitPlatformSettings();
+        InitPower();
     }
 
     internal override App Core => this;

@@ -370,7 +370,16 @@ Last updated: 2026-12-19 (Linux container session).
   X11, but Rust's X11 backend returns `PopupNotSupportedError`, and the port follows Rust). Tests: Wayland
   `WaylandPopupTests` (Sway: placement, clamping, layer-shell parent, unknown parent; its xdg_popup is v2, so the resize
   case skips) and `WestonPopupTests` (placement and reposition), X11 `WindowPropertyTests.AnchoredPopupsAreNotSupportedOnX11`.
-  ⬜ still missing, core: thermal/power/sleep notifications, schemas for actions, `drop_image`; window: virtual keyboard,
+  ✅ Power, thermal and sleep (`Platform.Power.cs`, `App.Power.cs`): `PowerMode`/`App.PowerMode` (updated from the
+  platform's change callback, as Rust), `ThermalState`/`OnThermalStateChange`, `OnSystemSleep`/`OnSystemWake`,
+  `ActivityGuard`, `PreventAppNap` (no-op off macOS), `PreventIdleSleep`; the test platform simulates them and counts
+  idle-sleep guards. Linux (`LinuxPlatform`, session-independent as `LinuxCommon`): logind's `PrepareForSleep` on the
+  system bus, power-profiles-daemon's `ActiveProfile` under both names (UPower first; property and owner changes
+  re-read it, only changes reported, unknown once the daemons leave; `SystemPower.cs`, Rust's `power.rs`), idle-sleep
+  inhibition with the portal's `Inhibit` (suspend flag, closed with `Request.Close` when the guard is disposed). Thermal
+  state stays nominal on Linux, as Rust. Tests: `PowerTests`, Linux `SystemPowerTests` (fake logind, daemons and portal
+  on a private bus; mutation-checked).
+  ⬜ still missing, core: schemas for actions, `drop_image`; window: virtual keyboard,
   native tabs (macOS); elements: `text_ellipsis_middle`, pressure/touch/back gestures, uniform child bounds for
   `UniformList` scroll handles.
 - ✅ **Inspector** (GPUI's `inspector` feature; `Inspector/Inspector.cs`, `Window/Window.Inspector.cs`): `SourceLocation`

@@ -1,0 +1,90 @@
+namespace Gpui;
+
+/// <summary>The operating system's power mode (Rust's <c>PowerMode</c>).</summary>
+public enum PowerMode : byte
+{
+    /// <summary>The platform can't tell, or can't tell the active mode from other non-low-power modes.</summary>
+    Unknown,
+
+    /// <summary>The system prioritizes reducing energy use.</summary>
+    LowPower,
+
+    /// <summary>The system balances energy use and performance.</summary>
+    Balanced,
+
+    /// <summary>The system prioritizes performance over energy use.</summary>
+    HighPower,
+}
+
+/// <summary>The system's thermal state (Rust's <c>ThermalState</c>).</summary>
+public enum ThermalState : byte
+{
+    /// <summary>No thermal constraints.</summary>
+    Nominal,
+
+    /// <summary>Slightly constrained: reduce discretionary work.</summary>
+    Fair,
+
+    /// <summary>Moderately constrained: reduce CPU/GPU intensive work.</summary>
+    Serious,
+
+    /// <summary>Critically constrained: minimize all resource usage.</summary>
+    Critical,
+}
+
+/// <summary>
+/// Holds a platform activity (idle-sleep prevention, App Nap prevention) until disposed (Rust's <c>ActivityGuard</c>,
+/// released on drop). Disposing twice releases once.
+/// </summary>
+public sealed class ActivityGuard(Action release) : IDisposable
+{
+    private Action? _release = release;
+
+    /// <summary>A guard for platforms without the activity.</summary>
+    public static ActivityGuard Noop() => new(static () => { });
+
+    /// <summary>Whether the guard was released.</summary>
+    public bool IsReleased => Volatile.Read(ref _release) is null;
+
+    public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
+}
+
+// Power, thermal and sleep notifications from platform.rs's `Platform` trait, with Rust's defaults.
+public partial interface IPlatform
+{
+    /// <summary>The system's thermal state; <see cref="Gpui.ThermalState.Nominal"/> where unavailable (Rust's <c>thermal_state</c>).</summary>
+    ThermalState ThermalState => ThermalState.Nominal;
+
+    /// <summary>Registers the callback invoked when the thermal state changes (Rust's <c>on_thermal_state_change</c>).</summary>
+    void OnThermalStateChange(Action callback)
+    {
+    }
+
+    /// <summary>The operating system's power mode; <see cref="Gpui.PowerMode.Unknown"/> where it can't tell (Rust's <c>power_mode</c>).</summary>
+    PowerMode PowerMode => PowerMode.Unknown;
+
+    /// <summary>Registers the callback invoked when <see cref="PowerMode"/> changes (Rust's <c>on_power_mode_change</c>).</summary>
+    void OnPowerModeChange(Action callback)
+    {
+    }
+
+    /// <summary>Registers the callback invoked when the system is about to sleep (Rust's <c>on_system_sleep</c>).</summary>
+    void OnSystemSleep(Action callback)
+    {
+    }
+
+    /// <summary>Registers the callback invoked when the system resumes from sleep (Rust's <c>on_system_wake</c>).</summary>
+    void OnSystemWake(Action callback)
+    {
+    }
+
+    /// <summary>Prevents App Nap-style throttling without inhibiting idle sleep (Rust's <c>prevent_app_nap</c>; macOS only).</summary>
+    ActivityGuard PreventAppNap(string reason) => ActivityGuard.Noop();
+
+    /// <summary>
+    /// Prevents idle sleep until the guard is disposed (Rust's <c>prevent_idle_sleep</c>). Fails where the platform
+    /// can't (the default).
+    /// </summary>
+    Task<ActivityGuard> PreventIdleSleep(string reason) =>
+        Task.FromException<ActivityGuard>(new NotSupportedException($"Idle sleep prevention for \"{reason}\" is not supported on this platform."));
+}

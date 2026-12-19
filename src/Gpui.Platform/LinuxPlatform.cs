@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using Gpui.Platform.Linux;
+using Gpui.Platform.Linux.DBus;
 using Gpui.Platform.Linux.Wayland;
 using Gpui.Platform.Linux.X11;
 using Gpui.Scheduler;
@@ -39,11 +40,78 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
     private Action<IReadOnlyList<string>>? _openUrls;
 
     /// <summary>Create it on the thread that will call <see cref="Run"/>: that thread becomes GPUI's main thread.</summary>
-    public LinuxPlatform(IPlatformTextSystem textSystem, WindowingModes allowedModes = WindowingModes.All, string? sessionBusAddress = null)
+    /// <param name="sessionBusAddress">The session bus for notifications and idle-sleep inhibition (default: the user's).</param>
+    /// <param name="systemBusAddress">The system bus for logind's sleep signals and the power profile (default: the system's).</param>
+    public LinuxPlatform(IPlatformTextSystem textSystem, WindowingModes allowedModes = WindowingModes.All, string? sessionBusAddress = null,
+        string? systemBusAddress = null)
     {
         TextSystem = textSystem;
         AllowedModes = allowedModes;
         _notifications = new Gpui.Platform.Linux.DBus.FreedesktopNotifications(_dispatcher, sessionBusAddress);
+        _sessionBusAddress = sessionBusAddress;
+        _systemBusAddress = systemBusAddress ?? Gpui.Platform.Linux.DBus.SystemPower.SystemBusAddress;
+    }
+
+    // Power and sleep, session-independent as in Rust's `LinuxCommon`: listeners start when a callback is registered
+    // (App registers them at creation) and report on the main thread.
+    private readonly string? _sessionBusAddress;
+    private readonly string _systemBusAddress;
+    private PowerMode _powerMode;
+    private Action? _powerModeChanged;
+    private Action? _systemSleep;
+    private Action? _systemWake;
+    private Task<IAsyncDisposable?>? _sleepWatch;
+    private Task<IAsyncDisposable?>? _powerModeWatch;
+    private Gpui.Platform.Linux.DBus.XdgDesktopPortal? _inhibitPortal;
+
+    public PowerMode PowerMode => _powerMode;
+
+    public void OnPowerModeChange(Action callback)
+    {
+        _powerModeChanged = callback;
+        _powerModeWatch ??= Gpui.Platform.Linux.DBus.SystemPower.MonitorPowerModeAsync(_systemBusAddress, mode => PostToMain(() =>
+        {
+            // Rust's `handle_system_power_event`: only a change of mode is reported.
+            if (mode != _powerMode)
+            {
+                _powerMode = mode;
+                _powerModeChanged?.Invoke();
+            }
+        }));
+    }
+
+    public void OnSystemSleep(Action callback)
+    {
+        _systemSleep = callback;
+        StartSleepListener();
+    }
+
+    public void OnSystemWake(Action callback)
+    {
+        _systemWake = callback;
+        StartSleepListener();
+    }
+
+    private void StartSleepListener() =>
+        _sleepWatch ??= Gpui.Platform.Linux.DBus.SystemPower.WatchSleepAsync(_systemBusAddress, sleeping => PostToMain(() => (sleeping ? _systemSleep : _systemWake)?.Invoke()));
+
+    private void PostToMain(Action action) =>
+        _dispatcher.DispatchOnMainThread(new Gpui.Scheduler.Runnable(static state => ((Action)state!)(), action), Gpui.Scheduler.Priority.High);
+
+    /// <summary>
+    /// Asks the XDG portal's <c>Inhibit</c> not to suspend (Rust's <c>prevent_idle_sleep</c>); disposing the guard closes
+    /// the request. Fails when the portal is unavailable or refuses.
+    /// </summary>
+    public async Task<ActivityGuard> PreventIdleSleep(string reason)
+    {
+        Gpui.Platform.Linux.DBus.XdgDesktopPortal portal = _inhibitPortal ??= new Gpui.Platform.Linux.DBus.XdgDesktopPortal(_sessionBusAddress);
+        PortalReply<string> reply = await portal.InhibitAsync("", Gpui.Platform.Linux.DBus.XdgDesktopPortal.InhibitSuspend, reason).ConfigureAwait(false);
+        return reply switch
+        {
+            { Outcome: PortalOutcome.Success, Value: { } handle } => new ActivityGuard(() => _ = portal.CloseRequestAsync(handle)),
+            { Outcome: PortalOutcome.Unavailable } => throw new InvalidOperationException("Idle sleep prevention portal is unavailable"),
+            _ => throw new InvalidOperationException($"Idle sleep prevention request for \"{reason}\" was rejected"),
+        };
     }
 
     // System notifications are session-independent, as Rust's `LinuxCommon::system_notifications`: shown in every mode,
@@ -397,5 +465,16 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
         (_connection as IDisposable)?.Dispose();
         _connection = null;
         _notifications.Dispose();
+        _inhibitPortal?.Dispose();
+        foreach (Task<IAsyncDisposable?>? watch in (ReadOnlySpan<Task<IAsyncDisposable?>?>)[_sleepWatch, _powerModeWatch])
+        {
+            _ = watch?.ContinueWith(static t =>
+            {
+                if (t.IsCompletedSuccessfully && t.Result is { } running)
+                {
+                    _ = running.DisposeAsync().AsTask();
+                }
+            }, TaskScheduler.Default);
+        }
     }
 }

@@ -97,7 +97,7 @@ public sealed partial class XdgDesktopPortal : IDisposable
     /// <c>Response</c> signal. <paramref name="options"/> gets a <c>handle_token</c>.
     /// </summary>
     private async Task<PortalReply<Dictionary<object, object>>> RequestAsync(string iface, string member, string signature, object[] args, Dictionary<string, DBusVariant> options, CancellationToken cancellationToken,
-        IReadOnlyList<Microsoft.Win32.SafeHandles.SafeFileHandle>? fds = null)
+        IReadOnlyList<Microsoft.Win32.SafeHandles.SafeFileHandle>? fds = null, Action<string>? requestHandle = null)
     {
         DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
         if (bus is null)
@@ -150,6 +150,7 @@ public sealed partial class XdgDesktopPortal : IDisposable
             lock (early)
             {
                 handle = ((DBusObjectPath)reply.Body[0]).Value;
+                requestHandle?.Invoke(handle);
                 if (early.Find(m => m.Path == handle) is { } arrived)
                 {
                     response.TrySetResult(arrived);
@@ -245,6 +246,41 @@ public sealed partial class XdgDesktopPortal : IDisposable
     {
         PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, "OpenURI", "ssa{sv}", [parentWindow, uri], ActivationOptions(activationToken), cancellationToken).ConfigureAwait(false);
         return reply.Outcome;
+    }
+
+    public const string InhibitInterface = "org.freedesktop.portal.Inhibit";
+
+    /// <summary><c>Inhibit</c>'s flag for suspending (idle sleep), the one Rust's <c>prevent_idle_sleep</c> asks for.</summary>
+    public const uint InhibitSuspend = 4;
+
+    /// <summary>
+    /// <c>Inhibit.Inhibit</c> (Rust's <c>inhibit_idle_sleep</c>): asks the desktop not to do what <paramref name="flags"/>
+    /// names (logout 1, user switch 2, suspend 4, idle 8) for <paramref name="reason"/>. On success the result holds the
+    /// request handle; <see cref="CloseRequestAsync"/> on it ends the inhibition.
+    /// </summary>
+    public async Task<PortalReply<string>> InhibitAsync(string parentWindow, uint flags, string reason, CancellationToken cancellationToken = default)
+    {
+        string? handle = null;
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(InhibitInterface, "Inhibit", "sua{sv}", [parentWindow, flags],
+            new() { ["reason"] = DBusVariant.String(reason) }, cancellationToken, requestHandle: h => handle = h).ConfigureAwait(false);
+        return new(reply.Outcome, reply.Outcome == PortalOutcome.Success ? handle : null);
+    }
+
+    /// <summary><c>Request.Close</c> on <paramref name="handle"/>: ends an inhibition (or cancels a pending request).</summary>
+    public async Task CloseRequestAsync(string handle)
+    {
+        if (await ConnectionAsync().ConfigureAwait(false) is not { } bus)
+        {
+            return;
+        }
+        try
+        {
+            await bus.CallAsync(DBusMessage.MethodCall(ServiceName, handle, RequestInterface, "Close")).ConfigureAwait(false);
+        }
+        catch (DBusException)
+        {
+            // The portal is gone, and the inhibition with it.
+        }
     }
 
     /// <summary>The <c>activation_token</c> option (OpenURI version 4) when there is a token.</summary>
