@@ -10,10 +10,10 @@ internal static class Fixtures
     public static byte[] Bytes(string name) => File.ReadAllBytes(Path.Combine(Dir, name));
 
     /// <summary>Reference frames as straight RGBA, from <c>name.rgba.z</c>.</summary>
-    public static (int Width, int Height, byte[][] Frames) Reference(string name)
+    public static (int Width, int Height, byte[][] Frames) Reference(string name, string suffix = ".rgba.z")
     {
         string stem = Path.GetFileNameWithoutExtension(name);
-        using var input = File.OpenRead(Path.Combine(Dir, stem + ".rgba.z"));
+        using var input = File.OpenRead(Path.Combine(Dir, stem + suffix));
         using var zlib = new ZLibStream(input, CompressionMode.Decompress);
         using var buffer = new MemoryStream();
         zlib.CopyTo(buffer);
@@ -92,8 +92,40 @@ public class DecoderTests
             sum += d;
         }
         double mean = (double)sum / expected.Length;
-        // libjpeg's integer IDCT and ours (float) round differently; chroma upsampling matches.
-        Assert.True(max <= 4 && mean < 0.1, $"{name}: max diff {max}, mean {mean:F3}");
+        // The decoder follows zune-jpeg (exact, below), whose chroma upsampling rounds differently from libjpeg's fancy
+        // upsampling (both 3:1 triangle filters) and whose IDCT is a different integer transform; at even right and
+        // bottom edges zune takes the MCU padding as the neighbor where libjpeg repeats the edge sample.
+        Assert.True(max <= 10 && mean < 0.35, $"{name}: max diff {max}, mean {mean:F3}");
+    }
+
+    /// <summary>
+    /// JPEGs decode exactly as zune-jpeg 0.5.15 does them for GPUI (through image 0.25.10: `Fixtures/generate_zune.py`
+    /// and the imgoracle tool): its integer IDCT, its row-wise chroma upsampling over the MCU-padded planes, and its
+    /// 14-bit fixed-point YCbCr conversion. EXIF orientation is applied here as GPUI applies it after decoding.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Jpegs))]
+    public void JpegFixturesMatchZuneJpegExactly(string name)
+    {
+        DecodedImage image = ImageDecoder.Decode(Fixtures.Bytes(name));
+        (int w, int h, byte[][] frames) = Fixtures.Reference(name, ".zune.z");
+        int orientation = name.Contains("exif3", StringComparison.Ordinal) ? 3 : name.Contains("exif6", StringComparison.Ordinal) ? 6 : 1;
+        byte[] rgba = PixelOps.ApplyOrientation(frames[0], ref w, ref h, orientation);
+        ImageFrame frame = Assert.Single(image.Frames);
+        Assert.Equal((w, h), (frame.Width, frame.Height));
+        byte[] expected = Fixtures.ToPremultipliedBgra(rgba);
+        int differing = 0;
+        string? first = null;
+        for (int i = 0; i < expected.Length; i++)
+        {
+            if (expected[i] != frame.Pixels[i])
+            {
+                differing++;
+                int p = i / 4;
+                first ??= $"pixel ({p % w},{p / w}) channel {i % 4}: expected {expected[i]}, got {frame.Pixels[i]}";
+            }
+        }
+        Assert.True(differing == 0, $"{name}: {differing} channels differ, first {first}");
     }
 
     [Fact]

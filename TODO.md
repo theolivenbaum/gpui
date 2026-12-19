@@ -1009,5 +1009,12 @@ Last updated: 2026-12-19 (Linux container session).
   ignored (pixels are presumed sRGB); JPEG ICC profiles (CMYK included) are not applied; zune-jpeg 0.5 decodes
   only 8-bit SOF0/SOF1/SOF2, so 12-bit, arithmetic-coded (SOF9–11), lossless (SOF3) and hierarchical JPEGs are
   errors here too.
-  ⬜ JPEG pixels are within ±4 of libjpeg (Pillow fixtures, float IDCT) and of zune-jpeg, not bit-exact with
-  zune-jpeg; porting zune-jpeg's integer IDCT, color conversion and upsampler would make them exact.
+  ✅ JPEG pixels are bit-exact with zune-jpeg 0.5.15 (what image 0.25.10 decodes JPEGs with for GPUI): its integer
+  IDCT (`idct/scalar.rs`, with the DC-only shortcut), its upsampler over the MCU-padded planes (vertical neighbors
+  across MCU rows, padding samples as the right/bottom neighbors, 2×2 as vertical then horizontal, `+2` rounding
+  both ways) and its 14-bit fixed-point BT.601 conversion (vectorized with integer AVX lanes). References
+  `Fixtures/*.zune.z` from the imgoracle tool (`generate_zune.py`, which also makes `jpeg_420_large.jpg`: several MCUs,
+  even size so the padding matters); `JpegFixturesMatchZuneJpegExactly` covers 4:4:4/4:2:2/4:2:0, progressive, restart
+  intervals, gray, CMYK and EXIF-rotated files (mutation-checked: IDCT constant, padded neighbors). The libjpeg
+  cross-check now allows the upsampling differences (max 10 at even edges, mean < 0.35). The oracle ran with zune's
+  AVX2 paths; its scalar and NEON paths compute the same values by construction (🧪 not compared on arm64 here).
