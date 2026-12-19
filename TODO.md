@@ -470,6 +470,9 @@ Last updated: 2026-12-19 (Linux container session).
   shapers: Arabic, Hebrew, Indic, Khmer, Myanmar, USE, Thai, Hangul; 95.6% of HarfBuzz's in-house
   shaping tests, 100% of AOTS; differential tests against native HarfBuzz), TrueType/CFF outlines,
   font collections and CSS matching, SIMD coverage rasterizer.
+- ✅ HarfBuzz.Net 0.1.0-preview.5: glyph rasterization 1.3× faster with bit-identical masks (its
+  `RasterizerGoldenTests`): segments reach the coverage accumulator without interface dispatch, native
+  float conversions where values are in range, a single-row fast path, curve points four at a time.
 - ✅ Bidi and script itemization per line (`TextItemizer`: UAX #9 + UAX #24), runs shaped in their
   direction and laid out in visual order, per-cluster font fallback in both directions,
   direction-aware `XForIndex`/`ClosestIndexForX` (`ShapedRun.Direction`); tests in
@@ -854,7 +857,7 @@ Last updated: 2026-12-19 (Linux container session).
 - 🧪 NuGet packaging: every `src/` library is a package (`src/Directory.Build.props`: id = project name, one
   `GpuiVersion` (0.1.0-preview.1), Apache-2.0, README + license, snupkg symbols; a description per project).
   `scripts/pack.sh [version]` writes `artifacts/packages`; CI packs on Linux and uploads `nuget-packages`. Gpui.Text
-  depends on HarfBuzz.Net 0.1.0-preview.3, which consumers get from the `packages/` feed until it is published.
+  depends on HarfBuzz.Net 0.1.0-preview.5, which consumers get from the `packages/` feed until it is published.
   Validated here: a console app restoring Gpui.Platform/Gpui.Text/Gpui.Renderer.Software from the two feeds builds
   and runs. Nothing is published. ⬜ Publishing (nuget.org key, signing), XML docs in the packages.
 - ✅ `examples/Image`, `examples/Svg` (headless `--screenshot`). The image example uses a `file://` URI instead of HTTP.
