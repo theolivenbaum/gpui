@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Description>Shared strings, pooled collections, hashing and small helpers for GPUI for .NET.</Description>
     <RootNamespace>Gpui.Util</RootNamespace>
   </PropertyGroup>
 </Project>

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Description>SVG parser and renderer (icon alpha masks and BGRA images) for GPUI for .NET.</Description>
     <RootNamespace>Gpui.Svg</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

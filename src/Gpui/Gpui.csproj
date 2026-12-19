@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Description>GPUI for .NET: a C# port of Zed&apos;s GPU-accelerated UI framework (app, windows, elements, styling, scene).</Description>
     <RootNamespace>Gpui</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

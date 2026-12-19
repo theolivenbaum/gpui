@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Description>Win32 platform backend for GPUI for .NET.</Description>
     <RootNamespace>Gpui.Platform.Windows</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

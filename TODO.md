@@ -702,8 +702,16 @@ Last updated: 2026-12-19 (Linux container session).
   and parallel software rows added with the renderer work (before/after in the README). Remaining gaps to close:
   `frame/labels_200` is 2.8× Rust (per-glyph paint, text measure during layout), `layout/flex_grid` 1.5×,
   glyph rasterization 1.4×.
-- ⬜ Add the benchmarks to CI and track regressions; add scroll/hover/input-latency scenarios.
-- ⬜ NuGet packaging.
+- 🧪 Benchmarks in CI: the `benchmarks` job of `dotnet.yml` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
+  on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
+  Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits
+  (compare with the previous run's artifact), the Rust side in CI, scroll/hover/input-latency scenarios.
+- 🧪 NuGet packaging: every `src/` library is a package (`src/Directory.Build.props`: id = project name, one
+  `GpuiVersion` (0.1.0-preview.1), Apache-2.0, README + license, snupkg symbols; a description per project).
+  `scripts/pack.sh [version]` writes `artifacts/packages`; CI packs on Linux and uploads `nuget-packages`. Gpui.Text
+  depends on HarfBuzz.Net 0.1.0-preview.3, which consumers get from the `packages/` feed until it is published.
+  Validated here: a console app restoring Gpui.Platform/Gpui.Text/Gpui.Renderer.Software from the two feeds builds
+  and runs. Nothing is published. ⬜ Publishing (nuget.org key, signing), XML docs in the packages.
 - ✅ `examples/Image`, `examples/Svg` (headless `--screenshot`). The image example uses a `file://` URI instead of HTTP.
 - 🟡 Examples ported from `crates/gpui/examples` (one console project each under `examples/`, all with headless
   `--screenshot path.png` via `examples/Shared/ExampleApp.cs`; tests in `tests/Gpui.Examples.Tests` render every example

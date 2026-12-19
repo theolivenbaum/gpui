@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Description>AppKit platform backend for GPUI for .NET.</Description>
     <RootNamespace>Gpui.Platform.MacOS</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

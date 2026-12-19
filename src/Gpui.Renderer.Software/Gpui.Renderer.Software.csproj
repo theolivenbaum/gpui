@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Description>SIMD CPU renderer for GPUI for .NET scenes (headless rendering, tests, fallback).</Description>
     <RootNamespace>Gpui.Renderer.Software</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

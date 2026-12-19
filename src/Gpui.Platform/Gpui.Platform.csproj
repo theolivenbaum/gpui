@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Description>Application entry point for GPUI for .NET: picks the platform backend for the OS, plus a headless platform.</Description>
     <RootNamespace>Gpui.Platform</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

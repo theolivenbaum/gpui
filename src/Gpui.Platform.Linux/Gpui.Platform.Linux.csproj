@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Description>X11 and Wayland platform backends for GPUI for .NET.</Description>
     <RootNamespace>Gpui.Platform.Linux</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

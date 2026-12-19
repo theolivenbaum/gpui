@@ -103,6 +103,18 @@ jobs:
           path: artifacts/screenshots
           if-no-files-found: warn
 
+      - name: Pack NuGet packages
+        if: runner.os == 'Linux'
+        run: scripts/pack.sh
+
+      - name: Upload NuGet packages
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuget-packages
+          path: artifacts/packages
+          if-no-files-found: error
+
       - name: Upload visual test failures
         if: failure()
         uses: actions/upload-artifact@v4
@@ -110,3 +122,48 @@ jobs:
           name: visual-failures-${{ matrix.os }}
           path: artifacts/visual-failures
           if-no-files-found: ignore
+
+  # The port's side of benchmarks/ (README there): three runs, median of medians, as a job summary and an
+  # artifact to compare across commits. Shared runners are noisy, so this tracks trends rather than gating.
+  # The Rust side (benchmarks/rust, which builds the original GPUI) is left to local runs of run.sh.
+  benchmarks:
+    name: benchmarks (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install .NET (version from global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Install lavapipe for the Vulkan rows
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+
+      - name: Run the C# benchmarks
+        env:
+          RUNS: '3'
+          SKIP_RUST: '1'
+          OUT: ${{ github.workspace }}/artifacts/benchmarks
+          RESULTS: ${{ github.workspace }}/artifacts/benchmarks/RESULTS.md
+        run: benchmarks/run.sh
+
+      - name: Summary
+        run: |
+          {
+            echo "## C# benchmarks (${{ github.sha }})"
+            echo
+            cat artifacts/benchmarks/RESULTS.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks
+          path: artifacts/benchmarks
+          if-no-files-found: error

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <Description>Vulkan renderer for GPUI for .NET scenes.</Description>
     <RootNamespace>Gpui.Renderer.Vulkan</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
