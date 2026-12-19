@@ -315,8 +315,11 @@ Last updated: 2026-12-19 (Linux container session).
   sent with SCM_RIGHTS (sendmsg) and received with recvmsg (`MSG_CMSG_CLOEXEC`, zero-byte reads wait for data) — tested
   both ways between peers on dbus-daemon. ✅ `OpenURI.OpenFile`/`OpenDirectory` with an `O_PATH` descriptor:
   `RevealPath` (OpenDirectory, else xdg-open on the folder, as Rust) and `OpenWithSystem` (xdg-open, else OpenFile);
-  the fake portal resolves the descriptor through /proc. ⬜ cursor theme/size, button layout and text settings from the
-  portal, GTK file filters.
+  the fake portal resolves the descriptor through /proc. ✅ Desktop settings (`FollowSettingsAsync`, Rust's
+  `XDPEventSource`): color-scheme, GNOME cursor-theme/cursor-size (Wayland's themed-cursor fallback reloads; E2E on Weston
+  with Adwaita), button-layout (`IPlatform.ButtonLayout`, both backends; X11 E2E against the fake portal; unparseable →
+  Linux default) and text-scaling-factor (clamped to [0.5, 3]; Wayland only — X11 folds it into Xft.dpi, as Rust).
+  ⬜ font antialiasing/rgba (text rendering mode), GTK file filters.
   - ✅ Fixed: `Div` kept the pending mouse-down in a per-frame closure, so a frame drawn between mouse down and up lost
     the click. It now lives in element state (`ClickAcrossFramesTests`).
 - Linux Wayland: 🟡 `src/Gpui.Platform.Linux/Wayland/`, pure P/Invoke to libwayland-client (protocol tables built in

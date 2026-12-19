@@ -349,6 +349,122 @@ public sealed partial class XdgDesktopPortal : IDisposable
         }
     }
 
+    public const string GnomeInterfaceNamespace = "org.gnome.desktop.interface";
+    public const string GnomeWmPreferencesNamespace = "org.gnome.desktop.wm.preferences";
+
+    /// <summary>Reads one setting (<c>ReadOne</c>, else the deprecated <c>Read</c>) and unwraps its variants. Null if unavailable.</summary>
+    public async Task<object?> ReadSettingAsync(string ns, string key, CancellationToken cancellationToken = default)
+    {
+        DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
+        if (bus is null)
+        {
+            return null;
+        }
+        foreach (string member in (string[])["ReadOne", "Read"])
+        {
+            try
+            {
+                DBusMessage reply = await bus.CallAsync(DBusMessage.MethodCall(ServiceName, ObjectPath, SettingsInterface, member, "ss", ns, key), cancellationToken: cancellationToken).ConfigureAwait(false);
+                return reply.Body.Count > 0 ? Unwrap(reply.Body[0]) : null;
+            }
+            catch (DBusException e) when (e.ErrorName == DBusException.UnknownMethod && member == "ReadOne")
+            {
+                // Settings version 1 has only Read.
+            }
+            catch (DBusException)
+            {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static object Unwrap(object value) => value is DBusVariant variant ? Unwrap(variant.Value) : value;
+
+    /// <summary>GNOME's <c>text-scaling-factor</c> as GPUI uses it: clamped to [0.5, 3], null when it isn't a factor (Rust's <c>text_scale_factor</c>).</summary>
+    public static float? TextScaleFactor(double value) =>
+        !double.IsFinite(value) || value <= 0 ? null : Math.Clamp((float)value, 0.5f, 3f);
+
+    /// <summary>
+    /// Follows the desktop settings GPUI reads from the portal (Rust's <c>XDPEventSource</c>): color-scheme,
+    /// GNOME's cursor-theme, cursor-size, button-layout and text-scaling-factor. Subscribes first so no
+    /// change is missed, then reads each current value; callbacks run on <paramref name="dispatcher"/>'s
+    /// main thread. Returns the subscription (null without a bus).
+    /// </summary>
+    public async Task<IDisposable?> FollowSettingsAsync(Gpui.Scheduler.IDispatcher dispatcher, DesktopSettingsHandlers handlers)
+    {
+        void Post(Action action) =>
+            dispatcher.DispatchOnMainThread(new Gpui.Scheduler.Runnable(state => ((Action)state!)(), action), Gpui.Scheduler.Priority.High);
+        void Apply(string ns, string key, object value)
+        {
+            switch (ns, key, value)
+            {
+                case (AppearanceNamespace, ColorSchemeKey, _) when ColorSchemeValue(value) is { } scheme:
+                    if (handlers.Appearance is { } appearance)
+                    {
+                        Post(() => appearance(AppearanceFromColorScheme(scheme)));
+                    }
+                    break;
+                case (GnomeInterfaceNamespace, "cursor-theme", string theme):
+                    if (handlers.CursorTheme is { } cursorTheme)
+                    {
+                        Post(() => cursorTheme(theme));
+                    }
+                    break;
+                case (GnomeInterfaceNamespace, "cursor-size", int size):
+                    if (handlers.CursorSize is { } cursorSize && size > 0)
+                    {
+                        Post(() => cursorSize(size));
+                    }
+                    break;
+                case (GnomeWmPreferencesNamespace, "button-layout", string layout):
+                    if (handlers.ButtonLayout is { } buttonLayout)
+                    {
+                        Post(() => buttonLayout(layout));
+                    }
+                    break;
+                case (GnomeInterfaceNamespace, "text-scaling-factor", double factor):
+                    if (handlers.TextScaleFactor is { } textScale && TextScaleFactor(factor) is { } clamped)
+                    {
+                        Post(() => textScale(clamped));
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
+        if (bus is null)
+        {
+            return null;
+        }
+        IDisposable watch;
+        try
+        {
+            watch = await bus.SubscribeAsync(new DBusSignalMatch(ServiceName, ObjectPath, SettingsInterface, "SettingChanged"), signal =>
+            {
+                if (signal.Signature == "ssv")
+                {
+                    Apply((string)signal.Body[0], (string)signal.Body[1], Unwrap(signal.Body[2]));
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (DBusException)
+        {
+            return null;
+        }
+        foreach ((string ns, string key) in ((string, string)[])[
+            (AppearanceNamespace, ColorSchemeKey), (GnomeInterfaceNamespace, "cursor-theme"), (GnomeInterfaceNamespace, "cursor-size"),
+            (GnomeWmPreferencesNamespace, "button-layout"), (GnomeInterfaceNamespace, "text-scaling-factor")])
+        {
+            if (await ReadSettingAsync(ns, key).ConfigureAwait(false) is { } value)
+            {
+                Apply(ns, key, value);
+            }
+        }
+        return watch;
+    }
+
     /// <summary>
     /// Follows <c>color-scheme</c> for a platform: subscribes first so no change is missed, then reads
     /// the current value, and calls <paramref name="apply"/> on <paramref name="dispatcher"/>'s main
@@ -390,3 +506,11 @@ public sealed partial class XdgDesktopPortal : IDisposable
         }
     }
 }
+
+/// <summary>What a platform does with each desktop setting from the portal; null handlers ignore it.</summary>
+public sealed record DesktopSettingsHandlers(
+    Action<WindowAppearance>? Appearance = null,
+    Action<string>? CursorTheme = null,
+    Action<int>? CursorSize = null,
+    Action<string>? ButtonLayout = null,
+    Action<float>? TextScaleFactor = null);

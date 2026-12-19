@@ -43,6 +43,29 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
     }
 
     [Fact]
+    public void CursorThemeAndSizeFromThePortalReloadTheCursor()
+    {
+        Require("xdotool");
+        if (!Directory.Exists("/usr/share/icons/Adwaita/cursors"))
+        {
+            Assert.Skip("The Adwaita cursor theme is not installed.");
+        }
+        using WaylandPlatform platform = Connect(weston);
+        Assert.SkipWhen(platform.CursorShapeManager != 0, "The compositor draws cursors itself (cursor-shape-v1).");
+        WaylandWindow window = FocusedWindow(platform);
+        var (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousemove", "40", "40"]));
+        Assert.True(exit == 0, output);
+        RunUntil(platform, () => window.IsHovered);
+        // What the portal's cursor-theme and cursor-size settings do.
+        platform.SetCursorTheme("Adwaita");
+        platform.SetCursorSize(48);
+        Assert.Equal(("Adwaita", 48), platform.CursorThemeSettings);
+        Assert.Equal((48u, 48u), platform.LastCursorImageSize);
+        platform.SetCursorSize(24);
+        Assert.Equal((24u, 24u), platform.LastCursorImageSize);
+    }
+
+    [Fact]
     public void ClipboardWriteIsReadableByOtherClients()
     {
         Require("wl-paste");

@@ -49,6 +49,27 @@ public sealed class FakePortal : IAsyncDisposable
 
     public uint ColorScheme { get; set; }
 
+    /// <summary>Other settings, by namespace and key (color-scheme comes from <see cref="ColorScheme"/>).</summary>
+    public ConcurrentDictionary<(string Namespace, string Key), DBusVariant> Settings { get; } = new();
+
+    private bool TryReadSetting(DBusMessage call, out DBusVariant value)
+    {
+        var key = ((string)call.Body[0], (string)call.Body[1]);
+        if (key == (XdgDesktopPortal.AppearanceNamespace, XdgDesktopPortal.ColorSchemeKey))
+        {
+            value = DBusVariant.UInt32(ColorScheme);
+            return true;
+        }
+        return Settings.TryGetValue(key, out value);
+    }
+
+    /// <summary>Changes a setting and emits SettingChanged.</summary>
+    public Task ChangeSettingAsync(string ns, string key, DBusVariant value)
+    {
+        Settings[(ns, key)] = value;
+        return _bus.SendAsync(DBusMessage.Signal(XdgDesktopPortal.ObjectPath, XdgDesktopPortal.SettingsInterface, "SettingChanged", "ssv", ns, key, value));
+    }
+
     /// <summary>The interfaces this portal has; calls to others get UnknownMethod (no backend).</summary>
     public HashSet<string> Interfaces { get; } = [XdgDesktopPortal.FileChooserInterface, XdgDesktopPortal.OpenUriInterface, XdgDesktopPortal.SettingsInterface];
 
@@ -78,12 +99,17 @@ public sealed class FakePortal : IAsyncDisposable
         }
         switch (call.Interface, call.Member)
         {
+            case (XdgDesktopPortal.SettingsInterface, "ReadOne" or "Read") when !TryReadSetting(call, out _):
+                await _bus.SendAsync(call.CreateError("org.freedesktop.portal.Error.NotFound", "Requested setting not found"));
+                return;
             case (XdgDesktopPortal.SettingsInterface, "ReadOne") when SettingsReadOne:
-                await _bus.SendAsync(call.CreateReply("v", DBusVariant.UInt32(ColorScheme)));
+                TryReadSetting(call, out DBusVariant one);
+                await _bus.SendAsync(call.CreateReply("v", one));
                 return;
             case (XdgDesktopPortal.SettingsInterface, "Read"):
                 // The deprecated Read wraps the value in a second variant.
-                await _bus.SendAsync(call.CreateReply("v", new DBusVariant("v", DBusVariant.UInt32(ColorScheme))));
+                TryReadSetting(call, out DBusVariant read);
+                await _bus.SendAsync(call.CreateReply("v", new DBusVariant("v", read)));
                 return;
             case (XdgDesktopPortal.FileChooserInterface, "OpenFile" or "SaveFile"):
             case (XdgDesktopPortal.OpenUriInterface, "OpenURI" or "OpenFile" or "OpenDirectory"):

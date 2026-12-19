@@ -196,7 +196,8 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     private async Task WatchAppearanceAsync()
     {
-        IDisposable? watch = await Portal.FollowAppearanceAsync(_dispatcher, SetAppearance).ConfigureAwait(false);
+        // Rust's X11 client follows the appearance and button layout; X11 handles cursors and text scale itself (Xft.dpi).
+        IDisposable? watch = await Portal.FollowSettingsAsync(_dispatcher, new DesktopSettingsHandlers(Appearance: SetAppearance, ButtonLayout: SetButtonLayout)).ConfigureAwait(false);
         _dispatcher.DispatchOnMainThread(new Runnable(_ =>
         {
             if (_disposed)
@@ -208,6 +209,26 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
                 _appearanceWatch = watch;
             }
         }, null), Priority.High);
+    }
+
+    private WindowButtonLayout? _buttonLayout;
+    private Action? _buttonLayoutChanged;
+
+    /// <summary>The desktop's titlebar button layout from the portal (GNOME's <c>button-layout</c>), or null until it answers.</summary>
+    public WindowButtonLayout? ButtonLayout => _buttonLayout;
+
+    public void OnButtonLayoutChange(Action callback) => _buttonLayoutChanged = callback;
+
+    /// <summary>Applies a <c>button-layout</c> string; unparseable ones fall back to the Linux default, as in Rust.</summary>
+    internal void SetButtonLayout(string layout)
+    {
+        WindowButtonLayout parsed = WindowButtonLayout.TryParse(layout, out WindowButtonLayout result) ? result : WindowButtonLayout.LinuxDefault;
+        if (_disposed || parsed.Equals(_buttonLayout))
+        {
+            return;
+        }
+        _buttonLayout = parsed;
+        _buttonLayoutChanged?.Invoke();
     }
 
     private void SetAppearance(WindowAppearance appearance)

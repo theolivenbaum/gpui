@@ -176,6 +176,67 @@ public sealed class PortalTests(DBusDaemonFixture fixture) : IClassFixture<DBusD
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task DesktopSettingsAreReadAndFollowed(bool readOne)
+    {
+        await using FakePortal fake = await FakePortal.StartAsync(Bus, settingsReadOne: readOne);
+        fake.ColorScheme = 1;
+        fake.Settings[(XdgDesktopPortal.GnomeInterfaceNamespace, "cursor-theme")] = DBusVariant.String("Adwaita");
+        fake.Settings[(XdgDesktopPortal.GnomeInterfaceNamespace, "cursor-size")] = DBusVariant.Int32(32);
+        fake.Settings[(XdgDesktopPortal.GnomeWmPreferencesNamespace, "button-layout")] = DBusVariant.String("close:minimize");
+        fake.Settings[(XdgDesktopPortal.GnomeInterfaceNamespace, "text-scaling-factor")] = new DBusVariant("d", 1.25);
+        using var portal = new XdgDesktopPortal(Bus);
+        var dispatcher = new InlineDispatcher();
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handlers = new DesktopSettingsHandlers(
+            Appearance: a => seen.Enqueue("appearance " + a),
+            CursorTheme: t => seen.Enqueue("theme " + t),
+            CursorSize: n => seen.Enqueue("size " + n),
+            ButtonLayout: l => seen.Enqueue("layout " + l),
+            TextScaleFactor: f => seen.Enqueue("text " + f.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        using IDisposable? watch = await portal.FollowSettingsAsync(dispatcher, handlers);
+        Assert.NotNull(watch);
+        Assert.Equal(["appearance Dark", "theme Adwaita", "size 32", "layout close:minimize", "text 1.25"], seen);
+
+        seen.Clear();
+        await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeInterfaceNamespace, "text-scaling-factor", new DBusVariant("d", 9.0));
+        await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeWmPreferencesNamespace, "button-layout", DBusVariant.String(":close"));
+        // Unrelated settings and non-factors are ignored.
+        await fake.ChangeSettingAsync("org.example", "other", DBusVariant.String("x"));
+        await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeInterfaceNamespace, "text-scaling-factor", new DBusVariant("d", 0.0));
+        await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeInterfaceNamespace, "cursor-theme", DBusVariant.String("DMZ"));
+        X11TestApp.Poll(() => seen.Count >= 3, "the changes arrived");
+        Assert.Equal(["text 3", "layout :close", "theme DMZ"], seen);
+    }
+
+    /// <summary>Runs "main thread" work right away, on whatever thread posts it.</summary>
+    private sealed class InlineDispatcher : Gpui.Scheduler.IDispatcher
+    {
+        public bool IsMainThread => true;
+
+        public bool IsTest => true;
+
+        public TimeSpan Now => TimeSpan.Zero;
+
+        public void Dispatch(Gpui.Scheduler.Runnable runnable, Gpui.Scheduler.Priority priority) => runnable.Run();
+
+        public void DispatchOnMainThread(Gpui.Scheduler.Runnable runnable, Gpui.Scheduler.Priority priority) => runnable.Run();
+
+        public void DispatchAfter(TimeSpan delay, Gpui.Scheduler.Runnable runnable) => runnable.Run();
+    }
+
+    [Theory]
+    [InlineData(0.0, null)]
+    [InlineData(-1.0, null)]
+    [InlineData(double.NaN, null)]
+    [InlineData(double.PositiveInfinity, null)]
+    [InlineData(0.1, 0.5f)]
+    [InlineData(1.25, 1.25f)]
+    [InlineData(10.0, 3f)]
+    public void TextScaleFactorIsClampedLikeRust(double value, float? expected) => Assert.Equal(expected, XdgDesktopPortal.TextScaleFactor(value));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task ColorSchemeIsReadAndFollowed(bool readOne)
     {
         await using FakePortal fake = await FakePortal.StartAsync(Bus, settingsReadOne: readOne);
@@ -224,6 +285,25 @@ public sealed class X11PortalTests(XvfbFixture xvfb, DBusDaemonFixture dbus) : I
         });
         await fake.ChangeColorSchemeAsync(2);
         app.WaitUntil(a => window.Window(a).Appearance == WindowAppearance.Light && changes == 1, "the window switched to light");
+    }
+
+    [Fact]
+    public async Task ButtonLayoutFollowsThePortal()
+    {
+        string bus = dbus.Daemon.RequireBus();
+        await using FakePortal fake = await FakePortal.StartAsync(bus);
+        fake.Settings[(XdgDesktopPortal.GnomeWmPreferencesNamespace, "button-layout")] = DBusVariant.String("close,minimize:maximize");
+        using X11TestApp app = X11TestApp.Start(xvfb.Server, new X11PlatformOptions { ScaleFactor = 1, SessionBusAddress = bus });
+        var layouts = new List<string?>();
+        app.Invoke(a => a.OnButtonLayoutChange(cx => layouts.Add(cx.ButtonLayout?.ToString())).Detach());
+        app.WaitUntil(a => a.ButtonLayout?.ToString() == "close,minimize:maximize", "the initial layout was read");
+        // Unparseable layouts fall back to the Linux default, as in Rust.
+        await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeWmPreferencesNamespace, "button-layout", DBusVariant.String("bogus"));
+        app.WaitUntil(a => a.ButtonLayout == WindowButtonLayout.LinuxDefault, "the layout fell back to the default");
+        Assert.Equal(["close,minimize:maximize", ":minimize,maximize,close"], app.Invoke(_ => layouts.ToArray()));
+        // X11 leaves the text scale to Xft.dpi.
+        await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeInterfaceNamespace, "text-scaling-factor", new DBusVariant("d", 2.0));
+        Assert.Equal(1f, app.Invoke(a => a.TextScaleFactor));
     }
 
     [Fact]

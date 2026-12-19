@@ -254,7 +254,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     private async Task WatchAppearanceAsync()
     {
-        IDisposable? watch = await Portal.FollowAppearanceAsync(_dispatcher, SetAppearance).ConfigureAwait(false);
+        IDisposable? watch = await Portal.FollowSettingsAsync(_dispatcher, new Gpui.Platform.Linux.DBus.DesktopSettingsHandlers(
+            Appearance: SetAppearance, CursorTheme: SetCursorTheme, CursorSize: SetCursorSize, ButtonLayout: SetButtonLayout, TextScaleFactor: SetTextScaleFactor)).ConfigureAwait(false);
         _dispatcher.DispatchOnMainThread(new Runnable(_ =>
         {
             if (_disposed)
@@ -266,6 +267,82 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 _appearanceWatch = watch;
             }
         }, null), Priority.High);
+    }
+
+    private WindowButtonLayout? _buttonLayout;
+    private Action? _buttonLayoutChanged;
+
+    /// <summary>The desktop's titlebar button layout from the portal (GNOME's <c>button-layout</c>), or null until it answers.</summary>
+    public WindowButtonLayout? ButtonLayout => _buttonLayout;
+
+    public void OnButtonLayoutChange(Action callback) => _buttonLayoutChanged = callback;
+
+    /// <summary>Applies a <c>button-layout</c> string; unparseable ones fall back to the Linux default, as in Rust.</summary>
+    internal void SetButtonLayout(string layout)
+    {
+        WindowButtonLayout parsed = WindowButtonLayout.TryParse(layout, out WindowButtonLayout result) ? result : WindowButtonLayout.LinuxDefault;
+        if (_disposed || parsed.Equals(_buttonLayout))
+        {
+            return;
+        }
+        _buttonLayout = parsed;
+        _buttonLayoutChanged?.Invoke();
+    }
+
+    private float _textScaleFactor = 1f;
+    private Action? _textScaleFactorChanged;
+
+    /// <summary>GNOME's <c>text-scaling-factor</c> from the portal (1 until it answers).</summary>
+    public float TextScaleFactor => _textScaleFactor;
+
+    public void OnTextScaleFactorChange(Action callback) => _textScaleFactorChanged = callback;
+
+    internal void SetTextScaleFactor(float factor)
+    {
+        if (_disposed || factor == _textScaleFactor)
+        {
+            return;
+        }
+        _textScaleFactor = factor;
+        _textScaleFactorChanged?.Invoke();
+    }
+
+    private string? _cursorThemeName = Environment.GetEnvironmentVariable("XCURSOR_THEME");
+    private int _cursorSize = int.TryParse(Environment.GetEnvironmentVariable("XCURSOR_SIZE"), out int size) && size > 0 ? size : 24;
+
+    /// <summary>The cursor theme and size used when the compositor has no cursor-shape-v1 (portal, else XCURSOR_*).</summary>
+    internal (string? Theme, int Size) CursorThemeSettings => (_cursorThemeName, _cursorSize);
+
+    internal void SetCursorTheme(string theme)
+    {
+        if (!_disposed && theme != _cursorThemeName)
+        {
+            _cursorThemeName = theme;
+            ReloadCursorTheme();
+        }
+    }
+
+    internal void SetCursorSize(int size)
+    {
+        if (!_disposed && size > 0 && size != _cursorSize)
+        {
+            _cursorSize = size;
+            ReloadCursorTheme();
+        }
+    }
+
+    /// <summary>Drops the loaded theme so the next cursor loads the new one, and redraws the current cursor (Rust's <c>Cursor::set_theme</c>).</summary>
+    private void ReloadCursorTheme()
+    {
+        if (_cursorTheme != 0)
+        {
+            WlCursorLib.wl_cursor_theme_destroy(_cursorTheme);
+            _cursorTheme = 0;
+        }
+        if (_pointerWindow is { } window)
+        {
+            ApplyCursor(window);
+        }
     }
 
     private void SetAppearance(WindowAppearance appearance)
@@ -987,7 +1064,11 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         Proxy.Send(_cursorSurface, Op.SurfaceCommit);
         Proxy.Send(_pointer, Op.PointerSetCursor, WlArgument.UInt(_pointerEnterSerial), WlArgument.Ptr(_cursorSurface),
             WlArgument.Int((int)(image->HotspotX / scale)), WlArgument.Int((int)(image->HotspotY / scale)));
+        LastCursorImageSize = (image->Width, image->Height);
     }
+
+    /// <summary>The size of the last themed cursor image set on the pointer (tests).</summary>
+    internal (uint Width, uint Height) LastCursorImageSize { get; private set; }
 
     private WlCursorImage* LoadCursorImage(CursorStyle style, int scale)
     {
@@ -997,8 +1078,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             {
                 WlCursorLib.wl_cursor_theme_destroy(_cursorTheme);
             }
-            int size = int.TryParse(Environment.GetEnvironmentVariable("XCURSOR_SIZE"), out int s) && s > 0 ? s : 24;
-            string? themeName = Environment.GetEnvironmentVariable("XCURSOR_THEME");
+            int size = _cursorSize;
+            string? themeName = _cursorThemeName;
             byte[]? nameBytes = themeName is null ? null : Encoding.UTF8.GetBytes(themeName + "\0");
             fixed (byte* p = nameBytes)
             {
