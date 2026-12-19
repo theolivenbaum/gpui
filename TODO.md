@@ -1074,6 +1074,12 @@ Last updated: 2026-12-19 (Linux container session).
   flexbox code for the grid's profile); the remaining per-call cost is spread over the flexbox passes. Candidates:
   reusing style-derived flex item data across a container's many uncached layouts (15,601 for 1,365 nodes per
   `nested_wrap` iteration). A NaN-sentinel `OptionF32` instead of `float?` was tried and was no faster (README).
+  Measured again (3 fresh processes each): `nested_wrap` 5.6 ms alone, 7.3 ms after `flex_grid` (1.30×); with
+  `DOTNET_TieredPGO=0` both are 7.8 ms, so the shared process runs code whose dynamic profile came from `flex_grid`,
+  nearly as slow as no PGO. The Tier1 code of `ComputeFlexPreliminary`, `DetermineFlexBaseSize`, `ComputeLeafLayout`,
+  `IntrinsicFlexMainSize` and `GenerateAnonymousFlexItems` differs most between the two (`DOTNET_JitDisasmSummary`,
+  300–500 bytes each); making them `AggressiveOptimization` (no PGO, same code in every process) was tried and dropped:
+  6.5 ms alone, still 7.3 ms shared. No single inlining decision explains it.
   ✅ `frame/labels_200` regressed 0.98× → 1.43× with subpixel text: tiered PGO inlined `PaintGlyph` only in some
   processes. It is now `AggressiveInlining` (miss path and subpixel sprite out of line): 0.98× Rust again.
 - ⏸ Benchmarks in CI (disabled with the workflow): the `benchmarks` job of `dotnet.yml.disabled` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
