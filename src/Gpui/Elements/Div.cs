@@ -40,6 +40,8 @@ public partial class Div : Element, IStyled
     private FocusHandle? _focusHandle;
     private KeyContext? _keyContext;
     private bool _occlude;
+    private IImageCacheProvider? _imageCacheProvider;
+    private IImageCache? _imageCache;
 
     private Style _style;
     private Hitbox? _hitbox;
@@ -49,12 +51,28 @@ public partial class Div : Element, IStyled
 
     public override ElementId? Id => _id;
 
+    /// <summary>
+    /// Makes images in this div's subtree load through the cache <paramref name="provider"/> gives,
+    /// unless they name their own (GPUI's <c>Div::image_cache</c>).
+    /// </summary>
+    public Div ImageCache(IImageCacheProvider provider)
+    {
+        _imageCacheProvider = provider;
+        return this;
+    }
+
+    /// <summary>Makes images in this div's subtree load through <paramref name="cache"/>.</summary>
+    public Div ImageCache<TCache>(Entity<TCache> cache) where TCache : class, IImageCache =>
+        ImageCache(new EntityImageCacheProvider<TCache>(cache));
+
     protected override void Reset()
     {
         base.Reset();
         _children.Clear();
         _childLayouts.Clear();
         _id = null;
+        _imageCacheProvider = null;
+        _imageCache = null;
         _hoverStyle = null;
         _activeStyle = null;
         _focusStyle = null;
@@ -265,6 +283,9 @@ public partial class Div : Element, IStyled
 
         _childLayouts.Clear();
         bool pushedText = window.PushTextStyle(_style.Text);
+        // Provided once per frame, during layout (GPUI provides it in each phase).
+        _imageCache = _imageCacheProvider?.Provide(window, cx);
+        bool pushedCache = window.PushImageCache(_imageCache);
         try
         {
             foreach (Element child in _children)
@@ -274,6 +295,10 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            if (pushedCache)
+            {
+                window.PopImageCache();
+            }
             if (pushedText)
             {
                 window.PopTextStyle();
@@ -338,6 +363,7 @@ public partial class Div : Element, IStyled
         {
             window.PushPrepaintGroup(_group!, _hitbox!.Value);
         }
+        bool pushedCache = window.PushImageCache(_imageCache);
         try
         {
             foreach (Element child in _children)
@@ -347,6 +373,10 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            if (pushedCache)
+            {
+                window.PopImageCache();
+            }
             if (pushedGroup)
             {
                 window.PopPrepaintGroup();
@@ -422,6 +452,7 @@ public partial class Div : Element, IStyled
             ContentMask<Pixels>? mask = _style.ClipsContent ? new ContentMask<Pixels>(bounds) : null;
             bool pushedMask = window.PushContentMask(mask);
             bool pushedText = window.PushTextStyle(_style.Text);
+            bool pushedCache = window.PushImageCache(_imageCache);
             try
             {
                 PaintContent(bounds, _style, window, cx);
@@ -432,6 +463,10 @@ public partial class Div : Element, IStyled
             }
             finally
             {
+                if (pushedCache)
+                {
+                    window.PopImageCache();
+                }
                 if (pushedText)
                 {
                     window.PopTextStyle();

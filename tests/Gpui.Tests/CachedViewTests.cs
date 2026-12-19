@@ -273,6 +273,22 @@ public class CachedViewTests
     }
 
     [Fact]
+    public void CacheBypassRendersCachedViewsEveryFrameUntilItEnds()
+    {
+        (TestAppContext cx, TestWindowHandle<RootView> window) = Open();
+        cx.Update(_ => window.Window.BeginViewCacheBypass(ViewCacheBypass.Accessibility));
+        window.DrawIfDirty();
+        Assert.Equal(2, First(cx, window).Renders);
+        NotifyRoot(cx, window);
+        Assert.Equal(3, First(cx, window).Renders);
+        Assert.Equal(3, Second(cx, window).Renders);
+
+        cx.Update(_ => window.Window.EndViewCacheBypass(ViewCacheBypass.Accessibility));
+        NotifyRoot(cx, window);
+        Assert.Equal(3, First(cx, window).Renders);
+    }
+
+    [Fact]
     public void UncachedChildRendersEveryFrame()
     {
         (TestAppContext cx, TestWindowHandle<RootView> window) = Open();

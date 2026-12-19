@@ -56,3 +56,54 @@ internal sealed class EntityImageCache<T>(Entity<T> entity) : IImageCache where 
     public ImageResult? Load(Resource resource, Window window, App cx) =>
         cx.Update(entity, (cache, _) => cache.Load(resource, window, cx));
 }
+
+/// <summary>Gives an <see cref="IImageCache"/> to a subtree while it's drawn (GPUI's <c>ImageCacheProvider</c>).</summary>
+public interface IImageCacheProvider
+{
+    /// <summary>Called while the element that owns the provider is laid out.</summary>
+    IImageCache Provide(Window window, App cx);
+}
+
+/// <summary>Image cache providers.</summary>
+public static class ImageCaches
+{
+    /// <summary>
+    /// A <see cref="RetainAllImageCache"/> kept in the element state of <paramref name="id"/> (GPUI's
+    /// <c>retain_all</c>): created the first frame, released once no element with that id is drawn.
+    /// </summary>
+    public static IImageCacheProvider RetainAll(ElementId id) => new RetainAllImageCacheProvider(id);
+}
+
+internal sealed class EntityImageCacheProvider<T>(Entity<T> entity) : IImageCacheProvider where T : class, IImageCache
+{
+    public IImageCache Provide(Window window, App cx) => new EntityImageCache<T>(entity);
+}
+
+internal sealed class RetainAllImageCacheProvider(ElementId id) : IImageCacheProvider
+{
+    private sealed class Holder
+    {
+        public Entity<RetainAllImageCache>? Cache;
+        public IImageCache? Adapter;
+    }
+
+    public IImageCache Provide(Window window, App cx)
+    {
+        window.PushElementId(id);
+        try
+        {
+            Holder holder = window.ElementState<Holder>(window.CurrentGlobalId);
+            if (holder.Cache is not { } cache)
+            {
+                cache = cx.New(() => new RetainAllImageCache());
+                holder.Cache = cache;
+                holder.Adapter = new EntityImageCache<RetainAllImageCache>(cache);
+            }
+            return holder.Adapter!;
+        }
+        finally
+        {
+            window.PopElementId();
+        }
+    }
+}

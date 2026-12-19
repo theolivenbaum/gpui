@@ -31,6 +31,17 @@ internal readonly record struct PaintIndex(
     int AccessedEntities,
     TextSystem.LineLayoutIndex Lines);
 
+/// <summary>Reasons to render cached views every frame instead of reusing their output.</summary>
+[Flags]
+internal enum ViewCacheBypass : byte
+{
+    None = 0,
+    /// <summary>An assistive technology is reading the window (GPUI's <c>is_a11y_active</c>).</summary>
+    Accessibility = 1,
+    /// <summary>The inspector is picking an element (GPUI's <c>is_inspector_picking</c>).</summary>
+    Inspector = 2,
+}
+
 /// <summary>What a cached view's output depends on besides its own state (GPUI's <c>ViewCacheKey</c>).</summary>
 internal readonly record struct ViewCacheKey(
     Bounds<Pixels> Bounds,
@@ -70,8 +81,32 @@ public sealed partial class Window
     private bool _refreshing;
     private ulong _drawGeneration;
 
-    /// <summary>Whether the frame being drawn ignores cached views (after <see cref="Refresh"/>).</summary>
-    internal bool IsRefreshing => _refreshing;
+    /// <summary>
+    /// Whether the frame being drawn ignores cached views: after <see cref="Refresh"/>, or while
+    /// something needs every view's full output (see <see cref="ViewCacheBypass"/>).
+    /// </summary>
+    internal bool IsRefreshing => _refreshing || _viewCacheBypass != ViewCacheBypass.None;
+
+    private ViewCacheBypass _viewCacheBypass;
+
+    /// <summary>What currently makes cached views render every frame.</summary>
+    internal ViewCacheBypass ViewCacheBypass => _viewCacheBypass;
+
+    /// <summary>
+    /// Makes cached views render every frame until <see cref="EndViewCacheBypass"/> (GPUI skips reuse
+    /// while accessibility is active, so the tree it builds while rendering is complete, and while
+    /// the inspector picks elements). Redraws everything now.
+    /// </summary>
+    internal void BeginViewCacheBypass(ViewCacheBypass reason)
+    {
+        if ((_viewCacheBypass & reason) == 0)
+        {
+            _viewCacheBypass |= reason;
+            Refresh();
+        }
+    }
+
+    internal void EndViewCacheBypass(ViewCacheBypass reason) => _viewCacheBypass &= ~reason;
 
     /// <summary>Whether <paramref name="view"/> or a view it renders was notified since the last frame.</summary>
     internal bool IsViewDirty(EntityId view) => _dirtyViews.Contains(view);

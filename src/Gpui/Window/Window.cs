@@ -21,6 +21,9 @@ public sealed partial class Window : IDisposable
     private readonly HashSet<EntityId> _renderedViews = [];
     private readonly Stack<EntityId> _renderingViews = new();
     private readonly List<Action<Window, App>> _nextFrameCallbacks = [];
+
+    // This window's line layouts, so cached views' layout ranges stay valid while other windows draw.
+    private readonly TextSystem.LayoutCache _textLayouts = new();
     private ulong _nextHitboxId;
     private bool _dirty = true;
     private bool _drawing;
@@ -282,16 +285,20 @@ public sealed partial class Window : IDisposable
         _opacityStack.Clear();
         _groupHitboxes.Clear();
         _prepaintGroups.Clear();
+        _imageCacheStack.Clear();
 
         ElementArena? previousArena = ElementArena.Enter(_nextFrame.Elements);
         Window? previousDrawing = _app.DrawingWindow;
         _app.DrawingWindow = this;
+        TextSystem.LayoutCache? previousLayouts = _app.TextSystemCore.EnterWindowCache(_textLayouts);
         try
         {
             DrawElements();
+            _app.TextSystemCore.FinishFrame();
         }
         finally
         {
+            _app.TextSystemCore.ExitWindowCache(previousLayouts);
             _app.DrawingWindow = previousDrawing;
             ElementArena.Exit(previousArena);
         }
@@ -308,7 +315,6 @@ public sealed partial class Window : IDisposable
         {
             _renderedViews.Add(view);
         }
-        _app.TextSystemCore.FinishFrame();
         UpdateCursorStyle();
         SyncPlatformInputHandler();
     }
