@@ -144,6 +144,11 @@ internal readonly record struct LayoutCacheKey(ulong KnownOrAvailable, ulong Par
 
     private const ulong XAxisValueMask = (ulong)uint.MaxValue << 32;
 
+    /// <summary>Field-wise equality, inlined (the record's generated <c>Equals</c> is a call per cache entry).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool SameAs(in LayoutCacheKey other) =>
+        KnownOrAvailable == other.KnownOrAvailable && ParentSize == other.ParentSize && KnownDimensionsAreDefinite == other.KnownDimensionsAreDefinite;
+
     /// <summary>The parent's width, without the axis bits (measurements only depend on it).</summary>
     public ulong XAxisParentSize => ParentSize & (XAxisValueMask & NonSignBits);
 
@@ -225,7 +230,7 @@ internal struct LayoutCache
         switch (input.RunMode)
         {
             case RunMode.PerformLayout:
-                if (_finalLayout.HasValue && _finalLayout.Key == key)
+                if (_finalLayout.HasValue && _finalLayout.Key.SameAs(key))
                 {
                     output = _finalLayout.Content;
                     return true;
@@ -289,7 +294,7 @@ internal struct LayoutCache
                 for (var i = 0; i < MeasureSlots; i++)
                 {
                     ref var entry = ref _measures[i];
-                    if (entry.HasValue && entry.Key == key)
+                    if (entry.HasValue && entry.Key.SameAs(key))
                     {
                         entry.Content = output.Size;
                         _recentlyUsed |= (ushort)(1 << i);
