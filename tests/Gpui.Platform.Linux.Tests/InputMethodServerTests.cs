@@ -77,10 +77,25 @@ public sealed class InputMethodServerTests(XvfbFixture fixture) : IClassFixture<
 
         server.Kill();
         server.WaitForExit();
-        app.WaitUntil(_ => !app.Platform.InputMethodIsServer, "the app notices the server went away");
+        // Xlib notices when the server's window goes away, or at the latest when a key is forwarded to it (a key
+        // typed then may be lost, as in Rust).
+        int polls = 0;
+        X11TestApp.Poll(() =>
+        {
+            if (app.Invoke(_ => app.Platform.InputMethodIsServer))
+            {
+                if (polls++ % 40 == 39)
+                {
+                    x.Type("z");
+                }
+                return false;
+            }
+            return true;
+        }, "the app notices the server went away");
 
         x.Type("cd");
-        app.WaitUntil(_ => handler.Text == "abcd", "text typed after the server went away arrives");
+        app.WaitUntil(_ => handler.Text.StartsWith("ab", StringComparison.Ordinal) && handler.Text.EndsWith("cd", StringComparison.Ordinal),
+            "text typed after the server went away arrives");
         Assert.False(app.HasExited);
     }
 }
