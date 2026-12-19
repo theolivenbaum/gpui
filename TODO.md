@@ -861,7 +861,8 @@ Last updated: 2026-12-19 (Linux container session).
   `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
 
 ## Infrastructure
-- 🧪 CI for the .NET port: `.github/workflows/dotnet.yml` (ubuntu-24.04/windows/macos matrix; .NET from `global.json`
+- ⏸ CI for the .NET port: disabled (`.github/workflows/dotnet.yml.disabled`); CI will move to Azure DevOps, not set up yet. The
+  disabled workflow documents what CI needs (ubuntu-24.04/windows/macos matrix; .NET from `global.json`
   via `actions/setup-dotnet`; Linux installs Xvfb/X11 tools, Weston, sway, wtype + wl-clipboard, lavapipe and Noto fonts and runs the
   tests under `xvfb-run`; every example's headless `--screenshot` is uploaded as `screenshots-<os>`, visual-test
   failures as `visual-failures-<os>`). Validated here: YAML parses, the apt packages resolve, and the Linux
@@ -955,7 +956,7 @@ Last updated: 2026-12-19 (Linux container session).
   next candidates are reusing style-derived flex item data across the many uncached calls a container gets
   (15,601 uncached layouts for 1,365 nodes per `nested_wrap` iteration), and fewer `float?` locals in
   `DetermineFlexBaseSize`.
-- 🧪 Benchmarks in CI: the `benchmarks` job of `dotnet.yml` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
+- ⏸ Benchmarks in CI (disabled with the workflow): the `benchmarks` job of `dotnet.yml.disabled` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits
   (compare with the previous run's artifact), the Rust side in CI, scroll/hover/input-latency scenarios.
