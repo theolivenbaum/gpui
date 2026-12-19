@@ -123,10 +123,71 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         // wl-copy forks a server that outlives the command; detach its stdio so the command can finish.
         var (exit, _) = RunUntilCompleted(platform, () => weston.RunToolAsync("sh", ["-c", "wl-copy \"$0\" >/dev/null 2>&1 </dev/null", text]));
         Assert.Equal(0, exit);
-        RunUntil(platform, () => !platform.Clipboard.OwnsSelection && platform.Clipboard.SelectionMimeTypes.Count > 0);
-        Assert.Contains("text/plain;charset=utf-8", platform.Clipboard.SelectionMimeTypes);
+        // Another test's wl-copy may still offer something else until this one's selection arrives.
+        RunUntil(platform, () => !platform.Clipboard.OwnsSelection && platform.Clipboard.SelectionMimeTypes.Contains("text/plain;charset=utf-8"));
         // wl-copy may replace its selection right after setting it; reading must use the newest offer.
         Assert.Equal(text, platform.ReadFromClipboard()?.Text);
+    }
+
+    /// <summary>PNG-signed bytes with NULs and high bytes: the clipboard moves them untouched.</summary>
+    private static byte[] ImageBytes(int length)
+    {
+        byte[] bytes = new byte[length];
+        new Random(7).NextBytes(bytes);
+        "\x89PNG\r\n\x1a\n"u8.ToArray().CopyTo(bytes, 0);
+        bytes[9] = 0;
+        return bytes;
+    }
+
+    // Rust's Clipboard::mime_types/send: an image is offered under its own MIME type, alone when the item has no text.
+    [Fact]
+    public void ClipboardImagesAreReadableByOtherClients()
+    {
+        Require("wl-paste");
+        using WaylandPlatform platform = Connect(weston);
+        FocusedWindow(platform);
+        byte[] png = ImageBytes(200_000);
+        platform.WriteToClipboard(ClipboardItem.FromImage(new Image(ImageFormat.Png, png)));
+        var (exit, types) = RunUntilCompleted(platform, () => weston.RunToolAsync("wl-paste", ["--list-types"]));
+        Assert.Equal(0, exit);
+        Assert.Equal(["image/png"], types.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        string file = Path.GetTempFileName();
+        try
+        {
+            (exit, string output) = RunUntilCompleted(platform, () => weston.RunToolAsync("sh", ["-c", "wl-paste --type image/png > \"$0\"", file]));
+            Assert.True(exit == 0, output);
+            Assert.Equal(png, File.ReadAllBytes(file));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+        Assert.Equal(png, platform.ReadFromClipboard()?.Image?.Bytes);
+    }
+
+    // Rust's read_text().or_else(read_image): with no text offered, the best-ranked image is read.
+    [Fact]
+    public void OtherClientsClipboardImagesAreRead()
+    {
+        Require("wl-copy");
+        using WaylandPlatform platform = Connect(weston);
+        FocusedWindow(platform);
+        byte[] png = ImageBytes(300_000);
+        string file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllBytes(file, png);
+            var (exit, _) = RunUntilCompleted(platform, () => weston.RunToolAsync("sh", ["-c", "wl-copy --type image/png < \"$0\" >/dev/null 2>&1", file]));
+            Assert.Equal(0, exit);
+            RunUntil(platform, () => !platform.Clipboard.OwnsSelection && platform.Clipboard.SelectionMimeTypes.Contains("image/png"));
+            ClipboardItem? item = platform.ReadFromClipboard();
+            Assert.Equal(ImageFormat.Png, item?.Image?.Format);
+            Assert.Equal(png, item?.Image?.Bytes);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]

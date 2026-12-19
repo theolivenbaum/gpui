@@ -71,7 +71,8 @@ public sealed class FakePortal : IAsyncDisposable
     }
 
     /// <summary>The interfaces this portal has; calls to others get UnknownMethod (no backend).</summary>
-    public HashSet<string> Interfaces { get; } = [XdgDesktopPortal.FileChooserInterface, XdgDesktopPortal.OpenUriInterface, XdgDesktopPortal.SettingsInterface];
+    public HashSet<string> Interfaces { get; } = [XdgDesktopPortal.FileChooserInterface, XdgDesktopPortal.OpenUriInterface, XdgDesktopPortal.SettingsInterface,
+        XdgDesktopPortal.InhibitInterface];
 
     public string UniqueName => _bus.UniqueName;
 
@@ -80,6 +81,12 @@ public sealed class FakePortal : IAsyncDisposable
     private async Task HandleAsync(DBusMessage call)
     {
         Calls.Enqueue(call);
+        if (call.Interface == XdgDesktopPortal.RequestInterface && call.Member == "Close")
+        {
+            // Closing a request (ending an inhibition).
+            await _bus.SendAsync(call.CreateReply(""));
+            return;
+        }
         if (call.Path != XdgDesktopPortal.ObjectPath || call.Interface is null || !Interfaces.Contains(call.Interface))
         {
             await _bus.SendAsync(call.CreateError(DBusException.UnknownMethod, "No such interface"));
@@ -113,6 +120,7 @@ public sealed class FakePortal : IAsyncDisposable
                 return;
             case (XdgDesktopPortal.FileChooserInterface, "OpenFile" or "SaveFile"):
             case (XdgDesktopPortal.OpenUriInterface, "OpenURI" or "OpenFile" or "OpenDirectory"):
+            case (XdgDesktopPortal.InhibitInterface, "Inhibit"):
             {
                 var options = (Dictionary<object, object>)call.Body[2];
                 string token = options.TryGetValue("handle_token", out object? t) && !IgnoreHandleToken

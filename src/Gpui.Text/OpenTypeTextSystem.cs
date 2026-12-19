@@ -312,8 +312,10 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         return glyph.IsNotDef ? null : new Gpui.GlyphId(glyph.Value);
     }
 
+    // As GPUI's render_glyph_image: the variant fraction is divided by the scale factor.
     private static Vector2 SubpixelOffset(in RenderGlyphParams glyph) =>
-        new((float)glyph.SubpixelVariantX / TextSystem.SubpixelVariantsX, (float)glyph.SubpixelVariantY / TextSystem.SubpixelVariantsY);
+        new((float)glyph.SubpixelVariantX / TextSystem.SubpixelVariantsX / glyph.ScaleFactor,
+            (float)glyph.SubpixelVariantY / TextSystem.SubpixelVariantsY / glyph.ScaleFactor);
 
     public Bounds<DevicePixels> GlyphRasterBounds(in RenderGlyphParams glyph)
     {
@@ -348,12 +350,76 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 ? new RasterizedTile(rasterBounds.Size, bgra)
                 : null;
         }
+        if (glyph.SubpixelRendering)
+        {
+            return RasterizeSubpixel(face, glyph, bounds, rasterBounds.Size);
+        }
         byte[] bytes = new byte[width * height];
         if (!GlyphRasterizer.Shared.Rasterize(face, new OT.GlyphId((ushort)glyph.GlyphId.Value), glyph.FontSize.Value * glyph.ScaleFactor, SubpixelOffset(glyph), bounds, bytes, width))
         {
             return null;
         }
         return new RasterizedTile(rasterBounds.Size, bytes);
+    }
+
+    /// <summary>
+    /// How far each color channel's coverage is shifted for subpixel text, in pixels: zeno's
+    /// <c>Format::subpixel_bgra()</c> (+0.3, 0, −0.3) after GPUI swaps it to BGRA, so red samples the glyph 0.3 px
+    /// to its left and blue 0.3 px to its right, as on a horizontal RGB panel.
+    /// </summary>
+    internal const float SubpixelChannelOffset = 0.3f;
+
+    /// <summary>
+    /// Rasterizes the subpixel (LCD) mask the way GPUI's Linux text system does (swash's subpixel format over zeno):
+    /// the outline is rendered three times, shifted right by 0.3 px for red, unshifted for green and shifted left by
+    /// 0.3 px for blue, into the grayscale glyph's bounds. Pixels are B, G, R and an unused 0 byte, as Rust uploads them.
+    /// </summary>
+    private static RasterizedTile? RasterizeSubpixel(FontFace face, in RenderGlyphParams glyph, RasterBounds bounds, Size<DevicePixels> size)
+    {
+        int width = bounds.Width, height = bounds.Height, count = width * height;
+        var id = new OT.GlyphId((ushort)glyph.GlyphId.Value);
+        float pixelSize = glyph.FontSize.Value * glyph.ScaleFactor;
+        Vector2 offset = SubpixelOffset(glyph);
+        byte[] channels = System.Buffers.ArrayPool<byte>.Shared.Rent(count * 3);
+        try
+        {
+            Span<byte> red = channels.AsSpan(0, count), green = channels.AsSpan(count, count), blue = channels.AsSpan(count * 2, count);
+            GlyphRasterizer rasterizer = GlyphRasterizer.Shared;
+            if (!rasterizer.Rasterize(face, id, pixelSize, offset + new Vector2(SubpixelChannelOffset, 0), bounds, red, width)
+                || !rasterizer.Rasterize(face, id, pixelSize, offset, bounds, green, width)
+                || !rasterizer.Rasterize(face, id, pixelSize, offset - new Vector2(SubpixelChannelOffset, 0), bounds, blue, width))
+            {
+                return null;
+            }
+            byte[] bgra = new byte[count * 4];
+            for (int i = 0; i < count; i++)
+            {
+                bgra[i * 4] = blue[i];
+                bgra[(i * 4) + 1] = green[i];
+                bgra[(i * 4) + 2] = red[i];
+            }
+            return new RasterizedTile(size, bgra);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(channels);
+        }
+    }
+
+    private SystemTextRenderingMode _systemRenderingMode = SystemTextRenderingMode.Subpixel;
+
+    /// <summary>The desktop's antialiasing, subpixel until the platform reads it (Rust's <c>recommended_rendering_mode</c>).</summary>
+    public TextRenderingMode RecommendedRenderingMode(FontId fontId, Pixels fontSize) => _systemRenderingMode switch
+    {
+        SystemTextRenderingMode.Subpixel => TextRenderingMode.Subpixel,
+        SystemTextRenderingMode.Grayscale => TextRenderingMode.Grayscale,
+    };
+
+    public bool SetSystemRenderingMode(SystemTextRenderingMode mode)
+    {
+        bool changed = _systemRenderingMode != mode;
+        _systemRenderingMode = mode;
+        return changed;
     }
 
     /// <summary>
@@ -497,12 +563,24 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             primary[i] = primary[i] with { Cluster = primary[i].Cluster - segment.Start };
         }
+        // cosmic-text replaces whole clusters: a glyph the font has (a base) in a cluster with a missing one (its mark)
+        // goes to the fallback with it, so the base isn't drawn twice or from another face than its mark.
+        int segmentLength = segment.End - segment.Start;
+        bool[]? missingClusters = null;
+        foreach (OT.Shaping.ShapedGlyph g in primary)
+        {
+            if (g.IsMissing && (uint)g.Cluster < (uint)segmentLength)
+            {
+                (missingClusters ??= new bool[segmentLength])[g.Cluster] = true;
+            }
+        }
         int pieceStart = glyphs.Count;
         FontId pieceFont = segment.Font;
         for (int i = 0; i < primary.Length; i++)
         {
             OT.Shaping.ShapedGlyph g = primary[i];
-            if (g.IsMissing && TryFallback(text, segment, primary, i, direction, fontSize, glyphs, pieces, index, ref pieceStart, ref pieceFont,
+            bool inMissingCluster = g.IsMissing || (missingClusters is not null && (uint)g.Cluster < (uint)segmentLength && missingClusters[g.Cluster]);
+            if (inMissingCluster && TryFallback(text, segment, primary, i, direction, fontSize, glyphs, pieces, index, ref pieceStart, ref pieceFont,
                 ref ascent, ref descent, out int consumed))
             {
                 i += consumed - 1;
@@ -545,7 +623,8 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     {
         consumed = 0;
         int last = index;
-        while (last + 1 < primary.Length && primary[last + 1].IsMissing)
+        // The run may start at a glyph the font has, sharing its cluster with the missing glyphs after it.
+        while (last + 1 < primary.Length && (primary[last + 1].IsMissing || primary[last + 1].Cluster == primary[index].Cluster))
         {
             last++;
         }
@@ -585,8 +664,16 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             return false;
         }
-        int codepoint = char.IsHighSurrogate(run[0]) && run.Length > 1 ? char.ConvertToUtf32(run[0], run[1]) : run[0];
-        bool emoji = IsEmojiPresentation(run, 0);
+        // The fallback is chosen for the run's visually first cluster: its logical start in left-to-right runs, its
+        // logical end (the cluster of the glyph at index) in right-to-left ones.
+        int lookup = direction == OT.Direction.LeftToRight ? 0 : Math.Clamp(primary[index].Cluster - clusterStart, 0, run.Length - 1);
+        ReadOnlySpan<char> lookupRun = run[lookup..];
+        bool emoji = IsEmojiPresentation(lookupRun, 0);
+        // Look the fallback up for the first character the font lacks (a base it has may precede its missing mark);
+        // emoji sequences go by their first code point.
+        int codepoint = emoji
+            ? char.IsHighSurrogate(lookupRun[0]) && lookupRun.Length > 1 ? char.ConvertToUtf32(lookupRun[0], lookupRun[1]) : lookupRun[0]
+            : FirstUncovered(lookupRun, Face(segment.Font));
         FontId? fallback = Fallback(segment.Font, codepoint, emoji);
         if (fallback is not { } fallbackId)
         {
@@ -598,12 +685,41 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             // Keep only the leading clusters the fallback face covers (marks, joiners and variation
             // selectors stay with their base); the rest gets a fallback of its own.
-            int covered = CoveredPrefix(run, face, emoji);
+            int covered = CoveredPrefix(run, face, emoji, 0, segment.Font, fallbackId);
             if (covered > 0 && covered < run.Length)
             {
                 run = run[..covered];
                 consumed = 0;
                 while (index + consumed <= last && primary[index + consumed].Cluster < clusterStart + covered)
+                {
+                    consumed++;
+                }
+            }
+        }
+        else
+        {
+            // Visual order runs from the logical end: keep the longest logical suffix, from a cluster boundary, that the
+            // fallback face covers (cosmic-text splits per cluster in both directions); the rest is visited next.
+            int keep = -1;
+            for (int k = index; k <= last; k++)
+            {
+                int start = primary[k].Cluster - clusterStart;
+                if (start < 0 || start >= run.Length || (k > index && primary[k].Cluster == primary[k - 1].Cluster))
+                {
+                    continue;
+                }
+                if (CoveredPrefix(run[start..], face, emoji, lookup - start, segment.Font, fallbackId) < run.Length - start)
+                {
+                    break;
+                }
+                keep = start;
+            }
+            if (keep > 0)
+            {
+                run = run[keep..];
+                runStart += keep;
+                consumed = 0;
+                while (index + consumed <= last && primary[index + consumed].Cluster >= clusterStart + keep)
                 {
                     consumed++;
                 }
@@ -628,8 +744,29 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         return true;
     }
 
-    /// <summary>The length of the prefix of <paramref name="run"/> whose base characters <paramref name="face"/> maps (and, for emoji, presents in color).</summary>
-    private static int CoveredPrefix(ReadOnlySpan<char> run, FontFace face, bool emoji)
+    /// <summary>The first code point of <paramref name="run"/> that <paramref name="face"/> doesn't map, else the first one.</summary>
+    private static int FirstUncovered(ReadOnlySpan<char> run, FontFace face)
+    {
+        int first = char.IsHighSurrogate(run[0]) && run.Length > 1 ? char.ConvertToUtf32(run[0], run[1]) : run[0];
+        for (int i = 0; i < run.Length;)
+        {
+            int cp = char.IsHighSurrogate(run[i]) && i + 1 < run.Length ? char.ConvertToUtf32(run[i], run[i + 1]) : run[i];
+            if (face.GetGlyphIndex(cp).IsNotDef)
+            {
+                return cp;
+            }
+            i += cp > 0xFFFF ? 2 : 1;
+        }
+        return first;
+    }
+
+    /// <summary>
+    /// The length of the prefix of <paramref name="run"/> whose base characters <paramref name="face"/> maps (and, for
+    /// emoji, presents in color). As cosmic-text tries the fallbacks in order for every cluster, a base character that an
+    /// earlier fallback than <paramref name="chosen"/> maps ends the prefix, except the one at <paramref name="exempt"/>
+    /// (the character <paramref name="chosen"/> was looked up for).
+    /// </summary>
+    private int CoveredPrefix(ReadOnlySpan<char> run, FontFace face, bool emoji, int exempt, FontId primary, FontId chosen)
     {
         int i = 0;
         while (i < run.Length)
@@ -641,6 +778,10 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 or System.Globalization.UnicodeCategory.SpacingCombiningMark or System.Globalization.UnicodeCategory.Format
                 || cp is (>= 0xFE00 and <= 0xFE0F) or (>= 0x1F3FB and <= 0x1F3FF) or (>= 0xE0020 and <= 0xE007F));
             if (!attached && (!face.HasGlyph(cp) || (i > 0 && emoji != IsEmojiPresentation(run, i))))
+            {
+                return i;
+            }
+            if (!attached && !emoji && i != exempt && Fallback(primary, cp, emoji: false) is { } preferred && preferred != chosen)
             {
                 return i;
             }

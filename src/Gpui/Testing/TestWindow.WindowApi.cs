@@ -52,6 +52,12 @@ public sealed partial class TestWindow
             ? renderer(scene, new Size<DevicePixels>((int)MathF.Round(Bounds.Size.Width.Value * ScaleFactor), (int)MathF.Round(Bounds.Size.Height.Value * ScaleFactor)))
             : throw new NotSupportedException("render_to_image not available: no HeadlessRenderer configured");
 
+    /// <summary>Whether the window reports subpixel text support (off by default, as Rust's test window).</summary>
+    public bool IsSubpixelRenderingSupported { get; set; }
+
+    /// <summary>Tells GPUI the desktop's text antialiasing changed, as the Linux platforms do after the portal reports it.</summary>
+    public void SimulateTextRenderingChange() => Callbacks.TextRenderingChanged?.Invoke();
+
     /// <summary>Whether the window offers native drags (off by default, like platforms that can't).</summary>
     public bool CanStartExternalDrag { get; set; }
 

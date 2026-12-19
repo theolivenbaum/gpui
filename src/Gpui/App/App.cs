@@ -33,6 +33,7 @@ public sealed partial class App : AppContextBase
         SyncedAnimationEpoch = ForegroundExecutorCore.Now;
         InitAppMenus();
         InitPlatformSettings();
+        InitPower();
     }
 
     internal override App Core => this;
@@ -510,6 +511,9 @@ public sealed partial class App : AppContextBase
     public void WriteToClipboard(ClipboardItem item) => PlatformCore.WriteToClipboard(item);
 
     public ClipboardItem? ReadFromClipboard() => PlatformCore.ReadFromClipboard();
+
+    /// <summary>Ranks the image formats clipboard reads prefer when a source offers several (Rust's <c>set_clipboard_image_preferences</c>).</summary>
+    public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => PlatformCore.SetClipboardImagePreferences(preferences);
 
     public void OpenUrl(string url) => PlatformCore.OpenUrl(url);
 

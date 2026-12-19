@@ -77,6 +77,10 @@ internal static unsafe class Protocol
     public static readonly WlInterface* PointerGestures = Alloc();
     public static readonly WlInterface* PointerGesturePinch = Alloc();
 
+    // xdg-dialog-v1.
+    public static readonly WlInterface* WmDialog = Alloc();
+    public static readonly WlInterface* Dialog = Alloc();
+
     // wlr-layer-shell-unstable-v1.
     public static readonly WlInterface* LayerShell = Alloc();
     public static readonly WlInterface* LayerSurface = Alloc();
@@ -86,7 +90,8 @@ internal static unsafe class Protocol
         DataDeviceManagerVersion = 3, XdgWmBaseVersion = 6, DecorationManagerVersion = 1, ViewporterVersion = 1,
         FractionalScaleManagerVersion = 1, PrimarySelectionDeviceManagerVersion = 1, ActivationVersion = 1,
         TextInputManagerVersion = 1, CursorShapeManagerVersion = 1, KdeBlurManagerVersion = 1, BackgroundEffectManagerVersion = 1,
-        SystemBellVersion = 1, XdgExporterVersion = 1, PointerGesturesVersion = 1, LayerShellVersion = 5;
+        SystemBellVersion = 1, XdgExporterVersion = 1, PointerGesturesVersion = 1, LayerShellVersion = 5,
+        WmDialogVersion = 1;
 
     static Protocol()
     {
@@ -245,6 +250,8 @@ internal static unsafe class Protocol
         Define(BackgroundEffectSurface, "ext_background_effect_surface_v1", 1,
             [M("destroy", ""), M("set_blur_region", "?o", Region)], []);
 
+        Define(WmDialog, "xdg_wm_dialog_v1", 1, [M("destroy", ""), M("get_xdg_dialog", "no", Dialog, XdgToplevel)], []);
+        Define(Dialog, "xdg_dialog_v1", 1, [M("destroy", ""), M("set_modal", ""), M("unset_modal", "")], []);
         Define(SystemBell, "xdg_system_bell_v1", 1, [M("destroy", ""), M("ring", "?o", Surface)], []);
         Define(XdgExporter, "zxdg_exporter_v2", 1, [M("destroy", ""), M("export_toplevel", "no", XdgExported, Surface)], []);
         Define(XdgExported, "zxdg_exported_v2", 1, [M("destroy", "")], [M("handle", "s")]);
@@ -383,7 +390,9 @@ internal static class Op
     public const uint XdgPositionerDestroy = 0, XdgPositionerSetSize = 1, XdgPositionerSetAnchorRect = 2, XdgPositionerSetAnchor = 3,
         XdgPositionerSetGravity = 4, XdgPositionerSetConstraintAdjustment = 5, XdgPositionerSetOffset = 6;
     public const uint XdgPopupDestroy = 0, XdgPopupGrab = 1, XdgPopupReposition = 2;
-    public const uint XdgToplevelDestroy = 0, XdgToplevelSetTitle = 2, XdgToplevelSetAppId = 3, XdgToplevelShowWindowMenu = 4, XdgToplevelMove = 5, XdgToplevelResize = 6, XdgToplevelSetMaxSize = 7,
+    public const uint WmDialogDestroy = 0, WmDialogGetXdgDialog = 1;
+    public const uint DialogDestroy = 0, DialogSetModal = 1;
+    public const uint XdgToplevelDestroy = 0, XdgToplevelSetParent = 1, XdgToplevelSetTitle = 2, XdgToplevelSetAppId = 3, XdgToplevelShowWindowMenu = 4, XdgToplevelMove = 5, XdgToplevelResize = 6, XdgToplevelSetMaxSize = 7,
         XdgToplevelSetMinSize = 8, XdgToplevelSetMaximized = 9, XdgToplevelUnsetMaximized = 10, XdgToplevelSetFullscreen = 11,
         XdgToplevelUnsetFullscreen = 12, XdgToplevelSetMinimized = 13;
     public const uint DecorationManagerGetToplevelDecoration = 1;

@@ -29,10 +29,10 @@ public sealed class RenderComparison(VulkanFixture fixture, ITestOutputHelper ou
 
     /// <summary>As <see cref="AssertMatches"/>, for a finished scene produced per atlas (e.g. a window's).</summary>
     public DiffStats AssertMatchesScene(string name, int width, int height, Func<IPlatformAtlas, Scene> sceneFor,
-        int tolerance = 3, double maxDifferingFraction = 0.005, uint clearColor = 0xFFFFFFFF)
+        int tolerance = 3, double maxDifferingFraction = 0.005, uint clearColor = 0xFFFFFFFF, bool subpixelBgr = false)
     {
         VulkanRenderer vulkan = Renderer;
-        var software = new SoftwareRenderer { ClearColor = clearColor };
+        var software = new SoftwareRenderer { ClearColor = clearColor, SubpixelLayoutIsBgr = subpixelBgr };
         var expected = new Framebuffer();
         expected.Resize(width, height);
         software.Draw(sceneFor(software.Atlas), expected);
@@ -42,7 +42,15 @@ public sealed class RenderComparison(VulkanFixture fixture, ITestOutputHelper ou
         lock (RendererLock)
         {
             vulkan.ClearColor = clearColor;
-            vulkan.Draw(sceneFor(vulkan.Atlas), actual);
+            vulkan.SubpixelLayoutIsBgr = subpixelBgr;
+            try
+            {
+                vulkan.Draw(sceneFor(vulkan.Atlas), actual);
+            }
+            finally
+            {
+                vulkan.SubpixelLayoutIsBgr = false;
+            }
         }
         fixture.AssertNoValidationErrors();
 

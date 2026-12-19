@@ -19,6 +19,16 @@ internal sealed class WaylandVulkanPresenter : IDisposable
 
     public IPlatformAtlas Atlas => _presenter.Atlas;
 
+    /// <summary>The device, as Rust's renderer reports its adapter (<c>gpu_specs</c>).</summary>
+    public GpuSpecs GpuSpecs => new(
+        _presenter.Device.DeviceType == Gpui.Renderer.Vulkan.Interop.VkPhysicalDeviceType.Cpu,
+        _presenter.Device.DeviceName, _presenter.Device.DriverName, _presenter.Device.DriverInfo);
+
+    /// <summary>The device can draw subpixel text (dual-source blending).</summary>
+    public bool SupportsSubpixelRendering => _presenter.SupportsSubpixelRendering;
+
+    public void SetSubpixelLayout(bool isBgr) => _presenter.SubpixelLayoutIsBgr = isBgr;
+
     /// <summary>Background the swapchain is cleared to (premultiplied 0xAARRGGBB; 0 for transparent windows).</summary>
     public uint ClearColor
     {

@@ -23,7 +23,11 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private readonly Framebuffer _framebuffer = new();
     private readonly X11Surface _surface;
     private X11VulkanPresenter? _vulkan;
-    private readonly X11InputContext? _ic;
+    private X11InputContext? _inputContext;
+    private readonly nint _eventMask;
+
+    /// <summary>The window's input context while its input method is alive.</summary>
+    private X11InputContext? Ic => _inputContext is { IsAlive: true } context ? context : null;
     private readonly nuint _colormap;
     private readonly bool[] _pressedKeys = new bool[256];
     private readonly List<PendingIme> _pendingIme = [];
@@ -57,7 +61,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     public X11Window(X11Platform platform, WindowParams parameters)
     {
         _platform = platform;
-        _renderer = new SoftwareRenderer(executor: platform.RenderExecutor);
+        _renderer = new SoftwareRenderer(executor: platform.RenderExecutor) { SubpixelLayoutIsBgr = platform.SubpixelLayoutIsBgr };
         WindowOptions options = parameters.Options;
         _backgroundAppearance = options.WindowBackground;
         _bounds = parameters.Bounds;
@@ -181,16 +185,11 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
 
         platform.XInput2?.SelectWindowEvents(XWindow);
-        if (platform.InputMethod is { } im)
-        {
-            _ic = im.CreateContext(XWindow, this);
-            if (_ic is { FilterEvents: not 0 } ic)
-            {
-                Xlib.XSelectInput(display, XWindow, eventMask | ic.FilterEvents);
-            }
-        }
+        _eventMask = eventMask;
+        CreateInputContext(platform.InputMethod);
         _surface = new X11Surface(platform, XWindow, visual, depth);
         _vulkan = X11VulkanPresenter.TryCreate(display, XWindow);
+        _vulkan?.SetSubpixelLayout(platform.SubpixelLayoutIsBgr);
         if (options.Show)
         {
             Xlib.XMapWindow(display, XWindow);
@@ -310,6 +309,20 @@ internal sealed unsafe class X11Window : IPlatformWindow
     public bool IsHovered { get; private set; }
 
     public IPlatformAtlas SpriteAtlas => _vulkan?.Atlas ?? _renderer.Atlas;
+
+    /// <summary>
+    /// Subpixel text needs a renderer that can blend per channel: the software renderer always can, Vulkan with
+    /// dual-source blending (Rust: the GPU context's <c>supports_dual_source_blending</c>).
+    /// </summary>
+    public bool IsSubpixelRenderingSupported => _vulkan?.SupportsSubpixelRendering ?? true;
+
+    /// <summary>
+    /// What renders the window (Rust's <c>gpu_specs</c>): the Vulkan device, or GPUI's software renderer (software
+    /// emulated by definition; Rust has no software renderer to report).
+    /// </summary>
+    public GpuSpecs? GpuSpecs => _vulkan?.GpuSpecs ?? SoftwareRendererSpecs;
+
+    internal static readonly GpuSpecs SoftwareRendererSpecs = new(true, "GPUI software renderer", "Gpui.Renderer.Software", "");
 
     // ---- Window management ---------------------------------------------------------------------
 
@@ -907,12 +920,12 @@ internal sealed unsafe class X11Window : IPlatformWindow
     /// <summary>Moves the input method's candidate window under the selection, as the Rust backend does.</summary>
     private void UpdateImeSpot(IPlatformInputHandler handler)
     {
-        if (_ic is null || handler.SelectedTextRange() is not { } selection || handler.BoundsForRange(selection.Range) is not { } bounds)
+        if (Ic is null || handler.SelectedTextRange() is not { } selection || handler.BoundsForRange(selection.Range) is not { } bounds)
         {
             return;
         }
         float s = ScaleFactor;
-        _ic.SetSpotLocation((int)((bounds.Origin.X.Value + bounds.Size.Width.Value) * s), (int)((bounds.Origin.Y.Value + bounds.Size.Height.Value) * s));
+        Ic.SetSpotLocation((int)((bounds.Origin.X.Value + bounds.Size.Width.Value) * s), (int)((bounds.Origin.Y.Value + bounds.Size.Height.Value) * s));
         LastImeSpot = bounds;
     }
 
@@ -935,11 +948,11 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     private void ResetIme()
     {
-        if (_ic is null || !_composing)
+        if (Ic is null || !_composing)
         {
             return;
         }
-        _ic.Reset();
+        Ic.Reset();
         _composing = false;
         _preedit = "";
         _inputHandler?.UnmarkText();
@@ -999,7 +1012,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
                     {
                         SetUrgency(false);
                     }
-                    _ic?.Focus();
+                    Ic?.Focus();
                     Callbacks.ActiveStatusChange?.Invoke(true);
                 }
                 break;
@@ -1017,7 +1030,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
                     _platform.RestoreCursorAfterHide();
                     if (_composing)
                     {
-                        _ic?.Reset();
+                        Ic?.Reset();
                         _composing = false;
                         _preedit = "";
                     }
@@ -1026,7 +1039,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
                     {
                         focusHandler.ReplaceTextInRange(marked, "");
                     }
-                    _ic?.Unfocus();
+                    Ic?.Unfocus();
                     Callbacks.ActiveStatusChange?.Invoke(false);
                 }
                 break;
@@ -1459,6 +1472,36 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     // ---- Keyboard ------------------------------------------------------------------------------
 
+    private void CreateInputContext(X11InputMethod? method)
+    {
+        _inputContext = method?.CreateContext(XWindow, this);
+        if (_inputContext is { FilterEvents: not 0 } context)
+        {
+            Xlib.XSelectInput(_platform.Display, XWindow, _eventMask | context.FilterEvents);
+        }
+    }
+
+    /// <summary>
+    /// The platform replaced an input method whose server went away: the composition it held is gone (as on focus
+    /// loss, uncommitted marked text is dropped), and keys go through a context of <paramref name="method"/>.
+    /// </summary>
+    internal void ReplaceInputContext(X11InputMethod? method)
+    {
+        _inputContext?.Dispose();
+        _inputContext = null;
+        _composing = false;
+        _preedit = "";
+        if (_inputHandler is { } handler && handler.MarkedTextRange() is { } marked)
+        {
+            handler.ReplaceTextInRange(marked, "");
+        }
+        CreateInputContext(method);
+        if (IsActive)
+        {
+            Ic?.Focus();
+        }
+    }
+
     private void HandleKeyPress(ref XEvent evt)
     {
         Modifiers = X11Keys.FromState(evt.State);
@@ -1469,17 +1512,17 @@ internal sealed unsafe class X11Window : IPlatformWindow
         string text;
         fixed (XEvent* p = &evt)
         {
-            if (_ic is not null)
+            if (Ic is { } ic)
             {
                 // SAFETY: Xutf8LookupString writes at most 64 bytes; on overflow it reports the size
                 // needed and we retry with a heap buffer of that size.
-                length = Xlib.Xutf8LookupString(_ic.Handle, p, buffer, 64, &keysym, &status);
+                length = Xlib.Xutf8LookupString(ic.Handle, p, buffer, 64, &keysym, &status);
                 if (status == Xlib.XBufferOverflow)
                 {
                     byte[] large = new byte[length];
                     fixed (byte* l = large)
                     {
-                        length = Xlib.Xutf8LookupString(_ic.Handle, p, l, large.Length, &keysym, &status);
+                        length = Xlib.Xutf8LookupString(ic.Handle, p, l, large.Length, &keysym, &status);
                         text = Encoding.UTF8.GetString(l, Math.Max(0, length));
                     }
                 }
@@ -1553,6 +1596,17 @@ internal sealed unsafe class X11Window : IPlatformWindow
         Dispatch(new KeyUpEvent(X11Keys.Keystroke(keysym, text, keycode, Modifiers)));
     }
 
+    public Capslock Capslock => _platform.Capslock;
+
+    /// <summary>Caps Lock toggled (an XKB state notification): GPUI hears it as a modifiers change, as in Rust.</summary>
+    internal void OnCapslockChanged(Capslock capslock)
+    {
+        if (!IsBlocked)
+        {
+            Dispatch(new ModifiersChangedEvent(Modifiers, capslock));
+        }
+    }
+
     /// <summary>Key events carry the state before the key; apply the key's own modifier.</summary>
     private void UpdateModifiers(nuint keysym, uint stateBefore, bool pressed)
     {
@@ -1562,7 +1616,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         Modifiers = after;
         if (after != before)
         {
-            Dispatch(new ModifiersChangedEvent(after));
+            Dispatch(new ModifiersChangedEvent(after, _platform.Capslock));
         }
     }
 
@@ -1597,7 +1651,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
         _parent?._children.Remove(this);
         _platform.ForgetWindow(this);
-        _ic?.Dispose();
+        _inputContext?.Dispose();
         _vulkan?.Dispose();
         _surface.Dispose();
         if (_syncCounter != 0)

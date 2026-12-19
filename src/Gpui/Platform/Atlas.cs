@@ -33,15 +33,16 @@ public readonly record struct AtlasKey(AtlasKeyKind Kind, RenderGlyphParams Glyp
 
     public AtlasTextureKind TextureKind => Kind switch
     {
-        AtlasKeyKind.Glyph => Glyph.IsEmoji ? AtlasTextureKind.Polychrome : AtlasTextureKind.Monochrome,
+        AtlasKeyKind.Glyph => Glyph.IsEmoji ? AtlasTextureKind.Polychrome : Glyph.SubpixelRendering ? AtlasTextureKind.Subpixel : AtlasTextureKind.Monochrome,
         AtlasKeyKind.Svg => AtlasTextureKind.Monochrome,
         AtlasKeyKind.Image => AtlasTextureKind.Polychrome,
     };
 }
 
 /// <summary>
-/// Pixels for a new tile: one byte of coverage per pixel for monochrome tiles, or
-/// premultiplied BGRA for polychrome tiles, rows tightly packed.
+/// Pixels for a new tile: one byte of coverage per pixel for monochrome tiles, premultiplied BGRA
+/// for polychrome tiles, or B, G, R coverage and an unused byte per pixel for subpixel tiles, rows
+/// tightly packed.
 /// </summary>
 public sealed record RasterizedTile(Size<DevicePixels> Size, byte[] Bytes);
 

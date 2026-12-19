@@ -97,7 +97,7 @@ public sealed partial class XdgDesktopPortal : IDisposable
     /// <c>Response</c> signal. <paramref name="options"/> gets a <c>handle_token</c>.
     /// </summary>
     private async Task<PortalReply<Dictionary<object, object>>> RequestAsync(string iface, string member, string signature, object[] args, Dictionary<string, DBusVariant> options, CancellationToken cancellationToken,
-        IReadOnlyList<Microsoft.Win32.SafeHandles.SafeFileHandle>? fds = null)
+        IReadOnlyList<Microsoft.Win32.SafeHandles.SafeFileHandle>? fds = null, Action<string>? requestHandle = null)
     {
         DBusConnection? bus = await ConnectionAsync().ConfigureAwait(false);
         if (bus is null)
@@ -150,6 +150,7 @@ public sealed partial class XdgDesktopPortal : IDisposable
             lock (early)
             {
                 handle = ((DBusObjectPath)reply.Body[0]).Value;
+                requestHandle?.Invoke(handle);
                 if (early.Find(m => m.Path == handle) is { } arrived)
                 {
                     response.TrySetResult(arrived);
@@ -241,11 +242,50 @@ public sealed partial class XdgDesktopPortal : IDisposable
     }
 
     /// <summary><c>OpenURI.OpenURI</c>: asks the desktop to open <paramref name="uri"/> with the default handler.</summary>
-    public async Task<PortalOutcome> OpenUriAsync(string parentWindow, string uri, CancellationToken cancellationToken = default)
+    public async Task<PortalOutcome> OpenUriAsync(string parentWindow, string uri, string? activationToken = null, CancellationToken cancellationToken = default)
     {
-        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, "OpenURI", "ssa{sv}", [parentWindow, uri], [], cancellationToken).ConfigureAwait(false);
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, "OpenURI", "ssa{sv}", [parentWindow, uri], ActivationOptions(activationToken), cancellationToken).ConfigureAwait(false);
         return reply.Outcome;
     }
+
+    public const string InhibitInterface = "org.freedesktop.portal.Inhibit";
+
+    /// <summary><c>Inhibit</c>'s flag for suspending (idle sleep), the one Rust's <c>prevent_idle_sleep</c> asks for.</summary>
+    public const uint InhibitSuspend = 4;
+
+    /// <summary>
+    /// <c>Inhibit.Inhibit</c> (Rust's <c>inhibit_idle_sleep</c>): asks the desktop not to do what <paramref name="flags"/>
+    /// names (logout 1, user switch 2, suspend 4, idle 8) for <paramref name="reason"/>. On success the result holds the
+    /// request handle; <see cref="CloseRequestAsync"/> on it ends the inhibition.
+    /// </summary>
+    public async Task<PortalReply<string>> InhibitAsync(string parentWindow, uint flags, string reason, CancellationToken cancellationToken = default)
+    {
+        string? handle = null;
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(InhibitInterface, "Inhibit", "sua{sv}", [parentWindow, flags],
+            new() { ["reason"] = DBusVariant.String(reason) }, cancellationToken, requestHandle: h => handle = h).ConfigureAwait(false);
+        return new(reply.Outcome, reply.Outcome == PortalOutcome.Success ? handle : null);
+    }
+
+    /// <summary><c>Request.Close</c> on <paramref name="handle"/>: ends an inhibition (or cancels a pending request).</summary>
+    public async Task CloseRequestAsync(string handle)
+    {
+        if (await ConnectionAsync().ConfigureAwait(false) is not { } bus)
+        {
+            return;
+        }
+        try
+        {
+            await bus.CallAsync(DBusMessage.MethodCall(ServiceName, handle, RequestInterface, "Close")).ConfigureAwait(false);
+        }
+        catch (DBusException)
+        {
+            // The portal is gone, and the inhibition with it.
+        }
+    }
+
+    /// <summary>The <c>activation_token</c> option (OpenURI version 4) when there is a token.</summary>
+    private static Dictionary<string, DBusVariant> ActivationOptions(string? activationToken) =>
+        activationToken is null ? [] : new() { ["activation_token"] = DBusVariant.String(activationToken) };
 
     private const int OPath = 0x200000, OCloexec = 0x80000;
 
@@ -265,24 +305,24 @@ public sealed partial class XdgDesktopPortal : IDisposable
     /// (unix fd passing), so sandboxed apps can open files the portal can't see by name. OpenDirectory
     /// shows the file in its folder (Rust's <c>reveal_path</c>).
     /// </summary>
-    private async Task<PortalOutcome> OpenPathAsync(string member, string parentWindow, string path, CancellationToken cancellationToken)
+    private async Task<PortalOutcome> OpenPathAsync(string member, string parentWindow, string path, string? activationToken, CancellationToken cancellationToken)
     {
         using Microsoft.Win32.SafeHandles.SafeFileHandle? handle = OpenPathHandle(path);
         if (handle is null)
         {
             return PortalOutcome.Failed;
         }
-        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, member, "sha{sv}", [parentWindow, new DBusUnixFd(0)], [], cancellationToken, [handle]).ConfigureAwait(false);
+        PortalReply<Dictionary<object, object>> reply = await RequestAsync(OpenUriInterface, member, "sha{sv}", [parentWindow, new DBusUnixFd(0)], ActivationOptions(activationToken), cancellationToken, [handle]).ConfigureAwait(false);
         return reply.Outcome;
     }
 
     /// <summary><c>OpenURI.OpenFile</c> with a descriptor for <paramref name="path"/>: opens it with the default application.</summary>
     public Task<PortalOutcome> OpenFileAsync(string parentWindow, string path, CancellationToken cancellationToken = default) =>
-        OpenPathAsync("OpenFile", parentWindow, path, cancellationToken);
+        OpenPathAsync("OpenFile", parentWindow, path, null, cancellationToken);
 
     /// <summary><c>OpenURI.OpenDirectory</c> with a descriptor for <paramref name="path"/>: shows it in the file manager.</summary>
-    public Task<PortalOutcome> OpenDirectoryAsync(string parentWindow, string path, CancellationToken cancellationToken = default) =>
-        OpenPathAsync("OpenDirectory", parentWindow, path, cancellationToken);
+    public Task<PortalOutcome> OpenDirectoryAsync(string parentWindow, string path, string? activationToken = null, CancellationToken cancellationToken = default) =>
+        OpenPathAsync("OpenDirectory", parentWindow, path, activationToken, cancellationToken);
 
     /// <summary>Maps the portal's <c>color-scheme</c> (0 no preference, 1 prefer dark, 2 prefer light) to an appearance, as Rust does.</summary>
     public static WindowAppearance AppearanceFromColorScheme(uint scheme) => scheme == 1 ? WindowAppearance.Dark : WindowAppearance.Light;
@@ -385,9 +425,31 @@ public sealed partial class XdgDesktopPortal : IDisposable
     public static float? TextScaleFactor(double value) =>
         !double.IsFinite(value) || value <= 0 ? null : Math.Clamp((float)value, 0.5f, 3f);
 
+    public const string FontAntialiasingKey = "font-antialiasing";
+    public const string FontRgbaOrderKey = "font-rgba-order";
+
     /// <summary>
-    /// Follows the desktop settings GPUI reads from the portal (Rust's <c>XDPEventSource</c>): color-scheme,
-    /// GNOME's cursor-theme, cursor-size, button-layout and text-scaling-factor. Subscribes first so no
+    /// The rendering mode for GNOME's <c>font-antialiasing</c> and <c>font-rgba-order</c> (Rust's
+    /// <c>text_rendering_mode</c>): <c>rgba</c> with an RGB panel (the default without an order) is subpixel, other
+    /// panels and <c>none</c>/<c>grayscale</c> are grayscale (GPUI has no unantialiased mode, and its rasterizer
+    /// only makes horizontal RGB masks). Null when the antialiasing isn't a known value.
+    /// </summary>
+    public static SystemTextRenderingMode? TextRenderingMode(string? antialiasing, string? order) => antialiasing switch
+    {
+        "none" or "grayscale" => SystemTextRenderingMode.Grayscale,
+        "rgba" => order is "bgr" or "vrgb" or "vbgr" ? SystemTextRenderingMode.Grayscale : SystemTextRenderingMode.Subpixel,
+        _ => null,
+    };
+
+    private async Task<SystemTextRenderingMode?> ReadTextRenderingModeAsync() =>
+        TextRenderingMode(
+            await ReadSettingAsync(GnomeInterfaceNamespace, FontAntialiasingKey).ConfigureAwait(false) as string,
+            await ReadSettingAsync(GnomeInterfaceNamespace, FontRgbaOrderKey).ConfigureAwait(false) as string);
+
+    /// <summary>
+    /// Follows the desktop settings GPUI reads from the portal (Rust's <c>XDPEventSource</c>): the text rendering
+    /// mode (font-antialiasing and font-rgba-order, read first: windows paint text in the default mode until then),
+    /// color-scheme, GNOME's cursor-theme, cursor-size, button-layout and text-scaling-factor. Subscribes first so no
     /// change is missed, then reads each current value; callbacks run on <paramref name="dispatcher"/>'s
     /// main thread. Returns the subscription (null without a bus).
     /// </summary>
@@ -395,10 +457,21 @@ public sealed partial class XdgDesktopPortal : IDisposable
     {
         void Post(Action action) =>
             dispatcher.DispatchOnMainThread(new Gpui.Scheduler.Runnable(state => ((Action)state!)(), action), Gpui.Scheduler.Priority.High);
+        async Task FollowTextRenderingModeAsync()
+        {
+            if (handlers.TextRenderingMode is { } textRenderingMode && await ReadTextRenderingModeAsync().ConfigureAwait(false) is { } mode)
+            {
+                Post(() => textRenderingMode(mode));
+            }
+        }
         void Apply(string ns, string key, object value)
         {
             switch (ns, key, value)
             {
+                case (GnomeInterfaceNamespace, FontAntialiasingKey or FontRgbaOrderKey, _):
+                    // Either key changes the mode: read both again, as Rust does.
+                    _ = FollowTextRenderingModeAsync();
+                    break;
                 case (AppearanceNamespace, ColorSchemeKey, _) when ColorSchemeValue(value) is { } scheme:
                     if (handlers.Appearance is { } appearance)
                     {
@@ -453,6 +526,7 @@ public sealed partial class XdgDesktopPortal : IDisposable
         {
             return null;
         }
+        await FollowTextRenderingModeAsync().ConfigureAwait(false);
         foreach ((string ns, string key) in ((string, string)[])[
             (AppearanceNamespace, ColorSchemeKey), (GnomeInterfaceNamespace, "cursor-theme"), (GnomeInterfaceNamespace, "cursor-size"),
             (GnomeWmPreferencesNamespace, "button-layout"), (GnomeInterfaceNamespace, "text-scaling-factor")])
@@ -513,4 +587,5 @@ public sealed record DesktopSettingsHandlers(
     Action<string>? CursorTheme = null,
     Action<int>? CursorSize = null,
     Action<string>? ButtonLayout = null,
-    Action<float>? TextScaleFactor = null);
+    Action<float>? TextScaleFactor = null,
+    Action<SystemTextRenderingMode>? TextRenderingMode = null);

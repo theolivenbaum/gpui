@@ -148,6 +148,16 @@ public sealed class WaylandInputTranslationTests(HeadlessWeston weston) : IClass
         Assert.Equal(new ModifiersChangedEvent(Modifiers.None), inputs[3]);
         Assert.Equal("enter", Assert.IsType<KeyDownEvent>(inputs[4]).Keystroke.Key);
 
+        // Caps Lock locked (Lock is mod index 1): a modifiers change carrying it, as Rust's capslock_from_xkb.
+        inputs.Clear();
+        platform.OnModifiers(20, 0, 0, 2, 0);
+        platform.ProcessPendingEvents();
+        Assert.Equal(new ModifiersChangedEvent(Modifiers.None, new Capslock(true)), Assert.Single(inputs));
+        Assert.True(window.Capslock.On);
+        platform.OnModifiers(21, 0, 0, 0, 0);
+        platform.ProcessPendingEvents();
+        Assert.Equal(new ModifiersChangedEvent(Modifiers.None, new Capslock(false)), inputs[1]);
+
         platform.OnKeyboardLeave(19, window.Surface);
         platform.ProcessPendingEvents();
         Assert.False(active);

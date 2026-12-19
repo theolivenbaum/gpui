@@ -35,6 +35,17 @@ public sealed class Application
     public static Application Create(IPlatform platform) => new(platform);
 
     /// <summary>
+    /// An app with accessibility forcibly disabled (Rust's <c>Application::new_inaccessible</c>): no window offers the
+    /// platform an accessibility tree, and the accessibility APIs (<c>Div.Role</c>, …) do nothing.
+    /// </summary>
+    public static Application CreateInaccessible(IPlatform platform) => new(platform) { _inaccessible = true };
+
+    /// <inheritdoc cref="CreateInaccessible(IPlatform)"/>
+    public static Application CreateInaccessible(PlatformKind kind = PlatformKind.Native) => CreateInaccessible(CreatePlatform(kind));
+
+    private bool _inaccessible;
+
+    /// <summary>
     /// The Linux platform that can switch between <paramref name="allowedModes"/> at run time (Rust's
     /// <c>gpui_platform::linux</c>): see <see cref="App.RequestWindowing"/> and <see cref="WithWindowing"/>.
     /// </summary>
@@ -62,9 +73,10 @@ public sealed class Application
     }
 
     /// <summary>
-    /// Picks the backend. On Linux: Wayland when <c>WAYLAND_DISPLAY</c> is set, else X11 when
-    /// <c>DISPLAY</c> is set, else headless. <c>GPUI_PLATFORM=wayland|x11|headless</c> forces one;
-    /// <c>GPUI_HEADLESS=1</c> still forces headless everywhere.
+    /// Picks the backend. On Linux a <see cref="LinuxPlatform"/> that starts on Wayland when <c>WAYLAND_DISPLAY</c> is
+    /// set, else X11 when <c>DISPLAY</c> is set, else headless, and can switch at run time.
+    /// <c>GPUI_PLATFORM=wayland|x11</c> allows only that display server; <c>GPUI_PLATFORM=headless</c> or
+    /// <c>GPUI_HEADLESS=1</c> forces the headless platform everywhere.
     /// </summary>
     public static IPlatform CreatePlatform(PlatformKind kind = PlatformKind.Native)
     {
@@ -104,29 +116,25 @@ public sealed class Application
         _ => LinuxBackend.Headless,
     };
 
-    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
-    private static IPlatform CreateLinuxPlatform(IPlatformTextSystem textSystem, string? forced, string? waylandDisplay, string? x11Display)
+    /// <summary>
+    /// The modes <see cref="CreatePlatform"/>'s Linux platform may use for a <c>GPUI_PLATFORM</c> value: every mode
+    /// (Rust's <c>WindowingModes::all()</c>) unless <c>wayland</c> or <c>x11</c> forces that display server.
+    /// </summary>
+    public static WindowingModes LinuxWindowingModes(string? forced) => forced switch
     {
-        LinuxBackend backend = ChooseLinuxBackend(forced, waylandDisplay, x11Display);
-        switch (backend)
-        {
-            case LinuxBackend.Wayland:
-                try
-                {
-                    return new Gpui.Platform.Linux.Wayland.WaylandPlatform(textSystem);
-                }
-                catch (InvalidOperationException) when (forced != "wayland" && !string.IsNullOrEmpty(x11Display))
-                {
-                    // The compositor is unreachable or unsuitable; fall back to XWayland/X11.
-                    return new Gpui.Platform.Linux.X11.X11Platform(textSystem);
-                }
-            case LinuxBackend.X11:
-                return new Gpui.Platform.Linux.X11.X11Platform(textSystem);
-            case LinuxBackend.Headless:
-                return new HeadlessPlatform(textSystem);
-        }
-        throw new InvalidOperationException($"Unknown backend {backend}.");
-    }
+        "wayland" => WindowingModes.Wayland,
+        "x11" => WindowingModes.X11,
+        _ => WindowingModes.All,
+    };
+
+    /// <summary>
+    /// Rust's <c>gpui_platform_linux::current_platform</c>: a <see cref="LinuxPlatform"/>, so apps started with
+    /// <see cref="Create(PlatformKind)"/> can switch modes at run time (<see cref="App.RequestWindowing"/>). It starts in
+    /// the process's environment: Wayland, then X11, else headless (see <see cref="LinuxPlatform"/>).
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    private static IPlatform CreateLinuxPlatform(IPlatformTextSystem textSystem, string? forced, string? waylandDisplay, string? x11Display) =>
+        new LinuxPlatform(textSystem, LinuxWindowingModes(forced));
 
     /// <summary>The pure C# OpenType text system with the OS's fonts. TODO(port): DirectWrite and CoreText.</summary>
     public static IPlatformTextSystem CreateTextSystem() => new Gpui.Text.OpenTypeTextSystem();
@@ -134,7 +142,7 @@ public sealed class Application
     /// <summary>Creates the app, calls <paramref name="onLaunch"/>, and runs the event loop until quit.</summary>
     public void Run(Action<App> onLaunch)
     {
-        var app = new App(Platform);
+        var app = new App(Platform) { AccessibilityForceDisabled = _inaccessible };
         if (_quitMode is { } quitMode)
         {
             app.QuitMode = quitMode;

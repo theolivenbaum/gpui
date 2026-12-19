@@ -164,6 +164,56 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
         Assert.Equal(1, first.ActivationRequests);
     }
 
+    // Rust's request_attention: a token without the press's serial, so the compositor marks the window rather than
+    // focusing it; nothing at all for the active window.
+    [Fact]
+    public void RequestAttentionAsksForATokenWithoutThePressesSerial()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        OnSeat(platform, () => seat.AddKeyboard());
+        WaylandWindow first = PresentedWindow(platform, new WindowOptions { AppId = "dev.gpui.test" });
+        WaylandWindow second = PresentedWindow(platform);
+        RunUntil(platform, () => second.IsActive && !first.IsActive, describe: sway.ReadLog);
+        OnSeat(platform, () => seat.Tap(KeyA));
+        RunUntil(platform, () => platform.ActivationContext is not null);
+
+        second.RequestAttention();
+        Assert.Equal(0, second.PendingActivationTokens);
+
+        first.RequestAttention();
+        Assert.Equal(1, first.PendingActivationTokens);
+        Assert.False(first.LastActivationTokenHadSerial);
+        RunUntil(platform, () => first.ActivationRequests == 1, describe: sway.ReadLog);
+        // Sway marks the window urgent instead of focusing it: two roundtrips later, focus hasn't moved.
+        platform.Roundtrip();
+        platform.Roundtrip();
+        Assert.True(second.IsActive);
+        Assert.False(first.IsActive);
+    }
+
+    // Rust's open_uri/reveal_path: after a press, an activation token for it is asked for and handed to the opener;
+    // with no press, the URL opens at once without one.
+    [Fact]
+    public void OpeningAUrlAfterAPressHandsTheOpenerAnActivationToken()
+    {
+        using WaylandPlatform platform = Connect(sway);
+        using SeatClient seat = Seat(sway, platform);
+        OnSeat(platform, () => seat.AddKeyboard());
+        WaylandWindow window = PresentedWindow(platform);
+        RunUntil(platform, () => window.IsActive, describe: sway.ReadLog);
+        // No real opener runs; the portal isn't reachable from the test either.
+        platform.OpenCommands = ["true"];
+        platform.OpenUrl("gpui-test-scheme:none");
+        Assert.Equal([null], platform.LaunchTokens);
+
+        OnSeat(platform, () => seat.Tap(KeyA));
+        RunUntil(platform, () => platform.ActivationContext is not null);
+        platform.RevealPath("/nonexistent/gpui-test-path");
+        RunUntil(platform, () => platform.LaunchTokens.Count == 2, describe: sway.ReadLog);
+        Assert.False(string.IsNullOrEmpty(platform.LaunchTokens[1]));
+    }
+
     [Fact]
     public void ImeComposesIntoTheInputHandlerAndTracksTheCaret()
     {

@@ -36,6 +36,7 @@ public sealed partial class Window
         callbacks.ActiveStatusChange = active =>
         {
             IsActive = active;
+            Capslock = PlatformWindow.Capslock;
             Refresh();
             NotifyObservers(_activationObservers);
         };
@@ -47,6 +48,7 @@ public sealed partial class Window
             Refresh();
             NotifyObservers(_appearanceObservers);
         };
+        callbacks.TextRenderingChanged = Refresh;
         callbacks.HitTestWindowControl = () => WindowControlAreaAt(PlatformWindow.MousePosition);
         HookWindowServiceCallbacks();
     }
@@ -138,6 +140,7 @@ public sealed partial class Window
                 break;
             case ModifiersChangedEvent changed:
                 Modifiers = changed.Modifiers;
+                Capslock = changed.Capslock;
                 DispatchKeyEvent(changed);
                 break;
             default:

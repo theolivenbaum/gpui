@@ -44,6 +44,7 @@ public sealed partial class Window : IDisposable
         ViewportSize = PlatformWindow.ContentSize;
         MousePosition = PlatformWindow.MousePosition;
         Modifiers = PlatformWindow.Modifiers;
+        Capslock = PlatformWindow.Capslock;
         IsActive = PlatformWindow.IsActive;
         HookPlatformCallbacks();
         if (options.Titlebar?.Title is { } title)
@@ -86,6 +87,9 @@ public sealed partial class Window : IDisposable
     public Point<Pixels> MousePosition { get; private set; }
 
     public Modifiers Modifiers { get; private set; }
+
+    /// <summary>The capslock state (Rust's <c>capslock</c>): from modifier changes, and the platform's when the window activates.</summary>
+    public Capslock Capslock { get; private set; }
 
     public bool IsActive { get; private set; }
 
@@ -292,6 +296,7 @@ public sealed partial class Window : IDisposable
         _drawGeneration++;
         _refreshing = _refreshRequested;
         _refreshRequested = false;
+        BeginGlyphFrame();
         BeginInspectorFrame();
         ComputeDirtyViews();
         BeginA11yFrame();
@@ -941,13 +946,27 @@ public sealed partial class Window : IDisposable
         float qy = RoundHalfTowardZero(gy * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
         byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
         byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
-        var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false);
+        bool subpixel = UsesSubpixelRendering(fontId, fontSize);
+        var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: subpixel);
         // The cache entry is read in place and the sprite built where it is inserted from: copying
         // these structs through locals made the JIT spill them in pieces and stall store forwarding
         // on every glyph.
         ref readonly GlyphCacheEntry entry = ref ResolveGlyph(glyph);
         if (!entry.HasTile)
         {
+            return;
+        }
+        if (subpixel)
+        {
+            SubpixelSprite lcd = default;
+            lcd.Tile = entry.Tile;
+            lcd.Bounds = new Bounds<ScaledPixels>(
+                new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+                new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
+            lcd.ContentMask = ScaledContentMask();
+            lcd.Color = color.Opacity(ElementOpacity);
+            lcd.Transformation = TransformationMatrix.Unit;
+            Scene.Insert(lcd);
             return;
         }
         MonochromeSprite sprite = default;
@@ -1003,6 +1022,52 @@ public sealed partial class Window : IDisposable
             scaled[i] = source[i] * s;
         }
         Scene.InsertPath(scaled, path.ContourEnds.AsReadOnlySpan(), color.Opacity(ElementOpacity), path.FillRule, ScaledContentMask());
+    }
+
+    // Subpixel text (Rust's `can_use_subpixel_rendering`, read once per frame, and the mode resolved per font and size).
+    private bool _canUseSubpixelRendering;
+    private (bool CanUse, TextRenderingMode Mode)? _lastGlyphFrame;
+    private FontId _subpixelFont;
+    private Pixels _subpixelFontSize = new(float.NaN);
+    private bool _subpixelForFont;
+
+    /// <summary>
+    /// Reads whether this frame can draw subpixel text: the platform window supports it and is opaque, as in Rust.
+    /// When that or the app's mode changed since the last frame, every view renders again so no cached view replays
+    /// glyphs drawn in the other mode.
+    /// </summary>
+    private void BeginGlyphFrame()
+    {
+        _canUseSubpixelRendering = PlatformWindow.IsSubpixelRenderingSupported && PlatformWindow.BackgroundAppearance == WindowBackgroundAppearance.Opaque;
+        var key = (_canUseSubpixelRendering, _app.TextRenderingMode);
+        if (_lastGlyphFrame is { } last && last != key)
+        {
+            _refreshing = true;
+        }
+        _lastGlyphFrame = key;
+        _subpixelFontSize = new(float.NaN);
+    }
+
+    /// <summary>Whether glyphs of <paramref name="fontId"/> at <paramref name="fontSize"/> draw as subpixel sprites (Rust's <c>prepare_glyph_run</c>).</summary>
+    private bool UsesSubpixelRendering(FontId fontId, Pixels fontSize)
+    {
+        if (!_canUseSubpixelRendering)
+        {
+            return false;
+        }
+        if (fontId != _subpixelFont || BitConverter.SingleToUInt32Bits(fontSize.Value) != BitConverter.SingleToUInt32Bits(_subpixelFontSize.Value))
+        {
+            _subpixelFont = fontId;
+            _subpixelFontSize = fontSize;
+            TextRenderingMode mode = _app.TextRenderingMode switch
+            {
+                TextRenderingMode.PlatformDefault => _app.TextSystemCore.Platform.RecommendedRenderingMode(fontId, fontSize),
+                TextRenderingMode.Subpixel => TextRenderingMode.Subpixel,
+                TextRenderingMode.Grayscale => TextRenderingMode.Grayscale,
+            };
+            _subpixelForFont = mode == TextRenderingMode.Subpixel;
+        }
+        return _subpixelForFont;
     }
 
     // Cached so painting a glyph doesn't allocate a closure.

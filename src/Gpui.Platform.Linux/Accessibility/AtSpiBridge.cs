@@ -399,10 +399,35 @@ public sealed class AtSpiBridge : IDisposable
                 Emit(StateChanged(window.PathOf(update.Focus), "focused", true));
             }
         }
+        foreach ((AtSpiWindow changedWindow, A11yNodeId container) in _selectionChanged)
+        {
+            if (changedWindow.Nodes.ContainsKey(container))
+            {
+                Emit(DBusMessage.Signal(changedWindow.PathOf(container), AtSpi.ObjectEvents, "SelectionChanged", AtSpi.EventSignature, "", 0, 0,
+                    new DBusVariant("i", 0), EmptyProperties()));
+            }
+        }
+        _selectionChanged.Clear();
         if (!hadTree && window.HasTree)
         {
             Emit(ChildrenChanged(AtSpi.RootPath, "add", IndexInApplication(window), window.PathOf(A11yNodeId.Root)));
         }
+    }
+
+    private readonly HashSet<(AtSpiWindow Window, A11yNodeId Container)> _selectionChanged = [];
+
+    /// <summary>The nearest selection container above <paramref name="id"/> (AccessKit's <c>selection_container</c>).</summary>
+    private static A11yNodeId? SelectionContainerOf(AtSpiWindow window, A11yNodeId id)
+    {
+        while (window.Parents.TryGetValue(id, out A11yNodeId parent))
+        {
+            if (window.Nodes.TryGetValue(parent, out A11yNode? node) && IsSelectionContainer(node))
+            {
+                return parent;
+            }
+            id = parent;
+        }
+        return null;
     }
 
     private void QueueChangeEvents(AtSpiWindow window, A11yNode old, A11yNode node)
@@ -419,6 +444,11 @@ public sealed class AtSpiBridge : IDisposable
         if (!old.NumericValue.Equals(node.NumericValue) || !string.Equals(old.Value, node.Value, StringComparison.Ordinal))
         {
             Emit(PropertyChange(path, "accessible-value", node.Value ?? node.NumericValue?.ToString(CultureInfo.InvariantCulture) ?? ""));
+        }
+        if (old.Selected != node.Selected && IsItemLike(node) && SelectionContainerOf(window, node.Id) is { } container)
+        {
+            // accesskit_atspi_common's emit_selection_changed: the item's container reports it, once per update.
+            _selectionChanged.Add((window, container));
         }
         ulong before = StateBits(window, old, includeFocus: false);
         ulong after = StateBits(window, node, includeFocus: false);
@@ -619,7 +649,113 @@ public sealed class AtSpiBridge : IDisposable
         {
             interfaces.Add(AtSpi.Value);
         }
+        if (IsSelectionContainer(node))
+        {
+            interfaces.Add(AtSpi.Selection);
+        }
         return interfaces;
+    }
+
+    /// <summary>Roles whose children are selected (AccessKit's <c>is_container_with_selectable_children</c>): they get <c>Selection</c>.</summary>
+    private static bool IsSelectionContainer(A11yNode node) =>
+        node.Role is Role.ComboBox or Role.Grid or Role.ListBox or Role.Menu or Role.MenuBar or Role.RadioGroup or Role.TabList
+            or Role.Toolbar or Role.Tree;
+
+    /// <summary>AccessKit's <c>is_item_like</c>, for the roles GPUI has.</summary>
+    private static bool IsItemLike(A11yNode node) =>
+        node.Role is Role.ListItem or Role.MenuItem or Role.MenuItemRadio or Role.Tab or Role.MenuItemCheckBox or Role.TreeItem
+            or Role.ListBoxOption or Role.RadioButton;
+
+    /// <summary>
+    /// A selection container's items (AccessKit's <c>items</c>): item-like descendants, looking through the ones that
+    /// aren't items but not into items.
+    /// </summary>
+    private static void Items(AtSpiWindow window, A11yNode node, List<A11yNode> items)
+    {
+        foreach (A11yNodeId id in node.Children)
+        {
+            if (!window.Nodes.TryGetValue(id, out A11yNode? child))
+            {
+                continue;
+            }
+            if (IsItemLike(child))
+            {
+                items.Add(child);
+            }
+            else
+            {
+                Items(window, child, items);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The <c>Selection</c> interface as accesskit_atspi_common implements it: counts and lists the selected items; selecting
+    /// or deselecting a child clicks it when it is selectable (has a selected state, enabled) and clickable, and reports
+    /// success at once when it already is in that state; select-all and clear-selection aren't supported.
+    /// </summary>
+    private DBusMessage DispatchSelection(DBusMessage call, string member, AtSpiWindow window, A11yNode node)
+    {
+        if (!IsSelectionContainer(node))
+        {
+            return Unknown(call);
+        }
+        var items = new List<A11yNode>();
+        Items(window, node, items);
+        List<A11yNode> selected = items.FindAll(item => item.Selected == true);
+        A11yNode? Child(int index) =>
+            index >= 0 && index < node.Children.Count && window.Nodes.TryGetValue(node.Children[index], out A11yNode? child) ? child : null;
+        bool Clickable(A11yNode child) => child.SupportsAction(AccessibleAction.Click);
+        bool Selectable(A11yNode child) => child.Selected is not null && !child.Disabled;
+        DBusMessage Click(A11yNode child)
+        {
+            window.Callbacks.Action(new A11yActionRequest(child.Id, AccessibleAction.Click));
+            return call.CreateReply("b", true);
+        }
+        DBusMessage Defunct() => call.CreateError("org.freedesktop.DBus.Error.Failed", "Defunct");
+        switch (member)
+        {
+            case "GetSelectedChild":
+            {
+                int index = (int)call.Body[0];
+                return ReplyOne(call, "(so)", index >= 0 && index < selected.Count ? Reference(window.PathOf(selected[index].Id)) : NullReference());
+            }
+            case "SelectChild":
+            {
+                if (Child((int)call.Body[0]) is not { } child)
+                {
+                    return Defunct();
+                }
+                return child.Selected == true ? call.CreateReply("b", true)
+                    : Selectable(child) && Clickable(child) ? Click(child)
+                    : call.CreateReply("b", false);
+            }
+            case "DeselectSelectedChild":
+            {
+                int index = (int)call.Body[0];
+                if (index < 0 || index >= selected.Count)
+                {
+                    return Defunct();
+                }
+                return Clickable(selected[index]) ? Click(selected[index]) : call.CreateReply("b", false);
+            }
+            case "IsChildSelected":
+                return Child((int)call.Body[0]) is { } c ? call.CreateReply("b", IsItemLike(c) && c.Selected == true) : Defunct();
+            case "SelectAll" or "ClearSelection":
+                return call.CreateReply("b", false);
+            case "DeselectChild":
+            {
+                if (Child((int)call.Body[0]) is not { } child)
+                {
+                    return Defunct();
+                }
+                return child.Selected == false ? call.CreateReply("b", true)
+                    : Selectable(child) && Clickable(child) ? Click(child)
+                    : call.CreateReply("b", false);
+            }
+            default:
+                return Unknown(call);
+        }
     }
 
     private static ulong StateBits(AtSpiWindow window, A11yNode node, bool includeFocus)
@@ -799,6 +935,7 @@ public sealed class AtSpiBridge : IDisposable
             AtSpi.Action => DispatchAction(call, member, window, node),
             AtSpi.Text => DispatchText(call, member, node),
             AtSpi.Value => Unknown(call),
+            AtSpi.Selection => DispatchSelection(call, member, window, node),
             _ => Unknown(call),
         };
     }
@@ -933,8 +1070,16 @@ public sealed class AtSpiBridge : IDisposable
         (AtSpi.Value, "MaximumValue") => new DBusVariant("d", node.MaxNumericValue ?? double.MaxValue),
         (AtSpi.Value, "MinimumIncrement") => new DBusVariant("d", node.NumericValueStep ?? 0),
         (AtSpi.Value, "Text") => DBusVariant.String(node.Value ?? ""),
+        (AtSpi.Selection, "NSelectedChildren") => DBusVariant.Int32(SelectedCount(window, node)),
         _ => null,
     };
+
+    private static int SelectedCount(AtSpiWindow window, A11yNode node)
+    {
+        var items = new List<A11yNode>();
+        Items(window, node, items);
+        return items.Count(item => item.Selected == true);
+    }
 
     private static readonly Dictionary<string, string[]> PropertyNames = new()
     {
@@ -943,6 +1088,7 @@ public sealed class AtSpiBridge : IDisposable
         [AtSpi.Text] = ["CharacterCount", "CaretOffset"],
         [AtSpi.Value] = ["CurrentValue", "MinimumValue", "MaximumValue", "MinimumIncrement", "Text"],
         [AtSpi.Component] = [],
+        [AtSpi.Selection] = ["NSelectedChildren"],
     };
 
     private DBusMessage DispatchProperties(DBusMessage call, string member, AtSpiWindow window, A11yNode node)

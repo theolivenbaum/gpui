@@ -73,15 +73,126 @@ public sealed class RenderImage
     public override string ToString() => $"RenderImage({Id.Value}, {Size(0).Width.Value}×{Size(0).Height.Value}, {FrameCount} frames)";
 }
 
-/// <summary>Encoded image formats GPUI can load.</summary>
-public enum ImageFormat : byte
+/// <summary>
+/// The MIME type of an encoded image, independent of the installed decoders (Rust's open-ended <c>ImageFormat</c>):
+/// the built-in formats are static members, and any concrete <c>image/*</c> type is a format of its own.
+/// </summary>
+public readonly record struct ImageFormat
 {
-    Png,
-    Jpeg,
-    Gif,
-    Bmp,
-    WebP,
-    Svg,
+    private readonly string? _mimeType;
+
+    private ImageFormat(string mimeType) => _mimeType = mimeType;
+
+    /// <summary>The canonical MIME type without parameters (<c>image/png</c> for <c>default</c>).</summary>
+    public string MimeType => _mimeType ?? "image/png";
+
+    public static readonly ImageFormat Png = new("image/png");
+    public static readonly ImageFormat Jpeg = new("image/jpeg");
+    public static readonly ImageFormat WebP = new("image/webp");
+    public static readonly ImageFormat Gif = new("image/gif");
+    public static readonly ImageFormat Svg = new("image/svg+xml");
+    public static readonly ImageFormat Bmp = new("image/bmp");
+    public static readonly ImageFormat Tiff = new("image/tiff");
+    public static readonly ImageFormat Ico = new("image/ico");
+    public static readonly ImageFormat Pnm = new("image/x-portable-anymap");
+
+    /// <summary>GPUI's built-in formats (not what a particular decoder supports), in Rust's order.</summary>
+    public static IReadOnlyList<ImageFormat> BuiltIns { get; } = [Png, Jpeg, WebP, Gif, Svg, Bmp, Tiff, Ico, Pnm];
+
+    /// <summary>
+    /// Parses an image media type, ignoring parameters and normalizing case and aliases (<c>image/jpg</c>,
+    /// <c>image/tif</c>, <c>image/x-icon</c>). The subtype must be a concrete RFC 6838 restricted name.
+    /// </summary>
+    public static ImageFormat? FromMimeType(string value)
+    {
+        int semicolon = value.IndexOf(';', StringComparison.Ordinal);
+        string essence = (semicolon < 0 ? value : value[..semicolon]).Trim();
+        int slash = essence.IndexOf('/', StringComparison.Ordinal);
+        if (slash < 0 || !essence.AsSpan(0, slash).Equals("image", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        ReadOnlySpan<char> subtype = essence.AsSpan(slash + 1);
+        if (subtype.Length is 0 or > 127 || !char.IsAsciiLetterOrDigit(subtype[0]))
+        {
+            return null;
+        }
+        foreach (char c in subtype)
+        {
+            if (!char.IsAsciiLetterOrDigit(c) && "!#$&-^_.+".IndexOf(c, StringComparison.Ordinal) < 0)
+            {
+                return null;
+            }
+        }
+        string mime = essence.ToLowerInvariant();
+        return mime switch
+        {
+            "image/jpg" => Jpeg,
+            "image/tif" => Tiff,
+            "image/x-icon" or "image/vnd.microsoft.icon" => Ico,
+            _ => new ImageFormat(mime),
+        };
+    }
+
+    public override string ToString() => MimeType;
+}
+
+/// <summary>
+/// Preference order when the clipboard offers several representations of an image (Rust's
+/// <c>ClipboardImagePreferences</c>); formats outside the list stay eligible, after it, in the order offered.
+/// </summary>
+public sealed class ClipboardImagePreferences
+{
+    private readonly ImageFormat[] _formats;
+
+    /// <summary>The built-in formats, in their default order.</summary>
+    public ClipboardImagePreferences() => _formats = [.. ImageFormat.BuiltIns];
+
+    /// <summary>Prioritizes <paramref name="formats"/>, keeping the built-in formats as fallbacks.</summary>
+    public ClipboardImagePreferences(IEnumerable<ImageFormat> formats)
+    {
+        var ordered = new List<ImageFormat>();
+        foreach (ImageFormat format in formats.Concat(ImageFormat.BuiltIns))
+        {
+            if (!ordered.Contains(format))
+            {
+                ordered.Add(format);
+            }
+        }
+        _formats = [.. ordered];
+    }
+
+    public static ClipboardImagePreferences Default { get; } = new();
+
+    /// <summary>The preferred formats followed by the built-in fallbacks.</summary>
+    public IReadOnlyList<ImageFormat> Formats => _formats;
+
+    /// <summary>Lower ranks are preferred; unlisted formats share the last rank.</summary>
+    public int Rank(ImageFormat format)
+    {
+        int index = Array.IndexOf(_formats, format);
+        return index < 0 ? _formats.Length : index;
+    }
+
+    /// <summary>
+    /// The image representations among <paramref name="offered"/> MIME types (in the source's order), best first: what a
+    /// clipboard read tries, in turn (a stable sort by <see cref="Rank"/>).
+    /// </summary>
+    public List<(ImageFormat Format, string MimeType)> Candidates(IEnumerable<string> offered)
+    {
+        var candidates = new List<(ImageFormat Format, string MimeType)>();
+        foreach (string mime in offered)
+        {
+            if (ImageFormat.FromMimeType(mime) is { } format)
+            {
+                candidates.Add((format, mime));
+            }
+        }
+        // List.Sort isn't stable: order by rank, then by position offered.
+        (ImageFormat Format, string MimeType, int Index)[] indexed = [.. candidates.Select((c, i) => (c.Format, c.MimeType, i))];
+        Array.Sort(indexed, (a, b) => Rank(a.Format) != Rank(b.Format) ? Rank(a.Format).CompareTo(Rank(b.Format)) : a.Index.CompareTo(b.Index));
+        return [.. indexed.Select(c => (c.Format, c.MimeType))];
+    }
 }
 
 /// <summary>Encoded image bytes with a known format, e.g. from the clipboard (Rust's <c>Image</c>).</summary>
@@ -101,7 +212,7 @@ public sealed class Image(ImageFormat format, byte[] bytes)
     private static ulong Hash(ImageFormat format, byte[] bytes)
     {
         FxHasher hasher = default;
-        hasher.Add((uint)format);
+        hasher.Add(format.MimeType);
         hasher.Add(bytes);
         return hasher.Finish();
     }

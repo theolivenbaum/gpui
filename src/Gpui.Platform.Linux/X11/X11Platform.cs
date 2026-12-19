@@ -37,6 +37,9 @@ public sealed record X11PlatformOptions
     /// <summary>Tests: keep the server's release/press auto-repeat pairs to exercise their detection.</summary>
     internal bool DisableDetectableAutoRepeat { get; init; }
 
+    /// <summary>Tests: the XIM locale modifiers (e.g. <c>@im=uim</c>) instead of <c>$XMODIFIERS</c>.</summary>
+    internal string? InputMethodModifiers { get; init; }
+
     /// <summary>
     /// The main-thread queue to service instead of a new one, so a platform that switches display servers keeps one
     /// dispatcher (and the app its executors) across connections. Must belong to the thread that runs the platform.
@@ -139,7 +142,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         ScaleFactor = ReadScaleFactor(options.ScaleFactor);
         Shm = _options.DisableShm ? null : X11ShmSupport.TryCreate(Display);
         XInput2 = _options.DisableXInput2 ? null : X11XInput2.TryCreate(this);
-        InputMethod = X11InputMethod.TryOpen(Display);
+        InputMethod = X11InputMethod.TryOpen(Display, options.InputMethodModifiers ?? "");
         HasSync = InitSync();
         InitXkbEvents();
         Clipboard = new X11Clipboard(this);
@@ -160,7 +163,7 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     internal bool DetectableAutoRepeat { get; }
     internal X11ShmSupport? Shm { get; }
     internal X11XInput2? XInput2 { get; }
-    internal X11InputMethod? InputMethod { get; }
+    internal X11InputMethod? InputMethod { get; private set; }
 
     /// <summary>Whether the X Synchronization extension is available (for <c>_NET_WM_SYNC_REQUEST</c>).</summary>
     internal bool HasSync { get; }
@@ -193,6 +196,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     /// <summary>True when an input method (an IM server such as IBus, or Xlib's built-in compose) is open.</summary>
     public bool HasInputMethod => InputMethod is not null;
 
+    /// <summary>Whether keys go through an input method server (not Xlib's local compose method).</summary>
+    internal bool InputMethodIsServer => InputMethod is { IsServer: true };
+
     /// <summary>True when pointer events come from XInput 2.</summary>
     public bool UsesXInput2 => XInput2 is not null;
 
@@ -223,8 +229,8 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     private async Task WatchAppearanceAsync()
     {
-        // Rust's X11 client follows the appearance and button layout; X11 handles cursors and text scale itself (Xft.dpi).
-        IDisposable? watch = await Portal.FollowSettingsAsync(_dispatcher, new DesktopSettingsHandlers(Appearance: SetAppearance, ButtonLayout: SetButtonLayout)).ConfigureAwait(false);
+        // Rust's X11 client follows the text rendering mode, appearance and button layout; X11 handles cursors and text scale itself (Xft.dpi).
+        IDisposable? watch = await Portal.FollowSettingsAsync(_dispatcher, new DesktopSettingsHandlers(Appearance: SetAppearance, ButtonLayout: SetButtonLayout, TextRenderingMode: SetTextRenderingMode)).ConfigureAwait(false);
         _dispatcher.DispatchOnMainThread(new Runnable(_ =>
         {
             if (_disposed)
@@ -256,6 +262,22 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
         _buttonLayout = parsed;
         _buttonLayoutChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Hands the desktop's antialiasing to the text system and redraws every window when it changed (Rust's
+    /// <c>XDPEvent::TextRenderingMode</c>).
+    /// </summary>
+    internal void SetTextRenderingMode(SystemTextRenderingMode mode)
+    {
+        if (_disposed || !TextSystem.SetSystemRenderingMode(mode))
+        {
+            return;
+        }
+        foreach (X11Window window in _windows.Values.ToArray())
+        {
+            window.Callbacks.TextRenderingChanged?.Invoke();
+        }
     }
 
     private void SetAppearance(WindowAppearance appearance)
@@ -539,6 +561,10 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     private const int XkbNewKeyboardNotify = 0, XkbMapNotify = 1, XkbStateNotify = 2;
     private const uint XkbGroupStateMasks = 0xF0; // XkbGroupState|GroupBase|GroupLatch|GroupLock
+    private const uint XkbModifierStateMask = 0x1;
+
+    /// <summary>The keyboard's Caps Lock state, from XKB state notifications.</summary>
+    internal Capslock Capslock { get; private set; }
 
     /// <summary>The XKB event code, or -1 without XKB.</summary>
     internal int XkbEventBase { get; private set; } = -1;
@@ -572,6 +598,19 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     /// </summary>
     private void HandleXkbEvent(in XEvent evt)
     {
+        if (evt.XkbType == XkbStateNotify && (evt.XkbChanged & XkbModifierStateMask) != 0)
+        {
+            // Caps Lock is the core Lock modifier, effective mods as Rust's `capslock_from_xkb`.
+            var capslock = new Capslock((evt.XkbMods & Xlib.LockMask) != 0);
+            if (capslock != Capslock)
+            {
+                Capslock = capslock;
+                if (FocusedWindow is { } focused)
+                {
+                    focused.OnCapslockChanged(capslock);
+                }
+            }
+        }
         if (evt.XkbType == XkbStateNotify && (evt.XkbChanged & XkbGroupStateMasks) == 0)
         {
             return;
@@ -641,7 +680,19 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         return RandRScaleFactor() ?? 1f;
     }
 
-    private float? XftDpi()
+    private float? XftDpi() =>
+        XResource("Xft.dpi") is { } value && float.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out float dpi) && dpi > 0 ? dpi : null;
+
+    /// <summary>
+    /// Whether the panel is BGR for subpixel text: the <c>Xft.rgba</c> resource is <c>bgr</c> (Rust reads it once, when the
+    /// client connects, and hands it to every window's renderer).
+    /// </summary>
+    internal bool SubpixelLayoutIsBgr => _subpixelLayoutIsBgr ??= XResource("Xft.rgba") == "bgr";
+
+    private bool? _subpixelLayoutIsBgr;
+
+    /// <summary>A value of the X resource database (<c>RESOURCE_MANAGER</c>), by its exact name; null when unset.</summary>
+    internal string? XResource(string name)
     {
         // SAFETY: Xlib owns the returned string; it may be null when no resources are set.
         nint resources = Xlib.XResourceManagerString(Display);
@@ -652,10 +703,9 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
         }
         foreach (string line in text.Split('\n'))
         {
-            if (line.StartsWith("Xft.dpi:", StringComparison.Ordinal) &&
-                float.TryParse(line["Xft.dpi:".Length..].Trim(), System.Globalization.CultureInfo.InvariantCulture, out float dpi) && dpi > 0)
+            if (line.Length > name.Length && line.StartsWith(name, StringComparison.Ordinal) && line[name.Length] == ':')
             {
-                return dpi;
+                return line[(name.Length + 1)..].Trim();
             }
         }
         return null;
@@ -1029,6 +1079,10 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
                 evt.CookieData = 0;
             }
         }
+        if (InputMethod is { Destroyed: true })
+        {
+            ReplaceDestroyedInputMethod();
+        }
         // Preedit callbacks only record what the input method did; apply it now, outside Xlib.
         while (_pendingImeWindows.Count > 0)
         {
@@ -1036,6 +1090,21 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
             _pendingImeWindows.RemoveAt(_pendingImeWindows.Count - 1);
             pending.FlushPendingIme();
         }
+    }
+
+    /// <summary>
+    /// The input method server went away (Rust drops its XIM client then and keeps handling keys): carry on with Xlib's
+    /// local method, so lookups stay UTF-8 and Compose keeps working, and give every window a context from it.
+    /// </summary>
+    private void ReplaceDestroyedInputMethod()
+    {
+        X11InputMethod? destroyed = InputMethod;
+        InputMethod = X11InputMethod.TryOpen(Display, "@im=none");
+        foreach (X11Window window in _windows.Values.ToArray())
+        {
+            window.ReplaceInputContext(InputMethod);
+        }
+        destroyed?.Dispose();
     }
 
     /// <summary>Called from input-method callbacks: <paramref name="window"/> has preedit changes to apply.</summary>
@@ -1415,6 +1484,8 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     /// <summary>Reads CLIPBOARD, pumping only selection traffic while it waits (at most a few seconds).</summary>
     public ClipboardItem? ReadFromClipboard() => Clipboard.Read(X11Selection.Clipboard);
 
+    public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => Clipboard.ImagePreferences = preferences;
+
     /// <summary>Owns the PRIMARY selection (middle-click paste) with <paramref name="item"/>.</summary>
     public void WriteToPrimary(ClipboardItem item) => Clipboard.Write(X11Selection.Primary, item);
 
@@ -1424,19 +1495,25 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
     /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
     public void OpenUrl(string url)
     {
-        Task<bool> opened = LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal);
+        Task<bool> opened = LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal, environment: LaunchEnvironment);
         _ = opened.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
     }
+
+    /// <summary>
+    /// The graphical session programs this platform launches run in (Rust's connection <c>graphical_environment</c>):
+    /// <see cref="LinuxPlatform"/> sets the one it connected with. Null leaves their environment as this process's.
+    /// </summary>
+    public GraphicalEnvironment? LaunchEnvironment { get; set; }
 
     /// <summary>
     /// The portal's file chooser, else zenity's or kdialog's; null when the user cancels or nothing can
     /// show a dialog.
     /// </summary>
     public void RevealPath(string path) =>
-        _ = LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal, environment: LaunchEnvironment).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
     public void OpenWithSystem(string path) =>
-        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal, environment: LaunchEnvironment).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
 
     public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) =>
         LinuxFileDialogs.PromptForPaths(options, PortalParentWindow, LinuxFileDialogs.UsePortal ? Portal : null, LinuxFileDialogs.FindTool());

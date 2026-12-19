@@ -816,95 +816,101 @@ public sealed class JpegDecoder
 
     // ---- Reconstruction --------------------------------------------------------------------
 
-    private static readonly float[] s_basis = CreateBasis();
+    private const int IdctScaleBits = 512 + 65536 + (128 << 17);
 
-    private static float[] CreateBasis()
-    {
-        var basis = new float[64];
-        for (int u = 0; u < 8; u++)
-        {
-            float cu = u == 0 ? MathF.Sqrt(0.5f) : 1f;
-            for (int x = 0; x < 8; x++)
-            {
-                basis[(u * 8) + x] = 0.5f * cu * (float)Math.Cos(((2 * x) + 1) * u * Math.PI / 16);
-            }
-        }
-        return basis;
-    }
-
-    /// <summary>Dequantizes and inverse-transforms one block into 8×8 samples (row stride <paramref name="stride"/>).</summary>
+    /// <summary>
+    /// zune-jpeg 0.5's integer IDCT (<c>idct/scalar.rs</c>, stb_image's jidctint-style transform; its AVX2 and NEON
+    /// versions compute the same values): dequantized coefficients in natural order, a vertical pass scaled by 2^12 and
+    /// shifted by 10, a horizontal pass with the +128 level shift folded into the rounding constant and shifted by 17,
+    /// clamped to [0, 255]. All arithmetic wraps, as there. A DC-only block is filled with one value.
+    /// </summary>
     internal static void InverseDct(ReadOnlySpan<short> coef, ReadOnlySpan<ushort> quant, Span<byte> output, int stride)
     {
-        Span<float> input = stackalloc float[64];
-        Span<float> temp = stackalloc float[64];
+        Span<int> v = stackalloc int[64];
+        bool acZero = true;
         for (int i = 0; i < 64; i++)
         {
-            input[i] = coef[i] * quant[i];
+            v[i] = unchecked(coef[i] * quant[i]);
+            acZero &= i == 0 || v[i] == 0;
         }
-        ReadOnlySpan<float> basis = s_basis;
-        if (Vector256.IsHardwareAccelerated)
+        if (acZero)
         {
-            ref float b = ref MemoryMarshal.GetReference(basis);
-            ref float inp = ref MemoryMarshal.GetReference(input);
-            ref float tmp = ref MemoryMarshal.GetReference(temp);
-            // Rows: temp[y] = Σu input[y,u] · basis[u].
+            byte dc = (byte)Math.Clamp(unchecked(v[0] + 4 + 1024) >> 3, 0, 255);
             for (int y = 0; y < 8; y++)
             {
-                Vector256<float> acc = Vector256<float>.Zero;
-                for (int u = 0; u < 8; u++)
-                {
-                    float c = Unsafe.Add(ref inp, (y * 8) + u);
-                    if (c != 0)
-                    {
-                        acc += Vector256.Create(c) * Vector256.LoadUnsafe(ref b, (nuint)(u * 8));
-                    }
-                }
-                acc.StoreUnsafe(ref tmp, (nuint)(y * 8));
-            }
-            // Columns: out[y] = Σv basis[v,y] · temp[v] + 128.
-            var bias = Vector256.Create(128.5f);
-            var zero = Vector256<float>.Zero;
-            var max = Vector256.Create(255f);
-            Span<int> ints = stackalloc int[8];
-            for (int y = 0; y < 8; y++)
-            {
-                Vector256<float> acc = bias;
-                for (int v = 0; v < 8; v++)
-                {
-                    acc += Vector256.Create(Unsafe.Add(ref b, (v * 8) + y)) * Vector256.LoadUnsafe(ref tmp, (nuint)(v * 8));
-                }
-                acc = Vector256.Min(Vector256.Max(acc, zero), max);
-                Vector256.ConvertToInt32(Vector256.Floor(acc)).CopyTo(ints);
-                Span<byte> row = output.Slice(y * stride, 8);
-                for (int x = 0; x < 8; x++)
-                {
-                    row[x] = (byte)ints[x];
-                }
+                output.Slice(y * stride, 8).Fill(dc);
             }
             return;
         }
-        for (int y = 0; y < 8; y++)
+        unchecked
         {
-            for (int x = 0; x < 8; x++)
+            for (int ptr = 0; ptr < 8; ptr++)
             {
-                float acc = 0;
-                for (int u = 0; u < 8; u++)
-                {
-                    acc += input[(y * 8) + u] * basis[(u * 8) + x];
-                }
-                temp[(y * 8) + x] = acc;
+                int p2 = v[ptr + 16], p3 = v[ptr + 48];
+                int p1 = (p2 + p3) * 2217;
+                int t2 = p1 + (p3 * -7567);
+                int t3 = p1 + (p2 * 3135);
+                p2 = v[ptr];
+                p3 = v[32 + ptr];
+                int t0 = (p2 + p3) << 12;
+                int t1 = (p2 - p3) << 12;
+                int x0 = t0 + t3 + 512, x3 = t0 - t3 + 512, x1 = t1 + t2 + 512, x2 = t1 - t2 + 512;
+                Odd(v[ptr + 56], v[ptr + 40], v[ptr + 24], v[ptr + 8], out t0, out t1, out t2, out t3);
+                v[ptr] = (x0 + t3) >> 10;
+                v[ptr + 8] = (x1 + t2) >> 10;
+                v[ptr + 16] = (x2 + t1) >> 10;
+                v[ptr + 24] = (x3 + t0) >> 10;
+                v[ptr + 32] = (x3 - t0) >> 10;
+                v[ptr + 40] = (x2 - t1) >> 10;
+                v[ptr + 48] = (x1 - t2) >> 10;
+                v[ptr + 56] = (x0 - t3) >> 10;
+            }
+            for (int row = 0; row < 8; row++)
+            {
+                int i = row * 8;
+                int p2 = v[i + 2], p3 = v[i + 6];
+                int p1 = (p2 + p3) * 2217;
+                int t2 = p1 + (p3 * -7567);
+                int t3 = p1 + (p2 * 3135);
+                p2 = v[i];
+                p3 = v[i + 4];
+                int t0 = (p2 + p3) << 12;
+                int t1 = (p2 - p3) << 12;
+                int x0 = t0 + t3 + IdctScaleBits, x3 = t0 - t3 + IdctScaleBits, x1 = t1 + t2 + IdctScaleBits, x2 = t1 - t2 + IdctScaleBits;
+                Odd(v[i + 7], v[i + 5], v[i + 3], v[i + 1], out t0, out t1, out t2, out t3);
+                Span<byte> o = output.Slice(row * stride, 8);
+                o[0] = Clamp((x0 + t3) >> 17);
+                o[1] = Clamp((x1 + t2) >> 17);
+                o[2] = Clamp((x2 + t1) >> 17);
+                o[3] = Clamp((x3 + t0) >> 17);
+                o[4] = Clamp((x3 - t0) >> 17);
+                o[5] = Clamp((x2 - t1) >> 17);
+                o[6] = Clamp((x1 - t2) >> 17);
+                o[7] = Clamp((x0 - t3) >> 17);
             }
         }
-        for (int y = 0; y < 8; y++)
+
+        static byte Clamp(int value) => (byte)Math.Clamp(value, 0, 255);
+
+        // The odd part of both passes (inputs 7, 5, 3, 1 → t0..t3).
+        static void Odd(int i7, int i5, int i3, int i1, out int t0, out int t1, out int t2, out int t3)
         {
-            for (int x = 0; x < 8; x++)
+            unchecked
             {
-                float acc = 128.5f;
-                for (int v = 0; v < 8; v++)
-                {
-                    acc += basis[(v * 8) + y] * temp[(v * 8) + x];
-                }
-                output[(y * stride) + x] = (byte)Math.Clamp((int)MathF.Floor(acc), 0, 255);
+                int p3 = i7 + i3, p4 = i5 + i1, p1 = i7 + i1, p2 = i5 + i3;
+                int p5 = (p3 + p4) * 4816;
+                t0 = i7 * 1223;
+                t1 = i5 * 8410;
+                t2 = i3 * 12586;
+                t3 = i1 * 6149;
+                p1 = p5 + (p1 * -3685);
+                p2 = p5 + (p2 * -10497);
+                p3 *= -8034;
+                p4 *= -1597;
+                t3 += p1 + p4;
+                t2 += p2 + p3;
+                t1 += p2 + p4;
+                t0 += p1 + p3;
             }
         }
     }
@@ -978,12 +984,18 @@ public sealed class JpegDecoder
         return new ImageFrame(ow, oh, pixels, TimeSpan.Zero);
     }
 
+    // zune-jpeg's BT.601 full-range coefficients with 14 bits of precision (color_convert/scalar.rs).
+    private const int YCoef = 16384, CrCoef = 22970, CbCoef = 29032, GCrCoef = -11700, GCbCoef = -5638, YuvRound = (1 << 13) - 1;
+
+    /// <summary>zune-jpeg's fixed-point YCbCr → RGB (<c>ycbcr_to_rgb_inner_16_scalar</c>; its AVX2 version matches).</summary>
     private static (int R, int G, int B) YccToRgb(int y, int cb, int cr)
     {
-        float fcb = cb - 128f, fcr = cr - 128f;
-        int r = (int)MathF.Round(y + (1.402f * fcr));
-        int g = (int)MathF.Round(y - (0.344136f * fcb) - (0.714136f * fcr));
-        int b = (int)MathF.Round(y + (1.772f * fcb));
+        cb -= 128;
+        cr -= 128;
+        int y0 = (y * YCoef) + YuvRound;
+        int r = (y0 + (cr * CrCoef)) >> 14;
+        int g = (y0 + (cr * GCrCoef) + (cb * GCbCoef)) >> 14;
+        int b = (y0 + (cb * CbCoef)) >> 14;
         return (Math.Clamp(r, 0, 255), Math.Clamp(g, 0, 255), Math.Clamp(b, 0, 255));
     }
 
@@ -993,12 +1005,8 @@ public sealed class JpegDecoder
         int i = 0;
         if (Vector256.IsHardwareAccelerated)
         {
-            var c128 = Vector256.Create(128f);
-            var kr = Vector256.Create(1.402f);
-            var kgb = Vector256.Create(0.344136f);
-            var kgr = Vector256.Create(0.714136f);
-            var kb = Vector256.Create(1.772f);
-            var half = Vector256.Create(0.5f);
+            var c128 = Vector256.Create(128);
+            var round = Vector256.Create(YuvRound);
             var zero = Vector256<int>.Zero;
             var max = Vector256.Create(255);
             var alpha = Vector256.Create(unchecked((int)0xFF000000));
@@ -1008,12 +1016,12 @@ public sealed class JpegDecoder
             ref uint outr = ref MemoryMarshal.GetReference(output);
             for (; i <= n - 8; i += 8)
             {
-                Vector256<float> y = Widen8(ref Unsafe.Add(ref yr, i));
-                Vector256<float> cb = Widen8(ref Unsafe.Add(ref cbr, i)) - c128;
-                Vector256<float> cr = Widen8(ref Unsafe.Add(ref crr, i)) - c128;
-                Vector256<int> r = Vector256.ConvertToInt32(Vector256.Floor(y + (kr * cr) + half));
-                Vector256<int> g = Vector256.ConvertToInt32(Vector256.Floor(y - (kgb * cb) - (kgr * cr) + half));
-                Vector256<int> b = Vector256.ConvertToInt32(Vector256.Floor(y + (kb * cb) + half));
+                Vector256<int> y0 = (Widen8(ref Unsafe.Add(ref yr, i)) * YCoef) + round;
+                Vector256<int> cb = Widen8(ref Unsafe.Add(ref cbr, i)) - c128;
+                Vector256<int> cr = Widen8(ref Unsafe.Add(ref crr, i)) - c128;
+                Vector256<int> r = Vector256.ShiftRightArithmetic(y0 + (cr * CrCoef), 14);
+                Vector256<int> g = Vector256.ShiftRightArithmetic(y0 + (cr * GCrCoef) + (cb * GCbCoef), 14);
+                Vector256<int> b = Vector256.ShiftRightArithmetic(y0 + (cb * CbCoef), 14);
                 r = Vector256.Min(Vector256.Max(r, zero), max);
                 g = Vector256.Min(Vector256.Max(g, zero), max);
                 b = Vector256.Min(Vector256.Max(b, zero), max);
@@ -1029,20 +1037,27 @@ public sealed class JpegDecoder
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Vector256<float> Widen8(ref byte source)
+    private static Vector256<int> Widen8(ref byte source)
     {
         Vector128<byte> bytes = Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<ulong>(ref source)).AsByte();
         Vector128<ushort> shorts = Vector128.WidenLower(bytes);
-        Vector256<int> ints = Vector256.Create(Vector128.WidenLower(shorts), Vector128.WidenUpper(shorts)).AsInt32();
-        return Vector256.ConvertToSingle(ints);
+        return Vector256.Create(Vector128.WidenLower(shorts), Vector128.WidenUpper(shorts)).AsInt32();
     }
 
-    /// <summary>Returns the component upsampled to a tightly packed <c>width × height</c> plane.</summary>
+    /// <summary>
+    /// Returns the component upsampled to a tightly packed <c>width × height</c> plane, as zune-jpeg 0.5 does
+    /// (<c>worker.rs</c>'s <c>upsample</c>, <c>upsampler/scalar.rs</c>): over the whole MCU-padded plane, so the padding
+    /// samples are the neighbors at the right and bottom edges; vertically each source row makes two rows,
+    /// <c>(3·row + 2 + above) >> 2</c> and <c>(3·row + 2 + below) >> 2</c>, with the first row its own "above" and the last
+    /// padded row its own "below"; horizontally each sample makes two, <c>(3·s + 2 + left) >> 2</c> and
+    /// <c>(3·s + 2 + right) >> 2</c>, the ends copied. 2×2 is vertical then horizontal; other ratios repeat samples.
+    /// </summary>
     private byte[] Upsample(Component c)
     {
         int w = _width, h = _height;
         int rx = _maxH / c.H, ry = _maxV / c.V;
         int stride = c.BlockStride * 8;
+        int rows = c.BlockRows * 8;
         byte[] src = c.Plane;
         var dst = new byte[w * h];
         if (rx == 1 && ry == 1)
@@ -1053,52 +1068,57 @@ public sealed class JpegDecoder
             }
             return dst;
         }
-        int cw = c.Width, ch = c.Height;
-        Span<byte> wide = rx == 2 ? new byte[cw * 2] : default;
-        for (int y = 0; y < h; y++)
+        if ((rx, ry) is not ((2, 1) or (1, 2) or (2, 2)))
         {
-            Span<byte> outRow = dst.AsSpan(y * w, w);
-            int sy = y / ry;
-            if (rx == 2 && ry == 1)
+            // zune's generic ratios: nearest sample.
+            for (int y = 0; y < h; y++)
             {
-                FancyH2(src.AsSpan(Math.Min(sy, ch - 1) * stride, cw), wide);
-                wide[..w].CopyTo(outRow);
-            }
-            else if (rx == 2 && ry == 2)
-            {
-                // Triangle filter: the nearer source row weighs 3, the farther 1.
-                int near = Math.Min(sy, ch - 1);
-                int far = (y & 1) == 0 ? Math.Max(near - 1, 0) : Math.Min(near + 1, ch - 1);
-                FancyH2V2(src.AsSpan(near * stride, cw), src.AsSpan(far * stride, cw), wide);
-                wide[..w].CopyTo(outRow);
-            }
-            else if (rx == 1 && ry == 2)
-            {
-                int near = Math.Min(sy, ch - 1);
-                int far = (y & 1) == 0 ? Math.Max(near - 1, 0) : Math.Min(near + 1, ch - 1);
-                ReadOnlySpan<byte> a = src.AsSpan(near * stride, cw), b = src.AsSpan(far * stride, cw);
-                int bias = (y & 1) == 0 ? 1 : 2;
+                ReadOnlySpan<byte> row = src.AsSpan(Math.Min(y / ry, rows - 1) * stride, stride);
                 for (int x = 0; x < w; x++)
                 {
-                    outRow[x] = (byte)(((a[x] * 3) + b[x] + bias) >> 2);
+                    dst[(y * w) + x] = row[Math.Min(x / rx, stride - 1)];
                 }
+            }
+            return dst;
+        }
+        Span<byte> vertical = new byte[stride];
+        Span<byte> wide = rx == 2 ? new byte[stride * 2] : default;
+        for (int y = 0; y < h; y++)
+        {
+            ReadOnlySpan<byte> line;
+            if (ry == 2)
+            {
+                int sy = Math.Min(y >> 1, rows - 1);
+                int neighbor = (y & 1) == 0 ? Math.Max(sy - 1, 0) : Math.Min(sy + 1, rows - 1);
+                ReadOnlySpan<byte> current = src.AsSpan(sy * stride, stride), other = src.AsSpan(neighbor * stride, stride);
+                for (int x = 0; x < stride; x++)
+                {
+                    vertical[x] = (byte)(((3 * current[x]) + 2 + other[x]) >> 2);
+                }
+                line = vertical;
             }
             else
             {
-                ReadOnlySpan<byte> row = src.AsSpan(Math.Min(sy, ch - 1) * stride, stride);
-                for (int x = 0; x < w; x++)
-                {
-                    outRow[x] = row[Math.Min(x / rx, cw - 1)];
-                }
+                line = src.AsSpan(Math.Min(y, rows - 1) * stride, stride);
+            }
+            if (rx == 2)
+            {
+                UpsampleHorizontal(line, wide);
+                wide[..w].CopyTo(dst.AsSpan(y * w, w));
+            }
+            else
+            {
+                line[..w].CopyTo(dst.AsSpan(y * w, w));
             }
         }
         return dst;
     }
 
-    private static void FancyH2(ReadOnlySpan<byte> input, Span<byte> output)
+    /// <summary>zune-jpeg's <c>upsample_horizontal</c>: twice the samples, each weighted 3:1 with its left or right neighbor.</summary>
+    private static void UpsampleHorizontal(ReadOnlySpan<byte> input, Span<byte> output)
     {
         int n = input.Length;
-        if (n == 1)
+        if (n < 2)
         {
             output[0] = output[1] = input[0];
             return;
@@ -1107,38 +1127,11 @@ public sealed class JpegDecoder
         output[1] = (byte)(((input[0] * 3) + input[1] + 2) >> 2);
         for (int i = 1; i < n - 1; i++)
         {
-            int v = input[i] * 3;
-            output[2 * i] = (byte)((v + input[i - 1] + 1) >> 2);
-            output[(2 * i) + 1] = (byte)((v + input[i + 1] + 2) >> 2);
+            int sample = (3 * input[i]) + 2;
+            output[2 * i] = (byte)((sample + input[i - 1]) >> 2);
+            output[(2 * i) + 1] = (byte)((sample + input[i + 1]) >> 2);
         }
-        output[(2 * n) - 2] = (byte)(((input[n - 1] * 3) + input[n - 2] + 1) >> 2);
+        output[(2 * n) - 2] = (byte)(((3 * input[n - 1]) + input[n - 2] + 2) >> 2);
         output[(2 * n) - 1] = input[n - 1];
-    }
-
-    private static void FancyH2V2(ReadOnlySpan<byte> near, ReadOnlySpan<byte> far, Span<byte> output)
-    {
-        int n = near.Length;
-        int thisSum = (near[0] * 3) + far[0];
-        if (n == 1)
-        {
-            output[0] = (byte)(((thisSum * 4) + 8) >> 4);
-            output[1] = (byte)(((thisSum * 4) + 7) >> 4);
-            return;
-        }
-        int nextSum = (near[1] * 3) + far[1];
-        output[0] = (byte)(((thisSum * 4) + 8) >> 4);
-        output[1] = (byte)(((thisSum * 3) + nextSum + 7) >> 4);
-        int lastSum = thisSum;
-        thisSum = nextSum;
-        for (int i = 1; i < n - 1; i++)
-        {
-            nextSum = (near[i + 1] * 3) + far[i + 1];
-            output[2 * i] = (byte)(((thisSum * 3) + lastSum + 8) >> 4);
-            output[(2 * i) + 1] = (byte)(((thisSum * 3) + nextSum + 7) >> 4);
-            lastSum = thisSum;
-            thisSum = nextSum;
-        }
-        output[(2 * n) - 2] = (byte)(((thisSum * 3) + lastSum + 8) >> 4);
-        output[(2 * n) - 1] = (byte)(((thisSum * 4) + 7) >> 4);
     }
 }

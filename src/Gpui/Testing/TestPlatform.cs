@@ -37,9 +37,17 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
     {
     }
 
-    public IReadOnlyList<IPlatformDisplay> Displays { get; } = [new TestDisplay()];
+    /// <summary>The connected displays; after changing them (or a display's properties) call <see cref="SimulateDisplaysChanged"/>.</summary>
+    public IReadOnlyList<IPlatformDisplay> Displays { get; set; } = [new TestDisplay()];
 
-    public IPlatformDisplay? PrimaryDisplay => Displays[0];
+    public IPlatformDisplay? PrimaryDisplay => Displays.Count > 0 ? Displays[0] : null;
+
+    private Action? _displaysChanged;
+
+    public void OnDisplaysChanged(Action callback) => _displaysChanged = callback;
+
+    /// <summary>Tells GPUI the displays may have changed, as the platform would.</summary>
+    public void SimulateDisplaysChanged() => _displaysChanged?.Invoke();
 
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
     {
@@ -106,13 +114,15 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
 
 public sealed class TestDisplay : IPlatformDisplay
 {
-    public DisplayId Id => new(1);
+    public DisplayId Id { get; init; } = new(1);
 
-    public Bounds<Pixels> Bounds => new(default, new Size<Pixels>(1920, 1080));
+    public Bounds<Pixels> Bounds { get; set; } = new(default, new Size<Pixels>(1920, 1080));
 
     public Bounds<Pixels> VisibleBounds => Bounds;
 
     public float ScaleFactor => 1f;
+
+    public TimeSpan? RefreshInterval { get; set; }
 }
 
 /// <summary>A window that records what it was asked to do and keeps the last scene.</summary>
@@ -317,7 +327,8 @@ public sealed class TestTextSystem : IPlatformTextSystem
         {
             return null;
         }
-        byte[] bytes = new byte[w * h];
+        // Subpixel tiles have B, G, R and an unused byte per pixel; solid boxes cover all three channels.
+        byte[] bytes = new byte[w * h * (glyph.SubpixelRendering ? 4 : 1)];
         Array.Fill(bytes, (byte)255);
         return new RasterizedTile(rasterBounds.Size, bytes);
     }

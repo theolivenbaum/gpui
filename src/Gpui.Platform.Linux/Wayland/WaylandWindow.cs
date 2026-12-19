@@ -17,7 +17,7 @@ namespace Gpui.Platform.Linux.Wayland;
 /// appearance after creation (GPUI has no API for it yet).
 /// </remarks>
 [SupportedOSPlatform("linux")]
-internal sealed unsafe class WaylandWindow : IPlatformWindow
+internal sealed unsafe class WaylandWindow : IPlatformWindow, IActivationTokenTarget
 {
     /// <summary>The GPUI window this native window belongs to.</summary>
     internal WindowId Id { get; init; }
@@ -59,7 +59,6 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     private WindowBackgroundAppearance _background;
     private nint _kdeBlur;
     private nint _backgroundEffect;
-    private Size<Pixels> _blurSize;
     private readonly List<nint> _activationTokens = [];
     private nint _layerSurface;
     private readonly Gpui.LayerShell.Anchor _layerAnchor;
@@ -145,6 +144,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             {
                 Proxy.SendString(_toplevel, Op.XdgToplevelSetAppId, appId);
             }
+            AdoptParent(options.Options.Kind);
             if (!_resizable)
             {
                 SetSizeLimits(_size, _size);
@@ -183,6 +183,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         if (platform.UseVulkan)
         {
             _vulkan = WaylandVulkanPresenter.TryCreate(platform.Display, _surface);
+            _vulkan?.SetSubpixelLayout(SubpixelLayoutIsBgr);
             if (_vulkan is not null && IsTransparent)
             {
                 _vulkan.ClearColor = 0;
@@ -241,12 +242,89 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
         Proxy.Destroy(positioner, Op.XdgPositionerDestroy);
         Proxy.AddListener(_popup, Listeners.XdgPopup, _self);
+        // Non-blocking: the parent keeps its input so it can dismiss the popup on clicks in its own window.
+        _parent = parent;
+        parent._children[this] = false;
         // A grab must reference a press, or the compositor declines it and dismisses the popup at once.
         if (popup.Grab && _platform.LatestPressSerial is var serial and not 0 && _platform.Seat != 0)
         {
             Proxy.Send(_popup, Op.XdgPopupGrab, WlArgument.Ptr(_platform.Seat), WlArgument.UInt(serial));
             PopupGrabbed = true;
         }
+    }
+
+    // ---- parents and children (Rust's `parent`/`children`) -----------------------------------
+
+    private WaylandWindow? _parent;
+    private readonly Dictionary<WaylandWindow, bool> _children = [];
+    private nint _dialog;
+    private bool _closed;
+
+    /// <summary>The xdg_dialog_v1 marking this dialog modal, when the compositor has xdg-dialog (tests).</summary>
+    internal nint DialogHandle => _dialog;
+
+    /// <summary>The toplevel this one was made transient for (tests).</summary>
+    internal WaylandWindow? Parent => _parent;
+
+    /// <summary>
+    /// Rust's toplevel branch: a window belongs to the window that had keyboard focus; floating windows and dialogs are
+    /// made transient for it (<c>xdg_toplevel.set_parent</c>), and a dialog is marked modal through xdg-dialog when the
+    /// compositor has it and blocks its parent's input until it goes away.
+    /// </summary>
+    private void AdoptParent(WindowKind kind)
+    {
+        WaylandWindow? parent = _platform.KeyboardFocusedWindow;
+        _parent = parent;
+        if (kind is WindowKind.Floating or WindowKind.Dialog && parent is { _toplevel: not 0 })
+        {
+            Proxy.Send(_toplevel, Op.XdgToplevelSetParent, WlArgument.Ptr(parent._toplevel));
+        }
+        if (kind == WindowKind.Dialog)
+        {
+            if (_platform.WmDialog != 0)
+            {
+                _dialog = Proxy.Create(_platform.WmDialog, Op.WmDialogGetXdgDialog, Protocol.Dialog, WlArgument.NewId, WlArgument.Ptr(_toplevel));
+                Proxy.Send(_dialog, Op.DialogSetModal);
+            }
+            if (parent is not null)
+            {
+                parent._children[this] = true;
+            }
+        }
+    }
+
+    /// <summary>A dialog of this window is open: its input is dropped (Rust's <c>is_blocked</c>).</summary>
+    internal bool IsBlocked
+    {
+        get
+        {
+            foreach (bool blocking in _children.Values)
+            {
+                if (blocking)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /// <summary>Rust's <c>close</c>: the window's children close with it, then its close callback runs once.</summary>
+    internal void Close()
+    {
+        if (_closed)
+        {
+            return;
+        }
+        _closed = true;
+        foreach (WaylandWindow child in _children.Keys.ToArray())
+        {
+            if (!child.IsDisposed)
+            {
+                child.Close();
+            }
+        }
+        Callbacks.Close?.Invoke();
     }
 
     /// <summary>The parent's window geometry, which popup anchor rects are relative to (Rust's <c>window_geometry</c>).</summary>
@@ -536,6 +614,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     public Modifiers Modifiers { get; internal set; }
 
+    public Capslock Capslock { get; internal set; }
+
     public bool IsActive { get; internal set; }
 
     public bool IsHovered { get; internal set; }
@@ -583,7 +663,25 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     /// and the surface it went to, then <c>activate</c> with it once the compositor hands it out.
     /// Without a recent press the compositor may only mark the window as wanting attention.
     /// </summary>
-    public void Activate()
+    public void Activate() => RequestActivationToken(withLatestPress: true);
+
+    /// <summary>
+    /// Asks the compositor to mark an inactive window as wanting attention (Rust's <c>request_attention</c>): an
+    /// activation token with no press's serial, which KWin and Mutter (and Sway) treat as a request for attention rather
+    /// than focus, so the window doesn't take focus from where the user is typing. Does nothing while active.
+    /// </summary>
+    public void RequestAttention()
+    {
+        if (!IsActive)
+        {
+            RequestActivationToken(withLatestPress: false);
+        }
+    }
+
+    /// <summary>Whether the last activation token requested named a press's serial (tests).</summary>
+    internal bool LastActivationTokenHadSerial { get; private set; }
+
+    private void RequestActivationToken(bool withLatestPress)
     {
         nint activation = _platform.Activation;
         if (activation == 0 || _disposed)
@@ -597,10 +695,12 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         {
             Proxy.SendString(token, Op.ActivationTokenSetAppId, _appId);
         }
-        if (_platform.ActivationContext is { } press && _platform.Seat != 0)
+        LastActivationTokenHadSerial = false;
+        if (withLatestPress && _platform.ActivationContext is { } press && _platform.Seat != 0)
         {
             Proxy.Send(token, Op.ActivationTokenSetSerial, WlArgument.UInt(press.Serial), WlArgument.Ptr(_platform.Seat));
             Proxy.Send(token, Op.ActivationTokenSetSurface, WlArgument.Ptr(press.Surface));
+            LastActivationTokenHadSerial = true;
         }
         else
         {
@@ -626,7 +726,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
     }
 
-    internal void OnActivationTokenDone(nint token, string value)
+    public void OnActivationTokenDone(nint token, string value)
     {
         _activationTokens.Remove(token);
         Proxy.Destroy(token, Op.ActivationTokenDestroy);
@@ -650,6 +750,75 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         RequestFrame();
     }
 
+    private (int X, int Y, int Width, int Height) _blurArea;
+    private Corners<Pixels> _blurRadii;
+    private Corners<Pixels> _clientCornerRadii;
+
+    /// <summary>The rectangles of the last blur region sent (tests).</summary>
+    internal List<(int X, int Y, int Width, int Height)> BlurRegion { get; } = [];
+
+    /// <summary>
+    /// The corner radii the app draws its window with, so the blur matches the window's shape (Rust's
+    /// <c>set_client_corner_radii</c>; Wayland only).
+    /// </summary>
+    public void SetClientCornerRadii(Corners<Pixels> radii)
+    {
+        if (radii != _clientCornerRadii)
+        {
+            _clientCornerRadii = radii;
+            UpdateBlur();
+            RequestFrame();
+        }
+    }
+
+    /// <summary>
+    /// Covers <paramref name="area"/> with its corners rounded by <paramref name="radii"/> (clamped to half the area) in
+    /// one-pixel rows for the corners and one rectangle between them, as Rust's <c>add_rounded_rect</c>: a corner row is
+    /// inset by the pixels whose centers lie outside the circle.
+    /// </summary>
+    internal static void AddRoundedRect((int X, int Y, int Width, int Height) area, Corners<Pixels> radii, Action<int, int, int, int> addRectangle)
+    {
+        if (area.Width <= 0 || area.Height <= 0)
+        {
+            return;
+        }
+        int Clamp(Pixels radius) => Math.Min(Math.Min(Math.Max((int)radius.Value, 0), area.Width / 2), area.Height / 2);
+        int topLeft = Clamp(radii.TopLeft), topRight = Clamp(radii.TopRight);
+        int bottomLeft = Clamp(radii.BottomLeft), bottomRight = Clamp(radii.BottomRight);
+        static int CornerInset(int radius, int row)
+        {
+            if (row >= radius)
+            {
+                return 0;
+            }
+            double y = radius - (row + 0.5);
+            double x = Math.Sqrt(((double)radius * radius) - (y * y));
+            return (int)Math.Ceiling(radius - x - 0.5);
+        }
+        foreach ((int leftRadius, int rightRadius, bool bottom) in ((int, int, bool)[])[(topLeft, topRight, false), (bottomLeft, bottomRight, true)])
+        {
+            for (int row = 0; row < Math.Max(leftRadius, rightRadius); row++)
+            {
+                int leftInset = CornerInset(leftRadius, row);
+                int rightInset = CornerInset(rightRadius, row);
+                int width = area.Width - leftInset - rightInset;
+                if (width <= 0)
+                {
+                    continue;
+                }
+                int y = bottom ? area.Y + area.Height - row - 1 : area.Y + row;
+                addRectangle(area.X + leftInset, y, width, 1);
+            }
+        }
+        int topHeight = Math.Max(topLeft, topRight);
+        int bottomHeight = Math.Max(bottomLeft, bottomRight);
+        int height = area.Height - topHeight - bottomHeight;
+        if (height > 0)
+        {
+            addRectangle(area.X, area.Y + topHeight, area.Width, height);
+        }
+    }
+
     /// <summary>
     /// Blurred backgrounds: ext-background-effect-v1 when present, else KDE's blur protocol (as Rust's
     /// update_window). The blur region follows the window size.
@@ -667,7 +836,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             {
                 Proxy.Destroy(_backgroundEffect, Op.BackgroundEffectSurfaceDestroy);
                 _backgroundEffect = 0;
-                _blurSize = default;
+                _blurArea = default;
             }
             else if (_platform.KdeBlurManager != 0 && _kdeBlur != 0)
             {
@@ -684,11 +853,19 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
                 _backgroundEffect = Proxy.Create(_platform.BackgroundEffectManager, Op.BackgroundEffectManagerGetBackgroundEffect,
                     Protocol.BackgroundEffectSurface, WlArgument.NewId, WlArgument.Ptr(_surface));
             }
-            if (_blurSize != _size)
+            // Rust's update_window: the window area without the client inset, its corners rounded as the app drew them.
+            (int X, int Y, int Width, int Height) area = InsetByTiling(_size, Inset, _tiling);
+            if (_blurArea != area || _blurRadii != _clientCornerRadii)
             {
-                _blurSize = _size;
+                _blurArea = area;
+                _blurRadii = _clientCornerRadii;
                 nint region = Proxy.Create(_platform.Compositor, Op.CompositorCreateRegion, Protocol.Region, WlArgument.NewId);
-                Proxy.Send(region, Op.RegionAdd, WlArgument.Int(0), WlArgument.Int(0), WlArgument.Int((int)_size.Width.Value), WlArgument.Int((int)_size.Height.Value));
+                BlurRegion.Clear();
+                AddRoundedRect(area, _clientCornerRadii, (x, y, w, h) =>
+                {
+                    BlurRegion.Add((x, y, w, h));
+                    Proxy.Send(region, Op.RegionAdd, WlArgument.Int(x), WlArgument.Int(y), WlArgument.Int(w), WlArgument.Int(h));
+                });
                 Proxy.Send(_backgroundEffect, Op.BackgroundEffectSurfaceSetBlurRegion, WlArgument.Ptr(region));
                 Proxy.Destroy(region, Op.RegionDestroy);
             }
@@ -715,7 +892,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
         _background = appearance;
         UpdateGeometry();
-        _blurSize = default;
+        _blurArea = default;
         UpdateBlur();
         RequestFrame();
     }
@@ -895,6 +1072,10 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     /// <summary>Dispatches input and, for unhandled key presses, types the key's character (Rust's handle_input).</summary>
     internal void HandleInput(PlatformInput input)
     {
+        if (IsBlocked)
+        {
+            return;
+        }
         DispatchEventResult? result = Callbacks.Input?.Invoke(input);
         if (result is { Propagate: false })
         {
@@ -911,7 +1092,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     /// <summary>Applies input method or Compose output to the input handler (Rust's ImeInput::dispatch).</summary>
     internal void HandleIme(ImeInput ime)
     {
-        if (_inputHandler is not { } handler)
+        if (IsBlocked || _inputHandler is not { } handler)
         {
             return;
         }
@@ -1419,11 +1600,36 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             }
         }
         DisplayOutput = current?.ProxyHandle ?? 0;
+        UpdateSubpixelLayout(current);
         if (DisplayOutput != previous)
         {
             _platform.Enqueue(new PendingEvent(this, PendingEventKind.DisplayChanged));
         }
     }
+
+    /// <summary>Whether subpixel text is laid out for a BGR panel: the window's display reports horizontal BGR (Rust's <c>update_subpixel_layout</c>).</summary>
+    internal bool SubpixelLayoutIsBgr { get; private set; }
+
+    private void UpdateSubpixelLayout(WaylandOutput? display)
+    {
+        SubpixelLayoutIsBgr = display?.Subpixel == WaylandOutput.SubpixelHorizontalBgr;
+        _renderer.SubpixelLayoutIsBgr = SubpixelLayoutIsBgr;
+        _vulkan?.SetSubpixelLayout(SubpixelLayoutIsBgr);
+    }
+
+    /// <summary>
+    /// Subpixel text needs a renderer that can blend per channel: the software renderer always can, Vulkan with
+    /// dual-source blending (Rust: the GPU context's <c>supports_dual_source_blending</c>).
+    /// </summary>
+    public bool IsSubpixelRenderingSupported => _vulkan?.SupportsSubpixelRendering ?? true;
+
+    /// <summary>
+    /// What renders the window (Rust's <c>gpu_specs</c>): the Vulkan device, or GPUI's software renderer (software
+    /// emulated by definition; Rust has no software renderer to report).
+    /// </summary>
+    public GpuSpecs? GpuSpecs => _vulkan?.GpuSpecs ?? SoftwareRendererSpecs;
+
+    internal static readonly GpuSpecs SoftwareRendererSpecs = new(true, "GPUI software renderer", "Gpui.Renderer.Software", "");
 
     internal void OnPreferredBufferScale(int scale)
     {
@@ -1478,6 +1684,16 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         _disposed = true;
         A11y?.Dispose();
         _platform.ForgetWindow(this);
+        if (_parent is { } parent && parent._children.Remove(this) && !parent.IsDisposed)
+        {
+            // An unblocked parent shows its own cursor again.
+            _platform.ApplyCursor(parent);
+        }
+        foreach (WaylandWindow child in _children.Keys)
+        {
+            child._parent = null;
+        }
+        _children.Clear();
         _vulkan?.Dispose();
         _vulkan = null;
         foreach (nint token in _activationTokens)
@@ -1498,6 +1714,9 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         Proxy.Destroy(_decoration, Op.ToplevelDecorationDestroy);
         Proxy.Destroy(_viewport, Op.ViewportDestroy);
         Proxy.Destroy(_fractional, Op.FractionalScaleDestroy);
+        // The dialog goes before its toplevel, so the compositor can unapply its effects explicitly (as Rust).
+        Proxy.Destroy(_dialog, Op.DialogDestroy);
+        _dialog = 0;
         Proxy.Destroy(_toplevel, Op.XdgToplevelDestroy);
         Proxy.Destroy(_popup, Op.XdgPopupDestroy);
         _popup = 0;

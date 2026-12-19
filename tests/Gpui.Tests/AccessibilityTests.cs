@@ -54,6 +54,21 @@ public class AccessibilityTests
         Assert.NotNull(window.PlatformWindow.A11yCallbacks);
     }
 
+    // Rust's Application::new_inaccessible: the window never initializes the adapter, so no tree is ever built.
+    [Fact]
+    public void AnInaccessibleAppNeverOffersATree()
+    {
+        var cx = new TestAppContext(0);
+        cx.Update(app => app.AccessibilityForceDisabled = true);
+        TestWindowHandle<FnView> window = cx.OpenWindow((_, app) => app.New(() => new FnView((_, _) => Div().WithId("b").Role(Role.Button).AriaLabel("Go"))));
+        Assert.False(window.Window.IsA11yEnabled);
+        Assert.Null(window.PlatformWindow.A11yCallbacks);
+        Notify(cx, window);
+        Assert.False(window.Window.IsA11yActive);
+        Assert.Empty(window.Window.A11yNodes);
+        Assert.Empty(window.PlatformWindow.A11yUpdates);
+    }
+
     [Fact]
     public void ActivationReturnsTheRootAndTheNextFrameSendsTheWholeTree()
     {

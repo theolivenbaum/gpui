@@ -74,6 +74,8 @@ then `XDG_RUNTIME_DIR=/tmp/xdg WAYLAND_DISPLAY=wl-test examples/HelloWorld/bin/D
 own Weston per test class (headless, and the X11 backend inside Xvfb for a seat driven by xdotool/wl-clipboard), and a
 headless Sway (`apt-get install sway`; those tests skip without it) for protocols Weston 13 lacks (primary selection,
 xdg-activation, text-input-v3, xdg-decoration, fractional scale, cursor shape).
+The X11 input-method test drives a real XIM server (`apt-get install uim-xim locales` and
+`localedef -i en_US -f UTF-8 en_US.UTF-8`; it skips without them).
 
 To run a built app host directly (e.g. under `xvfb-run`), also export `DOTNET_ROOT=/root/.dotnet`.
 X11 check used in this container:

@@ -15,7 +15,7 @@ public sealed partial class Window
         _visibility = PlatformWindow.Visibility;
         PlatformWindowCallbacks callbacks = PlatformWindow.Callbacks;
         callbacks.VisibilityChange = _ => RefreshVisibility();
-        callbacks.DisplayChanged = () => NotifyObservers(_displayObservers);
+        callbacks.DisplayChanged = NotifyDisplayObservers;
     }
 
     /// <summary>Rereads the platform's visibility and tells the observers when it changed (Rust's <c>refresh_visibility</c>).</summary>
@@ -77,6 +77,18 @@ public sealed partial class Window
             callback(w, cx);
             return true;
         });
+
+    /// <summary>What renders this window (Rust's <c>gpu_specs</c>); null where the platform doesn't say.</summary>
+    public GpuSpecs? GpuSpecs => PlatformWindow.GpuSpecs;
+
+    /// <summary>
+    /// Tells the platform the corner radii the app draws the window with, so effects such as background blur match its
+    /// shape (Rust's <c>set_client_corner_radii</c>; only Wayland uses it).
+    /// </summary>
+    public void SetClientCornerRadii(Corners<Pixels> radii) => PlatformWindow.SetClientCornerRadii(radii);
+
+    /// <summary>Tells the window's display observers its display changed (or moved: Rust's <c>notify_display_observers</c>).</summary>
+    internal void NotifyDisplayObservers() => NotifyObservers(_displayObservers);
 
     internal Subscription ObserveWindowDisplayCore(Func<Window, App, bool> callback) => AddObserver(_displayObservers, callback);
 

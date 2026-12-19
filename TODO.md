@@ -47,7 +47,7 @@ Last updated: 2026-12-19 (Linux container session).
 | `gpui` | `Gpui` | 🟡 see below |
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
-| `sum_tree` | — | ⬜ (needed for `List` element and text) |
+| `sum_tree` | — (`ListState` keeps its own item-height prefix structure, `List.cs`) | n/a: GPUI uses it only for `List`'s item summaries |
 | `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan` | 🟡 Vulkan ✅ on Linux/X11, D3D11/Metal ⬜ |
 | `gpui_platform_linux` | `Gpui.Platform.Linux` (X11, Wayland) | 🟡 |
 | `gpui_platform_windows` | `Gpui.Platform.Windows` | 🧪 |
@@ -228,9 +228,10 @@ Last updated: 2026-12-19 (Linux container session).
   Tests in `InteractionTests`. Not ported: GPUI's prepaint-time visibility check for tooltips whose owner stops
   being painted, and long-press tooltips (no touch input).
 - n/a `Surface`: GPUI's surface element only exists on macOS/iOS (`CVPixelBuffer`); revisit with the Metal renderer.
-- ⬜ Elements: external (OS) drag payloads, drag cursor styles, `focus_visible`/`in_focus` styles.
-- 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition on
-  every backend remains.
+- ✅ Elements: external (OS) drag payloads and drag cursor styles (see App/Window API gaps), `focus_visible`/`in_focus`
+  styles (`Div.FocusVisible/InFocus`).
+- 🟡 Text input: `ElementInputHandler`/`IEntityInputHandler` and the platform adapter are done; IME composition ✅ on
+  Linux (X11 XIM, Wayland text-input-v3, see Platforms); ⬜ Windows (TSF/IMM32) and macOS (NSTextInputClient).
 - ✅ Keymap: multi-keystroke sequences, context predicate grammar, NoAction, pending input timeout.
 - ✅ Tab stops: `FocusHandle.TabIndex/TabStop`, `Div.TabIndex/TabGroup`, `Window.FocusNext/FocusPrev` (port of `TabStopMap`).
   ✅ `FocusHandle` release tracking: the window holds its focused handle weakly and is blurred at the next effect
@@ -251,20 +252,30 @@ Last updated: 2026-12-19 (Linux container session).
   Seam: `IPlatformWindow.A11yInit(A11yCallbacks)/A11yTreeUpdate/A11yUpdateWindowBounds` (callbacks from any thread,
   queued on the foreground executor). Tests: `AccessibilityTests` (22, mutation-checked, incl. steady-state allocation),
   example `InteractionTests.AccessibilityExampleExposesItsTreeAndActions`.
-  ⬜ Not ported: transactional rollback of nodes on a failed prepaint (no `Window::transact` here yet), the debug JSON
-  dump with per-node provenance (`DebugA11yTree` is a text dump), `Application::new_inaccessible`, text selection/
-  caret ranges (AccessKit `TextPosition`/`text_runs`), scroll actions, hit-testing from the platform (`a11y` bounds only).
+  ✅ `Window.Transact` rolls back accessibility nodes too (see App/Window API gaps). ✅ `Application.CreateInaccessible`
+  / `App.AccessibilityForceDisabled` (Rust's `Application::new_inaccessible`: windows never call `A11yInit`, so no tree
+  is built; `AccessibilityTests.AnInaccessibleAppNeverOffersATree`, mutation-checked).
+  n/a (GPUI has none): text selection/caret ranges (GPUI never builds AccessKit `TextRun`s or a text selection, so
+  accesskit_unix exposes no AT-SPI `Text` for its nodes), scroll actions, platform hit-testing beyond node bounds
+  (AccessKit's is bounds-based too). ⬜ The debug JSON dump with per-node provenance (`window/a11y/debug.rs`;
+  `DebugA11yTree` is a text dump).
   Platforms: ✅ Linux AT-SPI2 (below); ⬜ Windows UI Automation and ⬜ macOS NSAccessibility (seam only, see Platforms).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
-  🟡 Native prompt dialogs: X11 uses zenity/kdialog when installed (`LinuxFileDialogs.Prompt`); ⬜ NSAlert, TaskDialog, XDG portal, Wayland.
+  🟡 Native prompt dialogs: ⬜ NSAlert (macOS), TaskDialog (Windows). Linux: n/a — Rust's X11 and Wayland windows
+  return no native prompt (GPUI draws its fallback prompt), and no XDG portal shows message dialogs; the port's X11
+  zenity/kdialog prompts (`LinuxFileDialogs.Prompt`) are an extension, Wayland draws the fallback as Rust.
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
-- ⬜ Context menus, system notifications. 🟡 File dialogs: Linux via the XDG portal (zenity/kdialog fallback); ⬜ Windows, macOS.
+- n/a Context menus: GPUI has no native context-menu API (apps draw them). 🟡 System notifications: ✅ Linux
+  (`org.freedesktop.Notifications`, see Platforms); ⬜ Windows, macOS. 🟡 File dialogs: Linux via the XDG portal
+  (zenity/kdialog fallback); ⬜ Windows, macOS.
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
   `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
   no-op platform methods). ✅ Wayland (`xdg_toplevel.move/resize/show_window_menu`, tiling states). ✅ X11 (see Platforms).
   ⬜ Backends: `WM_NCHITTEST` (Windows), traffic lights (macOS). ⬜ window positioning on displays, blurred background.
-  Also added: `Window.RequestAttention`/`IPlatformWindow.RequestAttention` (X11 urgency hint) and `WindowOptions.Icon`
-  (`RenderImage`, X11 `_NET_WM_ICON`); ⬜ both on Wayland/Windows/macOS.
+  Also added: `Window.RequestAttention`/`IPlatformWindow.RequestAttention` (X11 urgency hint; ✅ Wayland: an
+  xdg-activation token without a press's serial, Rust's `request_attention`, nothing while active; Sway E2E
+  `RequestAttentionAsksForATokenWithoutThePressesSerial`) and `WindowOptions.Icon` (`RenderImage`, X11 `_NET_WM_ICON`;
+  n/a on Wayland: Rust sets none there); ⬜ both on Windows/macOS.
 - ✅ Asset system: `IAssetSource` (filesystem, embedded resources, composite), `cx.SetAssetSource`, `AssetCache` global
   (`IAsset<TSource, TOutput>`, one shared load per source, waiting views notified on completion), `RetainAllImageCache`.
 - ✅ Added for the examples: `Div.OnMouseDownOut/OnMouseUpOut/WhenSome/Map/TabStop`, `App.ObserveKeystrokes`
@@ -300,7 +311,7 @@ Last updated: 2026-12-19 (Linux container session).
   Rust), `OnAppRestart` (also `Context.OnAppRestart`), `AppPath`, `Write/ReadCredentials`, `WriteCredentialsIfNotExists`
   (fails except on macOS/iOS, as in Rust), `DeleteCredentials`, `RegisterUrlScheme`, `OnOpenUrls`, `Read/WriteToPrimary`,
   `CursorHideMode` (typing hides the cursor via `IPlatform.HideCursorUntilMouseMoves`; `OnTypingAndAction` also when a binding
-  dispatches), `IsCursorVisible`, `TextRenderingMode` (stored; no renderer does subpixel text yet), `ShouldAutoHideScrollbars`,
+  dispatches), `IsCursorVisible`, `TextRenderingMode` (subpixel text: see Text), `ShouldAutoHideScrollbars`,
   `WindowStack`, `ActiveDisplay`, `FindDisplay`, `SetWindowAppearance`, `InterceptKeystrokes` (before listeners and bindings;
   stopping propagation skips dispatch and observers), `ClearKeyBindings` (and `BindKeys` now refreshes windows, as Rust),
   `ObserveReleaseIn`/`Context.OnReleaseIn`/`Context.ObserveReleaseIn` (skipped once the window closed); action registry
@@ -359,9 +370,40 @@ Last updated: 2026-12-19 (Linux container session).
   X11, but Rust's X11 backend returns `PopupNotSupportedError`, and the port follows Rust). Tests: Wayland
   `WaylandPopupTests` (Sway: placement, clamping, layer-shell parent, unknown parent; its xdg_popup is v2, so the resize
   case skips) and `WestonPopupTests` (placement and reposition), X11 `WindowPropertyTests.AnchoredPopupsAreNotSupportedOnX11`.
-  ⬜ still missing, core: thermal/power/sleep notifications, schemas for actions, `drop_image`; window: virtual keyboard,
-  native tabs (macOS); elements: `text_ellipsis_middle`, pressure/touch/back gestures, uniform child bounds for
-  `UniformList` scroll handles.
+  ✅ Power, thermal and sleep (`Platform.Power.cs`, `App.Power.cs`): `PowerMode`/`App.PowerMode` (updated from the
+  platform's change callback, as Rust), `ThermalState`/`OnThermalStateChange`, `OnSystemSleep`/`OnSystemWake`,
+  `ActivityGuard`, `PreventAppNap` (no-op off macOS), `PreventIdleSleep`; the test platform simulates them and counts
+  idle-sleep guards. Linux (`LinuxPlatform`, session-independent as `LinuxCommon`): logind's `PrepareForSleep` on the
+  system bus, power-profiles-daemon's `ActiveProfile` under both names (UPower first; property and owner changes
+  re-read it, only changes reported, unknown once the daemons leave; `SystemPower.cs`, Rust's `power.rs`), idle-sleep
+  inhibition with the portal's `Inhibit` (suspend flag, closed with `Request.Close` when the guard is disposed). Thermal
+  state stays nominal on Linux, as Rust. Tests: `PowerTests`, Linux `SystemPowerTests` (fake logind, daemons and portal
+  on a private bus; mutation-checked).
+  ✅ `App.ObserveDisplays` (Rust's `observe_displays`): `DisplayEvent.Added/Removed/Changed` (`DisplayChanges.Bounds/
+  RefreshInterval`) from snapshots taken when the platform calls `IPlatform.OnDisplaysChanged`, removals first; windows
+  on a changed display notify their display observers. `IPlatformDisplay.RefreshInterval` (default null). Wayland reports
+  after an output's `done` and when a complete output's global leaves (`wl_output.mode` refresh in mHz → interval);
+  `LinuxPlatform` reports after a mode switch; X11 reports nothing, as Rust. Tests: `DisplayObservationTests`, Sway
+  `WaylandDisplayEventTests` (create_output, mode change, unplug; mutation-checked).
+  ✅ More of the platform diff (Linux `impl Platform`/`impl PlatformWindow` against the port, 2026-12): `Capslock` (in
+  `ModifiersChangedEvent`, `Window.Capslock`, `IPlatformWindow.Capslock`; X11 from XKB state notifications' effective
+  Lock, Wayland from `xkb_state` (`capslock_from_xkb`); E2E `KeyboardTests.CapsLockIsReportedWithTheModifiers` under Xvfb,
+  Wayland translation test), `Window.GpuSpecs`/`GpuSpecs` (Vulkan: device name, CPU device type, Vulkan 1.2 driver
+  name/info, wgpu's adapter fields; the software renderer reports itself as software emulated), `Window.SetClientCornerRadii`
+  (Wayland: the ext-background-effect blur region is the inset window area with rounded corners, a port of
+  `add_rounded_rect` and its tests; 🧪 no compositor here has the protocol), `App.PlatformInfo` (`OperatingSystemKind`,
+  `PlatformTarget`), `App.PathForAuxiliaryExecutable` (Rust's `sibling_executable`). n/a on Linux: `add_recent_document`
+  (no-op there), `on_reopen` (stored, never called off macOS). ✅ `App.SetClipboardImagePreferences`: `ImageFormat` is
+  upstream's open-ended MIME type (`readonly record struct`: built-ins incl. TIFF/ICO/PNM, `FromMimeType` with aliases and
+  RFC 6838 checks), `ClipboardImagePreferences` ranks offered formats (unlisted ones stay eligible); Linux keeps them
+  across connections and both backends rank by them (ported `image_format.rs` tests in `ImageFormatTests`; X11
+  `ImageReadsFollowTheClipboardImagePreferences` against a fake multi-format owner, mutation-checked). ⬜ Windows/macOS
+  clipboards ignore them (`IPlatform` default).
+  ✅ `Window.DropImage`, `TextEllipsisMiddle` (`TextOverflow.TruncateMiddle`). ⬜ still missing, core: schemas for
+  actions (Rust's `schemars` JSON schemas); window: virtual keyboard, native tabs (macOS); elements: pressure/touch/back
+  gestures (only the macOS, iOS and web backends produce them; none on Linux), uniform child bounds for `UniformList` scroll
+  handles (Rust's `ScrollHandle::set_uniform_children`: the base handle answers `bounds_for_item`/logical top and
+  bottom for unrendered rows; cross-platform core, not a Linux backend item).
 - ✅ **Inspector** (GPUI's `inspector` feature; `Inspector/Inspector.cs`, `Window/Window.Inspector.cs`): `SourceLocation`
   (`[CallerFilePath]/[CallerLineNumber]` on `Elements.Div()`, Rust's `#[track_caller]`), `Element.SourceLocation`/
   `InspectorId`, `InspectorElementPath` (nearest id'd ancestor's global id + source location) and `InspectorElementId`
@@ -396,7 +438,7 @@ Last updated: 2026-12-19 (Linux container session).
 - ⬜ Complex-UI test bed: Zed's `ui` crate was considered but is GPL-3.0-or-later (removed from `.references` pending
   the owner's decision). Don't fetch or port it without that decision.
 - 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
-  back gesture.
+  back gesture (Rust's come from the iOS and web backends only; n/a on Linux, which has no touch events).
 - ✅ Platform settings and shell hooks (`App.PlatformSettings.cs`): `App.OnKeyboardLayoutChange` (`IPlatform.OnKeyboardLayoutChange`),
   `TextScaleFactor`/`OnTextScaleFactorChange`, `ButtonLayout`/`OnButtonLayoutChange` (`WindowButtonLayout.TryParse`, GNOME
   syntax, ported tests), `RevealPath`/`OpenWithSystem`, `Window.SetInputRegion`/`PlaySystemBell`, `ClipboardItem.Image`.
@@ -504,10 +546,37 @@ Last updated: 2026-12-19 (Linux container session).
   (or slnt) of a matched variable face (`FontFace.WithVariations`, cached per weight and style):
   shaping, advances, glyf outlines (gvar, ported in HarfBuzz.Net) and raster bounds follow the instance.
   GPUI's `Font` has no width, so wdth is not set. CFF2 outlines are not varied (no CFF2 in HarfBuzz.Net).
-- ⬜ Text: a missing mark after a covered base reshapes only the mark's glyphs (the base stays from the
-  primary font); fallback-run splitting is left-to-right only; color glyph extents (COLR) are not
-  used for line metrics; SVG color glyphs.
-- ⬜ Hinting, LCD subpixel AA.
+- ✅ Text: a glyph the font has in a cluster with a missing one (a base before its missing mark) goes to the
+  fallback with it, as cosmic-text replaces whole clusters, and the fallback is looked up for the first character
+  the font lacks (the mark), not the base (`AMissingMarkTakesItsCoveredBaseToTheFallbackFace`; before, the base
+  was drawn twice, from both faces).
+- ✅ Text: fallback runs split per cluster in both directions, as cosmic-text's per-cluster fallback: a right-to-left
+  run keeps the logical suffix (its visually first clusters) its fallback covers and the rest is visited next, and in
+  either direction a character that an earlier fallback in the chain maps ends the run
+  (`RightToLeftFallbackRunsSplitWhereTheFallbackStopsCovering`: alef/bet stay in Noto Sans Hebrew around a DejaVu
+  smiley; before, the smiley drew as .notdef; mutation-checked). n/a on Linux: color glyph extents (COLR) in line
+  metrics (`CosmicTextSystem` takes ascent/descent from the font metrics only, as the port does).
+  n/a: SVG color glyphs (swash, GPUI's Linux rasterizer, draws none either).
+- ✅ Subpixel (LCD) text, as GPUI's Linux path: `IPlatformWindow.IsSubpixelRenderingSupported` (+ an opaque background,
+  read once per frame: Rust's `can_use_subpixel_rendering`), `App.TextRenderingMode` / the text system's
+  `RecommendedRenderingMode` per font and size (`prepare_glyph_run`), `SubpixelSprite`s in `AtlasTextureKind.Subpixel`
+  tiles. `OpenTypeTextSystem` rasterizes B/G/R coverage like swash's `Format::subpixel_bgra()` over zeno (the outline
+  three times, shifted +0.3/0/−0.3 px, in the grayscale glyph's bounds; alpha byte 0) and follows
+  `SetSystemRenderingMode` (default subpixel, as `CosmicTextSystem`). Both renderers blend per channel as
+  `fs_subpixel_sprite` (per-channel contrast/gamma with subpixel enhanced contrast 0.5, `dst.c = color.c·a.c +
+  dst.c·(1−a.c)`, alpha untouched), with a BGR panel swapping red and blue (X11 `Xft.rgba`, Wayland the display's
+  `wl_output.subpixel`). Vulkan: a dual-source-blended pipeline when the device has `dualSrcBlend` (lavapipe has it;
+  without it windows draw grayscale, as Rust). The Linux windows support it with the software renderer too (Rust has
+  no software renderer; its GPU windows do). The desktop's GNOME `font-antialiasing`/`font-rgba-order` come from the
+  portal (see D-Bus). A mode change refreshes every view (cached ones would replay old glyphs; Rust only redraws).
+  Tests: `SubpixelTextTests` (window choice, cached views, masks vs. shifted rasterizations, software blending),
+  Vulkan `SubpixelGlyphsBlendPerChannelLikeSoftware` (RGB/BGR, pixel-exact vs. software), `X11PortalTests.Text
+  FollowsTheDesktopsAntialiasing` (Xvfb: grayscale ↔ subpixel with color fringes read back), Wayland
+  `TextIsDrawnWithSubpixelAntialiasing`, portal parsing ported from Rust; mutation-checked.
+- ⬜ Hinting: GPUI's Linux text system rasterizes with swash's `hint(true)`, i.e. skrifa's hinting in
+  `HintingMode::Smooth { lcd_subpixel: Horizontal }` (the TrueType interpreter for hinted glyf fonts, CFF hinting,
+  skrifa's autohinter for the rest). Not ported (a bytecode interpreter plus an autohinter is a project of its own,
+  and belongs in HarfBuzz.Net); it is most of the remaining glyph difference in `OriginalParityTests`.
 - ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
 
 ## Renderers
@@ -532,7 +601,7 @@ Last updated: 2026-12-19 (Linux container session).
   still construct `new SoftwareRenderer()` without the app's background executor, so they draw single-threaded.
 - ➖ Software/Vulkan polychrome sprite transformations: GPUI's `PolychromeSprite` has no transformation (only
   monochrome sprites do), so there is nothing to port.
-- ⬜ Subpixel (LCD) sprites in both renderers: blocked on LCD rasterization in `Gpui.Text` (glyphs are grayscale).
+- ✅ Subpixel (LCD) sprites in both renderers (see Text: dual-source blending on Vulkan, per-channel blending in software).
 - 🟡 **Vulkan** (`src/Gpui.Renderer.Vulkan`): hand-written P/Invoke over libvulkan (function pointers via
   `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`), device selection (discrete > integrated > virtual > CPU;
   `GPUI_VULKAN_DEVICE` picks by name), `GPUI_VULKAN_VALIDATION=1` turns on the Khronos layer + debug messenger.
@@ -575,7 +644,9 @@ Last updated: 2026-12-19 (Linux container session).
     pipeline + Depth32 buffer with per-quad depths); surfaces (video) primitive. Not done: on lavapipe the label
     frame (2.7 ms) is dominated by submit/readback and glyph sprites, so the gain can't be measured here; worth
     doing once a real GPU is available to measure overdraw.
-  - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer), until `Gpui.Text` rasterizes LCD coverage.
+  - ✅ Subpixel sprites: `subpixel_sprite.frag` (mono sprite vertex shader) with SRC1_COLOR/ONE_MINUS_SRC1_COLOR blending
+    and an RGB write mask, BGRA8 subpixel atlas textures, `dualSrcBlend` enabled when present
+    (`VulkanDevice.SupportsDualSourceBlending`), the BGR flag in the push constants.
   - ✅ sRGB swapchain formats (port of wgpu's `SurfaceFormats::choose`): 8-bit UNORM preferred, then any non-sRGB format;
     an sRGB-only surface is drawn through UNORM views with VK_KHR_swapchain_mutable_format (+ image_format_list), so
     sRGB-encoded shader output is not encoded twice (`SrgbOnlySurfacesDrawThroughAUnormView`, Xvfb + lavapipe).
@@ -596,8 +667,9 @@ Last updated: 2026-12-19 (Linux container session).
     ✅ MULTIPLE (ATOM_PAIR list, unconvertible targets replaced with None) and the clipboard-manager handover on exit
     (ConvertSelection CLIPBOARD_MANAGER→SAVE_TARGETS, serve its requests until it reports back, 100 ms like Rust),
     both E2E (`ClipboardProtocolTests`, with an in-test clipboard manager). ✅ Images (`ClipboardItem.Image`): offered under
-    their MIME type (TARGETS lists text only when there is some), read before text when TARGETS advertises png/jpeg/webp/
-    gif/bmp/svg (as Rust); E2E both directions with xclip, binary-exact.
+    their MIME type (TARGETS lists text only when there is some), read before text when TARGETS advertises any concrete
+    `image/*` type (target names looked up, at most 256), ranked by the clipboard image preferences, empty ones skipped
+    (as Rust); E2E both directions with xclip, binary-exact.
   - ✅ EWMH: Zoom/ToggleFullscreen via _NET_WM_STATE (property edit before mapping), WindowBounds with restore bounds,
     Minimize (WM_CHANGE_STATE), Activate (_NET_ACTIVE_WINDOW, XSetInputFocus without a WM), _NET_WM_NAME/WM_NAME, WM_CLASS
     from AppId, _NET_WM_PID, WM_NORMAL_HINTS (min size in device px, fixed size when not resizable), window types
@@ -621,8 +693,11 @@ Last updated: 2026-12-19 (Linux container session).
     location from SelectedTextRange/BoundsForRange, commit via input handler, unhandled KeyDown text → ReplaceTextInRange,
     keys named like Rust's keystroke_from_xkb, ModifiersChanged, IsHeld via detectable auto-repeat or release/press
     pairing (15 ms hold-back). E2E: typing, ctrl/named keys, Compose sequence, auto-repeat in both modes, preedit
-    application. 🧪 preedit callbacks against a real IM server (IBus/Fcitx) — none under Xvfb. ⬜ XIM instantiate/destroy
-    callbacks (IM server restarts). ✅ Keyboard layout change notifications: XKB new-keyboard/map/state events (group changes)
+    application. 🧪 preedit callbacks against a real IM server (IBus/Fcitx) — none under Xvfb. ✅ IM server going away: Rust
+    drops its XIM client on a server error and keeps handling keys; the port registers Xlib's destroy callback, stops
+    using the dead IM/ICs (using them crashed Xlib) and carries on with Xlib's local method (E2E
+    `InputMethodServerTests`: typing through a real uim-xim, killing it, typing again; skips without `uim-xim` and an
+    `en_US.UTF-8` locale). n/a: reconnecting when a server starts later (instantiate callback) — Rust connects once. ✅ Keyboard layout change notifications: XKB new-keyboard/map/state events (group changes)
     → `IPlatform.OnKeyboardLayoutChange` when the layout name changes (E2E: setxkbmap two layouts + XkbLockGroup).
   - ✅ XInput 2.2 pointer events (core fallback; both E2E-tested), smooth-scroll valuators (🧪: Xvfb's XTest pointer has
     no scroll valuators, so only the wheel-button path is exercised), themed cursors via libXcursor, CursorStyle.None,
@@ -654,7 +729,10 @@ Last updated: 2026-12-19 (Linux container session).
   `XDPEventSource`): color-scheme, GNOME cursor-theme/cursor-size (Wayland's themed-cursor fallback reloads; E2E on Weston
   with Adwaita), button-layout (`IPlatform.ButtonLayout`, both backends; X11 E2E against the fake portal; unparseable →
   Linux default) and text-scaling-factor (clamped to [0.5, 3]; Wayland only — X11 folds it into Xft.dpi, as Rust).
-  ⬜ font antialiasing/rgba (text rendering mode), GTK file filters.
+  ✅ Text rendering mode (Rust's `read_text_rendering_mode`): `font-antialiasing` and `font-rgba-order` read first,
+  both read again when either changes; `rgba` with an RGB (or unknown) order is subpixel, everything else grayscale →
+  `IPlatformTextSystem.SetSystemRenderingMode`, and every window redraws when it changed (X11 and Wayland).
+  n/a: GTK file filters (GPUI's `PathPromptOptions` has none, and its portal dialogs pass none).
   - ✅ Fixed: `Div` kept the pending mouse-down in a per-frame closure, so a frame drawn between mouse down and up lost
     the click. It now lives in element state (`ClickAcrossFramesTests`).
 - Linux Wayland: 🟡 `src/Gpui.Platform.Linux/Wayland/`, pure P/Invoke to libwayland-client (protocol tables built in
@@ -667,9 +745,14 @@ Last updated: 2026-12-19 (Linux container session).
   handler (Rust's `handle_input`), dead keys/Compose through `xkb_compose` (marked text while composing, cancel/leave/
   pointer-press handling as in Rust), `KeyboardLayout` from the keymap's effective group, cursor-shape-v1 (themed
   libwayland-cursor fallback), CLIPBOARD via wl_data_device and PRIMARY via zwp_primary_selection (`WriteToPrimary`/
-  `ReadFromPrimary`, both directions, text), incoming drag and drop of `text/uri-list` → `FileDropEvent`
+  `ReadFromPrimary`, both directions, text), CLIPBOARD images as Rust (offered under their MIME type, alone for an
+  image-only item; read when no text is offered, best-ranked first, empty ones skipped; wl-copy/wl-paste E2E both ways), incoming drag and drop of `text/uri-list` → `FileDropEvent`
   (Entered/Pending/Submit/Exited; list read off the main thread, superseded reads dropped), outgoing file drags
-  (`WaylandClipboard.StartDrag`, Rust's `start_external_drag`; ⬜ no GPUI API calls it yet), xdg-activation-v1
+  (`WaylandClipboard.StartDrag`, Rust's `start_external_drag`, reached through `IPlatformWindow.StartExternalDrag`),
+  activation tokens for launched programs (`OpenUrl`/`RevealPath` after a press ask for a token for it and hand it
+  to xdg-open as `XDG_ACTIVATION_TOKEN` or to the portal as `activation_token`, Rust's `PendingActivation::Uri/Path`;
+  Sway E2E; programs launched on X11 and Wayland run in the connection's `GraphicalEnvironment`, Rust's
+  `apply_to`), xdg-activation-v1
   (`Window.Activate` with a token naming the latest press; `XDG_ACTIVATION_TOKEN` goes to the first window and is
   removed from the environment), text-input-v3 IME (enable/disable with the input handler, pre-edit → marked text with
   UTF-8→UTF-16 cursor, commits, cursor rectangle from the caret after frames), blurred backgrounds via
@@ -702,9 +785,16 @@ Last updated: 2026-12-19 (Linux container session).
   ✅ Layer shell (`WindowKind.LayerShell` + `WindowOptions.LayerShell`, `Window.SetExclusiveZone/SetExclusiveEdge`, on
   `zwlr_layer_shell_v1` v5: anchor, margin, exclusive zone/edge, keyboard interactivity, Rust's configured-size rule;
   `LayerShellNotSupportedException` without the protocol; tested on headless Sway in `WaylandLayerShellTests`, X11 opens
-  such windows as normal ones as Rust's does). ⬜ Layer-surface popups (`get_popup`, for `AnchoredPopup`).
-  ⬜ popups (GPUI uses xdg_popup only for `WindowKind::AnchoredPopup`, which the C# core lacks), touch (GPUI has
-  no touch events on Linux), cursor animation, changing the background appearance after creation, window icons (Rust has none on Wayland), xdg-dialog.
+  such windows as normal ones as Rust's does). ✅ Popups
+  (`AnchoredPopup` on xdg_popup, layer-surface parents via `get_popup`; see Popups above).
+  ✅ Parents and dialogs (Rust's `parent`/`children`): dialogs and floating windows belong to the keyboard-focused
+  window and are made transient for it (`xdg_toplevel.set_parent`); a dialog is marked modal with xdg-dialog-v1 when the
+  compositor has it (🧪: Weston 13 and Sway 1.9 don't), blocks its parent's input and IME (the parent shows the
+  default cursor) until it goes away; popups are non-blocking children; closing a window closes its children first
+  (`WaylandDialogTests` on Weston's seat, mutation-checked; `set_parent` seen in `WAYLAND_DEBUG`).
+  ✅ Background appearance changes after creation (`SetBackgroundAppearance`, below). n/a: touch (GPUI has no touch
+  events on Linux), cursor animation (Rust shows a themed cursor's first frame only), window icons (Rust has none on
+  Wayland).
   Untested here: KDE/GNOME compositors, real IMEs (IBus/Fcitx), blur protocols.
   ✅ Appearance, file dialogs and OpenUrl via the shared XDG portal client (🧪 on Wayland: covered by the X11 portal tests;
   dialogs get the focused window's xdg-foreign handle as parent).
@@ -718,9 +808,14 @@ Last updated: 2026-12-19 (Linux container session).
   X11 or Wayland connection whose loop runs in turn; `App.RequestWindowing`/`GraphicalEnvironment`/`CompositorName`
   with Rust's refusals (already in the mode, windowed→windowed, open windows, mode not allowed, no/unreachable display
   server — which leaves the current connection running). Tested in `WindowingModeTests` (headless⇄X11 under Xvfb) and
-  `WaylandWindowingModeTests` (headless⇄Weston); toggle_headless verified on X11 and Sway. ⬜ `Application.Create`
-  still picks one fixed backend (Rust's `application()` is a `LinuxPlatform` too); the session-independent parts
-  (notifications, power listener) are per connection here; XDG_ACTIVATION_TOKEN from `open` isn't passed to Wayland.
+  `WaylandWindowingModeTests` (headless⇄Weston); toggle_headless verified on X11 and Sway. ✅ `Application.Create()` on Linux is a
+  `LinuxPlatform` with every mode, as Rust's `application()` (`GPUI_PLATFORM=wayland|x11` limits it to that server;
+  `PlatformKind.Headless`/`GPUI_HEADLESS` stay the plain headless platform, which can't switch either way); an
+  unreachable compositor still falls back to X11 (a port extension: Rust panics). System notifications live in the
+  `LinuxPlatform`, as Rust's `LinuxCommon` (shown headless too, responses survive switches). A requested environment's
+  `ActivationToken` goes to the new Wayland connection's first window. Tests: `WindowingModeTests.ApplicationCreate…`,
+  `…AnUnreachableCompositorFallsBackToX11`, `NotificationTests.TheLinuxPlatformShowsNotificationsInEveryMode`,
+  `WaylandWindowingModeTests` (token).
 - Linux accessibility (`src/Gpui.Platform.Linux/Accessibility/`, shared by X11 and Wayland): ✅ `AtSpiBridge`, a pure C#
   AT-SPI2 adapter on the D-Bus client (what `accesskit_unix` does for Rust). Lazy start: the first window asks the session
   bus's `org.a11y.Status` (IsEnabled/ScreenReaderEnabled, followed through `PropertiesChanged`, so a screen reader starting
@@ -734,10 +829,15 @@ Last updated: 2026-12-19 (Linux container session).
   `Activate`/`Deactivate`. Tests (`Gpui.Platform.Linux.Tests/AccessibilityTests`, mutation-checked): a real at-spi2-core
   stack (`at-spi-bus-launcher` + `at-spi2-registryd` on a private session bus, `GSETTINGS_BACKEND=memory`) with an X11 app
   under Xvfb, walked and driven by a C# AT-SPI client (roles, names, states, extents, hit test, actions, focus, events) and
-  by libatspi through python3-pyatspi when installed; lazy start/stop through `IsEnabled`. Wayland checked by hand
-  (Weston + pyatspi dump of `examples/Accessibility`), no automated Wayland test. ⬜ Text caret/selection/attributes and
-  `Text` change events, `EditableText`, `Selection`/`Table` interfaces, relations (labelled-by), `Cache.GetItems` contents,
-  registered-event filtering (`GetRegisteredEvents`), window screen position on Wayland (unknown to clients: reported as 0,0).
+  by libatspi through python3-pyatspi when installed; lazy start/stop through `IsEnabled`. ✅ Wayland automated:
+  `WaylandAccessibilityTests` (headless Weston + the real at-spi2-core stack: tree, extents, click action; window and
+  screen extents agree because Wayland hides window positions). ✅ `Selection` as accesskit_atspi_common implements it
+  (ComboBox/Grid/ListBox/Menu/MenuBar/RadioGroup/TabList/Toolbar/Tree containers, item-like descendants as items,
+  select/deselect = click a selectable child, select-all/clear unsupported, `SelectionChanged` from the container;
+  `ListBoxesExposeTheirSelection`, mutation-checked). n/a for parity: text caret/selection/attributes, `Text` change
+  events and `EditableText` (GPUI builds no AccessKit text runs, so AccessKit exposes no `Text` for GPUI nodes; the port's
+  basic `Text` is an extension), `Table` and `Cache.GetItems` (AccessKit's Unix adapter implements neither), relations
+  (GPUI sets no labelled-by/controls), registered-event filtering (AccessKit doesn't filter either).
   🧪 against Orca itself (not installed here).
 - Windows: 🧪 see checklist above. ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
   ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend
@@ -761,7 +861,8 @@ Last updated: 2026-12-19 (Linux container session).
   `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
 
 ## Infrastructure
-- 🧪 CI for the .NET port: `.github/workflows/dotnet.yml` (ubuntu-24.04/windows/macos matrix; .NET from `global.json`
+- ⏸ CI for the .NET port: disabled (`.github/workflows/dotnet.yml.disabled`); CI will move to Azure DevOps, not set up yet. The
+  disabled workflow documents what CI needs (ubuntu-24.04/windows/macos matrix; .NET from `global.json`
   via `actions/setup-dotnet`; Linux installs Xvfb/X11 tools, Weston, sway, wtype + wl-clipboard, lavapipe and Noto fonts and runs the
   tests under `xvfb-run`; every example's headless `--screenshot` is uploaded as `screenshots-<os>`, visual-test
   failures as `visual-failures-<os>`). Validated here: YAML parses, the apt packages resolve, and the Linux
@@ -855,7 +956,7 @@ Last updated: 2026-12-19 (Linux container session).
   next candidates are reusing style-derived flex item data across the many uncached calls a container gets
   (15,601 uncached layouts for 1,365 nodes per `nested_wrap` iteration), and fewer `float?` locals in
   `DetermineFlexBaseSize`.
-- 🧪 Benchmarks in CI: the `benchmarks` job of `dotnet.yml` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
+- ⏸ Benchmarks in CI (disabled with the workflow): the `benchmarks` job of `dotnet.yml.disabled` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits
   (compare with the previous run's artifact), the Rust side in CI, scroll/hover/input-latency scenarios.
@@ -935,5 +1036,12 @@ Last updated: 2026-12-19 (Linux container session).
   ignored (pixels are presumed sRGB); JPEG ICC profiles (CMYK included) are not applied; zune-jpeg 0.5 decodes
   only 8-bit SOF0/SOF1/SOF2, so 12-bit, arithmetic-coded (SOF9–11), lossless (SOF3) and hierarchical JPEGs are
   errors here too.
-  ⬜ JPEG pixels are within ±4 of libjpeg (Pillow fixtures, float IDCT) and of zune-jpeg, not bit-exact with
-  zune-jpeg; porting zune-jpeg's integer IDCT, color conversion and upsampler would make them exact.
+  ✅ JPEG pixels are bit-exact with zune-jpeg 0.5.15 (what image 0.25.10 decodes JPEGs with for GPUI): its integer
+  IDCT (`idct/scalar.rs`, with the DC-only shortcut), its upsampler over the MCU-padded planes (vertical neighbors
+  across MCU rows, padding samples as the right/bottom neighbors, 2×2 as vertical then horizontal, `+2` rounding
+  both ways) and its 14-bit fixed-point BT.601 conversion (vectorized with integer AVX lanes). References
+  `Fixtures/*.zune.z` from the imgoracle tool (`generate_zune.py`, which also makes `jpeg_420_large.jpg`: several MCUs,
+  even size so the padding matters); `JpegFixturesMatchZuneJpegExactly` covers 4:4:4/4:2:2/4:2:0, progressive, restart
+  intervals, gray, CMYK and EXIF-rotated files (mutation-checked: IDCT constant, padded neighbors). The libjpeg
+  cross-check now allows the upsampling differences (max 10 at even edges, mean < 0.35). The oracle ran with zune's
+  AVX2 paths; its scalar and NEON paths compute the same values by construction (🧪 not compared on arm64 here).

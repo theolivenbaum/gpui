@@ -54,6 +54,64 @@ public class TextRenderingTests
         Assert.Equal(covered.Descent, fallback.Descent);
     }
 
+    // cosmic-text replaces every glyph of a cluster with a missing glyph by the fallback's glyphs for that cluster: a
+    // mark the primary font lacks takes its base (one cluster with it) to the fallback face, so they stay together.
+    [Fact]
+    public void AMissingMarkTakesItsCoveredBaseToTheFallbackFace()
+    {
+        const string dejavu = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+        Assert.SkipUnless(File.Exists(dejavu), "DejaVu Sans is not installed");
+        var fonts = new FontCollection();
+        fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", "IBMPlexSans-Regular.ttf"));
+        fonts.AddFile(dejavu);
+        var system = new OpenTypeTextSystem(fonts);
+        FontId plex = system.FontId(FontWithFallbacks("IBM Plex Sans", "DejaVu Sans"));
+        FontId dejavuId = system.FontId(FontWithFallbacks("DejaVu Sans"));
+        // "x", then "a" + U+0305 COMBINING OVERLINE (Plex has "a" but not the overline), then "y".
+        LineLayout layout = system.LayoutLine("xa\u0305y", Px(16), [new FontRun(4, plex)]);
+        Assert.Equal([plex, dejavuId, plex], layout.Runs.Select(r => r.FontId));
+        ShapedGlyph[] middle = layout.Runs[1].Glyphs;
+        Assert.Equal([1, 1], middle.Select(g => g.Index));
+        Assert.Equal(system.GlyphForChar(dejavuId, 'a'), middle[0].Id);
+        Assert.All(layout.Runs.SelectMany(r => r.Glyphs), g => Assert.NotEqual(0u, g.Id.Value));
+        Assert.Equal(4, layout.Runs.Sum(r => r.Glyphs.Length));
+
+        // The fallback is looked up for the missing mark, not the base: a first fallback family with "a" but without the
+        // overline (the a/b/c subset of Noto Sans) is passed over.
+        fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", "NotoSans-VF.abc.ttf"));
+        system = new OpenTypeTextSystem(fonts);
+        plex = system.FontId(FontWithFallbacks("IBM Plex Sans", "Noto Sans", "DejaVu Sans"));
+        dejavuId = system.FontId(FontWithFallbacks("DejaVu Sans"));
+        layout = system.LayoutLine("xa\u0305y", Px(16), [new FontRun(4, plex)]);
+        Assert.Equal([plex, dejavuId, plex], layout.Runs.Select(r => r.FontId));
+        Assert.All(layout.Runs.SelectMany(r => r.Glyphs), g => Assert.NotEqual(0u, g.Id.Value));
+    }
+
+    // cosmic-text gives each cluster its own fallback in either direction: in a right-to-left run whose first fallback
+    // face covers only some characters, the rest go on to the next fallback instead of drawing as .notdef.
+    [Fact]
+    public void RightToLeftFallbackRunsSplitWhereTheFallbackStopsCovering()
+    {
+        const string dejavu = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+        string hebrew = Path.Combine(System.AppContext.BaseDirectory, "Fonts", "NotoSansHebrew-Regular.ttf");
+        Assert.SkipUnless(File.Exists(dejavu) && File.Exists(hebrew), "DejaVu Sans or Noto Sans Hebrew is missing");
+        var fonts = new FontCollection();
+        fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", "IBMPlexSans-Regular.ttf"));
+        fonts.AddFile(hebrew);
+        fonts.AddFile(dejavu);
+        var system = new OpenTypeTextSystem(fonts);
+        FontId plex = system.FontId(FontWithFallbacks("IBM Plex Sans", "Noto Sans Hebrew", "DejaVu Sans"));
+        FontId hebrewId = system.FontId(FontWithFallbacks("Noto Sans Hebrew"));
+        FontId dejavuId = system.FontId(FontWithFallbacks("DejaVu Sans"));
+        // Alef, WHITE SMILING FACE (DejaVu has it, Noto Sans Hebrew doesn't), bet: one right-to-left run.
+        const string text = "\u05D0\u263A\u05D1";
+        LineLayout layout = system.LayoutLine(text, Px(16), [new FontRun(text.Length, plex)]);
+        Assert.All(layout.Runs.SelectMany(r => r.Glyphs), g => Assert.NotEqual(0u, g.Id.Value));
+        // Visual order: bet, the smiley, alef.
+        Assert.Equal([hebrewId, dejavuId, hebrewId], layout.Runs.Select(r => r.FontId));
+        Assert.Equal([2, 1, 0], layout.Runs.SelectMany(r => r.Glyphs).Select(g => g.Index));
+    }
+
     private sealed class Label : IRender<Label>
     {
         public IIntoElement Render(Window window, Context<Label> cx) =>

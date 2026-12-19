@@ -21,11 +21,52 @@ internal sealed unsafe class X11InputMethod : IDisposable
     private static readonly object LocaleLock = new();
     private static bool s_localeReady;
 
-    private X11InputMethod(nint im, nint style)
+    private GCHandle _self;
+    private XIMCallback* _destroyCallback;
+
+    private X11InputMethod(nint im, nint style, bool isServer)
     {
         Handle = im;
         Style = style;
+        IsServer = isServer;
+        if (isServer)
+        {
+            // Rust's client drops its XIM connection when the server goes away and handles keys without it. Xlib
+            // reports that through the destroy callback, after which the IM and its ICs must not be used (nor closed).
+            _self = GCHandle.Alloc(this, GCHandleType.Weak);
+            _destroyCallback = (XIMCallback*)NativeMemory.AllocZeroed((nuint)sizeof(XIMCallback));
+            *_destroyCallback = new XIMCallback
+            {
+                ClientData = GCHandle.ToIntPtr(_self),
+                Callback = (delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&OnServerDestroyed,
+            };
+            fixed (byte* name = "destroyCallback\0"u8)
+            {
+                // SAFETY: variadic call with pointer-sized arguments (see X11InputContext.Create); the callback struct
+                // lives in native memory until Dispose, after the IM is closed or destroyed.
+                Xlib.XSetIMValues1(im, name, (nint)_destroyCallback, 0);
+            }
+        }
     }
+
+    /// <summary>
+    /// Set when the input method server went away (from inside Xlib): the IM and every context made from it are gone,
+    /// and the platform replaces them (<see cref="X11Platform"/> checks after each event).
+    /// </summary>
+    public bool Destroyed { get; private set; }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnServerDestroyed(nint im, nint clientData, nint callData)
+    {
+        if (clientData != 0 && GCHandle.FromIntPtr(clientData).Target is X11InputMethod method)
+        {
+            method.Destroyed = true;
+            method.Handle = 0;
+        }
+    }
+
+    /// <summary>Whether this is an input method server's connection rather than Xlib's local method.</summary>
+    public bool IsServer { get; }
 
     public nint Handle { get; private set; }
 
@@ -34,13 +75,15 @@ internal sealed unsafe class X11InputMethod : IDisposable
 
     public bool UsesPreeditCallbacks => (Style & Xlib.XIMPreeditCallbacks) != 0;
 
-    public static X11InputMethod? TryOpen(nint display)
+    /// <param name="modifiers">Locale modifiers naming the server; empty reads <c>XMODIFIERS</c>.</param>
+    public static X11InputMethod? TryOpen(nint display, string modifiers = "")
     {
         if (!EnsureUtf8Locale())
         {
             return null;
         }
-        nint im = Open(display, "");
+        nint im = Open(display, modifiers);
+        bool isServer = im != 0 && NamesServer(modifiers.Length > 0 ? modifiers : Environment.GetEnvironmentVariable("XMODIFIERS"));
         if (im == 0)
         {
             // The configured server (XMODIFIERS=@im=...) isn't running: use Xlib's local method.
@@ -56,7 +99,28 @@ internal sealed unsafe class X11InputMethod : IDisposable
             Xlib.XCloseIM(im);
             return null;
         }
-        return new X11InputMethod(im, style);
+        return new X11InputMethod(im, style, isServer);
+    }
+
+    /// <summary>
+    /// Whether locale modifiers name an input method server: Xlib's protocol method, which fails rather than falling back
+    /// when the server isn't there; no name, <c>none</c> and <c>local</c> select the local method.
+    /// </summary>
+    internal static bool NamesServer(string? modifiers)
+    {
+        if (modifiers is null)
+        {
+            return false;
+        }
+        int at = modifiers.IndexOf("@im=", StringComparison.Ordinal);
+        if (at < 0)
+        {
+            return false;
+        }
+        string name = modifiers[(at + 4)..];
+        int end = name.IndexOf('@', StringComparison.Ordinal);
+        name = end < 0 ? name : name[..end];
+        return name.Length > 0 && name is not ("none" or "local");
     }
 
     private static nint Open(nint display, string modifiers)
@@ -167,6 +231,15 @@ internal sealed unsafe class X11InputMethod : IDisposable
             Xlib.XCloseIM(Handle);
             Handle = 0;
         }
+        if (_destroyCallback != null)
+        {
+            NativeMemory.Free(_destroyCallback);
+            _destroyCallback = null;
+        }
+        if (_self.IsAllocated)
+        {
+            _self.Free();
+        }
     }
 }
 
@@ -177,14 +250,22 @@ internal sealed unsafe class X11InputContext : IDisposable
     private GCHandle _owner;
     private XIMCallback* _callbacks;
 
-    private X11InputContext(nint ic, GCHandle owner, XIMCallback* callbacks)
+    private readonly X11InputMethod _method;
+
+    private X11InputContext(X11InputMethod method, nint ic, GCHandle owner, XIMCallback* callbacks)
     {
-        Handle = ic;
+        _method = method;
+        _handle = ic;
         _owner = owner;
         _callbacks = callbacks;
     }
 
-    public nint Handle { get; private set; }
+    private nint _handle;
+
+    /// <summary>The XIC, or 0 once disposed or once its input method's server went away.</summary>
+    public nint Handle => _method.Destroyed ? 0 : _handle;
+
+    public bool IsAlive => Handle != 0;
 
     /// <summary>The extra X event mask the input method needs on the window.</summary>
     public nint FilterEvents { get; private set; }
@@ -235,7 +316,7 @@ internal sealed unsafe class X11InputContext : IDisposable
             }
             return null;
         }
-        var context = new X11InputContext(ic, handle, callbacks);
+        var context = new X11InputContext(im, ic, handle, callbacks);
         nint mask = 0;
         fixed (byte* filterEvents = "filterEvents\0"u8)
         {
@@ -340,9 +421,10 @@ internal sealed unsafe class X11InputContext : IDisposable
     {
         if (Handle != 0)
         {
+            // A destroyed input method took its contexts with it: only free ours if it's still there.
             Xlib.XDestroyIC(Handle);
-            Handle = 0;
         }
+        _handle = 0;
         if (_callbacks != null)
         {
             NativeMemory.Free(_callbacks);

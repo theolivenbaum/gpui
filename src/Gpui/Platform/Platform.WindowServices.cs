@@ -25,6 +25,13 @@ public readonly record struct WindowInsets(Edges<Pixels> SafeArea, Edges<Pixels>
         Pixels.Max(SafeArea.Left, Ime.Left));
 }
 
+/// <summary>What renders a window (Rust's <c>GpuSpecs</c>).</summary>
+/// <param name="IsSoftwareEmulated">The "GPU" runs on the CPU (llvmpipe/lavapipe, or GPUI's software renderer).</param>
+/// <param name="DeviceName">The device the renderer uses.</param>
+/// <param name="DriverName">The driver or graphics backend.</param>
+/// <param name="DriverInfo">Driver version information.</param>
+public sealed record GpuSpecs(bool IsSoftwareEmulated, string DeviceName, string DriverName, string DriverInfo);
+
 // Window-level platform calls ported from platform.rs's `PlatformWindow`, with Rust's defaults.
 public partial interface IPlatformWindow
 {
@@ -59,6 +66,23 @@ public partial interface IPlatformWindow
 
     /// <summary>The regions obscured by system UI and the keyboard (Rust's <c>insets</c>; zero on desktops).</summary>
     WindowInsets Insets => default;
+
+    /// <summary>What renders the window (Rust's <c>gpu_specs</c>); null where the platform doesn't say.</summary>
+    GpuSpecs? GpuSpecs => null;
+
+    /// <summary>The corner radii the app draws its window with, for platform effects such as blur (Rust's <c>set_client_corner_radii</c>; Wayland).</summary>
+    void SetClientCornerRadii(Corners<Pixels> radii)
+    {
+    }
+
+    /// <summary>The capslock state as of the last keyboard event the window saw (Rust's <c>capslock</c>).</summary>
+    Capslock Capslock => default;
+
+    /// <summary>
+    /// Whether the window's renderer can draw subpixel (LCD) text (Rust's <c>is_subpixel_rendering_supported</c>). GPUI
+    /// only uses it on opaque windows.
+    /// </summary>
+    bool IsSubpixelRenderingSupported => false;
 
     /// <summary>Whether the window can hand a drag to the platform (Rust's <c>can_start_external_drag</c>).</summary>
     bool CanStartExternalDrag => false;

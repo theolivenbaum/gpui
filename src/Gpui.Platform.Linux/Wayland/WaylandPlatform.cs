@@ -205,6 +205,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     /// <summary>xdg_system_bell_v1, when the compositor has it (Rust's <c>play_system_bell</c>).</summary>
     internal nint SystemBell { get; private set; }
 
+    /// <summary>xdg_wm_dialog_v1, when the compositor has it: dialogs are marked modal (Rust's <c>globals.dialog</c>).</summary>
+    internal nint WmDialog { get; private set; }
+
+    /// <summary>The window with keyboard focus, which new dialogs and floating windows are parented to (as in Rust).</summary>
+    internal WaylandWindow? KeyboardFocusedWindow => _keyboardWindow is { IsDisposed: false } window ? window : null;
+
     /// <summary>zxdg_exporter_v2: handles for our toplevels that other clients (the portal) can parent dialogs to.</summary>
     internal nint XdgExporter { get; private set; }
 
@@ -272,6 +278,18 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     /// <summary>The startup activation token not yet used by a window.</summary>
     internal string? StartupActivationToken => _startupActivationToken;
 
+    /// <summary>
+    /// Uses <paramref name="token"/> (a switched-to environment's <c>XDG_ACTIVATION_TOKEN</c>) for the first window instead
+    /// of the process's (Rust's <c>environment.activation_token.or(startup.activation_token)</c>). Null keeps the process's.
+    /// </summary>
+    public void UseActivationToken(string? token)
+    {
+        if (!string.IsNullOrEmpty(token))
+        {
+            _startupActivationToken = token;
+        }
+    }
+
     /// <summary>Interfaces of every global the compositor advertised (diagnostics, tests).</summary>
     internal HashSet<string> AdvertisedGlobals { get; } = [];
 
@@ -328,7 +346,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     internal Gpui.Platform.Linux.DBus.FreedesktopNotifications Notifications { get; }
 
     /// <summary>The AT-SPI bridge (connects to the accessibility bus only once assistive technology is enabled).</summary>
-    internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; } = new();
+    /// <summary>The AT-SPI bridge (tests may replace it, e.g. with one on a private session bus, before opening windows).</summary>
+    internal Gpui.Platform.Linux.Accessibility.AtSpiBridge Accessibility { get; set; } = new();
 
     private WindowAppearance _appearance = WindowAppearance.Light;
     private IDisposable? _appearanceWatch;
@@ -339,7 +358,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     private async Task WatchAppearanceAsync()
     {
         IDisposable? watch = await Portal.FollowSettingsAsync(_dispatcher, new Gpui.Platform.Linux.DBus.DesktopSettingsHandlers(
-            Appearance: SetAppearance, CursorTheme: SetCursorTheme, CursorSize: SetCursorSize, ButtonLayout: SetButtonLayout, TextScaleFactor: SetTextScaleFactor)).ConfigureAwait(false);
+            Appearance: SetAppearance, CursorTheme: SetCursorTheme, CursorSize: SetCursorSize, ButtonLayout: SetButtonLayout, TextScaleFactor: SetTextScaleFactor, TextRenderingMode: SetTextRenderingMode)).ConfigureAwait(false);
         _dispatcher.DispatchOnMainThread(new Runnable(_ =>
         {
             if (_disposed)
@@ -426,6 +445,22 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         if (_pointerWindow is { } window)
         {
             ApplyCursor(window);
+        }
+    }
+
+    /// <summary>
+    /// Hands the desktop's antialiasing to the text system and redraws every window when it changed (Rust's
+    /// <c>XDPEvent::TextRenderingMode</c>).
+    /// </summary>
+    internal void SetTextRenderingMode(SystemTextRenderingMode mode)
+    {
+        if (_disposed || !TextSystem.SetSystemRenderingMode(mode))
+        {
+            return;
+        }
+        foreach (WaylandWindow window in _windows.Values.ToArray())
+        {
+            window.Callbacks.TextRenderingChanged?.Invoke();
         }
     }
 
@@ -657,6 +692,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             KeyboardLayoutChanges++;
             _keyboardLayoutChanged?.Invoke();
         }
+        if (_displaysChangePending)
+        {
+            // An output's properties were completed, or an output left (Rust's `report_displays_changed`).
+            _displaysChangePending = false;
+            _displaysChanged?.Invoke();
+        }
         foreach (WaylandWindow window in _windows.Values)
         {
             window.UpdateScale();
@@ -694,11 +735,11 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 case PendingEventKind.CloseRequested:
                     if (window.Callbacks.ShouldClose?.Invoke() ?? true)
                     {
-                        window.Callbacks.Close?.Invoke();
+                        window.Close();
                     }
                     break;
                 case PendingEventKind.Closed:
-                    window.Callbacks.Close?.Invoke();
+                    window.Close();
                     break;
                 case PendingEventKind.VisibilityChanged:
                     window.Callbacks.VisibilityChange?.Invoke(window.Visibility);
@@ -797,7 +838,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                 EnsureDataDevice();
                 break;
             case "wl_output":
-                _outputs.Add(new WaylandOutput(Bind(name, Protocol.Output, version, Protocol.OutputVersion), name));
+                _outputs.Add(new WaylandOutput(Bind(name, Protocol.Output, version, Protocol.OutputVersion), name, () => _displaysChangePending = true));
                 break;
             case "wl_data_device_manager":
                 DataDeviceManager = Bind(name, Protocol.DataDeviceManager, version, Protocol.DataDeviceManagerVersion);
@@ -833,6 +874,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
             case "xdg_system_bell_v1":
                 SystemBell = Bind(name, Protocol.SystemBell, version, Protocol.SystemBellVersion);
                 break;
+            case "xdg_wm_dialog_v1":
+                WmDialog = Bind(name, Protocol.WmDialog, version, Protocol.WmDialogVersion);
+                break;
             case "zxdg_exporter_v2":
                 XdgExporter = Bind(name, Protocol.XdgExporter, version, Protocol.XdgExporterVersion);
                 break;
@@ -859,6 +903,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             WaylandOutput output = _outputs[index];
             _outputs.RemoveAt(index);
+            // Only an output GPUI saw complete was reported, so only its removal is a change (Rust's `was_complete`).
+            _displaysChangePending |= output.Ready;
             output.Dispose();
         }
         else if (name == _seatName && Seat != 0)
@@ -1212,7 +1258,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         {
             return;
         }
-        CursorStyle style = window.CursorStyle;
+        // A window blocked by a dialog shows the default cursor (Rust's pointer motion over a blocked window).
+        CursorStyle style = window.IsBlocked ? CursorStyle.Arrow : window.CursorStyle;
         if (style == CursorStyle.None)
         {
             Proxy.Send(_pointer, Op.PointerSetCursor, WlArgument.UInt(_pointerEnterSerial), WlArgument.Ptr(0), WlArgument.Int(0), WlArgument.Int(0));
@@ -1503,17 +1550,22 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         return keystroke;
     }
 
+    private Capslock _capslock;
+
     internal void OnModifiers(uint serial, uint depressed, uint latched, uint locked, uint group)
     {
         uint oldLayout = _keyboard.LayoutIndex;
         Modifiers modifiers = _keyboard.UpdateMask(depressed, latched, locked, group);
-        if (modifiers != _modifiers)
+        Capslock capslock = _keyboard.Capslock;
+        if (modifiers != _modifiers || capslock != _capslock)
         {
             _modifiers = modifiers;
+            _capslock = capslock;
             if (_keyboardWindow is { } window)
             {
                 window.Modifiers = modifiers;
-                EnqueueInput(window, new ModifiersChangedEvent(modifiers));
+                window.Capslock = capslock;
+                EnqueueInput(window, new ModifiersChangedEvent(modifiers, capslock));
             }
         }
         if (_keyboard.LayoutIndex != oldLayout)
@@ -1523,6 +1575,10 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     }
 
     private Action? _keyboardLayoutChanged;
+    private Action? _displaysChanged;
+    private bool _displaysChangePending;
+
+    public void OnDisplaysChanged(Action callback) => _displaysChanged = callback;
     private bool _keyboardLayoutChangePending;
 
     public void OnKeyboardLayoutChange(Action callback) => _keyboardLayoutChanged = callback;
@@ -1901,6 +1957,8 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     public ClipboardItem? ReadFromClipboard() => Clipboard.Read();
 
+    public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => Clipboard.ImagePreferences = preferences;
+
     /// <summary>Sets the PRIMARY selection (middle-click paste), like Rust's <c>write_to_primary</c>.</summary>
     public void WriteToPrimary(ClipboardItem item) => Clipboard.Write(WaylandSelection.Primary, item);
 
@@ -1908,14 +1966,74 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     public ClipboardItem? ReadFromPrimary() => Clipboard.Read(WaylandSelection.Primary);
 
     /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
-    public void OpenUrl(string url) =>
-        _ = LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+    /// <summary>
+    /// The graphical session programs this platform launches run in (Rust's connection <c>graphical_environment</c>):
+    /// <see cref="LinuxPlatform"/> sets the one it connected with. Null leaves their environment as this process's.
+    /// </summary>
+    public GraphicalEnvironment? LaunchEnvironment { get; set; }
 
+    /// <summary>
+    /// Opens <paramref name="url"/> (Rust's <c>open_uri</c>): with xdg-activation and a recent press, an activation token
+    /// for that press is asked for first and handed to xdg-open (<c>XDG_ACTIVATION_TOKEN</c>) or the portal, so the
+    /// browser can take focus; otherwise it opens at once without one.
+    /// </summary>
+    public void OpenUrl(string url) =>
+        WithLaunchToken(token => LinuxFileDialogs.OpenUri(url, PortalParentWindow, Portal, OpenCommands, token, LaunchEnvironment));
+
+    /// <summary>Shows <paramref name="path"/> in the file manager, with an activation token as <see cref="OpenUrl"/> (Rust's <c>reveal_path</c>).</summary>
     public void RevealPath(string path) =>
-        _ = LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        WithLaunchToken(token => LinuxFileDialogs.RevealPath(path, PortalParentWindow, Portal, OpenCommands, token, LaunchEnvironment));
 
     public void OpenWithSystem(string path) =>
-        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        _ = LinuxFileDialogs.OpenWithSystem(path, PortalParentWindow, Portal, environment: LaunchEnvironment).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+
+    /// <summary>The programs that open URLs and folders (tests replace xdg-open); null is xdg-open.</summary>
+    internal IReadOnlyList<string>? OpenCommands { get; set; }
+
+    /// <summary>Launches handed out (tests): how many asked for a token, and the tokens they got.</summary>
+    internal List<string?> LaunchTokens { get; } = [];
+
+    private void WithLaunchToken(Func<string?, Task<bool>> launch)
+    {
+        void Run(string? token)
+        {
+            LaunchTokens.Add(token);
+            _ = launch(token).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+        }
+        if (Activation == 0 || ActivationContext is not { } press || Seat == 0)
+        {
+            Run(null);
+            return;
+        }
+        var pending = new PendingLaunch(Run);
+        nint token = Proxy.Create(Activation, Op.ActivationGetActivationToken, Protocol.ActivationToken, WlArgument.NewId);
+        Proxy.AddListener(token, Listeners.ActivationToken, pending.Handle);
+        Proxy.Send(token, Op.ActivationTokenSetSerial, WlArgument.UInt(press.Serial), WlArgument.Ptr(Seat));
+        Proxy.Send(token, Op.ActivationTokenSetSurface, WlArgument.Ptr(press.Surface));
+        Proxy.Send(token, Op.ActivationTokenCommit);
+        Flush();
+    }
+
+    /// <summary>A launch waiting for its activation token (Rust's <c>PendingActivation::Uri</c>/<c>Path</c>).</summary>
+    private sealed class PendingLaunch : IActivationTokenTarget
+    {
+        private readonly Action<string?> _run;
+
+        public PendingLaunch(Action<string?> run)
+        {
+            _run = run;
+            Handle = GCHandle.Alloc(this);
+        }
+
+        public GCHandle Handle { get; }
+
+        public void OnActivationTokenDone(nint token, string value)
+        {
+            Proxy.Destroy(token, Op.ActivationTokenDestroy);
+            Handle.Free();
+            _run(value);
+        }
+    }
 
     /// <summary>The portal's identifier for the focused window (its xdg-foreign handle), or "" (Rust passes none on Wayland).</summary>
     internal string PortalParentWindow => (_keyboardWindow ?? _windows.Values.FirstOrDefault())?.PortalParentWindow ?? "";
@@ -1976,6 +2094,7 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         Proxy.Destroy(BackgroundEffectManager, Op.BackgroundEffectManagerDestroy);
         Proxy.Destroy(SystemBell, Op.SystemBellDestroy);
         Proxy.Destroy(XdgExporter, Op.XdgExporterDestroy);
+        Proxy.Destroy(WmDialog, Op.WmDialogDestroy);
         if (PointerGestures != 0)
         {
             Wl.wl_proxy_destroy(PointerGestures);

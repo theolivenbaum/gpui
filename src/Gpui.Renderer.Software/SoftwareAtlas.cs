@@ -1,13 +1,13 @@
 namespace Gpui.Renderer.Software;
 
-/// <summary>One CPU atlas texture: 8-bit coverage (monochrome) or premultiplied BGRA (polychrome).</summary>
+/// <summary>One CPU atlas texture: 8-bit coverage (monochrome), premultiplied BGRA (polychrome) or B, G, R coverage (subpixel).</summary>
 public sealed class AtlasTexture
 {
     internal AtlasTexture(AtlasTextureId id, int size)
     {
         Id = id;
         Size = size;
-        if (id.Kind == AtlasTextureKind.Polychrome)
+        if (id.Kind is AtlasTextureKind.Polychrome or AtlasTextureKind.Subpixel)
         {
             Bgra = new uint[size * size];
         }
@@ -139,13 +139,13 @@ public sealed class SoftwareAtlas : IPlatformAtlas
         switch (kind)
         {
             case AtlasTextureKind.Monochrome:
-            case AtlasTextureKind.Subpixel:
                 for (int row = 0; row < height; row++)
                 {
                     raster.Bytes.AsSpan(row * width, width).CopyTo(texture.Alpha.AsSpan(((y + row) * stride) + x));
                 }
                 break;
             case AtlasTextureKind.Polychrome:
+            case AtlasTextureKind.Subpixel:
                 ReadOnlySpan<uint> source = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(raster.Bytes);
                 for (int row = 0; row < height; row++)
                 {

@@ -824,8 +824,76 @@ public sealed class SoftwareRenderer
         }
     }
 
-    private void DrawSubpixel(in SubpixelSprite sprite, Framebuffer target, RowSpan rows) =>
-        DrawMonochrome(new MonochromeSprite { Tile = sprite.Tile, Bounds = sprite.Bounds, ContentMask = sprite.ContentMask, Color = sprite.Color, Transformation = sprite.Transformation }, target, rows);
+    /// <summary>
+    /// Whether the panel's subpixels are blue-green-red (Rust's <c>set_subpixel_layout</c>): subpixel sprites then
+    /// apply their red coverage to blue and the other way round.
+    /// </summary>
+    public bool SubpixelLayoutIsBgr { get; set; }
+
+    [ThreadStatic] private static byte[]? t_subpixelCorrection;
+    [ThreadStatic] private static ColorF t_subpixelCorrectionColor;
+
+    /// <summary>
+    /// Draws subpixel (LCD) text as GPUI's <c>fs_subpixel_sprite</c> with dual-source blending does: each color
+    /// channel has its own coverage (B, G, R in the tile), corrected per channel, and
+    /// <c>dst.c = color.c × a.c + dst.c × (1 − a.c)</c> with <c>a.c = color.a × coverage.c</c>; the destination's
+    /// alpha is not written. Glyph sprites are drawn 1:1 (untransformed, tile-sized), as GPUI paints them.
+    /// </summary>
+    private void DrawSubpixel(in SubpixelSprite sprite, Framebuffer target, RowSpan rows)
+    {
+        AtlasTexture texture = Atlas.Texture(sprite.Tile.TextureId);
+        if (texture.Bgra is not { } texels)
+        {
+            return;
+        }
+        if (!PixelRect(sprite.Bounds, sprite.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
+        {
+            return;
+        }
+        ColorF color = ColorF.From(sprite.Color);
+        int ox = (int)MathF.Floor(sprite.Bounds.Origin.X.Value);
+        int oy = (int)MathF.Floor(sprite.Bounds.Origin.Y.Value);
+        int tx = sprite.Tile.Bounds.Origin.X.Value;
+        int ty = sprite.Tile.Bounds.Origin.Y.Value;
+        x1 = Math.Min(x1, ox + sprite.Tile.Bounds.Size.Width.Value);
+        y1 = Math.Min(y1, oy + sprite.Tile.Bounds.Size.Height.Value);
+        x0 = Math.Max(x0, ox);
+        y0 = Math.Max(y0, oy);
+        if (x1 <= x0 || y1 <= y0)
+        {
+            return;
+        }
+        if (t_subpixelCorrection is not { } lut || t_subpixelCorrectionColor != color)
+        {
+            lut = t_subpixelCorrection ??= new byte[3 * 256];
+            Shaders.SubpixelCoverageCorrection(lut, Math.Clamp(color.R, 0f, 1f), Math.Clamp(color.G, 0f, 1f), Math.Clamp(color.B, 0f, 1f));
+            t_subpixelCorrectionColor = color;
+        }
+        float alpha = Math.Clamp(color.A, 0f, 1f);
+        float cr = Math.Clamp(color.R, 0f, 1f) * 255f, cg = Math.Clamp(color.G, 0f, 1f) * 255f, cb = Math.Clamp(color.B, 0f, 1f) * 255f;
+        int redShift = SubpixelLayoutIsBgr ? 0 : 16, blueShift = SubpixelLayoutIsBgr ? 16 : 0;
+        for (int y = y0; y < y1; y++)
+        {
+            Span<uint> row = target.Row(y);
+            int source = ((ty + y - oy) * texture.Size) + tx - ox;
+            for (int x = x0; x < x1; x++)
+            {
+                uint texel = texels[source + x];
+                if ((texel & 0x00FFFFFF) == 0)
+                {
+                    continue;
+                }
+                float ar = alpha * lut[(int)((texel >> redShift) & 0xFF)] / 255f;
+                float ag = alpha * lut[256 + (int)((texel >> 8) & 0xFF)] / 255f;
+                float ab = alpha * lut[512 + (int)((texel >> blueShift) & 0xFF)] / 255f;
+                uint dst = row[x];
+                uint r = (uint)((cr * ar) + (((dst >> 16) & 0xFF) * (1f - ar)) + 0.5f);
+                uint g = (uint)((cg * ag) + (((dst >> 8) & 0xFF) * (1f - ag)) + 0.5f);
+                uint b = (uint)((cb * ab) + ((dst & 0xFF) * (1f - ab)) + 0.5f);
+                row[x] = (dst & 0xFF000000) | (Math.Min(r, 255u) << 16) | (Math.Min(g, 255u) << 8) | Math.Min(b, 255u);
+            }
+        }
+    }
 
     private void DrawPolychrome(in PolychromeSprite sprite, Framebuffer target, RowSpan rows)
     {

@@ -63,6 +63,20 @@ public sealed class NotificationTests(DBusDaemonFixture fixture) : IClassFixture
         await shown.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
+    // Rust keeps notifications in `LinuxCommon`: shown in every mode, headless included, whatever the connection.
+    [Fact]
+    public async Task TheLinuxPlatformShowsNotificationsInEveryMode()
+    {
+        await using FakeNotificationServer server = await FakeNotificationServer.StartAsync(Bus);
+        using var linux = new LinuxPlatform(new Gpui.Text.OpenTypeTextSystem(), WindowingModes.All, Bus);
+        linux.SetAppIdentity("dev.gpui.test", "GPUI Linux");
+        linux.ShowSystemNotification(Example);
+        (DBusMessage call, uint id) = server.NextNotification();
+        Assert.Equal("GPUI Linux", call.Body[0]);
+        Assert.Equal("Example notification 1", call.Body[3]);
+        await server.CloseAsync(id);
+    }
+
     [Fact]
     public async Task WithoutAnIdentityTheExecutableNamesTheApp()
     {

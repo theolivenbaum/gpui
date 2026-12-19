@@ -63,6 +63,12 @@ public sealed unsafe class VulkanRenderer : IDisposable
     /// <summary>Background the target is cleared to (premultiplied 0xAARRGGBB), as <see cref="SoftwareRenderer.ClearColor"/>.</summary>
     public uint ClearColor { get; set; } = 0xFFFFFFFF;
 
+    /// <summary>Whether subpixel sprites draw as subpixel text: the device has dual-source blending (Rust's <c>supports_dual_source_blending</c>).</summary>
+    public bool SupportsSubpixelRendering => Device.SupportsDualSourceBlending;
+
+    /// <summary>Whether the panel's subpixels are blue-green-red (Rust's <c>set_subpixel_layout</c>).</summary>
+    public bool SubpixelLayoutIsBgr { get; set; }
+
     /// <summary>Renders <paramref name="scene"/> at <paramref name="target"/>'s size and reads the result into it.</summary>
     public void Draw(Scene scene, Framebuffer target)
     {
@@ -71,6 +77,7 @@ public sealed unsafe class VulkanRenderer : IDisposable
         uint height = (uint)target.Height;
         FrameResources frame = _scene.BeginFrame();
         EnsureTarget(width, height);
+        _scene.SubpixelLayoutIsBgr = SubpixelLayoutIsBgr;
         _scene.Record(frame, scene, _framebuffer, width, height, ClearColor);
 
         VkDeviceApi api = Device.Api;

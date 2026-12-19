@@ -106,6 +106,49 @@ public sealed class KeyboardTests(KeyboardFixture fixture) : IClassFixture<Keybo
         }
     }
 
+    // Rust's capslock: XKB state notifications (effective Lock modifier) reach GPUI as a modifiers change carrying it.
+    [Fact]
+    public void CapsLockIsReportedWithTheModifiers()
+    {
+        (X11TestApp app, TestWindow<ProbeView> window, XClient x) = Open(Server);
+        using (app)
+        using (x)
+        {
+            const nuint capsLock = 0xFFE5;
+            var changes = new List<ModifiersChangedEvent>();
+            app.Invoke(a =>
+            {
+                PlatformWindowCallbacks callbacks = window.X11(a).Callbacks;
+                Func<PlatformInput, DispatchEventResult> inner = callbacks.Input!;
+                callbacks.Input = input =>
+                {
+                    if (input is ModifiersChangedEvent changed)
+                    {
+                        changes.Add(changed);
+                    }
+                    return inner(input);
+                };
+            });
+            try
+            {
+                x.Tap(capsLock);
+                app.WaitUntil(a => window.Window(a).Capslock.On, "caps lock turned on");
+                Assert.Contains(app.Invoke(_ => changes.ToArray()), c => c.Capslock.On && c.Modifiers == Modifiers.None);
+                Assert.True(app.Invoke(a => window.X11(a).Capslock.On));
+                // Modifier changes made meanwhile carry it too.
+                x.Key(XClient.ShiftL, true);
+                x.Key(XClient.ShiftL, false);
+                app.WaitUntil(_ => changes.Any(c => c.Modifiers == Modifiers.Shift), "shift arrived");
+                Assert.True(app.Invoke(_ => changes.First(c => c.Modifiers == Modifiers.Shift)).Capslock.On);
+            }
+            finally
+            {
+                x.Tap(capsLock);
+            }
+            app.WaitUntil(a => !window.Window(a).Capslock.On, "caps lock turned off");
+        }
+    }
+
     public static TheoryData<bool> AutoRepeatModes => [false, true];
 
     [Theory]

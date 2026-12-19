@@ -184,4 +184,121 @@ public sealed unsafe class ClipboardProtocolTests(XvfbFixture fixture) : IClassF
         app.Invoke(a => a.WriteToClipboard(new ClipboardItem("x")));
         Assert.False(app.Invoke(_ => app.Platform.Clipboard.HandOverToClipboardManager()));
     }
+
+    /// <summary>A selection owner offering several image representations, as browsers and image editors do.</summary>
+    private sealed class FakeImageOwner : IDisposable
+    {
+        private readonly XClient _x;
+        private readonly Thread _thread;
+        private readonly nuint _window;
+        private readonly (string Mime, byte[] Bytes)[] _images;
+        private volatile bool _stop;
+
+        public FakeImageOwner(XvfbServer server, params (string Mime, byte[] Bytes)[] images)
+        {
+            _images = images;
+            _x = new XClient(server.Display!);
+            _window = _x.CreateWindow(0, 0, 1, 1, 0, map: false);
+            Xlib.XSetSelectionOwner(_x.Display, _x.Atom("CLIPBOARD"), _window, Xlib.CurrentTime);
+            _x.Sync();
+            _thread = new Thread(Run) { IsBackground = true, Name = "Fake image owner" };
+            _thread.Start();
+        }
+
+        /// <summary>The targets requested, in order.</summary>
+        public List<string> Requests { get; } = [];
+
+        private void Run()
+        {
+            while (!_stop)
+            {
+                XEvent request;
+                try
+                {
+                    request = WaitForEvent(_x, Xlib.SelectionRequest, TimeSpan.FromMilliseconds(100));
+                }
+                catch (TimeoutException)
+                {
+                    continue;
+                }
+                string target = _x.AtomName(request.RequestTarget) ?? "";
+                lock (Requests)
+                {
+                    Requests.Add(target);
+                }
+                nuint property = request.RequestProperty;
+                if (target == "TARGETS")
+                {
+                    nuint[] targets = [_x.Atom("TARGETS"), .. _images.Select(i => _x.Atom(i.Mime))];
+                    fixed (nuint* p = targets)
+                    {
+                        Xlib.XChangeProperty(_x.Display, request.RequestRequestor, property, Xlib.XA_ATOM, 32, Xlib.PropModeReplace, (byte*)p, targets.Length);
+                    }
+                }
+                else if (_images.FirstOrDefault(i => i.Mime == target) is { Bytes: { } bytes })
+                {
+                    fixed (byte* p = bytes)
+                    {
+                        Xlib.XChangeProperty(_x.Display, request.RequestRequestor, property, request.RequestTarget, 8, Xlib.PropModeReplace, p, bytes.Length);
+                    }
+                }
+                else
+                {
+                    property = 0;
+                }
+                XEvent reply = default;
+                reply.Type = Xlib.SelectionNotify;
+                reply.SendEvent = 1;
+                reply.Window = request.RequestRequestor;
+                reply.NotifySelection = request.RequestSelection;
+                reply.NotifyTarget = request.RequestTarget;
+                reply.NotifyProperty = property;
+                reply.NotifyTime = request.RequestTime;
+                Xlib.XSendEvent(_x.Display, request.RequestRequestor, 0, 0, &reply);
+                _x.Sync();
+            }
+        }
+
+        public void Dispose()
+        {
+            _stop = true;
+            _thread.Join(TimeSpan.FromSeconds(10));
+            _x.Destroy(_window);
+            _x.Dispose();
+        }
+    }
+
+    // Rust's advertised_images/read_representations: offered image types (any concrete image/* name) are ranked by the
+    // app's ClipboardImagePreferences, and an empty representation falls back to the next.
+    [Fact]
+    public void ImageReadsFollowTheClipboardImagePreferences()
+    {
+        Server.RequireDisplay();
+        byte[] png = [0x89, (byte)'P', (byte)'N', (byte)'G', 1, 2, 3];
+        byte[] jxl = [0xFF, 0x0A, 7, 8, 9];
+        using X11TestApp app = X11TestApp.Start(Server);
+        using (new FakeImageOwner(Server, ("image/png", png), ("image/jxl", jxl)))
+        {
+            Image? image = app.Invoke(a => a.ReadFromClipboard())?.Image;
+            Assert.Equal(ImageFormat.Png, image?.Format);
+            Assert.Equal(png, image?.Bytes);
+
+            ImageFormat jxlFormat = ImageFormat.FromMimeType("image/jxl")!.Value;
+            app.Invoke(a => a.SetClipboardImagePreferences(new ClipboardImagePreferences([jxlFormat])));
+            image = app.Invoke(a => a.ReadFromClipboard())?.Image;
+            Assert.Equal(jxlFormat, image?.Format);
+            Assert.Equal(jxl, image?.Bytes);
+        }
+        using (FakeImageOwner owner = new(Server, ("image/png", png), ("image/jxl", [])))
+        {
+            // The preferred representation arrives empty: the next one is read.
+            Image? image = app.Invoke(a => a.ReadFromClipboard())?.Image;
+            Assert.Equal(ImageFormat.Png, image?.Format);
+            Assert.Equal(png, image?.Bytes);
+            lock (owner.Requests)
+            {
+                Assert.Equal(["TARGETS", "image/jxl", "image/png"], owner.Requests);
+            }
+        }
+    }
 }

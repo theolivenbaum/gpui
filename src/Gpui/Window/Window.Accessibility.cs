@@ -23,7 +23,10 @@ public sealed partial class Window
     private bool _a11yActiveThisFrame;
     private bool _a11yNeedsFullTree;
     private bool _a11yPublished;
-    private readonly bool _a11yDisabled = Environment.GetEnvironmentVariable("GPUI_A11Y") is "0";
+    private static readonly bool s_a11yOffByEnvironment = Environment.GetEnvironmentVariable("GPUI_A11Y") is "0";
+
+    // GPUI_A11Y=0, or an app built with Application.CreateInaccessible (Rust's `accessibility_force_disabled`).
+    private bool A11yDisabled => s_a11yOffByEnvironment || _app.AccessibilityForceDisabled;
     private readonly Dictionary<A11yNodeId, A11yNode> _a11yPublishedNodes = [];
     private readonly Stack<A11yNode> _a11yPublishedPool = new();
     private readonly List<A11yNodeId> _a11yScratch = [];
@@ -33,10 +36,11 @@ public sealed partial class Window
     private volatile string? _a11yTitle;
 
     /// <summary>
-    /// Whether this window offers an accessibility tree at all (false with <c>GPUI_A11Y=0</c>).
+    /// Whether this window offers an accessibility tree at all (false with <c>GPUI_A11Y=0</c> or in an app made with
+    /// <c>Application.CreateInaccessible</c>).
     /// Unlike <see cref="IsA11yActive"/> it doesn't depend on assistive technology being connected.
     /// </summary>
-    public bool IsA11yEnabled => !_a11yDisabled;
+    public bool IsA11yEnabled => !A11yDisabled;
 
     /// <summary>
     /// Whether the frame being drawn (or the last one) builds an accessibility tree, i.e. whether
@@ -102,7 +106,7 @@ public sealed partial class Window
 
     private void InitA11y()
     {
-        if (_a11yDisabled)
+        if (A11yDisabled)
         {
             return;
         }

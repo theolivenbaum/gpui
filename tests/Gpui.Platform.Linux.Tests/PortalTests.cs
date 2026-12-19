@@ -127,6 +127,26 @@ public sealed class PortalTests(DBusDaemonFixture fixture) : IClassFixture<DBusD
         Assert.False(await LinuxFileDialogs.OpenUri("https://example.com/3", "", portal, ["false"]));
     }
 
+    // Rust's run_open_commands/open_uri_internal: the opener runs in the connection's session with the activation
+    // token in XDG_ACTIVATION_TOKEN, and the portal gets the token as `activation_token`.
+    [Fact]
+    public async Task OpenUriHandsTheActivationTokenAndSessionToTheOpener()
+    {
+        await using FakePortal fake = await FakePortal.StartAsync(Bus);
+        using var portal = new XdgDesktopPortal(Bus);
+        string opener = Path.Combine(_dir, "env-opener"), log = Path.Combine(_dir, "env.log");
+        File.WriteAllText(opener, $"#!/bin/sh\nprintf '%s|%s|%s|%s' \"$1\" \"$XDG_ACTIVATION_TOKEN\" \"$WAYLAND_DISPLAY\" \"${{DISPLAY-unset}}\" > \"{log}\"\n");
+        File.SetUnixFileMode(opener, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var session = new GraphicalEnvironment { WaylandDisplay = "wayland-7", XdgRuntimeDir = _dir };
+        Assert.True(await LinuxFileDialogs.OpenUri("https://example.com/t", "", portal, [opener], activationToken: "token-1", environment: session));
+        Assert.Equal("https://example.com/t|token-1|wayland-7|unset", File.ReadAllText(log));
+
+        Assert.True(await LinuxFileDialogs.OpenUri("https://example.com/p", "", portal, ["false"], activationToken: "token-2"));
+        DBusMessage call = fake.WaitForCall("OpenURI");
+        var options = (Dictionary<object, object>)call.Body[2];
+        Assert.Equal("token-2", ((DBusVariant)options["activation_token"]).Value);
+    }
+
     [Fact]
     public async Task RevealPathPassesADescriptorToOpenDirectory()
     {
@@ -208,6 +228,44 @@ public sealed class PortalTests(DBusDaemonFixture fixture) : IClassFixture<DBusD
         Assert.Equal(["text 3", "layout :close", "theme DMZ"], seen);
     }
 
+    [Theory]
+    // Ports of Rust's gnome_font_settings_parse and only_rgb_subpixel_antialiasing_renders_subpixel.
+    [InlineData("rgba", "rgb", SystemTextRenderingMode.Subpixel)]
+    [InlineData("rgba", null, SystemTextRenderingMode.Subpixel)]
+    [InlineData("rgba", "bogus", SystemTextRenderingMode.Subpixel)]
+    [InlineData("rgba", "bgr", SystemTextRenderingMode.Grayscale)]
+    [InlineData("rgba", "vrgb", SystemTextRenderingMode.Grayscale)]
+    [InlineData("rgba", "vbgr", SystemTextRenderingMode.Grayscale)]
+    [InlineData("grayscale", "rgb", SystemTextRenderingMode.Grayscale)]
+    [InlineData("none", "bgr", SystemTextRenderingMode.Grayscale)]
+    [InlineData("subpixel", "rgb", null)]
+    [InlineData(null, "rgb", null)]
+    public void TextRenderingModeFollowsGnomesFontSettingsLikeRust(string? antialiasing, string? order, SystemTextRenderingMode? expected) =>
+        Assert.Equal(expected, XdgDesktopPortal.TextRenderingMode(antialiasing, order));
+
+    [Fact]
+    public async Task TextRenderingModeIsReadFirstAndFollowed()
+    {
+        await using FakePortal fake = await FakePortal.StartAsync(Bus);
+        fake.ColorScheme = 1;
+        fake.Settings[(XdgDesktopPortal.GnomeInterfaceNamespace, XdgDesktopPortal.FontAntialiasingKey)] = DBusVariant.String("grayscale");
+        using var portal = new XdgDesktopPortal(Bus);
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var handlers = new DesktopSettingsHandlers(
+            Appearance: a => seen.Enqueue("appearance " + a),
+            TextRenderingMode: m => seen.Enqueue("text " + m));
+        using IDisposable? watch = await portal.FollowSettingsAsync(new InlineDispatcher(), handlers);
+        Assert.Equal(["text Grayscale", "appearance Dark"], seen);
+
+        seen.Clear();
+        // Either key changes the mode; the other is read again (no order means an RGB panel).
+        await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeInterfaceNamespace, XdgDesktopPortal.FontAntialiasingKey, DBusVariant.String("rgba"));
+        X11TestApp.Poll(() => !seen.IsEmpty, "the antialiasing change arrived");
+        await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeInterfaceNamespace, XdgDesktopPortal.FontRgbaOrderKey, DBusVariant.String("bgr"));
+        X11TestApp.Poll(() => seen.Count >= 2, "the order change arrived");
+        Assert.Equal(["text Subpixel", "text Grayscale"], seen);
+    }
+
     /// <summary>Runs "main thread" work right away, on whatever thread posts it.</summary>
     private sealed class InlineDispatcher : Gpui.Scheduler.IDispatcher
     {
@@ -285,6 +343,54 @@ public sealed class X11PortalTests(XvfbFixture xvfb, DBusDaemonFixture dbus) : I
         });
         await fake.ChangeColorSchemeAsync(2);
         app.WaitUntil(a => window.Window(a).Appearance == WindowAppearance.Light && changes == 1, "the window switched to light");
+    }
+
+    private sealed class GlyphsView : IRender<GlyphsView>
+    {
+        public IIntoElement Render(Window window, Context<GlyphsView> cx) =>
+            Div().SizeFull().Bg(Rgb(0xffffff)).TextColor(Rgb(0x000000)).TextSize(Px(24)).Child("WWWW mmmm");
+    }
+
+    /// <summary>Whether any pixel of the window's top-left 160×40 has differing red and blue (subpixel color fringes).</summary>
+    private static bool HasColorFringes(XClient x, nuint window)
+    {
+        for (int py = 4; py < 40; py += 2)
+        {
+            for (int px = 0; px < 160; px++)
+            {
+                uint rgb = x.Rgb(window, px, py);
+                if (((rgb >> 16) & 0xFF) != (rgb & 0xFF))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    [Fact]
+    public async Task TextFollowsTheDesktopsAntialiasing()
+    {
+        string bus = dbus.Daemon.RequireBus();
+        await using FakePortal fake = await FakePortal.StartAsync(bus);
+        fake.Settings[(XdgDesktopPortal.GnomeInterfaceNamespace, XdgDesktopPortal.FontAntialiasingKey)] = DBusVariant.String("grayscale");
+        using X11TestApp app = X11TestApp.Start(xvfb.Server, new X11PlatformOptions { ScaleFactor = 1, SessionBusAddress = bus });
+        var window = app.OpenWindow(() => new GlyphsView(), new WindowOptions { WindowBounds = WindowBounds.Windowed(new Bounds<Pixels>(new Point<Pixels>(0, 0), new Size<Pixels>(240, 60))) });
+        // The software renderer blends per channel, so the window supports subpixel text (as Rust's GPU windows do).
+        Assert.True(app.Invoke(a => window.X11(a).IsSubpixelRenderingSupported));
+        // Rust's gpu_specs: the software renderer is software emulated.
+        Assert.True(app.Invoke(a => window.Window(a).GpuSpecs!.IsSoftwareEmulated));
+        app.WaitUntil(_ => app.Platform.TextSystem.RecommendedRenderingMode(default, Px(24)) == TextRenderingMode.Grayscale, "the portal's grayscale mode was read");
+        app.WaitUntil(a => window.Window(a).RenderedScene.MonochromeSprites.Count > 0 && window.Window(a).RenderedScene.SubpixelSprites.Count == 0, "the text is grayscale");
+        int frame = window.FrameCount;
+        window.WaitForFrameAfter(frame - 1);
+        using var x = new XClient(xvfb.Server.Display!);
+        X11TestApp.Poll(() => !HasColorFringes(x, window.XWindow), "grayscale text has no color fringes");
+
+        await fake.ChangeSettingAsync(XdgDesktopPortal.GnomeInterfaceNamespace, XdgDesktopPortal.FontAntialiasingKey, DBusVariant.String("rgba"));
+        app.WaitUntil(a => window.Window(a).RenderedScene.SubpixelSprites.Count > 0 && window.Window(a).RenderedScene.MonochromeSprites.Count == 0,
+            "the window drew its text again as subpixel sprites");
+        X11TestApp.Poll(() => HasColorFringes(x, window.XWindow), "subpixel text has color fringes on screen");
     }
 
     [Fact]

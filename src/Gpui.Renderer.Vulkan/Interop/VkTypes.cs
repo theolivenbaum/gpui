@@ -60,6 +60,8 @@ public enum VkResult
 
 public enum VkStructureType
 {
+    PhysicalDeviceProperties2 = 1000059001,
+    PhysicalDeviceDriverProperties = 1000196000,
     ApplicationInfo = 0,
     InstanceCreateInfo = 1,
     DeviceQueueCreateInfo = 2,
@@ -249,6 +251,7 @@ public static class VkConst
 {
     public const uint ApiVersion10 = 1u << 22;
     public const uint ApiVersion11 = (1u << 22) | (1u << 12);
+    public const uint ApiVersion12 = (1u << 22) | (2u << 12);
     public const uint SwapchainCreateMutableFormat = 0x4;
     public const uint QueueFamilyIgnored = ~0u;
     public const uint SubpassExternal = ~0u;
@@ -279,8 +282,11 @@ public static class VkConst
     public const uint BlendFactorZero = 0;
     public const uint BlendFactorOne = 1;
     public const uint BlendFactorOneMinusSrcAlpha = 7;
+    public const uint BlendFactorSrc1Color = 15;
+    public const uint BlendFactorOneMinusSrc1Color = 16;
     public const uint BlendOpAdd = 0;
     public const uint ColorComponentRgba = 0xF;
+    public const uint ColorComponentRgb = 0x7;
     public const uint DynamicStateViewport = 0;
     public const uint DynamicStateScissor = 1;
     public const uint SubpassContentsInline = 0;
@@ -456,6 +462,39 @@ public unsafe struct VkDeviceQueueCreateInfo
     public uint QueueFamilyIndex;
     public uint QueueCount;
     public float* PQueuePriorities;
+}
+
+/// <summary><c>VkPhysicalDeviceProperties2</c> (Vulkan 1.1).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VkPhysicalDeviceProperties2
+{
+    public VkStructureType SType;
+    public void* PNext;
+    public VkPhysicalDeviceProperties Properties;
+}
+
+/// <summary><c>VkPhysicalDeviceDriverProperties</c> (Vulkan 1.2 / VK_KHR_driver_properties).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VkPhysicalDeviceDriverProperties
+{
+    public VkStructureType SType;
+    public void* PNext;
+    public uint DriverId;
+    public fixed byte DriverName[256];
+    public fixed byte DriverInfo[256];
+    public uint ConformanceVersion;
+}
+
+/// <summary><c>VkPhysicalDeviceFeatures</c>: 55 VkBool32 fields in declaration order.</summary>
+[System.Runtime.CompilerServices.InlineArray(Count)]
+public struct VkPhysicalDeviceFeatures
+{
+    public const int Count = 55;
+
+    /// <summary>Index of <c>dualSrcBlend</c>.</summary>
+    public const int DualSrcBlend = 7;
+
+    private uint _element;
 }
 
 [StructLayout(LayoutKind.Sequential)]

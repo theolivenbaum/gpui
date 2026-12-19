@@ -31,6 +31,9 @@ public interface IPlatformDisplay
     Bounds<Pixels> VisibleBounds { get; }
 
     float ScaleFactor { get; }
+
+    /// <summary>The display's refresh interval, or null where unknown (Rust's <c>refresh_interval</c>).</summary>
+    TimeSpan? RefreshInterval => null;
 }
 
 public enum WindowKind : byte
@@ -163,6 +166,12 @@ public sealed class PlatformWindowCallbacks
     public Func<bool>? ShouldClose;
     public Action? Close;
     public Action? AppearanceChanged;
+
+    /// <summary>
+    /// The desktop's text antialiasing changed (Rust redraws every window on <c>set_system_rendering_mode</c>); the window
+    /// renders every view again, so cached views don't keep glyphs drawn in the old mode.
+    /// </summary>
+    public Action? TextRenderingChanged;
 
     /// <summary>The window became visible or hidden (Rust's <c>on_visibility_change</c>); read <see cref="IPlatformWindow.Visibility"/>.</summary>
     public Action<WindowVisibility>? VisibilityChange;
@@ -401,6 +410,14 @@ public partial interface IPlatform
     void WriteToClipboard(ClipboardItem item);
 
     ClipboardItem? ReadFromClipboard();
+
+    /// <summary>
+    /// How clipboard reads rank the image representations a source offers (Rust's
+    /// <c>set_clipboard_image_preferences</c>); unlisted formats stay eligible after the listed ones.
+    /// </summary>
+    void SetClipboardImagePreferences(ClipboardImagePreferences preferences)
+    {
+    }
 
     void OpenUrl(string url);
 
