@@ -168,6 +168,21 @@ public sealed partial class App
     /// <summary>Every registered action name, deprecated aliases included (Rust's <c>all_action_names</c>).</summary>
     public IReadOnlyList<string> AllActionNames => Actions.AllNames;
 
+    /// <summary>Builds the action of type <paramref name="type"/> with no parameters, or null (Rust's <c>build_action_type</c>).</summary>
+    internal IAction? TryBuildActionType(Type type) => Actions.TryBuildType(type);
+
+    /// <summary>Adds the action types with app-level handlers (Rust's <c>include_global_actions</c>).</summary>
+    internal void IncludeGlobalActionTypes(List<Type> types)
+    {
+        foreach ((Type type, List<Action<IAction, App>> listeners) in _globalActionListeners)
+        {
+            if (listeners.Count > 0 && !types.Contains(type))
+            {
+                types.Add(type);
+            }
+        }
+    }
+
     /// <summary>Deprecated action names and the names they stand for (Rust's <c>action_deprecated_aliases</c>).</summary>
     public IReadOnlyDictionary<string, string> ActionDeprecatedAliases => Actions.DeprecatedAliases;
 }

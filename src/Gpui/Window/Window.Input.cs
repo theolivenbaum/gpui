@@ -48,6 +48,7 @@ public sealed partial class Window
             NotifyObservers(_appearanceObservers);
         };
         callbacks.HitTestWindowControl = () => WindowControlAreaAt(PlatformWindow.MousePosition);
+        HookWindowServiceCallbacks();
     }
 
     /// <summary>Stops the current event from reaching further listeners.</summary>
@@ -180,6 +181,8 @@ public sealed partial class Window
         {
             _pendingMouseDown = null;
             FinishMouseDrag();
+            // A mouse up ends pointer capture (Rust's auto-release in dispatch_mouse_event).
+            _capturedHitbox = null;
         }
         else if (input is MouseMoveEvent && _app.HasActiveDrag)
         {

@@ -59,6 +59,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         _platform = platform;
         _renderer = new SoftwareRenderer(executor: platform.RenderExecutor);
         WindowOptions options = parameters.Options;
+        _backgroundAppearance = options.WindowBackground;
         _bounds = parameters.Bounds;
         float scale = platform.ScaleFactor;
         nint display = platform.Display;
@@ -224,6 +225,67 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
     internal bool IsMapped => _mapped;
 
+    // VisibilityNotify's state: VisibilityUnobscured (0), VisibilityPartiallyObscured (1), VisibilityFullyObscured (2).
+    private const int VisibilityFullyObscured = 2;
+    private int _lastVisibility;
+    private WindowVisibility _visibility = WindowVisibility.Hidden;
+
+    /// <summary>
+    /// Visible while mapped, not hidden by the WM (<c>_NET_WM_STATE_HIDDEN</c>, set when minimized) and not fully
+    /// obscured, as Rust's X11 backend computes it; compositing WMs never report a window as obscured.
+    /// </summary>
+    public WindowVisibility Visibility => _visibility;
+
+    private void UpdateVisibility()
+    {
+        WindowVisibility visibility = _mapped && !_wmState.Hidden && _lastVisibility != VisibilityFullyObscured
+            ? WindowVisibility.Visible
+            : WindowVisibility.Hidden;
+        if (visibility == _visibility)
+        {
+            return;
+        }
+        _visibility = visibility;
+        if (visibility == WindowVisibility.Visible)
+        {
+            // An Expose can arrive before the WM clears _NET_WM_STATE_HIDDEN: draw once visible again.
+            _frameRequested = true;
+        }
+        Callbacks.VisibilityChange?.Invoke(visibility);
+    }
+
+    private WindowBackgroundAppearance _backgroundAppearance;
+
+    public WindowBackgroundAppearance BackgroundAppearance => _backgroundAppearance;
+
+    /// <summary>
+    /// Changes the background appearance (Rust's <c>set_background_appearance</c>): the renderer clears to transparent
+    /// when the window has an ARGB visual (chosen at creation) and the appearance isn't opaque.
+    /// </summary>
+    public void SetBackgroundAppearance(WindowBackgroundAppearance appearance)
+    {
+        _backgroundAppearance = appearance;
+        _renderer.ClearColor = IsTransparent && appearance != WindowBackgroundAppearance.Opaque ? 0u : 0xFFFFFFFF;
+        RequestFrame();
+    }
+
+    /// <summary>The bounds without the client-side decoration insets (<c>_GTK_FRAME_EXTENTS</c>), as Rust's <c>inner_window_bounds</c>.</summary>
+    public WindowBounds InnerWindowBounds
+    {
+        get
+        {
+            if (IsMaximized)
+            {
+                return Gpui.WindowBounds.Maximized(_bounds);
+            }
+            float s = ScaleFactor;
+            (uint left, uint right, uint top, uint bottom) = _hasFrameExtents ? _frameExtents : default;
+            return Gpui.WindowBounds.Windowed(new Bounds<Pixels>(
+                new Point<Pixels>(_bounds.Origin.X.Value + (left / s), _bounds.Origin.Y.Value + (top / s)),
+                new Size<Pixels>(_bounds.Size.Width.Value - ((left + right) / s), _bounds.Size.Height.Value - ((top + bottom) / s))));
+        }
+    }
+
     public PlatformWindowCallbacks Callbacks { get; } = new();
 
     public Bounds<Pixels> Bounds => _bounds;
@@ -274,7 +336,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
     }
 
     /// <summary>WM_CLASS: instance and class are both the app id, as in the Rust backend.</summary>
-    internal void SetAppId(string appId)
+    public void SetAppId(string appId)
     {
         byte[] id = Encoding.UTF8.GetBytes(appId);
         byte[] data = new byte[(id.Length * 2) + 2];
@@ -768,6 +830,11 @@ internal sealed unsafe class X11Window : IPlatformWindow
     /// <summary>Frames presented so far (diagnostics).</summary>
     internal int FrameCount { get; private set; }
 
+    /// <summary>Renders <paramref name="scene"/> with the software renderer offscreen (Rust's <c>render_to_image</c>).</summary>
+    public BgraImage RenderToImage(Scene scene) => _vulkan is not null
+        ? throw new NotSupportedException("render_to_image needs the software renderer (the scene's sprites live in the Vulkan atlas)")
+        : _renderer.RenderToImage(scene, new Size<DevicePixels>(_deviceWidth, _deviceHeight));
+
     internal void OnShmCompletion() => _surface.OnCompletion();
 
     // ---- Text input ----------------------------------------------------------------------------
@@ -899,9 +966,15 @@ internal sealed unsafe class X11Window : IPlatformWindow
                     _focusOnMap = false;
                     Xlib.XSetInputFocus(_platform.Display, XWindow, Xlib.RevertToParent, Xlib.CurrentTime);
                 }
+                UpdateVisibility();
                 break;
             case Xlib.UnmapNotify:
                 _mapped = false;
+                UpdateVisibility();
+                break;
+            case Xlib.VisibilityNotify:
+                _lastVisibility = evt.VisibilityState;
+                UpdateVisibility();
                 break;
             case Xlib.PropertyNotify:
                 if (evt.PropertyAtom == _platform.Atoms.NetWmState)
@@ -1081,6 +1154,7 @@ internal sealed unsafe class X11Window : IPlatformWindow
         }
         _wmState = state;
         _stateChangePending = false;
+        UpdateVisibility();
         if (!state.Fullscreen && !IsMaximized)
         {
             _restoreBounds = _bounds;

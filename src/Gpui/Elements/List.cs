@@ -295,6 +295,9 @@ public sealed class ListState
 
     internal (int Index, float Within) ItemAt(float offset) => _heights.ItemAt(offset);
 
+    /// <summary>Scrolls to <paramref name="pixels"/> from the top, clamped to the content (an autoscroll request's offset).</summary>
+    internal void SetPixelScrollTopClamped(float pixels) => SetPixelScrollTop(Math.Clamp(pixels, 0, MaxScroll()));
+
     internal void CommitScrollTop()
     {
         if (!_followTail)
@@ -386,32 +389,80 @@ public sealed class List(ListState state, Func<int, Window, App, IIntoElement> r
         }
         state.CommitScrollTop();
 
-        float scrollTop = state.ClampedScrollTop();
-        float listHeight = state.OffsetOf(state.ItemCount);
-        // Bottom alignment: when the content is shorter than the viewport, it sits at the bottom.
-        float bottomPad = state.Alignment == ListAlignment.Bottom ? MathF.Max(0, (bounds.Size.Height - padding.Top - padding.Bottom).Value - listHeight) : 0;
-        (int first, _) = state.ItemAt(MathF.Max(0, scrollTop - overdraw));
-        float viewportEnd = scrollTop + bounds.Size.Height.Value + overdraw;
         bool pushed = window.PushContentMask(new ContentMask<Pixels>(bounds));
         try
         {
-            for (int i = first; i < state.ItemCount && state.OffsetOf(i) < viewportEnd; i++)
+            _prepaint = (bounds, padding, available, window, cx);
+            // Avoid honoring autoscroll requests from elements other than our children (Rust's prepaint_items).
+            window.TakeAutoscroll();
+            if (!window.Transact(_prepaintWithAutoscroll ??= () => PrepaintVisible(autoscroll: true)))
             {
-                Element element = renderItem(i, window, cx).IntoElement();
-                Size<Pixels> size = element.LayoutAsRoot(available, window, cx);
-                state.RecordHeight(i, size.Height.Value);
-                var origin = new Point<Pixels>(bounds.Origin.X + padding.Left, bounds.Origin.Y.Value + padding.Top.Value + bottomPad + state.OffsetOf(i) - scrollTop);
-                element.PrepaintAt(origin, window, cx);
-                _items.Add(element);
+                // A child asked to be scrolled into view: everything it prepainted was rolled back, so prepaint the
+                // items again at the new scroll offset, without honoring further requests.
+                state.SetPixelScrollTopClamped(_autoscrollTo);
+                PrepaintVisible(autoscroll: false);
             }
         }
         finally
         {
+            _prepaint = default;
             if (pushed)
             {
                 window.PopContentMask();
             }
         }
+    }
+
+    private (Bounds<Pixels> Bounds, Edges<Pixels> Padding, SizeOf<AvailableSpace> Available, Window Window, App Cx) _prepaint;
+    private Func<bool>? _prepaintWithAutoscroll;
+    private float _autoscrollTo;
+
+    /// <summary>
+    /// Prepaints the visible items; with <paramref name="autoscroll"/>, returns false (and the scroll offset to retry at)
+    /// as soon as an item requests autoscroll to bounds outside the list (Rust's <c>prepaint_items</c>' <c>Err</c>).
+    /// </summary>
+    private bool PrepaintVisible(bool autoscroll)
+    {
+        (Bounds<Pixels> bounds, Edges<Pixels> padding, SizeOf<AvailableSpace> available, Window window, App cx) = _prepaint;
+        _items.Clear();
+        float overdraw = state.Overdraw.Value;
+        float scrollTop = state.ClampedScrollTop();
+        float listHeight = state.OffsetOf(state.ItemCount);
+        // Bottom alignment: when the content is shorter than the viewport, it sits at the bottom.
+        float bottomPad = state.Alignment == ListAlignment.Bottom ? MathF.Max(0, (bounds.Size.Height - padding.Top - padding.Bottom).Value - listHeight) : 0;
+        if (bounds.Size.Height <= padding.Top + padding.Bottom)
+        {
+            return true;
+        }
+        (int first, _) = state.ItemAt(MathF.Max(0, scrollTop - overdraw));
+        float viewportEnd = scrollTop + bounds.Size.Height.Value + overdraw;
+        float contentTop = bounds.Origin.Y.Value + padding.Top.Value + bottomPad;
+        for (int i = first; i < state.ItemCount && state.OffsetOf(i) < viewportEnd; i++)
+        {
+            Element element = renderItem(i, window, cx).IntoElement();
+            Size<Pixels> size = element.LayoutAsRoot(available, window, cx);
+            state.RecordHeight(i, size.Height.Value);
+            var origin = new Point<Pixels>(bounds.Origin.X + padding.Left, contentTop + state.OffsetOf(i) - scrollTop);
+            element.PrepaintAt(origin, window, cx);
+            _items.Add(element);
+            if (window.TakeAutoscroll() is { } requested && autoscroll)
+            {
+                if (requested.Top < bounds.Top)
+                {
+                    // Bring the requested top to the top of the items area.
+                    _autoscrollTo = requested.Top.Value - contentTop + scrollTop;
+                    return false;
+                }
+                if (requested.Bottom > bounds.Bottom)
+                {
+                    // Bring the requested bottom to the bottom of the items area.
+                    float viewport = (bounds.Size.Height - padding.Top - padding.Bottom).Value;
+                    _autoscrollTo = requested.Bottom.Value - contentTop + scrollTop - viewport;
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)

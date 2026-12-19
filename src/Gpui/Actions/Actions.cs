@@ -125,18 +125,40 @@ public sealed class Keymap
     {
         for (int i = _bindings.Count - 1; i >= 0; i--)
         {
-            KeyBinding binding = _bindings[i];
-            if (!Equals(binding.Action, action))
+            if (WinsFor(_bindings[i], action, contexts))
             {
-                continue;
-            }
-            KeymapMatch match = BindingsForInput(binding.Keystrokes, contexts);
-            if (match.Bindings.Count > 0 && ReferenceEquals(match.Bindings[0], binding))
-            {
-                return binding;
+                return _bindings[i];
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// The bindings for <paramref name="action"/> whose keystrokes would dispatch it in <paramref name="contexts"/>, in
+    /// the order they were added (Rust's <c>bindings_for_action_in_context</c>): the winning binding for those keystrokes
+    /// there has an equal action, so shadowed and NoAction-disabled bindings are left out.
+    /// </summary>
+    public IReadOnlyList<KeyBinding> BindingsForActionInContext(IAction action, IReadOnlyList<KeyContext> contexts)
+    {
+        var result = new List<KeyBinding>();
+        foreach (KeyBinding binding in _bindings)
+        {
+            if (WinsFor(binding, action, contexts))
+            {
+                result.Add(binding);
+            }
+        }
+        return result;
+    }
+
+    private bool WinsFor(KeyBinding binding, IAction action, IReadOnlyList<KeyContext> contexts)
+    {
+        if (!Equals(binding.Action, action))
+        {
+            return false;
+        }
+        KeymapMatch match = BindingsForInput(binding.Keystrokes, contexts);
+        return match.Bindings.Count > 0 && Equals(match.Bindings[0].Action, action);
     }
 
     /// <summary>The bindings that would trigger <paramref name="action"/>, for menus and tooltips.</summary>

@@ -195,6 +195,9 @@ internal struct XEvent
     // XExposeEvent: count of further Expose events in this batch.
     [FieldOffset(56)] public int ExposeCount;
 
+    // XVisibilityEvent: state (VisibilityUnobscured, PartiallyObscured, FullyObscured).
+    [FieldOffset(40)] public int VisibilityState;
+
     // XFocusChangeEvent
     [FieldOffset(40)] public int FocusMode;
     [FieldOffset(44)] public int FocusDetail;

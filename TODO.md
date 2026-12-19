@@ -22,7 +22,8 @@ Last updated: 2026-12-19 (Linux container session).
 4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs; no UI Automation provider (accessibility
    seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
 5. App/window APIs that are default no-ops on Windows (Rust implements them): credentials (Credential Manager),
-   `Restart`, `SetWindowAppearance` (dark title bars), `RegisterUrlScheme`, `HideCursorUntilMouseMoves`, `WindowStack`.
+   `Restart`, `SetWindowAppearance` (dark title bars), `RegisterUrlScheme`, `HideCursorUntilMouseMoves`, `WindowStack`;
+   window `Visibility` (+ change callback), `SetBackgroundAppearance` (Mica/acrylic), `RenderToImage`.
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
@@ -33,7 +34,8 @@ Last updated: 2026-12-19 (Linux container session).
    (accessibility seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
 5. App/window APIs that are default no-ops on macOS (Rust implements them): `Hide/HideOtherApps/UnhideOtherApps`,
    credentials (Keychain, incl. `WriteCredentialsIfNotExists`), `Restart`, `RegisterUrlScheme`, `OnOpenUrls`,
-   `HideCursorUntilMouseMoves`, `WindowStack`.
+   `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`, `SetEdited`,
+   `ShowCharacterPalette`, `SetBackgroundAppearance` (vibrancy), `RenderToImage`.
 
 ## Rust crate → C# project map
 
@@ -264,14 +266,30 @@ Last updated: 2026-12-19 (Linux container session).
   Linux `AppServicesTests` (fake keyring on a private bus, restart script) and `OpenboxTests.WindowStack...`.
   Deviation: an interceptor that stops propagation in Rust still runs the first key listener (it checks after calling);
   the port runs none.
-  ⬜ still missing, core: thermal/power/sleep notifications, schemas for actions, `drop_image`; window: `visibility`/`observe_window_visibility`,
-  `observe_window_display`, `set_window_edited`, `set_app_id`, `set_background_appearance`,
-  `show_character_palette`, virtual keyboard, `capture_pointer/release_pointer`, `on_action_when`,
-  `bindings_for_action*`, `available_actions`, `request_autoscroll`, `transact`, `paint_layer`,
-  `paint_strikethrough`, `render_to_image`, `pixel_snap*`, `insets/inner_window_bounds`, native tabs (macOS); elements: scroll handles/anchors (`ScrollHandle`, `scroll_to_item`, `anchor_scroll`), keyboard
+  ✅ Window (`Window.Platform.cs`, `Platform.WindowServices.cs`): `Visibility`/`IsVisible` + `ObserveWindowVisibility`
+  (also on `Context`; only changes are reported), `ObserveWindowDisplay` (also on `Context`), `SetWindowEdited`,
+  `SetAppId`, `BackgroundAppearance`/`SetBackgroundAppearance`, `ShowCharacterPalette`, `InnerWindowBounds`, `Insets`
+  (`WindowInsets`), `CapturePointer/ReleasePointer/CapturedHitbox` (the captured hitbox counts as hovered; released on
+  mouse up), `OnActionWhen`, `BindingsForAction`, `BindingsForActionIn(action, focus)`, `BindingsForActionInContext`,
+  `HighestPrecedenceBindingForActionIn/InContext` (`Keymap.BindingsForActionInContext`: the winner for the binding's
+  keystrokes must have an equal action, as Rust; `HighestPrecedenceBindingFor` now uses the same rule), `AvailableActions`
+  (registered actions built without parameters, focus path then app-level), `Transact` (rolls back hitboxes,
+  deferred draws and accessibility nodes; element state and text layouts are kept for the retry), `RequestAutoscroll`/
+  `TakeAutoscroll` (`List` prepaints in a transaction and retries at the offset that reveals the requesting item, as
+  list.rs), `PaintLayer`, `PixelSnap(double)`, `PixelSnapBounds` (`PixelSnap(Pixels)`/`PixelSnapPoint` and
+  `PaintStrikethrough` already existed), `RenderToImage` (`BgraImage`; software renderer on X11/Wayland/headless,
+  `TestWindow.HeadlessRenderer` in tests). Linux: X11 visibility from map state, `_NET_WM_STATE_HIDDEN` and
+  `VisibilityNotify`, `SetAppId` (WM_CLASS), `SetBackgroundAppearance` (clear color; the visual is chosen at creation, as
+  Rust), `InnerWindowBounds` minus `_GTK_FRAME_EXTENTS`; X11 never reports display changes (as Rust). Wayland binds
+  xdg-shell v6 for the `suspended` state (visibility), `SetAppId`, `SetBackgroundAppearance` (opaque region, buffer format,
+  blur added/removed), display changes when the primary output (largest scale entered) changes. Tests:
+  `WindowPlatformApiTests`, Linux `WindowStateTests.MinimizingAndCovering...`, `WindowPropertyTests` (set_app_id),
+  Wayland `WaylandSwayTests` (background appearance, display).
+  ⬜ still missing, core: thermal/power/sleep notifications, schemas for actions, `drop_image`; window: virtual keyboard,
+  native tabs (macOS); elements: scroll handles/anchors (`ScrollHandle`, `scroll_to_item`, `anchor_scroll`), keyboard
   activation (Enter/Space clicks the focused element), `on_aux_click`, `on_drag_move`, `on_file_drop_exit`,
   `block_mouse_except_scroll`, `text_ellipsis_middle`, `with_dynamic_prepaint_order`, pressure/touch/back
-  gestures, `debug`/`debug_below`. Most window items need platform-window methods.
+  gestures, `debug`/`debug_below`.
 - ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Complex-UI test bed: Zed's `ui` crate was considered but is GPL-3.0-or-later (removed from `.references` pending
   the owner's decision). Don't fetch or port it without that decision.

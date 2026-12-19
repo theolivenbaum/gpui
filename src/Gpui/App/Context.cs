@@ -158,6 +158,17 @@ public sealed class Context<T> : AppContextBase where T : class
     public Subscription ObserveWindowAppearance(Window window, Action<T, Window, Context<T>> callback) =>
         window.ObserveWindowAppearanceCore(WindowCallback(callback));
 
+    /// <summary>Calls <paramref name="callback"/> with this entity when <paramref name="window"/>'s visibility changes (GPUI's <c>observe_window_visibility</c>).</summary>
+    public Subscription ObserveWindowVisibility(Window window, Action<T, WindowVisibility, Window, Context<T>> callback)
+    {
+        WeakEntity<T> self = WeakEntity;
+        return window.ObserveWindowVisibilityCore((visibility, w, app) => self.Update(app, (state, cx) => callback(state, visibility, w, cx)));
+    }
+
+    /// <summary>Calls <paramref name="callback"/> with this entity when <paramref name="window"/> moves to another display (GPUI's <c>observe_window_display</c>).</summary>
+    public Subscription ObserveWindowDisplay(Window window, Action<T, Window, Context<T>> callback) =>
+        window.ObserveWindowDisplayCore(WindowCallback(callback));
+
     // The observer goes away with the entity, like GPUI's window observers on a Context.
     private Func<Window, App, bool> WindowCallback(Action<T, Window, Context<T>> callback)
     {

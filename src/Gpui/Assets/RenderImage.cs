@@ -215,3 +215,20 @@ public abstract record ImageSource
         }
     }
 }
+
+/// <summary>Tightly packed, straight-alpha BGRA8 pixels in top-to-bottom row order (Rust's <c>BgraImage</c>).</summary>
+public sealed class BgraImage(Size<DevicePixels> size, byte[] pixels)
+{
+    /// <summary>Dimensions in device pixels.</summary>
+    public Size<DevicePixels> Size { get; } = size;
+
+    /// <summary>The BGRA8 bytes, row-major.</summary>
+    public byte[] Bytes { get; } = pixels;
+
+    /// <summary>The pixel at (<paramref name="x"/>, <paramref name="y"/>) as (B, G, R, A).</summary>
+    public (byte B, byte G, byte R, byte A) Pixel(int x, int y)
+    {
+        int i = ((y * Size.Width.Value) + x) * 4;
+        return (Bytes[i], Bytes[i + 1], Bytes[i + 2], Bytes[i + 3]);
+    }
+}

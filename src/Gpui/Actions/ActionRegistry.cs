@@ -105,6 +105,7 @@ internal sealed class LoadedActions
     private readonly Dictionary<string, ActionRegistration> _byName = [];
     private readonly Dictionary<string, string> _deprecatedAliases = [];
     private readonly List<string> _allNames = [];
+    private readonly Dictionary<Type, string> _namesByType = [];
 
     public LoadedActions()
     {
@@ -119,6 +120,24 @@ internal sealed class LoadedActions
                 _allNames.Add(alias);
             }
             _allNames.Add(registration.Name);
+            _namesByType[registration.ActionType] = registration.Name;
+        }
+    }
+
+    /// <summary>The action of <paramref name="type"/> built with no parameters, or null when unregistered or it needs some.</summary>
+    public IAction? TryBuildType(Type type)
+    {
+        if (!_namesByType.TryGetValue(type, out string? name))
+        {
+            return null;
+        }
+        try
+        {
+            return Build(name, null);
+        }
+        catch (ActionBuildException)
+        {
+            return null;
         }
     }
 

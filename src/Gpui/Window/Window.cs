@@ -278,6 +278,7 @@ public sealed partial class Window : IDisposable
         ScaleFactor = PlatformWindow.ScaleFactor;
         ViewportSize = PlatformWindow.ContentSize;
         _nextFrame.Clear();
+        _requestedAutoscroll = null;
         // Hitbox ids keep increasing across frames: reused cached output keeps its hitboxes' ids.
         _drawGeneration++;
         _refreshing = _refreshRequested;
@@ -661,7 +662,8 @@ public sealed partial class Window : IDisposable
         return hitbox;
     }
 
-    internal bool IsHitboxHovered(HitboxId id) => CurrentFrameForQueries.HitTest.Hovered(id);
+    // The hitbox that captured the pointer counts as hovered wherever the pointer is (Rust's HitboxId::is_hovered).
+    internal bool IsHitboxHovered(HitboxId id) => _capturedHitbox == id || CurrentFrameForQueries.HitTest.Hovered(id);
 
     internal bool IsHitboxHoveredForScroll(HitboxId id) => CurrentFrameForQueries.HitTest.HoveredForScroll(id);
 

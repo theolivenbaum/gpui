@@ -178,6 +178,9 @@ public sealed class HeadlessWindow(WindowParams options) : IPlatformWindow
 
     public void SavePng(string path) => PngWriter.Write(path, Framebuffer);
 
+    public BgraImage RenderToImage(Scene scene) =>
+        _renderer.RenderToImage(scene, new Size<DevicePixels>((int)MathF.Round(_bounds.Size.Width.Value * ScaleFactor), (int)MathF.Round(_bounds.Size.Height.Value * ScaleFactor)));
+
     public void SetInputHandler(IPlatformInputHandler? handler)
     {
     }

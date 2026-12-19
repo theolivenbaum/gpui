@@ -79,6 +79,27 @@ internal sealed class A11yFrameTree
     /// <summary>Adds a node as the last child of <see cref="Current"/> without opening it.</summary>
     public A11yNode? PushLeaf(A11yNodeId id, Role role) => Add(id, role);
 
+    /// <summary>
+    /// Drops the nodes pushed after the first <paramref name="count"/> and closes the ones opened past
+    /// <paramref name="depth"/>: what a rolled-back prepaint transaction added (Rust's <c>A11yCheckpoint</c> rollback).
+    /// </summary>
+    public void Truncate(int count, int depth)
+    {
+        for (int i = _nodes.Count - 1; i >= count; i--)
+        {
+            A11yNode node = _nodes[i];
+            if (node.ParentIndex >= 0 && node.ParentIndex < count)
+            {
+                _nodes[node.ParentIndex].ChildList.Remove(node.Id);
+            }
+            _indexOf.Remove(node.Id);
+            node.Reset();
+            _pool.Push(node);
+        }
+        _nodes.RemoveRange(count, _nodes.Count - count);
+        _stack.RemoveRange(depth, _stack.Count - depth);
+    }
+
     /// <summary>Closes the innermost node opened with <see cref="Push"/>.</summary>
     public void Pop()
     {

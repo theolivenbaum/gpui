@@ -154,6 +154,12 @@ public sealed class PlatformWindowCallbacks
     public Action? Close;
     public Action? AppearanceChanged;
 
+    /// <summary>The window became visible or hidden (Rust's <c>on_visibility_change</c>); read <see cref="IPlatformWindow.Visibility"/>.</summary>
+    public Action<WindowVisibility>? VisibilityChange;
+
+    /// <summary>The window moved to another display, or its display changed (Rust's <c>on_display_changed</c>).</summary>
+    public Action? DisplayChanged;
+
     /// <summary>Which window control (drag area, close, maximize, minimize) the app drew under the mouse, for native hit testing.</summary>
     public Func<WindowControlArea?>? HitTestWindowControl;
 }

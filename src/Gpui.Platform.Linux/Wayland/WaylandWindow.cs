@@ -55,8 +55,8 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     private CursorStyle _cursor = CursorStyle.Arrow;
     private IPlatformInputHandler? _inputHandler;
     private WaylandVulkanPresenter? _vulkan;
-    private readonly string? _appId;
-    private readonly WindowBackgroundAppearance _background;
+    private string? _appId;
+    private WindowBackgroundAppearance _background;
     private nint _kdeBlur;
     private nint _backgroundEffect;
     private Size<Pixels> _blurSize;
@@ -516,8 +516,25 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     /// </summary>
     private void UpdateBlur()
     {
-        if (_background != WindowBackgroundAppearance.Blurred || _disposed)
+        if (_disposed)
         {
+            return;
+        }
+        if (_background != WindowBackgroundAppearance.Blurred)
+        {
+            // No longer blurred: drop the blur (Rust's update_window).
+            if (_backgroundEffect != 0)
+            {
+                Proxy.Destroy(_backgroundEffect, Op.BackgroundEffectSurfaceDestroy);
+                _backgroundEffect = 0;
+                _blurSize = default;
+            }
+            else if (_platform.KdeBlurManager != 0 && _kdeBlur != 0)
+            {
+                Proxy.Send(_platform.KdeBlurManager, Op.KdeBlurManagerUnset, WlArgument.Ptr(_surface));
+                Proxy.Destroy(_kdeBlur, Op.KdeBlurRelease);
+                _kdeBlur = 0;
+            }
             return;
         }
         if (_platform.BackgroundEffectManager != 0)
@@ -543,6 +560,40 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             Proxy.Send(_kdeBlur, Op.KdeBlurCommit);
         }
     }
+
+    public WindowBackgroundAppearance BackgroundAppearance => _background;
+
+    /// <summary>
+    /// Changes the background (Rust's <c>set_background_appearance</c>): the buffer format and opaque region follow
+    /// <see cref="IsTransparent"/>, and the blur is added or removed.
+    /// </summary>
+    public void SetBackgroundAppearance(WindowBackgroundAppearance appearance)
+    {
+        if (_background == appearance)
+        {
+            return;
+        }
+        _background = appearance;
+        UpdateGeometry();
+        _blurSize = default;
+        UpdateBlur();
+        RequestFrame();
+    }
+
+    /// <summary>Sets the toplevel's app id (Rust's <c>set_app_id</c>).</summary>
+    public void SetAppId(string appId)
+    {
+        if (_toplevel != 0)
+        {
+            Proxy.SendString(_toplevel, Op.XdgToplevelSetAppId, appId);
+        }
+        _appId = appId;
+    }
+
+    /// <summary>Hidden while the toplevel has the <c>suspended</c> state (xdg-shell v6), as in Rust.</summary>
+    public WindowVisibility Visibility { get; private set; } = WindowVisibility.Visible;
+
+    private WindowVisibility _pendingVisibility = WindowVisibility.Visible;
 
     public void Minimize()
     {
@@ -793,6 +844,11 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         }
     }
 
+    /// <summary>Renders <paramref name="scene"/> with the software renderer offscreen (Rust's <c>render_to_image</c>).</summary>
+    public BgraImage RenderToImage(Scene scene) => _vulkan is not null
+        ? throw new NotSupportedException("render_to_image needs the software renderer (the scene's sprites live in the Vulkan atlas)")
+        : _renderer.RenderToImage(scene, new Size<DevicePixels>(Math.Max(1, (int)MathF.Round(_size.Width.Value * ScaleFactor)), Math.Max(1, (int)MathF.Round(_size.Height.Value * ScaleFactor))));
+
     public void Draw(Scene scene)
     {
         if (!Configured || _disposed)
@@ -992,7 +1048,7 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
 
     internal void OnToplevelConfigure(int width, int height, ReadOnlySpan<uint> states)
     {
-        bool maximized = false, fullscreen = false, activated = false;
+        bool maximized = false, fullscreen = false, activated = false, suspended = false;
         bool left = false, right = false, top = false, bottom = false;
         foreach (uint state in states)
         {
@@ -1005,9 +1061,11 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
                 case 6: right = true; break;
                 case 7: top = true; break;
                 case 8: bottom = true; break;
+                case 9: suspended = true; break;
                 default: break;
             }
         }
+        _pendingVisibility = suspended ? WindowVisibility.Hidden : WindowVisibility.Visible;
         _pendingTiling = maximized || fullscreen ? Tiling.Tiled : new Tiling(top, left, right, bottom);
         _pendingConfigure = (width, height, maximized, fullscreen, activated);
     }
@@ -1024,6 +1082,11 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
         _maximized = maximized;
         _fullscreen = fullscreen;
         _tiling = _pendingTiling;
+        if (_pendingVisibility != Visibility)
+        {
+            Visibility = _pendingVisibility;
+            _platform.Enqueue(new PendingEvent(this, PendingEventKind.VisibilityChanged));
+        }
         Size<Pixels> size;
         if (maximized || fullscreen)
         {
@@ -1169,12 +1232,41 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
     {
         _outputs.Add(output);
         UpdateScale();
+        UpdateDisplay();
     }
 
     internal void OnSurfaceLeave(nint output)
     {
         _outputs.Remove(output);
         UpdateScale();
+        UpdateDisplay();
+    }
+
+    /// <summary>The output the window is on: of those it entered, the one with the largest scale (Rust's <c>primary_output_scale</c>).</summary>
+    internal nint DisplayOutput { get; private set; }
+
+    /// <summary>
+    /// Picks the window's display among the entered outputs, keeping the current one unless another has a larger scale,
+    /// and keeping the one the surface last left while it is on no output; reports a change (Rust's display_changed).
+    /// </summary>
+    private void UpdateDisplay()
+    {
+        nint previous = DisplayOutput;
+        WaylandOutput? current = _outputs.Count == 0 || _outputs.Contains(previous)
+            ? _platform.Outputs.FirstOrDefault(o => o.ProxyHandle == previous)
+            : null;
+        foreach (WaylandOutput output in _platform.Outputs)
+        {
+            if (_outputs.Contains(output.ProxyHandle) && (current is null || output.Scale > current.Scale))
+            {
+                current = output;
+            }
+        }
+        DisplayOutput = current?.ProxyHandle ?? 0;
+        if (DisplayOutput != previous)
+        {
+            _platform.Enqueue(new PendingEvent(this, PendingEventKind.DisplayChanged));
+        }
     }
 
     internal void OnPreferredBufferScale(int scale)

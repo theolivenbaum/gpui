@@ -77,6 +77,29 @@ public sealed class WindowStateTests(XvfbFixture fixture) : IClassFixture<XvfbFi
     }
 
     [Fact]
+    public void MinimizingAndCoveringHideTheWindow()
+    {
+        // Rust's X11 visibility: mapped, not _NET_WM_STATE_HIDDEN and not fully obscured (no compositor here).
+        Server.RequireDisplay();
+        using var wm = new MiniWindowManager(Server);
+        using X11TestApp app = X11TestApp.Start(Server);
+        var window = app.OpenWindow(() => new FillView(0x335577), At(10, 10, 200, 150));
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<WindowVisibility>();
+        app.Invoke(a => window.Window(a).ObserveWindowVisibility((v, _, _) => seen.Enqueue(v)).Detach());
+        app.WaitUntil(a => window.Window(a).IsVisible, "the mapped window is visible");
+
+        using var x = new XClient(Server.Display!);
+        nuint cover = x.CreateWindow(0, 0, 400, 400, 0x000000);
+        app.WaitUntil(a => !window.Window(a).IsVisible, "a window on top hides it");
+        x.Destroy(cover);
+        app.WaitUntil(a => window.Window(a).IsVisible, "uncovering shows it again");
+
+        app.Invoke(a => window.Window(a).Minimize());
+        app.WaitUntil(a => window.Window(a).Visibility == WindowVisibility.Hidden, "minimizing hides it");
+        Assert.Equal([WindowVisibility.Hidden, WindowVisibility.Visible, WindowVisibility.Hidden], seen);
+    }
+
+    [Fact]
     public void ActivateAsksTheWmToFocus()
     {
         Server.RequireDisplay();
@@ -122,6 +145,9 @@ public sealed class WindowPropertyTests(XvfbFixture fixture) : IClassFixture<Xvf
 
         app.Invoke(a => window.Window(a).SetTitle("renamed"));
         X11TestApp.Poll(() => x.StringProperty(xw, "_NET_WM_NAME") == "renamed", "the title changed");
+
+        app.Invoke(a => window.Window(a).SetAppId("dev.gpui.other"));
+        X11TestApp.Poll(() => x.StringProperty(xw, "WM_CLASS") == "dev.gpui.other\0dev.gpui.other\0", "set_app_id rewrote WM_CLASS");
     }
 
     [Fact]

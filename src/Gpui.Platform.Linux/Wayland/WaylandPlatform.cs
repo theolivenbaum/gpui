@@ -19,6 +19,12 @@ internal enum PendingEventKind : byte
 
     /// <summary>The compositor closed the surface (a layer surface's <c>closed</c>): it closes without asking.</summary>
     Closed,
+
+    /// <summary>The toplevel's <c>suspended</c> state changed.</summary>
+    VisibilityChanged,
+
+    /// <summary>The surface's display (its primary output) changed.</summary>
+    DisplayChanged,
 }
 
 /// <summary>Work recorded by a protocol listener, delivered to GPUI once dispatch has returned.</summary>
@@ -687,6 +693,12 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
                     break;
                 case PendingEventKind.Closed:
                     window.Callbacks.Close?.Invoke();
+                    break;
+                case PendingEventKind.VisibilityChanged:
+                    window.Callbacks.VisibilityChange?.Invoke(window.Visibility);
+                    break;
+                case PendingEventKind.DisplayChanged:
+                    window.Callbacks.DisplayChanged?.Invoke();
                     break;
             }
         }

@@ -83,7 +83,7 @@ internal static unsafe class Protocol
 
     /// <summary>Highest versions the tables describe; we bind <c>min(advertised, this)</c>.</summary>
     public const uint CompositorVersion = 6, ShmVersion = 1, SeatVersion = 5, OutputVersion = 4,
-        DataDeviceManagerVersion = 3, XdgWmBaseVersion = 5, DecorationManagerVersion = 1, ViewporterVersion = 1,
+        DataDeviceManagerVersion = 3, XdgWmBaseVersion = 6, DecorationManagerVersion = 1, ViewporterVersion = 1,
         FractionalScaleManagerVersion = 1, PrimarySelectionDeviceManagerVersion = 1, ActivationVersion = 1,
         TextInputManagerVersion = 1, CursorShapeManagerVersion = 1, KdeBlurManagerVersion = 1, BackgroundEffectManagerVersion = 1,
         SystemBellVersion = 1, XdgExporterVersion = 1, PointerGesturesVersion = 1, LayerShellVersion = 5;

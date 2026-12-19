@@ -9,4 +9,46 @@ public sealed partial class TestWindow
 
     /// <summary>The GPUI window this platform window belongs to.</summary>
     public WindowId Id { get; init; }
+
+    public WindowVisibility Visibility { get; private set; } = WindowVisibility.Visible;
+
+    /// <summary>Changes the visibility and tells GPUI, as the platform would.</summary>
+    public void SimulateVisibilityChange(WindowVisibility visibility)
+    {
+        Visibility = visibility;
+        Callbacks.VisibilityChange?.Invoke(visibility);
+    }
+
+    /// <summary>Tells GPUI the window moved to another display, as the platform would.</summary>
+    public void SimulateDisplayChange() => Callbacks.DisplayChanged?.Invoke();
+
+    public WindowBackgroundAppearance BackgroundAppearance { get; private set; } = options.Options.WindowBackground;
+
+    public void SetBackgroundAppearance(WindowBackgroundAppearance appearance) => BackgroundAppearance = appearance;
+
+    public string? AppId { get; private set; } = options.Options.AppId;
+
+    public void SetAppId(string appId) => AppId = appId;
+
+    public bool Edited { get; private set; }
+
+    public void SetEdited(bool edited) => Edited = edited;
+
+    public int CharacterPalettesShown { get; private set; }
+
+    public void ShowCharacterPalette() => CharacterPalettesShown++;
+
+    /// <summary>The insets the test set (zero by default, as on desktops).</summary>
+    public WindowInsets Insets { get; set; }
+
+    /// <summary>
+    /// Renders scenes for <see cref="Window.RenderToImage"/> (Rust's test window <c>HeadlessRenderer</c>), e.g. the
+    /// software renderer; set <see cref="SpriteAtlas"/> to its atlas too.
+    /// </summary>
+    public Func<Scene, Size<DevicePixels>, BgraImage>? HeadlessRenderer { get; set; }
+
+    public BgraImage RenderToImage(Scene scene) =>
+        HeadlessRenderer is { } renderer
+            ? renderer(scene, new Size<DevicePixels>((int)MathF.Round(Bounds.Size.Width.Value * ScaleFactor), (int)MathF.Round(Bounds.Size.Height.Value * ScaleFactor)))
+            : throw new NotSupportedException("render_to_image not available: no HeadlessRenderer configured");
 }
