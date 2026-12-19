@@ -7,6 +7,9 @@ GPU-accelerated UI framework, from Rust to pure C# on **.NET 11**, targeting
 The original Rust sources live in [`.references/gpui`](.references/gpui) and are the
 specification. When behavior is unclear, read the Rust code there, not memory.
 Do not edit anything under `.references/` except to refresh it from upstream.
+`.references/zed` holds Zed's `ui` component library (and the Zed crates it needs) as a
+reference for complex real-world UI. It is **GPL-3.0-or-later**: never port code from it into
+this repository's Apache-2.0 projects (see its README).
 
 The work plan and status live in [TODO.md](TODO.md). Update it in the same commit
 as the work it tracks.
