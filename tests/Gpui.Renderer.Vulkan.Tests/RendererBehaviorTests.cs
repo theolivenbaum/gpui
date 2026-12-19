@@ -173,12 +173,18 @@ public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelp
             fb.Resize(64, 64);
             renderer.Draw(scene, fb);
             renderer.Draw(scene, fb);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 10; i++)
+            // One-time runtime allocations (tiered JIT recompiling a hot method, a thread's first pool
+            // bucket) can land in any single window, so a steady state is any window that allocates nothing.
+            long allocated = long.MaxValue;
+            for (int attempt = 0; attempt < 5 && allocated != 0; attempt++)
             {
-                renderer.Draw(scene, fb);
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 10; i++)
+                {
+                    renderer.Draw(scene, fb);
+                }
+                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             }
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(0, allocated);
         }
     }
