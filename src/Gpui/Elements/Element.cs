@@ -477,6 +477,14 @@ internal sealed class ViewElement : Element
             PaintIndex start = window.CurrentPaintIndex();
             if (_child is { } child)
             {
+                if (state.PaintDraw == window.DrawGeneration)
+                {
+                    // Another element with this global id (the same view shown twice without ids
+                    // telling them apart) painted earlier in this frame. GPUI records both into one
+                    // shared frame record and flattens that record again here, so the earlier
+                    // occurrence's output is painted a second time; reproduce that.
+                    window.RepaintCurrentFrameRange(state.PaintStart, state.PaintEnd);
+                }
                 child.PaintInternal(window, cx);
                 state.PaintOpacity = window.ElementOpacity;
             }

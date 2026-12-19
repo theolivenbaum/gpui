@@ -143,4 +143,27 @@ public class OriginalParityTests
         window.Refresh();
         Assert.Equal(49f, MarkerQuad(window.Scene).Bounds.Size.Height.Value);
     }
+
+    // GPUI's ScrollHandle: an offset set before the first draw scrolls the tracked div, clamped to its
+    // content, and the handle reports the bounds and the largest offset.
+    [Fact]
+    public void ScrollHandleScrollsTheTrackedDiv()
+    {
+        var cx = new TestAppContext(0);
+        var handle = new ScrollHandle();
+        handle.SetOffset(new Point<Pixels>(0, -37.5f));
+        var window = cx.OpenWindow((_, app) => app.New(() => new FnView(() =>
+            Div().WithId("scrolled").Size(Px(48)).OverflowYScroll().TrackScroll(handle)
+                .Children(Enumerable.Range(0, 10).Select(i => (IIntoElement)Div().H(Px(12)).WFull().FlexNone().Bg(Rgb(RowColor(i))))))));
+
+        // Row 3 starts at 36 px; the offset -37.5 snaps half toward zero to -37.
+        Quad row3 = window.Scene.Quads.AsSpan().ToArray().Single(q => q.Background.SolidColor == Rgb(RowColor(3)));
+        Assert.Equal(-1f, row3.Bounds.Origin.Y.Value);
+        Assert.Equal(new Point<Pixels>(0, -37.5f), handle.Offset);
+        Assert.Equal(new Size<Pixels>(0, 120 - 48), handle.MaxOffset);
+
+        handle.SetOffset(new Point<Pixels>(0, -500));
+        window.Refresh();
+        Assert.Equal(new Point<Pixels>(0, -72), handle.Offset);
+    }
 }

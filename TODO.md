@@ -125,6 +125,11 @@ Last updated: 2026-12-19 (Linux container session).
   underlines at baseline + 0.618 × descent, origin/width/stroke snapped, the current wave shader (`fs_underline`:
   amplitude 0.8 × wave thickness); strikethroughs are snapped underline primitives (`paint_strikethrough`).
   Tests: `OriginalParityTests`, `RendererTests.WavyUnderlinesFollowTheOriginalsWave`.
+  ✅ `ScrollHandle` + `Div.TrackScroll` (offset set from outside, clamped at prepaint, `Bounds`/`MaxOffset` reported;
+  the rest of GPUI's `ScrollHandle` — child bounds, `scroll_to_item`, logical top — isn't ported). A cached view
+  shown twice in one frame without distinguishing ids repaints its first occurrence when the second paints, as
+  GPUI's shared frame record does (the original's `opacity_blend` shows it). Tests: `OriginalParityTests`,
+  `CachedViewTests.AViewCachedTwiceInAFramePaintsItsFirstOccurrenceTwice`.
 - ✅ Elements: `Img` (asset/file/`file://`/`RenderImage`/`Image`/custom sources, `ObjectFit`, rounded corners, grayscale,
   loading (200 ms delay)/fallback, animated GIFs via `RequestAnimationFrame`, `RetainAllImageCache` entities) and
   `SvgElement` (`Elements.Svg()`: asset path/file/bytes, text-color tint, `Transformation`), `Window.PaintImage`/`PaintSvg`/

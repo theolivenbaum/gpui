@@ -297,6 +297,13 @@ public sealed partial class Window
     /// <c>reuse_paint</c>). Returns whether a group outside the range that the output styled itself
     /// from is now hovered differently.
     /// </summary>
+    /// <summary>
+    /// Paints the primitives of a range painted earlier in this frame again (only the scene: the
+    /// range's listeners and states are already in the frame). See <see cref="ViewElement"/>.
+    /// </summary>
+    internal void RepaintCurrentFrameRange(in PaintIndex start, in PaintIndex end) =>
+        _nextFrame.Scene.Replay(_nextFrame.Scene, start.SceneOperations, end.SceneOperations);
+
     internal bool ReusePaint(in PaintIndex start, in PaintIndex end, int recordedGroupDepth = 0)
     {
         int groupDelta = _groupHitboxes.Count - recordedGroupDepth;

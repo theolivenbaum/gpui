@@ -216,7 +216,7 @@ public static class PrimitiveScenes
 
     public static SceneSpec OpacityBlend() => SceneSpec.Elements(
         "opacity_blend",
-        "Element opacity and translucent colors over the checkerboard. Rows set the opacity of the element each cell tests. Columns: one accent square; three nested elements each with the row's opacity (the square is the opacity cubed); red, green and blue circles overlapping; a bordered box with a shadow; the text \"Aa\"; an image; and an accent square in a separate view inside an element with the row's opacity, which must look the same as the first column. (Rust draws that view cached; this port has no cached views yet.) Translucent edges must not show dark or light fringes.",
+        "Element opacity and translucent colors over the checkerboard. Rows set the opacity of the element each cell tests. Columns: one accent square; three nested elements each with the row's opacity (the square is the opacity cubed); red, green and blue circles overlapping; a bordered box with a shadow; the text \"Aa\"; an image; and an accent square in a cached view inside an element with the row's opacity, which must look the same as the first column. Translucent edges must not show dark or light fringes.",
         760, 260,
         (palette, app) =>
         {
@@ -237,7 +237,7 @@ public static class PrimitiveScenes
                             .Shadow(new BoxShadow(palette.Shadow, new Point<Pixels>(0, 4), Px(6), Px(0))),
                         Div().Opacity(opacity).TextSize(Px(28)).FontWeight(FontWeight.Semibold).Child("Aa"),
                         Img(icon).Size(Px(48)).ObjectFit(ObjectFit.Contain).Opacity(opacity),
-                        Div().Opacity(opacity).Size(Px(40)).Child(squareView),
+                        Div().Opacity(opacity).Size(Px(40)).Child(squareView.Cached(new StyleRefinement().SizeFull())),
                     ]);
                 });
                 return SceneRoot(palette, "opacity_blend").Child(Grid(palette, new Size<Pixels>(72, 72), columns, rows));
@@ -246,33 +246,42 @@ public static class PrimitiveScenes
 
     public static SceneSpec ContentMasks() => SceneSpec.Elements(
         "content_masks",
-        "Containers that clip their children. Columns: a 40 px box clipping a wider bar; two nested clips offset by 16 px, leaving only their 24 px overlap; a clip whose bounds are fractional; a box with 16 px corner radius clipping stripes (children are clipped to the box's rectangle, so the stripes keep square corners); a container showing rows from the middle, cut at the top and bottom (Rust scrolls it by 37.5 px; this port offsets the rows, as its divs have no scroll handle); text cut at the box's right edge; and a child's shadow cut by the box. The second row draws the same inside an element with opacity 0.6. Nothing may be drawn outside a clipping box.",
+        "Containers that clip their children. Columns: a 40 px box clipping a wider bar; two nested clips offset by 16 px, leaving only their 24 px overlap; a clip whose bounds are fractional; a box with 16 px corner radius clipping stripes (children are clipped to the box's rectangle, so the stripes keep square corners); a container showing rows from the middle, cut at the top and bottom scrolled by 37.5 px; text cut at the box's right edge; and a child's shadow cut by the box. The second row draws the same inside an element with opacity 0.6. Nothing may be drawn outside a clipping box.",
         760, 260,
-        (palette, _) => (_, _) =>
+        (palette, _) =>
         {
-            string[] columns = ["overflow", "nested", "fractional", "rounded", "scrolled", "text", "shadow"];
-            var rows = new[] { 1f, 0.6f }.Select(opacity =>
+            ScrollHandle[] scrollHandles = [new(), new()];
+            foreach (ScrollHandle handle in scrollHandles)
             {
-                Div Frame() => Div().Relative().Size(Px(40)).OverflowHidden().Border1().BorderColor(palette.Border);
-                IIntoElement[] cells =
-                [
-                    Frame().Child(Div().Absolute().Left(Px(-12)).Top(Px(12)).W(Px(64)).H(Px(16)).Bg(palette.Accent)),
-                    Div().Relative().Size(Px(56)).Child(Div().Absolute().Size(Px(40)).OverflowHidden().Child(
-                        Div().Absolute().Left(Px(16)).Top(Px(16)).Size(Px(40)).OverflowHidden().Child(
-                            Div().Absolute().Left(Px(-16)).Top(Px(-16)).Size(Px(80)).Bg(palette.Accent)))),
-                    Div().Relative().Size(Px(48)).Child(Div().Absolute().Left(Px(4.5f)).Top(Px(4.25f)).W(Px(40.25f)).H(Px(40.75f)).OverflowHidden()
-                        .Child(Div().Size(Px(64)).Bg(palette.Accent))),
-                    Div().Size(Px(48)).Rounded(Px(16)).OverflowHidden().Flex().FlexCol()
-                        .Children(Enumerable.Range(0, 6).Select(stripe => (IIntoElement)Div().H(Px(8)).WFull().Bg(stripe % 2 == 0 ? palette.Accent : palette.Text))),
-                    Div().Size(Px(48)).OverflowHidden().Border1().BorderColor(palette.Border).Child(Div().Mt(Px(-37.5f)).Flex().FlexCol()
-                        .Children(Enumerable.Range(0, 10).Select(index => (IIntoElement)Div().H(Px(12)).WFull().FlexNone().Bg(Hsla(index / 10f, 0.7f, 0.5f, 1))))),
-                    Frame().Child(Div().WhitespaceNowrap().TextSize(Px(13)).Child("Clipped text")),
-                    Frame().Flex().ItemsCenter().JustifyCenter().Child(Div().Size(Px(20)).Bg(palette.Accent)
-                        .Shadow(new BoxShadow(palette.Shadow, new Point<Pixels>(8, 8), Px(8), Px(0)))),
-                ];
-                return ($"opacity {F(opacity)}", cells.Select(cell => (IIntoElement)Div().Opacity(opacity).Child(cell)));
-            });
-            return SceneRoot(palette, "content_masks").Child(Grid(palette, new Size<Pixels>(72, 72), columns, rows));
+                handle.SetOffset(new Point<Pixels>(0, -37.5f));
+            }
+            return (_, _) =>
+            {
+                string[] columns = ["overflow", "nested", "fractional", "rounded", "scrolled", "text", "shadow"];
+                var rows = new[] { (Row: 0, Opacity: 1f), (Row: 1, Opacity: 0.6f) }.Select(entry =>
+                {
+                    (int row, float opacity) = entry;
+                    Div Frame() => Div().Relative().Size(Px(40)).OverflowHidden().Border1().BorderColor(palette.Border);
+                    IIntoElement[] cells =
+                    [
+                        Frame().Child(Div().Absolute().Left(Px(-12)).Top(Px(12)).W(Px(64)).H(Px(16)).Bg(palette.Accent)),
+                        Div().Relative().Size(Px(56)).Child(Div().Absolute().Size(Px(40)).OverflowHidden().Child(
+                            Div().Absolute().Left(Px(16)).Top(Px(16)).Size(Px(40)).OverflowHidden().Child(
+                                Div().Absolute().Left(Px(-16)).Top(Px(-16)).Size(Px(80)).Bg(palette.Accent)))),
+                        Div().Relative().Size(Px(48)).Child(Div().Absolute().Left(Px(4.5f)).Top(Px(4.25f)).W(Px(40.25f)).H(Px(40.75f)).OverflowHidden()
+                            .Child(Div().Size(Px(64)).Bg(palette.Accent))),
+                        Div().Size(Px(48)).Rounded(Px(16)).OverflowHidden().Flex().FlexCol()
+                            .Children(Enumerable.Range(0, 6).Select(stripe => (IIntoElement)Div().H(Px(8)).WFull().Bg(stripe % 2 == 0 ? palette.Accent : palette.Text))),
+                        Div().WithId(ElementId.Named("scrolled", (ulong)row)).Size(Px(48)).OverflowYScroll().TrackScroll(scrollHandles[row]).Border1().BorderColor(palette.Border)
+                            .Children(Enumerable.Range(0, 10).Select(index => (IIntoElement)Div().H(Px(12)).WFull().FlexNone().Bg(Hsla(index / 10f, 0.7f, 0.5f, 1)))),
+                        Frame().Child(Div().WhitespaceNowrap().TextSize(Px(13)).Child("Clipped text")),
+                        Frame().Flex().ItemsCenter().JustifyCenter().Child(Div().Size(Px(20)).Bg(palette.Accent)
+                            .Shadow(new BoxShadow(palette.Shadow, new Point<Pixels>(8, 8), Px(8), Px(0)))),
+                    ];
+                    return ($"opacity {F(opacity)}", cells.Select(cell => (IIntoElement)Div().Opacity(opacity).Child(cell)));
+                });
+                return SceneRoot(palette, "content_masks").Child(Grid(palette, new Size<Pixels>(72, 72), columns, rows));
+            };
         });
 
     private enum FillShape

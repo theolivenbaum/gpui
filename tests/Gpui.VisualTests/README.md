@@ -22,6 +22,5 @@ Fonts are Rust's: the bundled IBM Plex Sans, Lilex, Noto Arabic/Hebrew/Devanagar
 (`bash .references/gpui/crates/gpui_visual_tests/fonts/fetch-cjk-font.sh`, which CI runs). Without it,
 scenes with CJK text (`text_scripts`) are skipped.
 
-Differences from Rust: SVG `<text>` isn't rendered; the cached-view cell is a plain view; `paint_quad`
-clamps radii; there is no `MiterClip` join and no font-feature toggling; the scrolled content-mask cell
-offsets its rows; glyphs are rasterized by HarfBuzz.Net instead of swash, so text edges differ slightly.
+Differences from Rust: SVG `<text>` isn't rendered; `paint_quad` clamps radii; there is no `MiterClip`
+join and no font-feature toggling; glyphs are rasterized by HarfBuzz.Net instead of swash, so text edges differ slightly.
