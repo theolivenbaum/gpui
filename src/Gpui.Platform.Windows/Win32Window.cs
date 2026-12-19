@@ -22,9 +22,12 @@ internal sealed unsafe class Win32Window : IPlatformWindow
     private (long Time, MouseButton Button, int Count) _lastClick;
     private CursorStyle _cursor = CursorStyle.Arrow;
 
+    private readonly bool _isMovable;
+
     public Win32Window(Win32Platform platform, WindowParams options)
     {
         _bounds = options.Bounds;
+        _isMovable = options.Options.IsMovable;
         uint dpi = User32.GetDpiForSystem();
         _scale = dpi / 96f;
         var rect = new RECT
@@ -102,6 +105,24 @@ internal sealed unsafe class Win32Window : IPlatformWindow
         User32.SetWindowPos(Hwnd, 0, 0, 0, (int)(size.Width.Value * _scale), (int)(size.Height.Value * _scale), User32.SWP_NOMOVE | User32.SWP_NOZORDER | User32.SWP_NOACTIVATE);
 
     public void SetCursorStyle(CursorStyle style) => _cursor = style;
+
+    /// <summary>Hands the press to the window manager as a caption drag, unless the window isn't movable (Rust's <c>start_window_move</c>).</summary>
+    public void StartWindowMove()
+    {
+        if (!_isMovable)
+        {
+            return;
+        }
+        POINT screen;
+        // SAFETY: screen is a stack POINT the call writes; the window is alive.
+        if (!User32.GetCursorPos(&screen))
+        {
+            return;
+        }
+        User32.ReleaseCapture();
+        nint packed = (nint)(((uint)screen.Y << 16) | (ushort)screen.X);
+        User32.PostMessage(Hwnd, User32.WM_NCLBUTTONDOWN, User32.HTCAPTION, packed);
+    }
 
     private static nint CursorHandle(CursorStyle style) => User32.LoadCursor(0, style switch
     {

@@ -49,6 +49,10 @@ internal static unsafe partial class User32
     [LibraryImport(Lib)] public static partial nint GetClipboardData(uint format);
     [LibraryImport(Lib)] public static partial nint SetClipboardData(uint format, nint mem);
     [LibraryImport(Lib)] public static partial uint GetDoubleClickTime();
+    [LibraryImport(Lib, EntryPoint = "PostMessageW")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool PostMessage(nint hwnd, uint msg, nuint wParam, nint lParam);
+    [LibraryImport(Lib)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetCursorPos(POINT* point);
+    public const uint WM_NCLBUTTONDOWN = 0x00A1;
+    public const nuint HTCAPTION = 2;
     [LibraryImport(Lib)] public static partial int ToUnicode(uint virtualKey, uint scanCode, byte* keyState, char* buffer, int bufferSize, uint flags);
     [LibraryImport(Lib)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetKeyboardState(byte* keyState);
 
@@ -120,6 +124,11 @@ internal struct MSG
 internal struct RECT
 {
     public int Left, Top, Right, Bottom;
+}
+
+internal struct POINT
+{
+    public int X, Y;
 }
 
 [StructLayout(LayoutKind.Sequential)]

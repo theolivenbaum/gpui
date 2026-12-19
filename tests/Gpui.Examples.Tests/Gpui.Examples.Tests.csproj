@@ -34,4 +34,9 @@
     <ProjectReference Include="../../examples/OwnershipPost/OwnershipPost.csproj" />
     <ProjectReference Include="../../examples/OnWindowCloseQuit/OnWindowCloseQuit.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../examples/PathsBench/PathsBench.csproj" />
+    <ProjectReference Include="../../examples/WindowMovable/WindowMovable.csproj" />
+    <ProjectReference Include="../../examples/MousePressure/MousePressure.csproj" />
+  </ItemGroup>
 </Project>

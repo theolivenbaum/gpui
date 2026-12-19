@@ -66,5 +66,8 @@
     <Project Path="examples/MoveEntityBetweenWindows/MoveEntityBetweenWindows.csproj" />
     <Project Path="examples/OwnershipPost/OwnershipPost.csproj" />
     <Project Path="examples/OnWindowCloseQuit/OnWindowCloseQuit.csproj" />
+    <Project Path="examples/PathsBench/PathsBench.csproj" />
+    <Project Path="examples/WindowMovable/WindowMovable.csproj" />
+    <Project Path="examples/MousePressure/MousePressure.csproj" />
   </Folder>
 </Solution>

@@ -80,7 +80,19 @@ public sealed record WindowOptions
     public bool Focus { get; init; } = true;
     public bool Show { get; init; } = true;
     public WindowKind Kind { get; init; } = WindowKind.Normal;
+    /// <summary>
+    /// Whether the user can move the window (Rust's <c>is_movable</c>): on macOS <c>NSWindow.isMovable</c>, on Windows
+    /// the caption hit test, <c>SC_MOVE</c> and <see cref="IPlatformWindow.StartWindowMove"/>. Programmatic moves still
+    /// work. Ignored on Linux, as in Rust.
+    /// </summary>
     public bool IsMovable { get; init; } = true;
+
+    /// <summary>
+    /// Whether the app, rather than AppKit, drags its custom titlebar (Rust's <c>app_owns_titlebar_drag</c>): the
+    /// window moves only through <see cref="Window.StartWindowMove"/>. Independent of <see cref="IsMovable"/>. Only
+    /// has an effect on macOS.
+    /// </summary>
+    public bool AppOwnsTitlebarDrag { get; init; }
     public bool IsResizable { get; init; } = true;
     public bool IsMinimizable { get; init; } = true;
     public DisplayId? DisplayId { get; init; }

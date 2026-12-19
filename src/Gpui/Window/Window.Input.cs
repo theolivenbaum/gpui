@@ -82,6 +82,10 @@ public sealed partial class Window
         }
         switch (input)
         {
+            case MousePressureEvent pressure:
+                // As in Rust, pressure changes don't move the mouse or change the modifiers.
+                DispatchMouseEvent(pressure);
+                break;
             case MouseEvent mouse:
                 MousePosition = mouse.Position;
                 Modifiers = mouse.Modifiers;

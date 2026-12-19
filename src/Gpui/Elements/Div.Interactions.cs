@@ -25,6 +25,7 @@ public partial class Div
     private bool _tabGroup;
     private WindowControlArea? _windowControlArea;
     private List<(DispatchPhase Phase, Action<PinchEvent, Window, App> Handler)>? _pinchListeners;
+    private List<(DispatchPhase Phase, Action<MousePressureEvent, Window, App> Handler)>? _pressureListeners;
 
     private sealed record DragListener(object Value, Func<Point<Pixels>, Window, App, IIntoElement> Render);
 
@@ -44,12 +45,13 @@ public partial class Div
         _tabGroup = false;
         _windowControlArea = null;
         _pinchListeners = null;
+        _pressureListeners = null;
     }
 
     private bool HasExtendedInteractivity =>
         _group is not null || _tooltip is not null || _dragListener is not null || _dropListeners is not null
         || _dragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null || _windowControlArea is not null
-        || _pinchListeners is not null;
+        || _pinchListeners is not null || _pressureListeners is not null;
 
     /// <summary>Whether this div's paint-time style depends on hit testing (and must be recomputed in paint).</summary>
     private bool HasPaintTimeStyles => _groupHoverStyle is not null || _groupActiveStyle is not null || _dragOverStyles is not null;
@@ -225,8 +227,35 @@ public partial class Div
         return this;
     }
 
+    /// <summary>Runs <paramref name="handler"/> when the trackpad pressure changes over this element, in the bubble phase (Rust's <c>on_mouse_pressure</c>).</summary>
+    public Div OnMousePressure(Action<MousePressureEvent, Window, App> handler)
+    {
+        (_pressureListeners ??= []).Add((DispatchPhase.Bubble, handler));
+        return this;
+    }
+
+    /// <summary>Like <see cref="OnMousePressure"/>, in the capture phase (Rust's <c>capture_mouse_pressure</c>); also only while hovered.</summary>
+    public Div CaptureMousePressure(Action<MousePressureEvent, Window, App> handler)
+    {
+        (_pressureListeners ??= []).Add((DispatchPhase.Capture, handler));
+        return this;
+    }
+
     private void RegisterExtendedMouseListeners(Hitbox hitbox, Window window)
     {
+        if (_pressureListeners is { } pressures)
+        {
+            window.OnMouseEvent<MousePressureEvent>((e, phase, w, cx) =>
+            {
+                foreach (var (listenerPhase, handler) in pressures)
+                {
+                    if (phase == listenerPhase && hitbox.IsHovered(w))
+                    {
+                        handler(e, w, cx);
+                    }
+                }
+            });
+        }
         if (_pinchListeners is { } pinches)
         {
             window.OnMouseEvent<PinchEvent>((e, phase, w, cx) =>
