@@ -550,8 +550,12 @@ Last updated: 2026-12-19 (Linux container session).
   fallback with it, as cosmic-text replaces whole clusters, and the fallback is looked up for the first character
   the font lacks (the mark), not the base (`AMissingMarkTakesItsCoveredBaseToTheFallbackFace`; before, the base
   was drawn twice, from both faces).
-- ⬜ Text: fallback-run splitting at the first character the fallback doesn't cover is left-to-right only (cosmic
-  splits per cluster in both directions); color glyph extents (COLR) are not used for line metrics.
+- ✅ Text: fallback runs split per cluster in both directions, as cosmic-text's per-cluster fallback: a right-to-left
+  run keeps the logical suffix (its visually first clusters) its fallback covers and the rest is visited next, and in
+  either direction a character that an earlier fallback in the chain maps ends the run
+  (`RightToLeftFallbackRunsSplitWhereTheFallbackStopsCovering`: alef/bet stay in Noto Sans Hebrew around a DejaVu
+  smiley; before, the smiley drew as .notdef; mutation-checked). n/a on Linux: color glyph extents (COLR) in line
+  metrics (`CosmicTextSystem` takes ascent/descent from the font metrics only, as the port does).
   n/a: SVG color glyphs (swash, GPUI's Linux rasterizer, draws none either).
 - ✅ Subpixel (LCD) text, as GPUI's Linux path: `IPlatformWindow.IsSubpixelRenderingSupported` (+ an opaque background,
   read once per frame: Rust's `can_use_subpixel_rendering`), `App.TextRenderingMode` / the text system's

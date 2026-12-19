@@ -87,6 +87,31 @@ public class TextRenderingTests
         Assert.All(layout.Runs.SelectMany(r => r.Glyphs), g => Assert.NotEqual(0u, g.Id.Value));
     }
 
+    // cosmic-text gives each cluster its own fallback in either direction: in a right-to-left run whose first fallback
+    // face covers only some characters, the rest go on to the next fallback instead of drawing as .notdef.
+    [Fact]
+    public void RightToLeftFallbackRunsSplitWhereTheFallbackStopsCovering()
+    {
+        const string dejavu = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+        string hebrew = Path.Combine(System.AppContext.BaseDirectory, "Fonts", "NotoSansHebrew-Regular.ttf");
+        Assert.SkipUnless(File.Exists(dejavu) && File.Exists(hebrew), "DejaVu Sans or Noto Sans Hebrew is missing");
+        var fonts = new FontCollection();
+        fonts.AddFile(Path.Combine(System.AppContext.BaseDirectory, "Fonts", "IBMPlexSans-Regular.ttf"));
+        fonts.AddFile(hebrew);
+        fonts.AddFile(dejavu);
+        var system = new OpenTypeTextSystem(fonts);
+        FontId plex = system.FontId(FontWithFallbacks("IBM Plex Sans", "Noto Sans Hebrew", "DejaVu Sans"));
+        FontId hebrewId = system.FontId(FontWithFallbacks("Noto Sans Hebrew"));
+        FontId dejavuId = system.FontId(FontWithFallbacks("DejaVu Sans"));
+        // Alef, WHITE SMILING FACE (DejaVu has it, Noto Sans Hebrew doesn't), bet: one right-to-left run.
+        const string text = "\u05D0\u263A\u05D1";
+        LineLayout layout = system.LayoutLine(text, Px(16), [new FontRun(text.Length, plex)]);
+        Assert.All(layout.Runs.SelectMany(r => r.Glyphs), g => Assert.NotEqual(0u, g.Id.Value));
+        // Visual order: bet, the smiley, alef.
+        Assert.Equal([hebrewId, dejavuId, hebrewId], layout.Runs.Select(r => r.FontId));
+        Assert.Equal([2, 1, 0], layout.Runs.SelectMany(r => r.Glyphs).Select(g => g.Index));
+    }
+
     private sealed class Label : IRender<Label>
     {
         public IIntoElement Render(Window window, Context<Label> cx) =>

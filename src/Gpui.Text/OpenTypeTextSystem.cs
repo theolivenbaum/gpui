@@ -662,12 +662,16 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             return false;
         }
-        bool emoji = IsEmojiPresentation(run, 0);
+        // The fallback is chosen for the run's visually first cluster: its logical start in left-to-right runs, its
+        // logical end (the cluster of the glyph at index) in right-to-left ones.
+        int lookup = direction == OT.Direction.LeftToRight ? 0 : Math.Clamp(primary[index].Cluster - clusterStart, 0, run.Length - 1);
+        ReadOnlySpan<char> lookupRun = run[lookup..];
+        bool emoji = IsEmojiPresentation(lookupRun, 0);
         // Look the fallback up for the first character the font lacks (a base it has may precede its missing mark);
         // emoji sequences go by their first code point.
         int codepoint = emoji
-            ? char.IsHighSurrogate(run[0]) && run.Length > 1 ? char.ConvertToUtf32(run[0], run[1]) : run[0]
-            : FirstUncovered(run, Face(segment.Font));
+            ? char.IsHighSurrogate(lookupRun[0]) && lookupRun.Length > 1 ? char.ConvertToUtf32(lookupRun[0], lookupRun[1]) : lookupRun[0]
+            : FirstUncovered(lookupRun, Face(segment.Font));
         FontId? fallback = Fallback(segment.Font, codepoint, emoji);
         if (fallback is not { } fallbackId)
         {
@@ -679,12 +683,41 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             // Keep only the leading clusters the fallback face covers (marks, joiners and variation
             // selectors stay with their base); the rest gets a fallback of its own.
-            int covered = CoveredPrefix(run, face, emoji);
+            int covered = CoveredPrefix(run, face, emoji, 0, segment.Font, fallbackId);
             if (covered > 0 && covered < run.Length)
             {
                 run = run[..covered];
                 consumed = 0;
                 while (index + consumed <= last && primary[index + consumed].Cluster < clusterStart + covered)
+                {
+                    consumed++;
+                }
+            }
+        }
+        else
+        {
+            // Visual order runs from the logical end: keep the longest logical suffix, from a cluster boundary, that the
+            // fallback face covers (cosmic-text splits per cluster in both directions); the rest is visited next.
+            int keep = -1;
+            for (int k = index; k <= last; k++)
+            {
+                int start = primary[k].Cluster - clusterStart;
+                if (start < 0 || start >= run.Length || (k > index && primary[k].Cluster == primary[k - 1].Cluster))
+                {
+                    continue;
+                }
+                if (CoveredPrefix(run[start..], face, emoji, lookup - start, segment.Font, fallbackId) < run.Length - start)
+                {
+                    break;
+                }
+                keep = start;
+            }
+            if (keep > 0)
+            {
+                run = run[keep..];
+                runStart += keep;
+                consumed = 0;
+                while (index + consumed <= last && primary[index + consumed].Cluster >= clusterStart + keep)
                 {
                     consumed++;
                 }
@@ -725,8 +758,13 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         return first;
     }
 
-    /// <summary>The length of the prefix of <paramref name="run"/> whose base characters <paramref name="face"/> maps (and, for emoji, presents in color).</summary>
-    private static int CoveredPrefix(ReadOnlySpan<char> run, FontFace face, bool emoji)
+    /// <summary>
+    /// The length of the prefix of <paramref name="run"/> whose base characters <paramref name="face"/> maps (and, for
+    /// emoji, presents in color). As cosmic-text tries the fallbacks in order for every cluster, a base character that an
+    /// earlier fallback than <paramref name="chosen"/> maps ends the prefix, except the one at <paramref name="exempt"/>
+    /// (the character <paramref name="chosen"/> was looked up for).
+    /// </summary>
+    private int CoveredPrefix(ReadOnlySpan<char> run, FontFace face, bool emoji, int exempt, FontId primary, FontId chosen)
     {
         int i = 0;
         while (i < run.Length)
@@ -738,6 +776,10 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 or System.Globalization.UnicodeCategory.SpacingCombiningMark or System.Globalization.UnicodeCategory.Format
                 || cp is (>= 0xFE00 and <= 0xFE0F) or (>= 0x1F3FB and <= 0x1F3FF) or (>= 0xE0020 and <= 0xE007F));
             if (!attached && (!face.HasGlyph(cp) || (i > 0 && emoji != IsEmojiPresentation(run, i))))
+            {
+                return i;
+            }
+            if (!attached && !emoji && i != exempt && Fallback(primary, cp, emoji: false) is { } preferred && preferred != chosen)
             {
                 return i;
             }
