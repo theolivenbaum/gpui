@@ -154,7 +154,15 @@ public sealed class X11TestApp : IDisposable
         var window = new TestWindow<TView>(this, handle);
         if (options.Show)
         {
-            WaitUntil(a => window.X11(a).FrameCount > 0 && window.X11(a).IsMapped, "the window presented its first frame");
+            try
+            {
+                WaitUntil(a => window.X11(a).FrameCount > 0 && window.X11(a).IsMapped, "the window presented its first frame");
+            }
+            catch (TimeoutException e)
+            {
+                (int frames, bool mapped) = Invoke(a => (window.X11(a).FrameCount, window.X11(a).IsMapped));
+                throw new TimeoutException($"{e.Message} Frames presented: {frames}; mapped: {mapped}.", e);
+            }
         }
         return window;
     }

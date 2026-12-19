@@ -30,6 +30,29 @@ public sealed class OpenboxFixture : IDisposable
         openbox.BeginErrorReadLine();
         using var x = new XClient(server.Display);
         X11TestApp.Poll(() => x.AtomProperty(x.Root, "_NET_SUPPORTING_WM_CHECK").Length > 0, "openbox manages the screen", TimeSpan.FromSeconds(20));
+        // Openbox sets _NET_SUPPORTING_WM_CHECK before it has finished starting up, and a window mapped in
+        // that gap is never managed (the first test's window then never presented a frame). Map probe
+        // windows until Openbox frames one: from then on it is in its event loop.
+        DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+        while (true)
+        {
+            nuint probe = x.CreateWindow(0, 0, 50, 50, 0x000000);
+            bool managed = false;
+            try
+            {
+                X11TestApp.Poll(() => x.CardinalProperty(probe, "_NET_FRAME_EXTENTS").Length > 0, "openbox frames a probe window", TimeSpan.FromMilliseconds(500));
+                managed = true;
+            }
+            catch (TimeoutException) when (DateTime.UtcNow < deadline)
+            {
+            }
+            x.Destroy(probe);
+            x.Sync();
+            if (managed)
+            {
+                break;
+            }
+        }
         return (server, openbox, null);
     }
 
