@@ -94,6 +94,17 @@ public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelp
     }
 
     [Fact]
+    public void UntransformedSpritesWithLargerTilesScaleDown()
+    {
+        // SVG masks rasterize at 2×: a 24 px tile drawn into 12 px bounds must shrink, not draw 1:1.
+        _compare.AssertMatches(nameof(UntransformedSpritesWithLargerTilesScaleDown), 48, 32, (s, atlas) =>
+        {
+            AtlasTile ring = atlas.GetOrInsertWith(AtlasKey.ForSvg(4, new(new(24), new(24))), _ => PixelParityTests.RingCoverage(24))!.Value;
+            s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(4, 4, 12, 12), ContentMask = Mask(48, 32), Color = Rgb(0x000000), Transformation = TransformationMatrix.Unit });
+        }, tolerance: 3, maxDifferingFraction: 0);
+    }
+
+    [Fact]
     public void EvictedAtlasTexturesAreSkippedNotSampled()
     {
         fixture.Require();

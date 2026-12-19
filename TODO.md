@@ -47,7 +47,7 @@ Last updated: 2026-12-19 (Linux container session).
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP → premultiplied BGRA, SIMD conversions) | 🟡 WebP ⬜ |
 | `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA) | 🟡 text/filters/patterns ⬜ |
-| `gpui_visual_tests` | — | ⬜ |
+| `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
 | `bench_metrics` | — | ⬜ (use BenchmarkDotNet) |
 
 ## Core (`src/Gpui`) — what exists and what's missing
@@ -202,6 +202,8 @@ Last updated: 2026-12-19 (Linux container session).
   - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer; surfaces (video) primitive.
   - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer). sRGB swapchain formats are not handled
     specially (UNORM preferred; blending happens in sRGB-encoded space like GPUI).
+  - ✅ Fixed: untransformed monochrome sprites whose tile size differs from their bounds (2× SVG masks) were drawn
+    1:1 instead of scaled (`UntransformedSpritesWithLargerTilesScaleDown`, found by the visual tests).
   - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
 - ⬜ GPU: D3D11 (Windows) via COM, Metal (macOS) via objc; port the HLSL/MSL shaders from `.references`.
 
@@ -257,7 +259,14 @@ Last updated: 2026-12-19 (Linux container session).
 ## Infrastructure
 - ⬜ CI for the .NET port (Linux/Windows/macOS matrix running build + tests + headless screenshot). The original Rust workflows
   are disabled (`*.yml.disabled`).
-- ⬜ Visual regression tests: port scenes from `crates/gpui_visual_tests` and compare PNGs from the headless platform.
+- ✅ Visual regression tests (`tests/Gpui.VisualTests`, see its README): every scene of `gpui_visual_tests` on the test
+  platform with the bundled fonts, software-rendered and compared with `References/*.png` (±2 per channel);
+  `GPUI_UPDATE_VISUAL_REFERENCES=1` rewrites them. Each scene is also Vulkan-rendered (lavapipe) and compared with
+  the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
+  invariants (only "render twice → identical"), the comparison site. Known differences the references record:
+  Arabic paragraph wrapping (RTL wrap bug, see Text), CJK as `.notdef` (no Noto CJK), no SVG `<text>`,
+  no color glyphs, no font-feature toggling, completions popover detail text wrapping in `kitchen_sink`.
+  ⬜ Fix the Vulkan slash-pattern decode precision (`patterns` differs from software by up to 26 levels).
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Remaining gaps to close:
   `frame/labels_200` is 2.8× Rust (per-glyph paint, text measure during layout), `layout/flex_grid` 1.5×,
   glyph rasterization 1.4×.
