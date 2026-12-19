@@ -20,8 +20,8 @@ public static class OriginalBudgets
         ["layout@1x-light"] = 0.26,
         ["lists_scrolled@1x-light"] = 0.49, // glyph rasterization
         ["opacity_blend@1x-light"] = 0.26,
-        ["path_geometry@1x-light"] = 0.24,
-        ["paths@1x-light"] = 0.54, // path antialiasing (wgpu MSAA vs coverage accumulation)
+        ["path_geometry@1x-light"] = 0.16, // dash ends (tiny-skia measures dashes on a coarser flattening)
+        ["paths@1x-light"] = 0.16, // dash ends and miter tips
         ["patterns@1x-light"] = 0.14,
         ["quad_borders@1x-light"] = 0.14,
         ["quad_corners@1x-light"] = 0.08,

@@ -12,6 +12,8 @@ public enum StrokeLineCap : byte
 public enum StrokeLineJoin : byte
 {
     Miter,
+    /// <summary>A miter that, past the miter limit, is cut off at the limit instead of beveled (SVG 2's <c>miter-clip</c>).</summary>
+    MiterClip,
     Round,
     Bevel,
 }
@@ -158,6 +160,27 @@ internal static class Stroker
                 if (sinHalf > 1e-6f && 1 / sinHalf <= style.MiterLimit)
                 {
                     wedge.Add(p + (Vector2.Normalize(n0 + n1) * (hw / sinHalf)));
+                }
+                break;
+            }
+            case StrokeLineJoin.MiterClip:
+            {
+                float sinHalf = MathF.Sqrt(MathF.Max(0, (1 + dot) / 2));
+                if (sinHalf > 1e-6f && 1 / sinHalf <= style.MiterLimit)
+                {
+                    wedge.Add(p + (Vector2.Normalize(n0 + n1) * (hw / sinHalf)));
+                    break;
+                }
+                // tiny-skia's miter_clip_joiner: cut the miter by the line perpendicular to its
+                // bisector at miterLimit × half width from the corner.
+                Vector2 bisector = n0 + n1;
+                Vector2 m = bisector.LengthSquared() > 1e-12f * hw * hw ? Vector2.Normalize(bisector) : d0;
+                float limit = style.MiterLimit * hw;
+                float along0 = Vector2.Dot(d0, m), along1 = -Vector2.Dot(d1, m);
+                if (along0 > 1e-6f && along1 > 1e-6f)
+                {
+                    wedge.Add(p + n0 + (d0 * ((limit - Vector2.Dot(n0, m)) / along0)));
+                    wedge.Add(p + n1 - (d1 * ((limit - Vector2.Dot(n1, m)) / along1)));
                 }
                 break;
             }

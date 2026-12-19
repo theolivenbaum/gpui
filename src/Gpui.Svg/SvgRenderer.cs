@@ -132,7 +132,14 @@ internal sealed record RenderState
                     s = s with { LineCap = value switch { "round" => StrokeLineCap.Round, "square" => StrokeLineCap.Square, _ => StrokeLineCap.Butt } };
                     break;
                 case "stroke-linejoin":
-                    s = s with { LineJoin = value switch { "round" => StrokeLineJoin.Round, "bevel" => StrokeLineJoin.Bevel, _ => StrokeLineJoin.Miter } };
+                    s = value switch
+                    {
+                        "miter" => s with { LineJoin = StrokeLineJoin.Miter },
+                        "miter-clip" => s with { LineJoin = StrokeLineJoin.MiterClip },
+                        "round" => s with { LineJoin = StrokeLineJoin.Round },
+                        "bevel" => s with { LineJoin = StrokeLineJoin.Bevel },
+                        _ => s, // usvg ignores unknown values (inherits)
+                    };
                     break;
                 case "stroke-miterlimit" when float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float m) && m >= 1:
                     s = s with { MiterLimit = m };
