@@ -59,6 +59,18 @@ public static partial class StyledExtensions
     public static T FlexShrink<T>(this T s) where T : IStyled { s.Style.FlexShrink = 1; return s; }
     public static T FlexShrink0<T>(this T s) where T : IStyled { s.Style.FlexShrink = 0; return s; }
     public static T FlexBasis<T>(this T s, Length basis) where T : IStyled { s.Style.FlexBasis = basis; return s; }
+    public static T FlexGrow0<T>(this T s) where T : IStyled { s.Style.FlexGrow = 0; return s; }
+    public static T FlexGrow1<T>(this T s) where T : IStyled { s.Style.FlexGrow = 1; return s; }
+    public static T FlexShrink1<T>(this T s) where T : IStyled { s.Style.FlexShrink = 1; return s; }
+    /// <summary>GPUI's <c>flex_nowrap</c> (same as <see cref="FlexNoWrap"/>).</summary>
+    public static T FlexNowrap<T>(this T s) where T : IStyled { s.Style.FlexWrap = Gpui.FlexWrap.NoWrap; return s; }
+    public static T SelfFlexStart<T>(this T s) where T : IStyled { s.Style.AlignSelf = AlignItems.FlexStart; return s; }
+    public static T SelfFlexEnd<T>(this T s) where T : IStyled { s.Style.AlignSelf = AlignItems.FlexEnd; return s; }
+    public static T SelfBaseline<T>(this T s) where T : IStyled { s.Style.AlignSelf = AlignItems.Baseline; return s; }
+    /// <summary>Clears <c>align-content</c> back to the layout default (GPUI's <c>content_normal</c>).</summary>
+    public static T ContentNormal<T>(this T s) where T : IStyled { s.Style.AlignContent = null; return s; }
+    public static T ScrollbarWidth<T>(this T s, AbsoluteLength width) where T : IStyled { s.Style.ScrollbarWidth = width; return s; }
+    public static T TextAlign<T>(this T s, TextAlign align) where T : IStyled { s.Style.TextMut.TextAlign = align; return s; }
 
     public static T ItemsStart<T>(this T s) where T : IStyled { s.Style.AlignItems = AlignItems.FlexStart; return s; }
     public static T ItemsEnd<T>(this T s) where T : IStyled { s.Style.AlignItems = AlignItems.FlexEnd; return s; }
@@ -183,9 +195,9 @@ public static partial class StyledExtensions
     public static T TextEllipsis<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = Gpui.TextOverflow.Truncate(); return s; }
     public static T TextEllipsisStart<T>(this T s) where T : IStyled { s.Style.TextMut.TextOverflow = Gpui.TextOverflow.TruncateStart(); return s; }
     public static T Truncate<T>(this T s) where T : IStyled => s.OverflowHidden().WhitespaceNowrap().TextEllipsis();
-    public static T TextLeft<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = TextAlign.Left; return s; }
-    public static T TextCenter<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = TextAlign.Center; return s; }
-    public static T TextRight<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = TextAlign.Right; return s; }
+    public static T TextLeft<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = Gpui.TextAlign.Left; return s; }
+    public static T TextCenter<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = Gpui.TextAlign.Center; return s; }
+    public static T TextRight<T>(this T s) where T : IStyled { s.Style.TextMut.TextAlign = Gpui.TextAlign.Right; return s; }
     public static T LineClamp<T>(this T s, int lines) where T : IStyled { s.Style.TextMut.LineClamp = lines; return s; }
 
     /// <summary>Applies a reusable styling function, like GPUI's <c>.styled(f)</c>.</summary>

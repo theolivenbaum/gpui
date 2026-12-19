@@ -30,26 +30,45 @@ public sealed partial class Window
             ViewportSize = size;
             ScaleFactor = scale;
             Refresh();
+            NotifyObservers(_boundsObservers);
         };
+        callbacks.Moved = () => NotifyObservers(_boundsObservers);
         callbacks.ActiveStatusChange = active =>
         {
             IsActive = active;
             Refresh();
+            NotifyObservers(_activationObservers);
         };
         callbacks.HoverStatusChange = _ => Invalidate();
-        callbacks.ShouldClose = () => true;
+        callbacks.ShouldClose = ShouldClose;
         callbacks.Close = () => _app.Updating(() => _app.RemoveWindow(Id));
-        callbacks.AppearanceChanged = Refresh;
+        callbacks.AppearanceChanged = () =>
+        {
+            Refresh();
+            NotifyObservers(_appearanceObservers);
+        };
         callbacks.HitTestWindowControl = () => WindowControlAreaAt(PlatformWindow.MousePosition);
     }
 
     /// <summary>Stops the current event from reaching further listeners.</summary>
     public void StopPropagation() => _propagateEvent = false;
 
+    private bool _defaultPrevented;
+
+    /// <summary>
+    /// Marks the current event's default action as handled, e.g. stops focusable ancestors from
+    /// taking focus on this mouse down (GPUI's <c>prevent_default</c>).
+    /// </summary>
+    public void PreventDefault() => _defaultPrevented = true;
+
+    /// <summary>Whether a listener called <see cref="PreventDefault"/> for the current event.</summary>
+    public bool DefaultPrevented => _defaultPrevented;
+
     /// <summary>Feeds an input event to the window, as the platform does. Public for tests and simulators.</summary>
     public DispatchEventResult DispatchEvent(PlatformInput input)
     {
         _propagateEvent = true;
+        _defaultPrevented = false;
         switch (input)
         {
             case MouseDownEvent or MouseUpEvent:
@@ -89,7 +108,7 @@ public sealed partial class Window
             default:
                 break;
         }
-        return new DispatchEventResult(_propagateEvent, false);
+        return new DispatchEventResult(_propagateEvent, _defaultPrevented);
     }
 
     private readonly HitTest _previousHitTest = new();

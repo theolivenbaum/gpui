@@ -385,7 +385,10 @@ public sealed partial class Window
         _trackedEntities.Clear();
         foreach (EntityId entity in _renderedFrame.AccessedEntities)
         {
-            _trackedEntities.Add(entity);
+            if (_trackedEntities.Add(entity))
+            {
+                _app.SetCurrentWindow(entity, Id);
+            }
         }
     }
 

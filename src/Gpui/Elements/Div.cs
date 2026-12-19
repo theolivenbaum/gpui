@@ -42,6 +42,9 @@ public partial class Div : Element, IStyled
     private FocusHandle? _focusHandle;
     private KeyContext? _keyContext;
     private bool _occlude;
+    // Listeners added by the less common registration helpers (Div.Listeners.cs), run during paint.
+    private List<Action<Hitbox, Window>>? _extraMouseRegistrations;
+    private List<Action<Window>>? _extraKeyRegistrations;
     private IImageCacheProvider? _imageCacheProvider;
     private IImageCache? _imageCache;
 
@@ -87,6 +90,8 @@ public partial class Div : Element, IStyled
         _scrollListeners = null;
         _keyDownListeners = null;
         _keyUpListeners = null;
+        _extraMouseRegistrations = null;
+        _extraKeyRegistrations = null;
         _actionRegistrations = null;
         _hoverListener = null;
         _focusHandle = null;
@@ -259,6 +264,7 @@ public partial class Div : Element, IStyled
         _clickListeners is not null || _mouseDownListeners is not null || _mouseUpListeners is not null || _mouseMoveListeners is not null
         || _scrollListeners is not null || _hoverStyle is not null || _activeStyle is not null || _hoverListener is not null
         || _focusHandle is not null || _occlude || Style.MouseCursor is not null || HasExtendedInteractivity
+        || _extraMouseRegistrations is not null
         || HasOutsideListeners;
 
     /// <summary>
@@ -412,7 +418,7 @@ public partial class Div : Element, IStyled
         {
             return;
         }
-        bool pushedNode = _focusHandle is not null || _keyContext is not null || _keyDownListeners is not null || _keyUpListeners is not null || _actionRegistrations is not null;
+        bool pushedNode = _focusHandle is not null || _keyContext is not null || _keyDownListeners is not null || _keyUpListeners is not null || _actionRegistrations is not null || _extraKeyRegistrations is not null;
         if (pushedNode)
         {
             window.PushDispatchNode(_keyContext, _focusHandle);
@@ -444,6 +450,13 @@ public partial class Div : Element, IStyled
             {
                 RegisterMouseListeners(hitbox, bounds, window);
                 RegisterExtendedMouseListeners(hitbox, window);
+                if (_extraMouseRegistrations is { } extra)
+                {
+                    foreach (Action<Hitbox, Window> register in extra)
+                    {
+                        register(hitbox, window);
+                    }
+                }
                 RegisterOutsideListeners(hitbox, window);
                 if (_style.MouseCursor is { } cursor)
                 {
@@ -654,9 +667,11 @@ public partial class Div : Element, IStyled
                 {
                     localPending = e;
                 }
-                if (focus is not null)
+                if (focus is not null && !w.DefaultPrevented)
                 {
                     w.Focus(focus);
+                    // A focusable ancestor must not take the focus back (GPUI prevents the default).
+                    w.PreventDefault();
                 }
                 if (state is not null && hasActiveStyle)
                 {
@@ -736,6 +751,13 @@ public partial class Div : Element, IStyled
 
     private void RegisterKeyListeners(Window window, App cx)
     {
+        if (_extraKeyRegistrations is { } extra)
+        {
+            foreach (Action<Window> register in extra)
+            {
+                register(window);
+            }
+        }
         if (_keyDownListeners is { } downs)
         {
             window.OnKeyEvent<KeyDownEvent>((e, phase, w, app) =>

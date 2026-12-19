@@ -164,9 +164,39 @@ Last updated: 2026-12-19 (Linux container session).
   `UniformListScrollHandle.Bounds/Offset/SetOffset/ContentHeight`, `PathBuilder.Stroke/Fill/WithStyle/DashArray/ArcTo/AddPolygon`
   (strokes via `Gpui.Svg`'s stroker), `TestWindowHandle.SimulateInput(string)`. Fixes: `Div` pushes its text style during
   prepaint too (custom elements shaping text there saw the parent's size); fill paths close their last contour implicitly; element pools are per thread (parallel test apps raced on the shared stacks); a key the window typed as text is reported as handled, so X11 (which types unhandled keys itself, as in Rust) no longer inserts it twice.
+- 🟡 **App/Window API gaps** (diff of the public `fn`s of `app.rs`, `app/context.rs`, `window.rs`, `styled.rs`,
+  `interactive.rs`, `element.rs`, `elements/interactivity.rs` against the port, 2026-12):
+  ✅ added: `App.OnWindowClosed`, `App.ObserveNew<T>` (with the creating window), `App.RemoveGlobal`,
+  `App.PromptForPaths/PromptForNewPath`, `App.WithWindow` + entities' current window (`current_window_by_entity`,
+  from accessed-entity tracking or the creation window), `Context.SubscribeIn/ObserveIn/SpawnIn`,
+  `WeakEntity.UpdateIn`, `Context.ObserveWindowBounds/Activation/Appearance` (and `Window.Observe…`),
+  `Window.OnWindowShouldClose`, `Window.ReplaceRoot`, `Window.UseState/UseKeyedState`, `Window.Bounds/WindowBounds/
+  IsFullscreen/IsHovered/Display`, `Window.PreventDefault/DefaultPrevented` (focus transfer on mouse down honors it,
+  so nested focusables focus the innermost), `Window.WithRemSize/WithId/WithGlobalId`; `Div.OnAnyMouseDown/Up`,
+  `CaptureAnyMouseDown/Up`, `CaptureKeyDown/Up`, `OnModifiersChanged`, `TooltipDelay` (GPUI's
+  `tooltip_show_delay`), `HoverableTooltip`; styled `FlexGrow0/1`, `FlexShrink1`, `FlexNowrap`, `SelfFlexStart/End`,
+  `SelfBaseline`, `ContentNormal`, `ScrollbarWidth`, `TextAlign`. Tests: `AppWindowApiTests`.
+  ⬜ still missing, core: `App.hide/hide_other_apps/unhide_other_apps`, `restart`/`set_restart_path`, `reveal_path`,
+  `open_with_system`, `app_path`, credentials, `register_url_scheme`, `read/write_primary` on `App` (the Linux
+  platforms have them), `set_cursor_hide_mode`, `on_keyboard_layout_change`, `text_rendering_mode`,
+  `should_auto_hide_scrollbars`, `button_layout`, thermal/power/sleep notifications, `window_stack`,
+  `active_display/find_display`, `set_window_appearance`, `intercept_keystrokes`, action registry
+  (`all_action_names`, `build_action`, schemas: no derive macros), `clear_key_bindings`, `drop_image`,
+  `observe_release_in/on_release_in`, `on_app_restart`, `on_open_urls`; window: `visibility`/`observe_window_visibility`,
+  `observe_window_display`, `set_window_edited`, `set_app_id`, `set_background_appearance`, `play_system_bell`,
+  `show_character_palette`, virtual keyboard, `capture_pointer/release_pointer`, `on_action_when`,
+  `bindings_for_action*`, `available_actions`, `request_autoscroll`, `transact`, `paint_layer`,
+  `paint_strikethrough`, `render_to_image`, `pixel_snap*`, `insets/inner_window_bounds`, native tabs (macOS),
+  `set_input_region`; elements: scroll handles/anchors (`ScrollHandle`, `scroll_to_item`, `anchor_scroll`), keyboard
+  activation (Enter/Space clicks the focused element), `on_aux_click`, `on_drag_move`, `on_file_drop_exit`,
+  `block_mouse_except_scroll`, `text_ellipsis_middle`, `with_dynamic_prepaint_order`, pinch/pressure/touch/back
+  gestures, `debug`/`debug_below`, a11y attributes (`role`, `aria_*`, in progress separately). Most window items
+  need platform-window methods (backends are being extended separately).
 - ⬜ Hot reload, inspector, profiler/frame records, debug overlay.
 - ⬜ Gestures (pinch, touch, long press).
-- ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ⬜ `ColorSpace` everywhere.
+- ✅ Default palette (`Colors`, `GlobalColors`, `cx.DefaultColors()`). ✅ `ColorSpace`: GPUI's only use is the gradient
+  interpolation space (`ColorSpace::Srgb/Oklab`, `Background.color_space(...)`), already ported in `Colors.cs`;
+  there's no wider color-space notion in GPUI core to port.
 - ⬜ `SharedString`/`SharedUri` decision: currently plain `string`.
 - 🟡 `AppContext` name collides with `System.AppContext` (use `System.AppContext` explicitly in apps); consider renaming.
 

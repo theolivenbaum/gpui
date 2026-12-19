@@ -34,6 +34,7 @@ public partial class Div
         _groupActiveStyle = null;
         _tooltip = null;
         _tooltipHoverable = false;
+        _tooltipShowDelay = null;
         _dragListener = null;
         _dropListeners = null;
         _dragOverStyles = null;
@@ -303,11 +304,11 @@ public partial class Div
 
         if (_tooltip is { } build && state is not null)
         {
-            RegisterTooltipListeners(hitbox, build, _tooltipHoverable, state, window);
+            RegisterTooltipListeners(hitbox, build, _tooltipHoverable, _tooltipShowDelay ?? TooltipShowDelay, state, window);
         }
     }
 
-    private static void RegisterTooltipListeners(Hitbox hitbox, Func<Window, App, IIntoElement> build, bool hoverable, InteractiveState state, Window window)
+    private static void RegisterTooltipListeners(Hitbox hitbox, Func<Window, App, IIntoElement> build, bool hoverable, TimeSpan showDelay, InteractiveState state, Window window)
     {
         window.OnMouseEvent<MouseMoveEvent>((e, phase, w, cx) =>
         {
@@ -343,7 +344,7 @@ public partial class Div
             int generation = ++state.TooltipGeneration;
             _ = cx.ForegroundExecutor.Spawn(async () =>
             {
-                await cx.ForegroundExecutor.Timer(TooltipShowDelay);
+                await cx.ForegroundExecutor.Timer(showDelay);
                 if (state.TooltipGeneration == generation && state.TooltipPending)
                 {
                     state.TooltipPending = false;

@@ -92,6 +92,7 @@ public sealed partial class App : AppContextBase
             {
                 slot.Leased = false;
             }
+            NotifyEntityCreated(entity);
             return entity;
         });
     }
@@ -437,7 +438,18 @@ public sealed partial class App : AppContextBase
     public TResult UpdateWindow<TResult>(WindowId id, Func<Window, App, TResult> update)
     {
         Window window = _windows.GetValueOrDefault(id) ?? throw new InvalidOperationException($"Window {id.Value} is closed.");
-        return Updating(() => update(window, this));
+        return Updating(() =>
+        {
+            _windowUpdateStack.Add(window);
+            try
+            {
+                return update(window, this);
+            }
+            finally
+            {
+                _windowUpdateStack.RemoveAt(_windowUpdateStack.Count - 1);
+            }
+        });
     }
 
     internal void RemoveWindow(WindowId id)
@@ -445,6 +457,7 @@ public sealed partial class App : AppContextBase
         if (_windows.Remove(id, out Window? window))
         {
             window.Dispose();
+            NotifyWindowClosed(id);
         }
         if (_windows.Count == 0 && QuitMode == QuitMode.LastWindowClosed)
         {
