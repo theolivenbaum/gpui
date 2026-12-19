@@ -124,6 +124,9 @@ public readonly struct Entity<T> : IEquatable<Entity<T>> where T : class
 
     public T Read(AppContextBase cx) => cx.Core.ReadEntity(this);
 
+    /// <summary>Reads the entity's state with the app (GPUI's <c>Entity::read_with</c>).</summary>
+    public TResult ReadWith<TResult>(AppContextBase cx, Func<T, App, TResult> read) => read(cx.Core.ReadEntity(this), cx.Core);
+
     public void Update(AppContextBase cx, Action<T, Context<T>> update) => cx.Core.UpdateEntity(this, update);
 
     public TResult Update<TResult>(AppContextBase cx, Func<T, Context<T>, TResult> update) => cx.Core.UpdateEntity(this, update);

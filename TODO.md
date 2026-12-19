@@ -72,6 +72,19 @@ Last updated: 2026-12-19 (Linux container session).
 - Text: `TextSystem` (font id/metrics caching, two-frame line layout cache, word wrapping), `ShapedLine`/`WrappedLine` painting
   with backgrounds/underline/strikethrough.
 - Testing: `TestAppContext`, `TestPlatform`, `TestWindow` (simulate mouse/keys/scroll), deterministic `TestDispatcher` with `SEED`.
+  Added for testing.rs/view_example: `TestAppContext` is an app context (entity APIs take it: `counter.Update(cx, …)`,
+  `ReadWith`, `cx.New`), several apps can share one dispatcher (`new TestAppContext(dispatcher)`, `NewApp`), `Executor`,
+  `Read/ReadEntity`, `AddWindow/AddWindowView/AddEmptyWindow`, `DispatchAction`, `OnQuit/Quit`; `VisualTestContext`
+  (`FromWindow`, `Update` (draws), `ReadEntity`, `RunUntilParked`, `DispatchAction`, `SimulateKeystrokes/Input/Event/
+  MouseMove/Down/Up/Click/Scroll`, `Entity.UpdateIn(vcx, …)`; `TestWindowHandle` now delegates to it); `GpuiTest.Run`
+  (the `#[gpui::test]` macro: one `TestAppContext` per context parameter on a shared dispatcher, seeded `Random` for
+  `StdRng`, async bodies driven on the foreground executor (`block_test`), `iterations`/explicit `seeds`/`maxRetries`,
+  `ITERATIONS`/`SEED` env vars via `CalculateSeeds` (port of `seeds.rs`), failing-seed report, teardown: run until
+  parked, forbid parking, quit, drain); `TestDispatcher.AllowParking/ForbidParking/DrainTasks` + `BackgroundExecutor.
+  AllowParking/ForbidParking/RunUntilParked/AdvanceClock` (blocking on a task parks for outside work, advancing the clock
+  by real time, 15 s timeout, as gpui_scheduler's `park`; "Parking forbidden" otherwise). Tests: `ViewAndTestSupportTests`,
+  `ParkingTests` (mutation-checked). Not ported: the scheduler's wrong-thread non-determinism detection, pending-task
+  traces, `spawn_blocking` pools, per-session foreground ordering, `#[gpui::property_test]` (proptest).
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA
@@ -199,6 +212,14 @@ Last updated: 2026-12-19 (Linux container session).
   `CaptureAnyMouseDown/Up`, `CaptureKeyDown/Up`, `OnModifiersChanged`, `TooltipDelay` (GPUI's
   `tooltip_show_delay`), `HoverableTooltip`; styled `FlexGrow0/1`, `FlexShrink1`, `FlexNowrap`, `SelfFlexStart/End`,
   `SelfBaseline`, `ContentNormal`, `ScrollbarWidth`, `TextAlign`. Tests: `AppWindowApiTests`.
+  ✅ Added for view_example/testing.rs: `IView` (GPUI's `View` trait for components with props: an entity id makes it a
+  reactive boundary with its own element-id space, otherwise it is isolated under its type name; `ViewComponent`
+  element), `Context.OnFocus/OnBlur(handle, window, …)` (weak, like GPUI's), `FocusHandle.DispatchAction` (dispatches on
+  the element that rendered the handle, focused or not), `AppContextBase.BackgroundSpawn`, `Entity.ReadWith`. Deviation:
+  `Window.UseState`'s observer re-renders the current view (`App.InvalidateView`) instead of notifying its entity, because
+  for an `IView` keyed on a data entity (view_example's string-backed `Input`) notifying the data entity loops forever
+  with an editor that observes it; upstream GPUI hangs the same way (checked by running the Rust example code in a scratch
+  crate). Tests: `ViewAndTestSupportTests` (incl. `KeyedStateNotifyingDoesNotNotifyTheViewsDataEntity`).
   ⬜ still missing, core: `App.hide/hide_other_apps/unhide_other_apps`, `restart`/`set_restart_path`, `app_path`, credentials, `register_url_scheme`, `read/write_primary` on `App` (the Linux
   platforms have them), `set_cursor_hide_mode`, `text_rendering_mode`,
   `should_auto_hide_scrollbars`, thermal/power/sleep notifications, `window_stack`,
@@ -539,7 +560,14 @@ Last updated: 2026-12-19 (Linux container session).
   Pattern, Painting, Text, TextWrapper, TextLayout, Tree, DataTable, FocusVisible, WindowDemo (window.rs), WindowShadow,
   GridLayout, Animation (springs: click-to-retarget knob, damping slider, phase-morphing bar, bouncing spinner),
   SvgAnimation (100 timed-transformation spinners + 100 pulses, toggles to `WithAnimation` + `RepeatSynced`), GifViewer,
-  ActiveStateBug (tests in `AnimationExampleTests`). Known differences: SvgAnimation's render counter climbs in timed
+  ActiveStateBug (tests in `AnimationExampleTests`), ViewExample (view_example/: `Editor` entity with cursor, 500 ms blink,
+  focus/blur, keyboard actions, IME handler and its own line renderer, composed into `Input`/`TextArea` `IView`s from a
+  string entity (`StringBuilder` for Rust's `String`) or an editor, with `CursorReadout` beside; the four Rust tests plus
+  blink timing on the dispatcher clock, blur, graphemes, the input handler and clicking/typing in the composed window, in
+  `ViewExampleTests`; typing/clicking verified on X11 under Xvfb; offsets are UTF-16, so the Rust "clamp to a char
+  boundary" test is adapted), Testing (testing.rs: the counter app and its whole testing walkthrough (basic, window,
+  async, allow_parking, iterations, distributed apps on a shared dispatcher, random interleaving) via `GpuiTest`, in
+  `TestingExampleTests`; keys and buttons verified on X11). Known differences: SvgAnimation's render counter climbs in timed
   mode too (no retained-scene sprite animation); Painting omits lyon's Rust logo (path data not ported); WindowDemo doesn't log
   `observe_window_bounds` and has no macOS "Hide Application" button; WindowShadow doesn't refresh on appearance
   changes (no observer yet); TextWrapper's ellipsis/truncate rows clip instead of adding "…" (`TextOverflow` isn't
@@ -552,8 +580,7 @@ Last updated: 2026-12-19 (Linux container session).
   menu bar on Linux).
   ⬜ Skipped: image_gallery/image_loading (HTTP image loading), a11y, native_view, native_view_appkit_field,
   system_notifications, layer_shell, mouse_pressure (pressure events), window_movable (`is_movable` and window
-  dragging are backend work), toggle_headless (switching platforms at runtime), paths_bench, testing,
-  view_example (an editor/text-area demo; candidates for a later pass).
+  dragging are backend work), toggle_headless (switching platforms at runtime), paths_bench.
 - ✅ Imaging: WebP (`WebPDecoder`, `WebPLossless`, `Vp8Decoder`, ported from the `image-webp` crate GPUI's `image`
   uses): VP8L (all transforms, color cache, meta Huffman codes), lossy VP8 key frames (segments, partitions, all
   intra modes, normal/simple loop filter, libwebp's fancy upsampling), `ALPH` (raw/lossless, all filters),

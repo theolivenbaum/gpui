@@ -135,7 +135,10 @@ public sealed partial class Window
                 Entity<TState> entity = cx.New<TState>(scx => init(this, scx));
                 if (currentView is { } view)
                 {
-                    cx.Observe(entity, (_, app) => app.NotifyCore(view)).Detach();
+                    // GPUI notifies the view's entity here. A view keyed on a data entity (an IView such as the
+                    // view_example's string-backed Input) would then notify that data entity, and state observing it
+                    // (the example's editor) loops forever (upstream hangs too). Re-render the view instead.
+                    cx.Observe(entity, (_, app) => app.InvalidateView(view)).Detach();
                 }
                 var created = new KeyedState<TState>(entity);
                 return (entity, created);

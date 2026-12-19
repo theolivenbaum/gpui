@@ -5,30 +5,65 @@ namespace Gpui.Testing;
 /// <summary>
 /// Drives an <see cref="App"/> on a <see cref="TestPlatform"/> for tests, like Rust's
 /// <c>TestAppContext</c>: deterministic scheduling (seed from <c>SEED</c>), virtual time,
-/// synchronous redraws and simulated input.
+/// synchronous redraws and simulated input. It is an app context, so entity APIs take it directly
+/// (<c>counter.Update(cx, ...)</c>, <c>counter.ReadWith(cx, ...)</c>, <c>cx.New(...)</c>); every update
+/// flushes effects (and draws dirty windows) when it returns.
 /// </summary>
-public sealed class TestAppContext
+/// <remarks>
+/// Several contexts can share one <see cref="TestDispatcher"/> (<see cref="NewApp"/>, or
+/// <see cref="GpuiTest"/> with several context parameters) to test distributed code: running any of them
+/// until parked runs every app's tasks, interleaved by the dispatcher's seed.
+/// </remarks>
+public sealed class TestAppContext : AppContextBase
 {
+    private readonly IPlatformTextSystem? _textSystem;
+    private readonly List<Action> _onQuit = [];
+
     public TestAppContext(ulong? seed = null, IPlatformTextSystem? textSystem = null)
+        : this(seed is { } s ? new TestDispatcher(s) : TestDispatcher.FromEnvironment(), textSystem)
     {
-        Dispatcher = seed is { } s ? new TestDispatcher(s) : TestDispatcher.FromEnvironment();
+    }
+
+    /// <summary>Builds an app on <paramref name="dispatcher"/>, which other apps may share (Rust's <c>TestAppContext::build</c>).</summary>
+    public TestAppContext(TestDispatcher dispatcher, IPlatformTextSystem? textSystem = null, string? testFunctionName = null)
+    {
+        _textSystem = textSystem;
+        Dispatcher = dispatcher;
         Platform = new TestPlatform(Dispatcher, textSystem);
         App = new App(Platform);
+        TestFunctionName = testFunctionName;
     }
+
+    internal override App Core => App;
 
     public TestDispatcher Dispatcher { get; }
 
-    public TestPlatform Platform { get; }
+    public new TestPlatform Platform { get; }
 
     public App App { get; }
 
-    public Entity<T> New<T>(Func<Context<T>, T> build) where T : class => App.New(build);
+    /// <summary>The name of the running test, when run through <see cref="GpuiTest"/>.</summary>
+    public string? TestFunctionName { get; }
 
-    public Entity<T> New<T>(Func<T> build) where T : class => App.New(build);
+    /// <summary>The background executor (Rust's <c>executor()</c>), e.g. for <c>cx.Executor.AllowParking()</c>.</summary>
+    public BackgroundExecutor Executor => BackgroundExecutor;
+
+    /// <summary>Another app on the same dispatcher, so their tasks interleave (Rust's <c>new_app</c>).</summary>
+    public TestAppContext NewApp() => new(Dispatcher, _textSystem, TestFunctionName);
 
     public void Update(Action<App> update) => App.Updating(() => update(App));
 
     public TResult Update<TResult>(Func<App, TResult> update) => App.Updating(() => update(App));
+
+    /// <summary>Reads app state without starting an update (Rust's <c>read</c>).</summary>
+    public TResult Read<TResult>(Func<App, TResult> read) => read(App);
+
+    /// <summary>Reads an entity (Rust's <c>read_entity</c>).</summary>
+    public TResult ReadEntity<T, TResult>(Entity<T> entity, Func<T, App, TResult> read) where T : class =>
+        entity.ReadWith(this, read);
+
+    /// <summary>Reads an entity, e.g. to assert on it (Rust's <c>read_entity</c> returning <c>()</c>).</summary>
+    public void ReadEntity<T>(Entity<T> entity, Action<T, App> read) where T : class => read(entity.Read(this), App);
 
     public void RunUntilParked() => Dispatcher.RunUntilParked();
 
@@ -37,6 +72,20 @@ public sealed class TestAppContext
     public T RunUntil<T>(Task<T> task) => Dispatcher.RunUntil(task);
 
     public void RunUntil(Task task) => Dispatcher.RunUntil(task);
+
+    /// <summary>Registers cleanup to run when the test ends (Rust's <c>on_quit</c>).</summary>
+    public void OnQuit(Action callback) => _onQuit.Add(callback);
+
+    /// <summary>Runs the <see cref="OnQuit"/> callbacks, then quits the app (Rust's <c>quit</c>, called by test teardown).</summary>
+    public void Quit()
+    {
+        foreach (Action callback in _onQuit)
+        {
+            callback();
+        }
+        _onQuit.Clear();
+        App.Updating(App.Quit);
+    }
 
     /// <summary>Opens a window and draws its first frame.</summary>
     public TestWindowHandle<TView> OpenWindow<TView>(Func<Window, App, Entity<TView>> build, Size<Pixels>? size = null)
@@ -52,64 +101,157 @@ public sealed class TestAppContext
         {
             window.Draw();
         }
-        return new TestWindowHandle<TView>(this, handle, window, Platform.OpenWindows[^1]);
+        return new TestWindowHandle<TView>(this, handle, window, (TestWindow)window.PlatformWindow);
+    }
+
+    /// <summary>
+    /// Opens a window as large as the test display with a root view built by <paramref name="build"/>
+    /// (Rust's <c>add_window</c>).
+    /// </summary>
+    public WindowHandle<TView> AddWindow<TView>(Func<Window, Context<TView>, TView> build) where TView : class, IRender<TView>
+    {
+        var options = new WindowOptions { WindowBounds = WindowBounds.Windowed(Platform.Displays[0].Bounds) };
+        return RunUntil(App.OpenWindow(options, (window, app) => app.New<TView>(vcx => build(window, vcx))));
+    }
+
+    /// <summary>
+    /// Opens a window as large as the test display and returns its root view and a
+    /// <see cref="VisualTestContext"/> for it (Rust's <c>add_window_view</c>).
+    /// </summary>
+    public (Entity<TView> View, VisualTestContext Cx) AddWindowView<TView>(Func<Window, Context<TView>, TView> build)
+        where TView : class, IRender<TView>
+    {
+        WindowHandle<TView> handle = AddWindow(build);
+        Entity<TView> view = handle.RootView(App);
+        var cx = VisualTestContext.FromWindow(handle, this);
+        cx.RunUntilParked();
+        return (view, cx);
+    }
+
+    /// <summary>Opens a window that renders nothing and returns a <see cref="VisualTestContext"/> for it (Rust's <c>add_empty_window</c>).</summary>
+    public VisualTestContext AddEmptyWindow() => AddWindowView<EmptyView>((_, _) => new EmptyView()).Cx;
+
+    /// <summary>Dispatches <paramref name="action"/> to the focused element of a window and runs until parked (Rust's <c>dispatch_action</c>).</summary>
+    public void DispatchAction(WindowId window, IAction action)
+    {
+        App.UpdateWindow(window, (w, _) => w.DispatchAction(action));
+        RunUntilParked();
     }
 }
 
-/// <summary>A test window plus helpers to simulate input against it.</summary>
-public sealed class TestWindowHandle<TView>(TestAppContext cx, WindowHandle<TView> handle, Window window, TestWindow platformWindow)
-    where TView : class
+/// <summary>A view that renders nothing (GPUI's <c>EmptyView</c>).</summary>
+public sealed class EmptyView : IRender<EmptyView>
 {
-    public WindowHandle<TView> Handle { get; } = handle;
+    public IIntoElement Render(Window window, Context<EmptyView> cx) => new Empty();
+}
 
-    public Window Window { get; } = window;
+/// <summary>
+/// The test counterpart of a <see cref="Window"/> plus its <see cref="App"/> (Rust's <c>VisualTestContext</c>):
+/// updates run in the window and draw it, and input is simulated through its <see cref="TestWindow"/>.
+/// It is an app context, so entity APIs take it directly.
+/// </summary>
+public sealed class VisualTestContext : AppContextBase
+{
+    private VisualTestContext(TestAppContext cx, WindowId window)
+    {
+        Cx = cx;
+        WindowId = window;
+        // Kept so input can still be simulated after the window closes (a key down that closes it is followed by its key up).
+        PlatformWindow = (TestWindow)Window.PlatformWindow;
+    }
 
-    public TestWindow PlatformWindow { get; } = platformWindow;
+    /// <summary>A context for <paramref name="window"/> of <paramref name="cx"/> (Rust's <c>from_window</c>).</summary>
+    public static VisualTestContext FromWindow(WindowId window, TestAppContext cx) => new(cx, window);
 
-    public Entity<TView> RootView => Handle.RootView(cx.App);
+    /// <inheritdoc cref="FromWindow(WindowId, TestAppContext)"/>
+    public static VisualTestContext FromWindow<TView>(WindowHandle<TView> window, TestAppContext cx) where TView : class =>
+        new(cx, window.Id);
 
-    public Scene Scene => Window.RenderedScene;
+    internal override App Core => Cx.App;
+
+    /// <summary>The test app this window belongs to.</summary>
+    public TestAppContext Cx { get; }
+
+    public App App => Cx.App;
+
+    public WindowId WindowId { get; }
+
+    public Window Window => App.GetWindow(WindowId) ?? throw new InvalidOperationException($"Window {WindowId.Value} is closed.");
+
+    public TestWindow PlatformWindow { get; }
+
+    /// <summary>Runs <paramref name="update"/> with the window and app, then flushes effects and draws (Rust's <c>update</c>).</summary>
+    public void Update(Action<Window, App> update) => App.UpdateWindow(WindowId, (w, a) =>
+    {
+        update(w, a);
+        return 0;
+    });
+
+    /// <inheritdoc cref="Update(Action{Window, App})"/>
+    public TResult Update<TResult>(Func<Window, App, TResult> update) => App.UpdateWindow(WindowId, update);
+
+    /// <summary>Reads an entity (Rust's <c>read_entity</c>).</summary>
+    public TResult ReadEntity<T, TResult>(Entity<T> entity, Func<T, App, TResult> read) where T : class =>
+        entity.ReadWith(this, read);
+
+    /// <summary>Reads an entity, e.g. to assert on it (Rust's <c>read_entity</c> returning <c>()</c>).</summary>
+    public void ReadEntity<T>(Entity<T> entity, Action<T, App> read) where T : class => read(entity.Read(this), App);
+
+    /// <summary>Runs queued work until none is runnable, then draws if anything invalidated the window.</summary>
+    public void RunUntilParked()
+    {
+        Cx.RunUntilParked();
+        DrawIfDirty();
+    }
 
     /// <summary>Draws if anything invalidated the window.</summary>
     public void DrawIfDirty()
     {
-        if (Window.IsDirty)
+        if (App.GetWindow(WindowId) is { IsDirty: true } window)
         {
-            Window.Draw();
+            window.Draw();
         }
     }
 
-    /// <summary>Invalidates the window and draws the next frame, like a platform frame callback.</summary>
-    public void Refresh()
+    /// <summary>Dispatches <paramref name="action"/> to the focused element and runs until parked (Rust's <c>dispatch_action</c>).</summary>
+    public void DispatchAction(IAction action)
     {
-        Window.Refresh();
-        cx.RunUntilParked();
+        Cx.DispatchAction(WindowId, action);
         DrawIfDirty();
     }
 
-    public void SimulateInput(PlatformInput input)
+    /// <summary>Sends an input event through the platform window, then runs until parked (Rust's <c>simulate_event</c>).</summary>
+    public void SimulateEvent(PlatformInput input)
     {
         PlatformWindow.SimulateInput(input);
-        cx.RunUntilParked();
-        DrawIfDirty();
+        RunUntilParked();
     }
 
-    public void SimulateMouseMove(Point<Pixels> position) => SimulateInput(new MouseMoveEvent(position, null, Modifiers.None));
+    public void SimulateMouseMove(Point<Pixels> position, MouseButton? pressedButton = null, Modifiers modifiers = Modifiers.None) =>
+        SimulateEvent(new MouseMoveEvent(position, pressedButton, modifiers));
 
+    public void SimulateMouseDown(Point<Pixels> position, MouseButton button = MouseButton.Left, Modifiers modifiers = Modifiers.None) =>
+        SimulateEvent(new MouseDownEvent(button, position, modifiers));
+
+    public void SimulateMouseUp(Point<Pixels> position, MouseButton button = MouseButton.Left, Modifiers modifiers = Modifiers.None) =>
+        SimulateEvent(new MouseUpEvent(button, position, modifiers));
+
+    /// <summary>Moves the mouse to <paramref name="position"/> and clicks there.</summary>
     public void SimulateClick(Point<Pixels> position, Modifiers modifiers = Modifiers.None)
     {
-        SimulateMouseMove(position);
-        SimulateInput(new MouseDownEvent(MouseButton.Left, position, modifiers));
-        SimulateInput(new MouseUpEvent(MouseButton.Left, position, modifiers));
+        SimulateMouseMove(position, null, modifiers);
+        SimulateMouseDown(position, MouseButton.Left, modifiers);
+        SimulateMouseUp(position, MouseButton.Left, modifiers);
     }
 
+    /// <summary>Types a space-separated sequence of keystrokes such as <c>"secondary-k left"</c> (Rust's <c>simulate_keystrokes</c>).</summary>
     public void SimulateKeystrokes(string keystrokes)
     {
         foreach (string keystroke in keystrokes.Split(' ', StringSplitOptions.RemoveEmptyEntries))
         {
             Keystroke parsed = Keystroke.Parse(keystroke);
-            SimulateInput(new KeyDownEvent(parsed));
-            SimulateInput(new KeyUpEvent(parsed));
+            SimulateEvent(new KeyDownEvent(parsed));
+            SimulateEvent(new KeyUpEvent(parsed));
         }
     }
 
@@ -125,36 +267,89 @@ public sealed class TestWindowHandle<TView>(TestAppContext cx, WindowHandle<TVie
             string key = ch == " " ? "space" : ch.ToLowerInvariant();
             Modifiers modifiers = ch != key && ch.Length == 1 && char.IsUpper(ch[0]) ? Modifiers.Shift : Modifiers.None;
             var keystroke = new Keystroke(modifiers, key, ch);
-            SimulateInput(new KeyDownEvent(keystroke));
-            SimulateInput(new KeyUpEvent(keystroke));
+            SimulateEvent(new KeyDownEvent(keystroke));
+            SimulateEvent(new KeyUpEvent(keystroke));
         }
     }
 
     public void SimulateScroll(Point<Pixels> position, Point<Pixels> delta) =>
-        SimulateInput(new ScrollWheelEvent(position, ScrollDelta.FromPixels(delta), Modifiers.None));
+        SimulateEvent(new ScrollWheelEvent(position, ScrollDelta.FromPixels(delta), Modifiers.None));
+}
+
+/// <summary>Entity helpers for <see cref="VisualTestContext"/>.</summary>
+public static class VisualTestContextExtensions
+{
+    /// <summary>Updates <paramref name="entity"/> with the context's window (Rust's <c>Entity::update_in</c>).</summary>
+    public static void UpdateIn<T>(this Entity<T> entity, VisualTestContext cx, Action<T, Window, Context<T>> update) where T : class =>
+        cx.Update((window, app) => entity.Update(app, (state, ecx) => update(state, window, ecx)));
+
+    /// <inheritdoc cref="UpdateIn{T}(Entity{T}, VisualTestContext, Action{T, Window, Context{T}})"/>
+    public static TResult UpdateIn<T, TResult>(this Entity<T> entity, VisualTestContext cx, Func<T, Window, Context<T>, TResult> update) where T : class =>
+        cx.Update((window, app) => entity.Update(app, (state, ecx) => update(state, window, ecx)));
+}
+
+/// <summary>A test window plus helpers to simulate input against it.</summary>
+public sealed class TestWindowHandle<TView>(TestAppContext cx, WindowHandle<TView> handle, Window window, TestWindow platformWindow)
+    where TView : class
+{
+    public WindowHandle<TView> Handle { get; } = handle;
+
+    public Window Window { get; } = window;
+
+    public TestWindow PlatformWindow { get; } = platformWindow;
+
+    /// <summary>A <see cref="VisualTestContext"/> for this window.</summary>
+    public VisualTestContext Visual { get; } = VisualTestContext.FromWindow(handle, cx);
+
+    public Entity<TView> RootView => Handle.RootView(cx.App);
+
+    public Scene Scene => Window.RenderedScene;
+
+    /// <summary>Draws if anything invalidated the window.</summary>
+    public void DrawIfDirty() => Visual.DrawIfDirty();
+
+    /// <summary>Invalidates the window and draws the next frame, like a platform frame callback.</summary>
+    public void Refresh()
+    {
+        Window.Refresh();
+        Visual.RunUntilParked();
+    }
+
+    public void SimulateInput(PlatformInput input) => Visual.SimulateEvent(input);
+
+    public void SimulateMouseMove(Point<Pixels> position) => Visual.SimulateMouseMove(position);
+
+    public void SimulateClick(Point<Pixels> position, Modifiers modifiers = Modifiers.None) => Visual.SimulateClick(position, modifiers);
+
+    public void SimulateKeystrokes(string keystrokes) => Visual.SimulateKeystrokes(keystrokes);
+
+    /// <summary>
+    /// Types <paramref name="text"/> one character at a time, as key downs carrying the character
+    /// (Rust's <c>simulate_input</c>).
+    /// </summary>
+    public void SimulateInput(string text) => Visual.SimulateInput(text);
+
+    public void SimulateScroll(Point<Pixels> position, Point<Pixels> delta) => Visual.SimulateScroll(position, delta);
 
     /// <summary>Connects assistive technology and draws the frame that sends the first full tree.</summary>
     public void SimulateA11yActivation()
     {
         PlatformWindow.SimulateA11yActivation();
-        cx.RunUntilParked();
-        DrawIfDirty();
+        Visual.RunUntilParked();
     }
 
     /// <summary>Disconnects assistive technology and draws the next frame.</summary>
     public void SimulateA11yDeactivation()
     {
         PlatformWindow.SimulateA11yDeactivation();
-        cx.RunUntilParked();
-        DrawIfDirty();
+        Visual.RunUntilParked();
     }
 
     /// <summary>Requests an accessible action, runs it on the foreground executor and draws what it changed.</summary>
     public void SimulateA11yAction(A11yNodeId target, AccessibleAction action, A11yActionData? data = null)
     {
         PlatformWindow.SimulateA11yAction(new A11yActionRequest(target, action, data));
-        cx.RunUntilParked();
-        DrawIfDirty();
+        Visual.RunUntilParked();
     }
 
     /// <summary>The last accessibility tree update the window sent.</summary>

@@ -518,6 +518,28 @@ public sealed partial class Window
     public KeyBinding? HighestPrecedenceBindingForAction(IAction action) =>
         _app.Keymap.HighestPrecedenceBindingFor(action, ContextStack());
 
+    /// <summary>
+    /// Dispatches <paramref name="action"/> on the element that rendered <paramref name="focus"/> in the last
+    /// frame, whether or not it is focused; does nothing if it wasn't rendered (GPUI's
+    /// <c>FocusHandle::dispatch_action</c>).
+    /// </summary>
+    internal bool DispatchActionOn(FocusId focus, IAction action)
+    {
+        Frame frame = _renderedFrame;
+        if (!frame.FocusableNodes.TryGetValue(focus, out int node))
+        {
+            return false;
+        }
+        var path = new List<int>();
+        while (node >= 0)
+        {
+            path.Add(node);
+            node = frame.DispatchNodes[node].Parent;
+        }
+        path.Reverse();
+        return DispatchAction(action, path);
+    }
+
     /// <summary>Dispatches an action through the focused element's path, then to app-level handlers.</summary>
     public bool DispatchAction(IAction action) => DispatchAction(action, DispatchPath());
 

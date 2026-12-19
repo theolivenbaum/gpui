@@ -165,6 +165,42 @@ public sealed class Context<T> : AppContextBase where T : class
         return (window, app) => self.Update(app, (state, cx) => callback(state, window, cx));
     }
 
+    /// <summary>
+    /// Calls <paramref name="listener"/> with this entity when <paramref name="handle"/> itself becomes
+    /// focused in <paramref name="window"/> (GPUI's <c>Context::on_focus</c>). The listener goes away with
+    /// the subscription or the entity.
+    /// </summary>
+    public Subscription OnFocus(FocusHandle handle, Window window, Action<T, Window, Context<T>> listener)
+    {
+        WeakEntity<T> self = WeakEntity;
+        FocusId id = handle.Id;
+        return window.AddFocusListener((e, w, app) => self.Update(app, (state, cx) =>
+        {
+            if (e.PreviousFocused != id && e.CurrentFocused == id)
+            {
+                listener(state, w, cx);
+            }
+        }));
+    }
+
+    /// <summary>
+    /// Calls <paramref name="listener"/> with this entity when <paramref name="handle"/> itself loses
+    /// focus in <paramref name="window"/> (GPUI's <c>Context::on_blur</c>). The listener goes away with
+    /// the subscription or the entity.
+    /// </summary>
+    public Subscription OnBlur(FocusHandle handle, Window window, Action<T, Window, Context<T>> listener)
+    {
+        WeakEntity<T> self = WeakEntity;
+        FocusId id = handle.Id;
+        return window.AddFocusListener((e, w, app) => self.Update(app, (state, cx) =>
+        {
+            if (e.PreviousFocused == id && e.CurrentFocused != id)
+            {
+                listener(state, w, cx);
+            }
+        }));
+    }
+
     /// <summary>Runs <paramref name="callback"/> when this entity is released.</summary>
     public void OnRelease(Action<T, App> callback) => _app.ObserveReleaseCore(EntityId, (state, app) => callback((T)state, app));
 }
