@@ -507,6 +507,9 @@ Last updated: 2026-12-19 (Linux container session).
   shapers: Arabic, Hebrew, Indic, Khmer, Myanmar, USE, Thai, Hangul; 95.6% of HarfBuzz's in-house
   shaping tests, 100% of AOTS; differential tests against native HarfBuzz), TrueType/CFF outlines,
   font collections and CSS matching, SIMD coverage rasterizer.
+- ✅ HarfBuzz.Net 0.1.0-preview.5: glyph rasterization 1.3× faster with bit-identical masks (its
+  `RasterizerGoldenTests`): segments reach the coverage accumulator without interface dispatch, native
+  float conversions where values are in range, a single-row fast path, curve points four at a time.
 - ✅ Bidi and script itemization per line (`TextItemizer`: UAX #9 + UAX #24), runs shaped in their
   direction and laid out in visual order, per-cluster font fallback in both directions,
   direction-aware `XForIndex`/`ClosestIndexForX` (`ShapedRun.Direction`); tests in
@@ -919,8 +922,13 @@ Last updated: 2026-12-19 (Linux container session).
 - ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
   and parallel software rows added with the renderer work (before/after in the README). After the Taffy 0.16.1
   port and painting text lines in layers: `frame/boxes_1000` 0.84× Rust, `frame/labels_200` 0.98×,
-  `labels_200_cached` 1.04×, `layout/flex_grid` 1.83× and `nested_wrap` 1.86× (both compute bit-identical
-  layouts to Rust's, checked with `GPUI_BENCH_CHECK=1` digests), glyph rasterization 1.38×.
+  `labels_200_cached` 1.04×. After the layout/rasterization round (store-forwarding stalls and copies in the
+  flexbox code, HarfBuzz.Net 0.1.0-preview.5): `layout/flex_grid` 1.83× → 1.16× and `nested_wrap` 1.86× → 1.28×
+  (both compute bit-identical layouts to Rust's, checked with `GPUI_BENCH_CHECK=1` digests), glyph rasterization
+  1.38× → 1.06×. ⬜ Layout: what is left is spread over the flexbox passes (RyuJIT spills of nullable-float state);
+  next candidates are reusing style-derived flex item data across the many uncached calls a container gets
+  (15,601 uncached layouts for 1,365 nodes per `nested_wrap` iteration), and fewer `float?` locals in
+  `DetermineFlexBaseSize`.
 - 🧪 Benchmarks in CI: the `benchmarks` job of `dotnet.yml` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits
@@ -928,7 +936,7 @@ Last updated: 2026-12-19 (Linux container session).
 - 🧪 NuGet packaging: every `src/` library is a package (`src/Directory.Build.props`: id = project name, one
   `GpuiVersion` (0.1.0-preview.1), Apache-2.0, README + license, snupkg symbols; a description per project).
   `scripts/pack.sh [version]` writes `artifacts/packages`; CI packs on Linux and uploads `nuget-packages`. Gpui.Text
-  depends on HarfBuzz.Net 0.1.0-preview.3, which consumers get from the `packages/` feed until it is published.
+  depends on HarfBuzz.Net 0.1.0-preview.5, which consumers get from the `packages/` feed until it is published.
   Validated here: a console app restoring Gpui.Platform/Gpui.Text/Gpui.Renderer.Software from the two feeds builds
   and runs. Nothing is published. ⬜ Publishing (nuget.org key, signing), XML docs in the packages.
 - ✅ `examples/Image`, `examples/Svg` (headless `--screenshot`). The image example uses a `file://` URI instead of HTTP.
