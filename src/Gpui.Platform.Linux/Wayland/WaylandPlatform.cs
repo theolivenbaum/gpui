@@ -272,6 +272,18 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     /// <summary>The startup activation token not yet used by a window.</summary>
     internal string? StartupActivationToken => _startupActivationToken;
 
+    /// <summary>
+    /// Uses <paramref name="token"/> (a switched-to environment's <c>XDG_ACTIVATION_TOKEN</c>) for the first window instead
+    /// of the process's (Rust's <c>environment.activation_token.or(startup.activation_token)</c>). Null keeps the process's.
+    /// </summary>
+    public void UseActivationToken(string? token)
+    {
+        if (!string.IsNullOrEmpty(token))
+        {
+            _startupActivationToken = token;
+        }
+    }
+
     /// <summary>Interfaces of every global the compositor advertised (diagnostics, tests).</summary>
     internal HashSet<string> AdvertisedGlobals { get; } = [];
 

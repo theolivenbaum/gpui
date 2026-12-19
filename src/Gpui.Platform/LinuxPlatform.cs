@@ -36,15 +36,19 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
     private (IReadOnlyList<Menu> Menus, Keymap Keymap)? _menus;
     private (IReadOnlyList<MenuItem> Items, Keymap Keymap)? _dockMenu;
     private (string Identifier, string Name)? _appIdentity;
-    private Action<SystemNotificationResponse>? _notificationResponse;
     private Action<IReadOnlyList<string>>? _openUrls;
 
     /// <summary>Create it on the thread that will call <see cref="Run"/>: that thread becomes GPUI's main thread.</summary>
-    public LinuxPlatform(IPlatformTextSystem textSystem, WindowingModes allowedModes = WindowingModes.All)
+    public LinuxPlatform(IPlatformTextSystem textSystem, WindowingModes allowedModes = WindowingModes.All, string? sessionBusAddress = null)
     {
         TextSystem = textSystem;
         AllowedModes = allowedModes;
+        _notifications = new Gpui.Platform.Linux.DBus.FreedesktopNotifications(_dispatcher, sessionBusAddress);
     }
+
+    // System notifications are session-independent, as Rust's `LinuxCommon::system_notifications`: shown in every mode,
+    // headless included, and their responses still arrive after a switch.
+    private readonly Gpui.Platform.Linux.DBus.FreedesktopNotifications _notifications;
 
     /// <summary>The modes this platform may start in or switch to.</summary>
     public WindowingModes AllowedModes { get; }
@@ -84,7 +88,19 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
         WindowingRequest request = _initialWindowing ?? new WindowingRequest.Windowed(GraphicalEnvironment.Detect());
         if (request is WindowingRequest.Windowed windowed && SelectBackend(AllowedModes, windowed.Environment) is { } backend)
         {
-            Install(Connect(backend, windowed.Environment), windowed.Environment);
+            IPlatform connection;
+            try
+            {
+                connection = Connect(backend, windowed.Environment);
+            }
+            catch (InvalidOperationException) when (backend == LinuxBackend.Wayland && AllowedModes.HasFlag(WindowingModes.X11)
+                && !string.IsNullOrEmpty(windowed.Environment.X11Display))
+            {
+                // The compositor is unreachable or unsuitable: fall back to XWayland/X11. (Rust panics here; the port
+                // keeps the fallback its single-backend Application.Create had.)
+                connection = Connect(LinuxBackend.X11, windowed.Environment);
+            }
+            Install(connection, windowed.Environment);
             return;
         }
         if (!AllowedModes.HasFlag(WindowingModes.Headless))
@@ -96,10 +112,17 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
 
     private IPlatform Connect(LinuxBackend backend, GraphicalEnvironment environment) => backend switch
     {
-        LinuxBackend.Wayland => new WaylandPlatform(TextSystem, WaylandSocket(environment), _dispatcher),
+        LinuxBackend.Wayland => ConnectWayland(environment),
         LinuxBackend.X11 => new X11Platform(TextSystem, new X11PlatformOptions { DisplayName = environment.X11Display, Dispatcher = _dispatcher }),
         LinuxBackend.Headless => new HeadlessPlatform(TextSystem, _dispatcher),
     };
+
+    private WaylandPlatform ConnectWayland(GraphicalEnvironment environment)
+    {
+        var wayland = new WaylandPlatform(TextSystem, WaylandSocket(environment), _dispatcher);
+        wayland.UseActivationToken(environment.ActivationToken);
+        return wayland;
+    }
 
     /// <summary>The socket to connect to: <c>WAYLAND_DISPLAY</c> as a path, or relative to the environment's runtime directory.</summary>
     internal static string? WaylandSocket(GraphicalEnvironment environment) =>
@@ -140,10 +163,6 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
         if (_appIdentity is { } identity)
         {
             connection.SetAppIdentity(identity.Identifier, identity.Name);
-        }
-        if (_notificationResponse is { } response)
-        {
-            connection.OnSystemNotificationResponse(response);
         }
         if (_openUrls is { } openUrls)
         {
@@ -315,18 +334,15 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
     public void SetAppIdentity(string identifier, string name)
     {
         _appIdentity = (identifier, name);
+        _notifications.AppName = name;
         _connection?.SetAppIdentity(identifier, name);
     }
 
-    public void ShowSystemNotification(SystemNotification notification) => Current.ShowSystemNotification(notification);
+    public void ShowSystemNotification(SystemNotification notification) => _notifications.Show(notification);
 
-    public Task DismissSystemNotification(string tag) => Current.DismissSystemNotification(tag);
+    public Task DismissSystemNotification(string tag) => Task.CompletedTask;
 
-    public void OnSystemNotificationResponse(Action<SystemNotificationResponse> callback)
-    {
-        _notificationResponse = callback;
-        _connection?.OnSystemNotificationResponse(callback);
-    }
+    public void OnSystemNotificationResponse(Action<SystemNotificationResponse> callback) => _notifications.OnResponse(callback);
 
     // ---- App services shared by every connection, as in Rust's LinuxPlatform ------------------
 
@@ -368,5 +384,6 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
         }
         (_connection as IDisposable)?.Dispose();
         _connection = null;
+        _notifications.Dispose();
     }
 }

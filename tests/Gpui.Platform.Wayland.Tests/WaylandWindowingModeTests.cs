@@ -29,10 +29,12 @@ public sealed class WaylandWindowingModeTests(HeadlessWeston weston) : IClassFix
                 {
                     // A socket name relative to the environment's runtime directory, as `open` passes it.
                     var environment = new GraphicalEnvironment { WaylandDisplay = socket, XdgRuntimeDir = runtimeDir };
-                    await acx.Update(a => a.RequestWindowing(new WindowingRequest.Windowed(environment)));
+                    // The environment's activation token (from `open`) goes to the new connection's first window, as in Rust.
+                    await acx.Update(a => a.RequestWindowing(new WindowingRequest.Windowed(environment with { ActivationToken = "open-token" })));
                     Assert.Equal("Wayland", acx.Update(a => a.CompositorName));
                     Assert.Equal(environment, acx.Update(a => a.GraphicalEnvironment));
                     WaylandPlatform wayland = Assert.IsType<WaylandPlatform>(linux.Connection);
+                    Assert.Equal("open-token", wayland.StartupActivationToken);
                     WindowId id = default;
                     acx.Update(a =>
                     {

@@ -57,6 +57,46 @@ public sealed class WindowingModeTests(XvfbFixture xvfb) : IClassFixture<XvfbFix
         return app.GetWindow(id)!;
     }
 
+    [Theory]
+    [InlineData(null, WindowingModes.All)]
+    [InlineData("bogus", WindowingModes.All)]
+    [InlineData("wayland", WindowingModes.Wayland)]
+    [InlineData("x11", WindowingModes.X11)]
+    public void GpuiPlatformLimitsTheModes(string? forced, WindowingModes expected) => Assert.Equal(expected, Application.LinuxWindowingModes(forced));
+
+    // Rust's `application()` on Linux is a LinuxPlatform with every mode: apps created the usual way can switch.
+    [Fact]
+    public async Task ApplicationCreateCanSwitchModes()
+    {
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("GPUI_PLATFORM") is not null || Environment.GetEnvironmentVariable("GPUI_HEADLESS") is not null,
+            "GPUI_PLATFORM/GPUI_HEADLESS is set");
+        string display = xvfb.Server.RequireDisplay();
+        await RunApp(() => Assert.IsType<LinuxPlatform>(Application.CreatePlatform()), async (cx, platform) =>
+        {
+            Assert.Equal(WindowingModes.All, platform.AllowedModes);
+            Assert.IsType<HeadlessPlatform>(platform.Connection);
+            await cx.Update(a => a.RequestWindowing(new WindowingRequest.Windowed(new GraphicalEnvironment { X11Display = display })));
+            Assert.IsType<X11Platform>(platform.Connection);
+            await cx.Update(a => a.RequestWindowing(new WindowingRequest.Headless()));
+            Assert.IsType<HeadlessPlatform>(platform.Connection);
+        });
+        Assert.IsType<HeadlessPlatform>(Application.CreatePlatform(PlatformKind.Headless));
+    }
+
+    // The port keeps falling back to X11 when the Wayland compositor can't be reached (Rust panics).
+    [Fact]
+    public async Task AnUnreachableCompositorFallsBackToX11()
+    {
+        string display = xvfb.Server.RequireDisplay();
+        var environment = new GraphicalEnvironment { WaylandDisplay = "/nonexistent/wayland-gpui-test", X11Display = display };
+        await RunApp(() => Platform(), (cx, platform) =>
+        {
+            Assert.IsType<X11Platform>(platform.Connection);
+            Assert.Equal("X11", cx.Update(a => a.CompositorName));
+            return Task.CompletedTask;
+        }, new WindowingRequest.Windowed(environment));
+    }
+
     [Fact]
     public async Task SwitchesBetweenHeadlessAndX11()
     {

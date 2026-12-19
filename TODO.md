@@ -743,9 +743,14 @@ Last updated: 2026-12-19 (Linux container session).
   X11 or Wayland connection whose loop runs in turn; `App.RequestWindowing`/`GraphicalEnvironment`/`CompositorName`
   with Rust's refusals (already in the mode, windowed→windowed, open windows, mode not allowed, no/unreachable display
   server — which leaves the current connection running). Tested in `WindowingModeTests` (headless⇄X11 under Xvfb) and
-  `WaylandWindowingModeTests` (headless⇄Weston); toggle_headless verified on X11 and Sway. ⬜ `Application.Create`
-  still picks one fixed backend (Rust's `application()` is a `LinuxPlatform` too); the session-independent parts
-  (notifications, power listener) are per connection here; XDG_ACTIVATION_TOKEN from `open` isn't passed to Wayland.
+  `WaylandWindowingModeTests` (headless⇄Weston); toggle_headless verified on X11 and Sway. ✅ `Application.Create()` on Linux is a
+  `LinuxPlatform` with every mode, as Rust's `application()` (`GPUI_PLATFORM=wayland|x11` limits it to that server;
+  `PlatformKind.Headless`/`GPUI_HEADLESS` stay the plain headless platform, which can't switch either way); an
+  unreachable compositor still falls back to X11 (a port extension: Rust panics). System notifications live in the
+  `LinuxPlatform`, as Rust's `LinuxCommon` (shown headless too, responses survive switches). A requested environment's
+  `ActivationToken` goes to the new Wayland connection's first window. Tests: `WindowingModeTests.ApplicationCreate…`,
+  `…AnUnreachableCompositorFallsBackToX11`, `NotificationTests.TheLinuxPlatformShowsNotificationsInEveryMode`,
+  `WaylandWindowingModeTests` (token).
 - Linux accessibility (`src/Gpui.Platform.Linux/Accessibility/`, shared by X11 and Wayland): ✅ `AtSpiBridge`, a pure C#
   AT-SPI2 adapter on the D-Bus client (what `accesskit_unix` does for Rust). Lazy start: the first window asks the session
   bus's `org.a11y.Status` (IsEnabled/ScreenReaderEnabled, followed through `PropertiesChanged`, so a screen reader starting
