@@ -529,6 +529,10 @@ Last updated: 2026-12-19 (Linux container session).
   `tests/Gpui.Tests/WrappedBidiTextTests.cs`. Rust GPUI has no paragraph-direction option (it wraps at
   visual positions, "a workaround for the lack of complete UAX #9 support"), so the paragraph
   direction stays first-strong (`LineLayout.ParagraphDirection`) and alignment stays left/center/right.
+  **Decision (project owner): keep logical-order wrapping.** Rust's `wrap_plan` wraps the visual-order glyph
+  stream, so its wrapped right-to-left paragraphs read bottom to top (asserted upstream in
+  `test_wrap_right_to_left_text`); the port deliberately follows UAX #9 §3.4 instead. This is the one intended
+  difference behind most of text_scripts' share in `OriginalParityTests` (0.52 of 0.57%). Don't "fix" it to match.
 - ✅ Font fallback as in Rust's text systems: a font's `Fallbacks` families are tried in order before the
   collection-wide fallback (they were ignored), and fallback faces don't change the line's ascent/descent.
   The chain is remembered per primary face (the last chain requested for a face wins). Tests: `TextRenderingTests`.
