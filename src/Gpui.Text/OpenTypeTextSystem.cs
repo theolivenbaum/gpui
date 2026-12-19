@@ -30,6 +30,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     private readonly Dictionary<FontId, string[]> _fallbackChains = [];
     private readonly Dictionary<(FontFace, float), FontFace> _instances = [];
     private readonly Dictionary<(FontId, uint), bool> _colorGlyphs = [];
+    private readonly Dictionary<(FontId, char, char), bool> _punctuationLigatures = [];
 
     public OpenTypeTextSystem(FontCollection? collection = null)
     {
@@ -715,17 +716,35 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         static bool IsAsciiPunctuation(char c) => c is > ' ' and < '\x7F' && !char.IsAsciiLetterOrDigit(c);
         if (IsAsciiPunctuation(before) && IsAsciiPunctuation(after))
         {
-            FontFace face = Face(font);
-            ReadOnlySpan<char> pair = [before, after];
-            ReadOnlySpan<OT.Shaping.ShapedGlyph> shaped = TextShaper.Shared.Shape(pair, 0, 2, face, fontSize.Value, OT.Direction.LeftToRight,
-                OT.Script.Common, OT.Language.Invalid, FeaturesOf(font));
-            if (shaped.Length < 2)
+            // Substitutions don't depend on the size: probe each pair once per font.
+            lock (_lock)
             {
-                return true;
+                if (_punctuationLigatures.TryGetValue((font, before, after), out bool known))
+                {
+                    return known;
+                }
             }
-            return shaped.Length == 2 && (shaped[0].Glyph != face.GetGlyphIndex(before) || shaped[1].Glyph != face.GetGlyphIndex(after));
+            bool result = ProbePunctuationLigature(before, after, font, fontSize);
+            lock (_lock)
+            {
+                _punctuationLigatures[(font, before, after)] = result;
+            }
+            return result;
         }
         return false;
+    }
+
+    private bool ProbePunctuationLigature(char before, char after, FontId font, Pixels fontSize)
+    {
+        FontFace face = Face(font);
+        ReadOnlySpan<char> pair = [before, after];
+        ReadOnlySpan<OT.Shaping.ShapedGlyph> shaped = TextShaper.Shared.Shape(pair, 0, 2, face, fontSize.Value, OT.Direction.LeftToRight,
+            OT.Script.Common, OT.Language.Invalid, FeaturesOf(font));
+        if (shaped.Length < 2)
+        {
+            return true;
+        }
+        return shaped.Length == 2 && (shaped[0].Glyph != face.GetGlyphIndex(before) || shaped[1].Glyph != face.GetGlyphIndex(after));
     }
 
     private void ShapeSegment(ReadOnlySpan<char> text, int index, Segment segment, FontFace face, Pixels fontSize, List<PendingGlyph> glyphs,
@@ -735,11 +754,27 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         // The rest of the line is the pre/post context, so joining continues across font and
         // script changes. Clusters come back relative to the segment start. Copy: the shaper's
         // span is reused by the fallback shaping below.
-        OT.Shaping.ShapedGlyph[] primary = TextShaper.Shared.Shape(text, segment.Start, segment.End - segment.Start, face, fontSize.Value, direction,
-            segment.Script, OT.Language.Invalid, FeaturesOf(segment.Font)).ToArray();
+        // Lines are shaped word by word, so this runs per word: rent the copy rather than allocate it.
+        ReadOnlySpan<OT.Shaping.ShapedGlyph> shaped = TextShaper.Shared.Shape(text, segment.Start, segment.End - segment.Start, face, fontSize.Value,
+            direction, segment.Script, OT.Language.Invalid, FeaturesOf(segment.Font));
+        OT.Shaping.ShapedGlyph[] rented = System.Buffers.ArrayPool<OT.Shaping.ShapedGlyph>.Shared.Rent(Math.Max(shaped.Length, 1));
+        try
+        {
+            ShapeSegmentGlyphs(text, index, segment, rented.AsSpan(0, shaped.Length), shaped, direction, fontSize, glyphs, pieces, ref ascent, ref descent);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<OT.Shaping.ShapedGlyph>.Shared.Return(rented);
+        }
+    }
+
+    private void ShapeSegmentGlyphs(ReadOnlySpan<char> text, int index, Segment segment, Span<OT.Shaping.ShapedGlyph> primary,
+        ReadOnlySpan<OT.Shaping.ShapedGlyph> shaped, OT.Direction direction, Pixels fontSize, List<PendingGlyph> glyphs, List<Piece> pieces,
+        ref float ascent, ref float descent)
+    {
         for (int i = 0; i < primary.Length; i++)
         {
-            primary[i] = primary[i] with { Cluster = primary[i].Cluster - segment.Start };
+            primary[i] = shaped[i] with { Cluster = shaped[i].Cluster - segment.Start };
         }
         // cosmic-text replaces whole clusters: a glyph the font has (a base) in a cluster with a missing one (its mark)
         // goes to the fallback with it, so the base isn't drawn twice or from another face than its mark.
@@ -795,7 +830,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     /// missing glyphs form one logical range (clusters are monotone in either direction), which
     /// is shaped in the segment's direction and put in place of the missing glyphs.
     /// </summary>
-    private bool TryFallback(ReadOnlySpan<char> text, Segment segment, OT.Shaping.ShapedGlyph[] primary, int index, OT.Direction direction, Pixels fontSize,
+    private bool TryFallback(ReadOnlySpan<char> text, Segment segment, ReadOnlySpan<OT.Shaping.ShapedGlyph> primary, int index, OT.Direction direction, Pixels fontSize,
         List<PendingGlyph> glyphs, List<Piece> pieces, int segmentIndex, ref int pieceStart, ref FontId pieceFont, ref float ascent, ref float descent,
         out int consumed)
     {
