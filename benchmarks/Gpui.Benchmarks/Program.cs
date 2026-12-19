@@ -198,6 +198,9 @@ FrameBench("frame/labels_200", () => new Labels(200));
     var framebuffer = new Framebuffer();
     framebuffer.Resize(1280, 800);
     Bench("port_only/software_render_labels_1280x800", () => renderer.Draw(window.Scene, framebuffer));
+    // The same frame with bands shared between the caller and background-executor workers.
+    var parallel = new SoftwareRenderer(renderer.Atlas, new Gpui.Scheduler.BackgroundExecutor(new Gpui.Scheduler.MainThreadDispatcher()));
+    Bench("port_only/software_render_labels_1280x800_parallel", () => parallel.Draw(window.Scene, framebuffer));
 }
 
 // ---- Port-only: the same frame on the Vulkan renderer, including readback to the CPU ----
@@ -220,6 +223,76 @@ if (Gpui.Renderer.Vulkan.VulkanRenderer.TryCreate(out Gpui.Renderer.Vulkan.Vulka
 else
 {
     Console.Error.WriteLine($"skipping port_only/vulkan_render_labels_1280x800: {vulkanError}");
+}
+
+// ---- Port-only: a path-heavy frame (a filled 2,000-point area chart and 300 small icon paths) ----
+
+{
+    Scene paths = PathScene.Build(1280, 800);
+    var renderer = new SoftwareRenderer();
+    var framebuffer = new Framebuffer();
+    framebuffer.Resize(1280, 800);
+    Bench("port_only/software_render_paths_1280x800", () => renderer.Draw(paths, framebuffer));
+    var parallel = new SoftwareRenderer(renderer.Atlas, new Gpui.Scheduler.BackgroundExecutor(new Gpui.Scheduler.MainThreadDispatcher()));
+    Bench("port_only/software_render_paths_1280x800_parallel", () => parallel.Draw(paths, framebuffer));
+    if (Gpui.Renderer.Vulkan.VulkanRenderer.TryCreate(out Gpui.Renderer.Vulkan.VulkanRenderer? vulkanPaths, out _))
+    {
+        using (vulkanPaths)
+        {
+            Bench("port_only/vulkan_render_paths_1280x800", () => vulkanPaths!.Draw(paths, framebuffer));
+        }
+    }
+}
+
+static class PathScene
+{
+    public static Scene Build(int width, int height)
+    {
+        var scene = new Scene();
+        var mask = new ContentMask<ScaledPixels>(new Bounds<ScaledPixels>(new(new(0), new(0)), new(new(width), new(height))));
+        var random = new Random(42);
+        using (var area = new PathBuilder())
+        {
+            // An area chart: a 2,000-point random walk closed along the bottom edge.
+            float y = height * 0.5f;
+            area.MoveTo(new(new(0), new(height)));
+            for (int i = 0; i < 2000; i++)
+            {
+                y = Math.Clamp(y + ((float)random.NextDouble() - 0.5f) * 24f, 40, height - 40);
+                area.LineTo(new(new(i * (width - 1) / 1999f), new(y)));
+            }
+            area.LineTo(new(new(width), new(height)));
+            area.Close();
+            scene.InsertPath(area.Vertices.AsReadOnlySpan(), area.ContourEnds.AsReadOnlySpan(), Rgba(0x3366cc99), FillRule.NonZero, mask);
+        }
+        for (int i = 0; i < 300; i++)
+        {
+            // Icon-sized rings (two contours, even-odd) like a toolbar of SVG paths.
+            using var icon = new PathBuilder { FillRule = FillRule.EvenOdd };
+            float cx = 16 + (i % 30 * 42), cy = 16 + (i / 30 * 42), r = 14;
+            for (int c = 0; c < 2; c++)
+            {
+                float rr = c == 0 ? r : r * 0.55f;
+                for (int k = 0; k < 24; k++)
+                {
+                    float a = k * MathF.PI * 2 / 24;
+                    var p = new Point<Pixels>(new(cx + (rr * MathF.Cos(a))), new(cy + (rr * MathF.Sin(a))));
+                    if (k == 0)
+                    {
+                        icon.MoveTo(p);
+                    }
+                    else
+                    {
+                        icon.LineTo(p);
+                    }
+                }
+                icon.Close();
+            }
+            scene.InsertPath(icon.Vertices.AsReadOnlySpan(), icon.ContourEnds.AsReadOnlySpan(), Hsla(i % 17 / 17f, 0.7f, 0.45f, 1), FillRule.EvenOdd, mask);
+        }
+        scene.Finish();
+        return scene;
+    }
 }
 
 sealed class Boxes(int count) : IRender<Boxes>

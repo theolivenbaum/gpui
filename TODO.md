@@ -230,7 +230,18 @@ Last updated: 2026-12-19 (Linux container session).
   underlines (straight/wavy), monochrome/polychrome sprites, paths (signed-area accumulation), SIMD row blending, PNG output.
 - ✅ Software: monochrome sprites scale (box filter) when the tile size differs from the bounds (2× SVG masks).
 - ✅ Software: monochrome sprite transformations (inverse-mapped pixel centers, bilinear tile sampling, like the Vulkan shader).
-- ⬜ Software: polychrome sprite transformations, subpixel (LCD) sprites, multi-threaded tile rendering on the background executor.
+- ✅ Software: the frame is drawn in horizontal bands (`BandHeight`, default 32 rows; primitives counting-sorted into
+  the bands they touch, paint order kept). With a `BackgroundExecutor` (`new SoftwareRenderer(atlas, executor)`), bands are
+  shared between the caller and up to `MaxParallelism − 1` workers dispatched on it; the caller claims bands too and
+  only spins for bands a worker already started, so it never waits on queued work (the `TestDispatcher` case). Frames
+  are byte-identical for any band height and thread count (`SoftwareRendererBandTests`): path edges are evaluated at
+  absolute rows instead of stepping x from the buffer's top. Paths with ≥ 64 edges spanning several bands have their
+  edges binned per band. Coverage rows (glyphs, solid paths under a row-covering mask) blend with SIMD, bit-identical
+  to the scalar loop. ⬜ The platform windows (`X11Window`, `WaylandWindow`, `Win32Window`, `MacWindow`, headless)
+  still construct `new SoftwareRenderer()` without the app's background executor, so they draw single-threaded.
+- ➖ Software/Vulkan polychrome sprite transformations: GPUI's `PolychromeSprite` has no transformation (only
+  monochrome sprites do), so there is nothing to port.
+- ⬜ Subpixel (LCD) sprites in both renderers: blocked on LCD rasterization in `Gpui.Text` (glyphs are grayscale).
 - 🟡 **Vulkan** (`src/Gpui.Renderer.Vulkan`): hand-written P/Invoke over libvulkan (function pointers via
   `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`), device selection (discrete > integrated > virtual > CPU;
   `GPUI_VULKAN_DEVICE` picks by name), `GPUI_VULKAN_VALIDATION=1` turns on the Khronos layer + debug messenger.
@@ -238,8 +249,9 @@ Last updated: 2026-12-19 (Linux container session).
     fractional mask coverage in the shader. Shaders (`Shaders/*.vert|frag`, GLSL) port the software renderer's math
     (itself a port of the WGSL); SPIR-V is committed in `Shaders/Spirv.g.cs`, regenerate with `Shaders/compile.sh`
     (needs `glslang-tools`).
-  - ✅ Paths: exact area coverage per pixel in the fragment shader (loops the path's edges, same result as the software
-    accumulation), nonzero + even-odd, solid and gradient fills. No intermediate texture.
+  - ✅ Paths: exact area coverage per pixel in the fragment shader (same result as the software accumulation),
+    nonzero + even-odd, solid and gradient fills. No intermediate texture (an MSAA atlas like wgpu's would quantize
+    coverage and break parity with the software renderer).
   - ✅ GPU atlas (`VulkanAtlas`: R8 mono/subpixel, BGRA8 poly, staged uploads flushed at frame start, new textures
     cleared). Texture ids are never reused, so sprites referring to evicted textures (`Clear`, device loss) are
     skipped instead of sampling the wrong pixels.
@@ -250,16 +262,33 @@ Last updated: 2026-12-19 (Linux container session).
     (max channel delta 0–1, tolerance ±3).
   - ✅ Presentation: `VulkanSurfacePresenter` (VK_KHR_xlib_surface, VK_KHR_wayland_surface; FIFO; swapchain
     recreation on resize / out-of-date). X11 windows use it with `GPUI_RENDERER=vulkan`
-    (`X11/X11VulkanPresenter.cs`), falling back to software if init fails or the device is lost. Smoke-tested under
+    (`X11/X11VulkanPresenter.cs`), falling back to software if init fails or no device can be recreated after a loss. Smoke-tested under
     Xvfb + lavapipe (pixels read back with XGetImage, resize recreates the swapchain).
-  - ⬜ Paths loop over all of a path's edges per pixel: fine for UI icons/charts, slow for huge paths. Bin edges into
-    tiles/rows (compute pass) like the WGSL path tiles.
-  - ⬜ Device-loss recovery that recreates the device in place (today: the X11 window falls back to software).
+  - ✅ Path edges are binned into row bands on the CPU (`PathBinning`: counting sort into a band table, binding 7);
+    each pixel sums only the edges crossing its row. A band per row unless that would copy more than
+    max(65,536, 8 × edges) edges, then taller power-of-two bands (≤ 64 rows). `port_only/vulkan_render_paths_1280x800`
+    (2,000-point area chart + 300 icons) went from 477 ms to 25 ms on lavapipe. ⬜ Column tiles with a per-tile
+    backdrop winding (as the WGSL path tiles) would make interior pixels O(1).
+  - ✅ Device-loss recovery in place (as wgpu's `recover`): `VulkanSurfacePresenter.Draw` catches VK_ERROR_DEVICE_LOST,
+    releases everything made on the lost device, adopts a replacement (`VulkanDevice.Replace`: the shared device is
+    recreated once for every window; a private one is recreated with the same options), recreates the surface on its
+    instance and a new, empty atlas, and returns `PresentOutcome.DeviceRecovered`; X11/Wayland windows then request a
+    frame (they fall back to software only if no device can be created). Atlas texture ids are unique process-wide,
+    so scenes painted for the old atlas skip their sprites. Tested with a simulated loss under Xvfb
+    (`ALostDeviceIsRecreatedInPlace`); a real GPU reset is untested. The lost shared device is not destroyed (other
+    windows may still hold resources on it). ⬜ Cached views that replay pre-loss paint output keep stale tiles until
+    they re-render (same as the software fallback).
   - ✅ Wayland windows use it with `GPUI_RENDERER=vulkan` (`Wayland/WaylandVulkanPresenter.cs`; frame callback requested
     before the present so pacing still works), tested on headless Weston + lavapipe with screenshots. ⬜ Win32/Metal surfaces.
-  - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer; surfaces (video) primitive.
-  - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer). sRGB swapchain formats are not handled
-    specially (UNORM preferred; blending happens in sRGB-encoded space like GPUI).
+  - ⬜ Quad splitting / opaque pass / depth-based overdraw reduction from the Rust renderer (wgpu's `opaque_quads`
+    pipeline + Depth32 buffer with per-quad depths); surfaces (video) primitive. Not done: on lavapipe the label
+    frame (2.7 ms) is dominated by submit/readback and glyph sprites, so the gain can't be measured here; worth
+    doing once a real GPU is available to measure overdraw.
+  - ⬜ Subpixel sprites draw as grayscale coverage (as the software renderer), until `Gpui.Text` rasterizes LCD coverage.
+  - ✅ sRGB swapchain formats (port of wgpu's `SurfaceFormats::choose`): 8-bit UNORM preferred, then any non-sRGB format;
+    an sRGB-only surface is drawn through UNORM views with VK_KHR_swapchain_mutable_format (+ image_format_list), so
+    sRGB-encoded shader output is not encoded twice (`SrgbOnlySurfacesDrawThroughAUnormView`, Xvfb + lavapipe).
+    Without the extension a diagnostic is logged (colors too light), as in Rust.
   - ✅ Fixed: untransformed monochrome sprites whose tile size differs from their bounds (2× SVG masks) were drawn
     1:1 instead of scaled (`UntransformedSpritesWithLargerTilesScaleDown`, found by the visual tests).
   - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
@@ -390,8 +419,10 @@ Last updated: 2026-12-19 (Linux container session).
   the same references (±3, ≤0.2% of pixels). Not ported: Rust's translation/cached-view/atlas-pressure
   invariants (only "render twice → identical"), the comparison site. Known differences the references record:
   CJK as `.notdef` (no Noto CJK), no SVG `<text>`, no font-feature toggling, completions popover detail text wrapping in `kitchen_sink`.
-  ⬜ Fix the Vulkan slash-pattern decode precision (`patterns` differs from software by up to 26 levels).
-- ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Remaining gaps to close:
+  ✅ Fixed the Vulkan slash-pattern decode precision: the packed width/gap float is decoded on the CPU with the
+  software renderer's math (`SlashPatternsDecodeExactly`); `patterns` no longer has a special allowance.
+- ✅ Port-vs-Rust benchmarks (`benchmarks/`, see its README for results). Path-heavy `port_only/*_render_paths_1280x800`
+  and parallel software rows added with the renderer work (before/after in the README). Remaining gaps to close:
   `frame/labels_200` is 2.8× Rust (per-glyph paint, text measure during layout), `layout/flex_grid` 1.5×,
   glyph rasterization 1.4×.
 - ⬜ Add the benchmarks to CI and track regressions; add scroll/hover/input-latency scenarios.

@@ -554,15 +554,21 @@ internal sealed unsafe class WaylandWindow : IPlatformWindow
             // Ask for the next frame callback before Vulkan commits, so it belongs to that commit.
             _frameCallback = Proxy.Create(_surface, Op.SurfaceFrame, Protocol.Callback, WlArgument.NewId);
             Proxy.AddListener(_frameCallback, Listeners.FrameCallback, _self);
-            if (vulkan.TryDraw(scene, width, height))
+            if (vulkan.TryDraw(scene, width, height, out bool repaint) && !repaint)
             {
                 _needsCommit = false;
                 CommittedFrames++;
                 return;
             }
-            // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
             Wl.wl_proxy_destroy(_frameCallback);
             _frameCallback = 0;
+            if (repaint)
+            {
+                // The device was recreated in place with a new atlas: nothing was committed, paint again.
+                _frameRequested = true;
+                return;
+            }
+            // This scene's sprites live in the Vulkan atlas: redraw next frame with the software atlas.
             vulkan.Dispose();
             _vulkan = null;
             _frameRequested = true;

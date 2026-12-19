@@ -46,14 +46,19 @@ void main() {
     vec2 p = gl_FragCoord.xy;
     vec2 pixel = floor(p);
     float winding = 0.0;
-    uint end = path.edges.x + path.edges.y;
-    for (uint i = path.edges.x; i < end; i++) {
-        vec4 edge = path_edges[i];
-        // Cheap reject of edges that don't cross this pixel row.
-        if (max(edge.y, edge.w) <= pixel.y || min(edge.y, edge.w) >= pixel.y + 1.0) {
-            continue;
+    // Only the edges of this pixel's row band (PathBinning): coverage depends on its row alone.
+    if (path.bands.y > 0u) {
+        int band = clamp(int(pixel.y - float(path.bands.z)) / int(path.bands.w), 0, int(path.bands.y) - 1);
+        uvec2 run = path_bands[path.bands.x + uint(band)];
+        uint end = run.x + run.y;
+        for (uint i = run.x; i < end; i++) {
+            vec4 edge = path_edges[i];
+            // Cheap reject of edges that don't cross this pixel row.
+            if (max(edge.y, edge.w) <= pixel.y || min(edge.y, edge.w) >= pixel.y + 1.0) {
+                continue;
+            }
+            winding += edge_coverage(edge.xy, edge.zw, pixel);
         }
-        winding += edge_coverage(edge.xy, edge.zw, pixel);
     }
     float a = abs(winding);
     if (path.flags.z == 1u) {

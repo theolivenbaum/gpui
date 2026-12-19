@@ -115,6 +115,24 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
         return (device, xvfb.Display!);
     }
 
+    /// <summary>
+    /// Connects to the private Xvfb. A connection is occasionally refused while the server is
+    /// still tearing down the previous test's clients, so retry a few times before failing.
+    /// </summary>
+    private static nint OpenDisplay(string name)
+    {
+        for (int attempt = 0; attempt < 50; attempt++)
+        {
+            nint display = XOpenDisplay(name);
+            if (display != 0)
+            {
+                return display;
+            }
+            Thread.Sleep(20);
+        }
+        return 0;
+    }
+
     /// <summary>Reads one pixel (0x00RRGGBB) of a drawable; null if the read failed.</summary>
     private static uint? ReadPixel(nint display, nuint drawable, int x, int y)
     {
@@ -159,7 +177,7 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
     public void PresentsToAnXlibWindowAndRecreatesTheSwapchainOnResize()
     {
         (VulkanDevice device, string displayName) = Require();
-        nint display = XOpenDisplay(displayName);
+        nint display = OpenDisplay(displayName);
         Assert.NotEqual(0, display);
         try
         {
@@ -183,6 +201,92 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
                 Assert.Equal((160u, 120u), presenter.Extent);
                 Assert.True(presenter.SwapchainGeneration > generation, "swapchain was not recreated");
                 output.WriteLine($"format {presenter.Format}, swapchain generations {presenter.SwapchainGeneration}");
+            }
+            XDestroyWindow(display, window);
+        }
+        finally
+        {
+            XCloseDisplay(display);
+        }
+        vulkan.AssertNoValidationErrors();
+    }
+
+    [Fact]
+    public void SrgbOnlySurfacesDrawThroughAUnormView()
+    {
+        (VulkanDevice device, string displayName) = Require();
+        Assert.SkipUnless(device.SupportsMutableSwapchainFormat, "No VK_KHR_swapchain_mutable_format");
+        nint display = OpenDisplay(displayName);
+        Assert.NotEqual(0, display);
+        try
+        {
+            nuint root = XRootWindow(display, XDefaultScreen(display));
+            nuint window = XCreateSimpleWindow(display, root, 0, 0, 64, 32, 0, 0, 0xFFFFFF);
+            XMapWindow(display, window);
+            XSync(display, 0);
+            using (var presenter = VulkanSurfacePresenter.CreateXlib(device, display, window))
+            {
+                // Pretend the surface offers only sRGB formats, as some drivers do.
+                presenter.SurfaceFormatFilter = f => SurfaceFormats.IsSrgb(f.Format);
+                var scene = new Scene();
+                scene.Insert(new Quad { Bounds = Rect(0, 0, 64, 32), ContentMask = Mask(64, 32), Background = Rgb(0x808040) });
+                scene.Finish();
+                // Through an sRGB view, 0x80 would be encoded again to about 0xBC.
+                Assert.True(PresentUntil(() => presenter.Draw(scene, 64, 32), () => ReadPixel(display, window, 30, 15), 0x808040),
+                    $"mid gray came out as {ReadPixel(display, window, 30, 15):X6}");
+                Assert.True(SurfaceFormats.IsSrgb(presenter.Format), $"swapchain format {presenter.Format}");
+                Assert.False(SurfaceFormats.IsSrgb(presenter.ViewFormat), $"view format {presenter.ViewFormat}");
+            }
+            XDestroyWindow(display, window);
+        }
+        finally
+        {
+            XCloseDisplay(display);
+        }
+        vulkan.AssertNoValidationErrors();
+    }
+
+    [Fact]
+    public void ALostDeviceIsRecreatedInPlace()
+    {
+        (VulkanDevice device, string displayName) = Require();
+        nint display = OpenDisplay(displayName);
+        Assert.NotEqual(0, display);
+        try
+        {
+            nuint root = XRootWindow(display, XDefaultScreen(display));
+            nuint window = XCreateSimpleWindow(display, root, 0, 0, 64, 32, 0, 0, 0xFFFFFF);
+            XMapWindow(display, window);
+            XSync(display, 0);
+            using (var presenter = VulkanSurfacePresenter.CreateXlib(device, display, window))
+            {
+                // A sprite from the atlas (solid coverage) next to a quad.
+                Scene Paint(VulkanAtlas atlas, uint color)
+                {
+                    AtlasTile tile = atlas.GetOrInsertWith(AtlasKey.ForSvg(7, new(new(16), new(16))), _ => new RasterizedTile(new(new(16), new(16)), Enumerable.Repeat((byte)255, 256).ToArray()))!.Value;
+                    var scene = new Scene();
+                    scene.Insert(new Quad { Bounds = Rect(0, 0, 64, 32), ContentMask = Mask(64, 32), Background = Rgb(color) });
+                    scene.Insert(new MonochromeSprite { Tile = tile, Bounds = Rect(40, 8, 16, 16), ContentMask = Mask(64, 32), Color = Rgb(0x000000), Transformation = TransformationMatrix.Unit });
+                    scene.Finish();
+                    return scene;
+                }
+                Scene before = Paint(presenter.Atlas, 0x00ff00);
+                Assert.True(PresentUntil(() => presenter.Draw(before, 64, 32), () => ReadPixel(display, window, 10, 10), 0x00FF00), "first frame never appeared");
+                VulkanAtlas oldAtlas = presenter.Atlas;
+
+                presenter.SimulateDeviceLoss();
+                Assert.Equal(PresentOutcome.DeviceRecovered, presenter.Draw(before, 64, 32));
+                Assert.Equal(1, presenter.DeviceRecoveries);
+                Assert.NotSame(device, presenter.Device);
+                Assert.NotSame(oldAtlas, presenter.Atlas);
+
+                // The window paints again with the new atlas: both the quad and the sprite show.
+                Scene after = Paint(presenter.Atlas, 0xff00ff);
+                Assert.True(PresentUntil(() => presenter.Draw(after, 64, 32), () => ReadPixel(display, window, 10, 10), 0xFF00FF), "no frame after recovery");
+                Assert.Equal(0x000000u, ReadPixel(display, window, 48, 16));
+                // A scene still referring to the old atlas draws without its sprites, not with wrong ones.
+                Assert.True(PresentUntil(() => presenter.Draw(before, 64, 32), () => ReadPixel(display, window, 48, 16), 0x00FF00), "stale sprites were drawn");
+                Assert.Empty(presenter.Device.ValidationErrors);
             }
             XDestroyWindow(display, window);
         }
@@ -220,7 +324,7 @@ public sealed unsafe partial class X11SmokeTests(VulkanFixture vulkan, XvfbFixtu
                 var scene = new Scene();
                 scene.Insert(new Quad { Bounds = Rect(0, 0, 120, 90), ContentMask = Mask(120, 90), Background = Rgb(0x00ff00) });
                 scene.Finish();
-                nint display = XOpenDisplay(displayName);
+                nint display = OpenDisplay(displayName);
                 try
                 {
                     nuint root = XRootWindow(display, XDefaultScreen(display));

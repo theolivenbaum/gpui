@@ -30,6 +30,7 @@ public sealed unsafe class VulkanDevice : IDisposable
     private VkDebugUtilsMessengerEXT _messenger;
     private GCHandle _self;
     private bool _disposed;
+    private bool _wasShared;
 
     internal VkInstanceApi InstanceApi { get; }
 
@@ -55,6 +56,15 @@ public sealed unsafe class VulkanDevice : IDisposable
     public IReadOnlySet<string> InstanceExtensions { get; }
 
     public bool SupportsSwapchain { get; }
+
+    /// <summary>The options this device was created with (a replacement after device loss uses them too).</summary>
+    public VulkanDeviceOptions Options { get; private init; } = new();
+
+    /// <summary>
+    /// VK_KHR_swapchain_mutable_format is enabled: an sRGB-only surface can be drawn through a
+    /// UNORM view, so the shaders' sRGB-encoded output is not encoded a second time.
+    /// </summary>
+    public bool SupportsMutableSwapchainFormat { get; }
 
     public bool ValidationEnabled { get; }
 
@@ -123,6 +133,8 @@ public sealed unsafe class VulkanDevice : IDisposable
         Device = device;
         Api = new VkDeviceApi(instanceApi, device);
         SupportsSwapchain = deviceExtensions.Contains("VK_KHR_swapchain") && Api.HasSwapchain;
+        // Vulkan 1.1 has maintenance2; the extension also needs image_format_list (core only in 1.2).
+        SupportsMutableSwapchainFormat = SupportsSwapchain && deviceExtensions.Contains("VK_KHR_swapchain_mutable_format") && deviceExtensions.Contains("VK_KHR_image_format_list");
         VkQueue queue;
         // SAFETY: family/index 0 were requested at device creation.
         Api.GetDeviceQueue(device, family, 0, &queue);
@@ -143,10 +155,45 @@ public sealed unsafe class VulkanDevice : IDisposable
                 {
                     _shared = null;
                 }
+                else
+                {
+                    _shared!._wasShared = true;
+                }
             }
             error = _sharedError;
             return _shared;
         }
+    }
+
+    /// <summary>
+    /// A device to use instead of <paramref name="lost"/> after it reported VK_ERROR_DEVICE_LOST.
+    /// If <paramref name="lost"/> is (or was) the shared device, the shared device is recreated
+    /// once and every window adopts it (<paramref name="owned"/> false; the lost one is left for
+    /// the process to release, since other windows may still hold resources on it). Otherwise a
+    /// new device is created with the same options and the caller owns it. Null if no device can
+    /// be created (the GPU may need longer to come back, e.g. after resume).
+    /// </summary>
+    public static VulkanDevice? Replace(VulkanDevice lost, out bool owned, out string? error)
+    {
+        lock (SharedLock)
+        {
+            if (ReferenceEquals(_shared, lost) || lost._wasShared)
+            {
+                owned = false;
+                if (_shared is null || ReferenceEquals(_shared, lost))
+                {
+                    _shared = TryCreate(lost.Options, out VulkanDevice? replacement, out _sharedError) ? replacement : null;
+                    if (_shared is not null)
+                    {
+                        _shared._wasShared = true;
+                    }
+                }
+                error = _sharedError;
+                return _shared;
+            }
+        }
+        owned = true;
+        return TryCreate(lost.Options, out VulkanDevice? device, out error) ? device : null;
     }
 
     /// <summary>Creates an instance and device. Never throws for a missing loader or device.</summary>
@@ -224,14 +271,19 @@ public sealed unsafe class VulkanDevice : IDisposable
             (VkPhysicalDevice physical, uint family, VkPhysicalDeviceProperties props) = PickDevice(api, instance, options.PreferredDeviceName);
             HashSet<string> deviceAvailable = EnumerateDeviceExtensions(api, physical);
             var deviceExtensions = new List<string>();
-            foreach (string wanted in (ReadOnlySpan<string>)["VK_KHR_swapchain", "VK_KHR_portability_subset"])
+            foreach (string wanted in (ReadOnlySpan<string>)["VK_KHR_swapchain", "VK_KHR_portability_subset", "VK_KHR_image_format_list", "VK_KHR_swapchain_mutable_format"])
             {
                 if (deviceAvailable.Contains(wanted))
                 {
                     deviceExtensions.Add(wanted);
                 }
             }
-            return new VulkanDevice(api, instance, physical, family, extensions, validation, &props, [.. deviceExtensions]);
+            if (!deviceExtensions.Contains("VK_KHR_image_format_list") || !deviceExtensions.Contains("VK_KHR_swapchain"))
+            {
+                // VK_KHR_swapchain_mutable_format depends on both (and on maintenance2, core in 1.1).
+                deviceExtensions.Remove("VK_KHR_swapchain_mutable_format");
+            }
+            return new VulkanDevice(api, instance, physical, family, extensions, validation, &props, [.. deviceExtensions]) { Options = options };
         }
         catch
         {

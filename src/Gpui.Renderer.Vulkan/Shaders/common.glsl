@@ -24,7 +24,7 @@ struct Quad {
     vec4 border_color;
     vec4 corner_radii;  // top-left, top-right, bottom-right, bottom-left
     vec4 border_widths; // top, right, bottom, left
-    vec4 bg_params;     // angle or pattern height, stop 0 percentage, stop 1 percentage, unused
+    vec4 bg_params;     // angle or cell size, stop 0 percentage, stop 1 percentage; slash: period, threshold, stripe.xy
     uvec4 flags;        // background tag, color space, border style, unused
 };
 
@@ -69,7 +69,7 @@ struct Path {
     vec4 color1;
     vec4 bg_params;
     uvec4 flags;        // background tag, color space, fill rule, unused
-    uvec4 edges;        // first edge, edge count, unused, unused
+    uvec4 bands;        // first band, band count, first pixel row, rows per band (PathBinning.cs)
 };
 
 layout(std430, set = 0, binding = 0) readonly buffer Quads { Quad quads[]; };
@@ -79,6 +79,7 @@ layout(std430, set = 0, binding = 3) readonly buffer MonoSprites { MonoSprite mo
 layout(std430, set = 0, binding = 4) readonly buffer PolySprites { PolySprite poly_sprites[]; };
 layout(std430, set = 0, binding = 5) readonly buffer Paths { Path paths[]; };
 layout(std430, set = 0, binding = 6) readonly buffer PathEdges { vec4 path_edges[]; };
+layout(std430, set = 0, binding = 7) readonly buffer PathBands { uvec2 path_bands[]; }; // first edge, edge count
 
 #ifdef STAGE_VERTEX
 vec2 unit_vertex() {
@@ -114,6 +115,21 @@ float saturate(float v) {
 // Truncating remainder, like C#'s float % and WGSL's %.
 float fmod_t(float a, float b) {
     return a - b * trunc(a / b);
+}
+
+// C#'s exact float %: the truncated quotient may be off by one when a / b rounds to an integer,
+// so the remainder is pulled back into (-|b|, |b|) with a's sign.
+float fmod_exact(float a, float b) {
+    float r = a - b * trunc(a / b);
+    float ab = abs(b);
+    if (a >= 0.0) {
+        if (r < 0.0) { r += ab; }
+        if (r >= ab) { r -= ab; }
+    } else {
+        if (r > 0.0) { r -= ab; }
+        if (r <= -ab) { r += ab; }
+    }
+    return r;
 }
 
 // Fractional coverage of a pixel by the content mask, so clipped edges antialias.
@@ -229,15 +245,10 @@ vec4 background_color(vec4 color0, vec4 color1, vec4 params, uint tag, uint colo
         return color + vec4(dither / 255.0, dither / 255.0, dither / 255.0, dither * 1.5 / 255.0);
     }
     if (tag == BG_PATTERN_SLASH) {
-        float encoded = params.x;
-        float pattern_width = encoded / 65535.0 / 255.0;
-        float pattern_interval = fmod_t(encoded, 65535.0) / 255.0;
-        float pattern_height = pattern_width + pattern_interval;
-        float angle = PI / 4.0;
-        vec2 stripe = vec2(cos(angle), sin(angle));
-        float period = pattern_height * sin(angle);
-        float threshold = period * (pattern_width / pattern_height) / 2.0;
-        float pattern = fmod_t(dot(position - bounds.xy, stripe), period);
+        // Decoded on the CPU (GpuStructs.BackgroundParams): period, threshold, stripe direction.
+        float period = params.x;
+        float threshold = params.y;
+        float pattern = fmod_exact(dot(position - bounds.xy, params.zw), period);
         float distance = min(pattern, period - pattern) - threshold;
         return vec4(color.rgb, color.a * saturate(0.5 - distance));
     }
