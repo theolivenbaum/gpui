@@ -984,14 +984,12 @@ Last updated: 2026-12-19 (Linux container session).
   the project and every later full run passed. If it recurs, capture a dump with `DOTNET_DbgEnableMiniDump=1
   DOTNET_DbgMiniDumpType=2 DOTNET_DbgMiniDumpName=<dir>/core.%p` and open it with `dotnet-dump analyze`.
 - 🟡 CI for the .NET port: Azure DevOps pipeline `.devops/build-nuget.yml` (layout of the other curiosity-ai `.devops`
-  pipelines, e.g. hnsw-sharp: CalVer `yy.M.<build id>`, NuGet push through the `nuget-curiosity-org` service connection).
-  PRs to main run the tests; main also packs every `src/*` library and pushes it. Linux tests (Xvfb, Weston/sway,
-  lavapipe, Noto, AT-SPI, as the disabled GitHub workflow had) gate publishing; Windows/macOS tests run with
-  `continueOnError` until those platforms are validated (set `windowsAndMacGate: 'true'` then). Tests write JUnit
-  (`--report-xunit-junit`) for `PublishTestResults@2`. Not yet run in Azure DevOps: YAML parses and the commands pass
-  here. Gpui.Text needs HarfBuzz.Net published on the same feed first (it restores from `packages/` until then).
-  The disabled GitHub workflow (`.github/workflows/dotnet.yml.disabled`) also uploaded headless example screenshots and
-  ran the C# benchmarks; not carried over. The original Rust workflows stay disabled (`*.yml.disabled`).
+  pipelines, e.g. hnsw-sharp): on main, a Windows agent builds every `src/*` library, packs it with a CalVer
+  `yy.M.<build id>` version and pushes it through the `nuget-curiosity-org` service connection. By the user's decision
+  it runs no tests (they run locally and in the platform sessions). Not yet run in Azure DevOps (YAML parses). Gpui.Text
+  needs HarfBuzz.Net published on the same feed first (it restores from `packages/` until then). The disabled GitHub
+  workflow (`.github/workflows/dotnet.yml.disabled`) still lists what a test run needs (Linux packages, Xvfb). The
+  original Rust workflows stay disabled (`*.yml.disabled`).
 - ✅ Visual regression tests (`tests/Gpui.VisualTests`, see its README): every scene of `gpui_visual_tests` on the test
   platform with the bundled fonts, software-rendered and compared with `References/*.png` (±2 per channel);
   `GPUI_UPDATE_VISUAL_REFERENCES=1` rewrites them. Each scene is also Vulkan-rendered (lavapipe) and compared with
