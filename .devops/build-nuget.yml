@@ -1,0 +1,185 @@
+# Builds and tests the GPUI port, then packs every library under src/ and pushes them to NuGet
+# (same layout as the other curiosity-ai .devops pipelines: CalVer yy.M.<build id>, the
+# 'nuget-curiosity-org' service connection). Pull requests run the tests only; main also publishes.
+# Replaces .github/workflows/dotnet.yml.disabled.
+#
+# Linux is the validated platform: its tests gate publishing. The Windows and macOS backends have not
+# been run yet (see TODO.md), so their test jobs are informational (continueOnError) until those
+# sessions validate them; flip `windowsAndMacGate` to 'true' then.
+#
+# Gpui.Text depends on HarfBuzz.Net, which restores from the local feed in packages/ (nuget.config)
+# until curiosity-ai/harfbuzz publishes it. Publish HarfBuzz.Net first and point
+# Directory.Packages.props at the published version, or consumers of Gpui.Text cannot restore it.
+
+variables:
+  solution: './Gpui.slnx'
+  buildConfiguration: 'Release'
+  targetVersion: yy.M.$(build.buildId)
+  windowsAndMacGate: 'false'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+trigger:
+  branches:
+    include:
+    - main
+  paths:
+    exclude:
+    - .references/*
+    - '*.md'
+
+pr:
+  branches:
+    include:
+    - main
+
+stages:
+- stage: Test
+  jobs:
+  - job: Linux
+    pool:
+      vmImage: 'ubuntu-24.04'
+    timeoutInMinutes: 90
+    variables:
+      # Visual regression failures write <stem>.actual.png / <stem>.diff.png here.
+      GPUI_VISUAL_OUTPUT: $(Build.ArtifactStagingDirectory)/visual-failures
+    steps:
+    - task: UseDotNet@2
+      displayName: 'Use the .NET 11 SDK from global.json'
+      inputs:
+        packageType: sdk
+        useGlobalJson: true
+        includePreviewVersions: true
+
+    # Xvfb + X11 libraries and tools for the X11 end-to-end tests; Weston, sway, wtype and wl-clipboard for
+    # the Wayland tests (without sway those skip); lavapipe for the Vulkan renderer tests; Noto fonts for the
+    # bidi and color-emoji text tests; openbox and dbus for the window-manager and portal tests; ImageMagick
+    # and setxkbmap for screenshot and keymap checks; at-spi2-core and python3-pyatspi for accessibility.
+    - script: |
+        for attempt in 1 2 3; do sudo apt-get update && break; sleep 30; done
+        sudo apt-get install -y --no-install-recommends \
+          xvfb xauth x11-xserver-utils xdotool xclip \
+          libx11-6 libxext6 libxi6 libxcursor1 libxrandr2 libxkbcommon0 \
+          weston sway wtype wl-clipboard libwayland-client0 libwayland-cursor0 \
+          libvulkan1 mesa-vulkan-drivers \
+          fonts-noto-core fonts-noto-color-emoji \
+          openbox dbus imagemagick x11-xkb-utils \
+          at-spi2-core python3-pyatspi
+      displayName: 'Install Linux test dependencies'
+
+    - script: bash .references/gpui/crates/gpui_visual_tests/fonts/fetch-cjk-font.sh
+      displayName: 'Fetch the CJK font of the visual test scenes (gitignored, 16 MB)'
+
+    - script: dotnet build $(solution) -c $(buildConfiguration)
+      displayName: 'build'
+
+    - script: xvfb-run -a -s "-screen 0 1280x1024x24" dotnet test --solution $(solution) -c $(buildConfiguration) --no-build --report-xunit-junit --results-directory $(Agent.TempDirectory)/test-results
+      displayName: 'test (under Xvfb)'
+
+    - task: PublishTestResults@2
+      displayName: 'publish test results'
+      condition: succeededOrFailed()
+      inputs:
+        testResultsFormat: 'JUnit'
+        testResultsFiles: '$(Agent.TempDirectory)/test-results/**/*.junit.xml'
+        testRunTitle: 'GPUI (Linux)'
+
+    - task: PublishPipelineArtifact@1
+      displayName: 'keep visual test failures'
+      condition: failed()
+      inputs:
+        targetPath: '$(Build.ArtifactStagingDirectory)/visual-failures'
+        artifact: 'visual-failures-linux'
+
+  - job: WindowsAndMacOS
+    strategy:
+      matrix:
+        windows:
+          imageName: 'windows-latest'
+        macos:
+          imageName: 'macOS-latest'
+    pool:
+      vmImage: $(imageName)
+    timeoutInMinutes: 90
+    steps:
+    - task: UseDotNet@2
+      displayName: 'Use the .NET 11 SDK from global.json'
+      inputs:
+        packageType: sdk
+        useGlobalJson: true
+        includePreviewVersions: true
+
+    - script: dotnet build $(solution) -c $(buildConfiguration)
+      displayName: 'build'
+
+    - script: dotnet test --solution $(solution) -c $(buildConfiguration) --no-build --report-xunit-junit --results-directory $(Agent.TempDirectory)/test-results
+      displayName: 'test'
+      continueOnError: ${{ ne(variables.windowsAndMacGate, 'true') }}
+
+    - task: PublishTestResults@2
+      displayName: 'publish test results'
+      condition: succeededOrFailed()
+      inputs:
+        testResultsFormat: 'JUnit'
+        testResultsFiles: '$(Agent.TempDirectory)/test-results/**/*.junit.xml'
+        testRunTitle: 'GPUI ($(imageName))'
+
+- stage: Publish
+  dependsOn: Test
+  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+  jobs:
+  - job: Pack
+    pool:
+      vmImage: 'windows-latest'
+    steps:
+    - task: NuGetToolInstaller@1
+      displayName: 'Install NuGet 7.6 or later (API key service connections need it)'
+      inputs:
+        versionSpec: '>=7.6.0'
+        checkLatest: true
+
+    - task: PowerShell@2
+      displayName: 'Create CalVer Version'
+      inputs:
+        targetType: 'inline'
+        script: |
+          $dottedDate = (Get-Date).ToString("yy.M")
+          $buildID = $($env:BUILD_BUILDID)
+          $modBuildID = [int]$buildID % 65536  # ensure fits in int16
+          $newTargetVersion = "$dottedDate.$modBuildID"
+          Write-Host "##vso[task.setvariable variable=targetVersion;]$newTargetVersion"
+          Write-Host "Updated targetVersion to '$newTargetVersion'"
+
+    - task: UseDotNet@2
+      displayName: 'Use the .NET 11 SDK from global.json'
+      inputs:
+        packageType: sdk
+        useGlobalJson: true
+        includePreviewVersions: true
+
+    # Every library under src/ is one package, all with the same version (GpuiVersion, src/Directory.Build.props).
+    - task: PowerShell@2
+      displayName: 'pack'
+      inputs:
+        targetType: 'inline'
+        script: |
+          $out = "$(Build.ArtifactStagingDirectory)/packages"
+          foreach ($project in Get-ChildItem src/*/*.csproj) {
+            dotnet pack $project.FullName -c $(buildConfiguration) -o $out -p:GpuiVersion=$(targetVersion)
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Get-ChildItem $out
+
+    - task: PublishPipelineArtifact@1
+      displayName: 'keep the packages as a pipeline artifact'
+      inputs:
+        targetPath: '$(Build.ArtifactStagingDirectory)/packages'
+        artifact: 'nuget'
+
+    - task: NuGetCommand@2
+      inputs:
+        command: 'push'
+        packagesToPush: '$(Build.ArtifactStagingDirectory)/packages/*.nupkg'
+        nuGetFeedType: 'external'
+        publishFeedCredentials: 'nuget-curiosity-org'
+      displayName: 'push nuget'
