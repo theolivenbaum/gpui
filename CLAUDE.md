@@ -21,7 +21,6 @@ src/Gpui.Layout                 flexbox/block/grid layout engine (port of the su
 src/Gpui.Imaging                PNG/JPEG/GIF/BMP decoders to premultiplied BGRA (no native libs)
 src/Gpui.Svg                    SVG parser and renderer (alpha masks for icons, BGRA for images)
 src/Gpui.Text                   IPlatformTextSystem over HarfBuzz.Net (font matching, fallback)
-packages/                       local NuGet feed (nuget.config) for packages not yet published
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
 src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
@@ -42,12 +41,11 @@ Rust crate → C# project mapping is in TODO.md.
 Font parsing, shaping and glyph rasterization come from **HarfBuzz.Net**, a pure C#
 port of HarfBuzz developed in its own repository,
 [curiosity-ai/harfbuzz](https://github.com/curiosity-ai/harfbuzz) (no native code).
-Until it is published on nuget.org, its locally built `.nupkg` is committed under
-`packages/` and resolved through `nuget.config`. To update it: in the harfbuzz
-repo bump `<Version>` in `src/HarfBuzz/HarfBuzz.csproj`, run `./pack.sh`, copy
-`artifacts/packages/HarfBuzz.Net.<version>.nupkg` into `packages/` here (delete the
-old one), and bump `HarfBuzz.Net` in `Directory.Packages.props`. Shaping bugs are
-fixed there, not here.
+It is published on nuget.org as `HarfBuzz.Net` (CalVer `yy.M.<build id>`, pushed by that
+repo's Azure DevOps pipeline on every merge to its `main`). To update it, bump `HarfBuzz.Net`
+in `Directory.Packages.props`. To try unreleased harfbuzz changes locally, run its `./pack.sh`
+and restore from its `artifacts/packages` folder (`dotnet restore --source`); don't commit
+`.nupkg` files here. Shaping bugs are fixed there, not here.
 
 `OpenTypeTextSystem.LayoutLine` itemizes each line with `HarfBuzz.Unicode.TextItemizer`
 (UAX #9 bidi levels, UAX #24 scripts) intersected with the font runs, shapes each run in its

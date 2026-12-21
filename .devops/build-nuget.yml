@@ -1,10 +1,7 @@
 # Builds the GPUI port, packs every library under src/ and pushes them to NuGet (same layout as the other
 # curiosity-ai .devops pipelines: CalVer yy.M.<build id>, the 'nuget-curiosity-org' service connection).
 # Tests are not run here. Replaces .github/workflows/dotnet.yml.disabled.
-#
-# Gpui.Text depends on HarfBuzz.Net, which restores from the local feed in packages/ (nuget.config)
-# until curiosity-ai/harfbuzz publishes it. Publish HarfBuzz.Net first and point
-# Directory.Packages.props at the published version, or consumers of Gpui.Text cannot restore it.
+# Gpui.Text depends on HarfBuzz.Net from nuget.org (curiosity-ai/harfbuzz).
 
 variables:
   buildConfiguration: 'Release'

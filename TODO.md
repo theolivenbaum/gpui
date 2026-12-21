@@ -539,7 +539,7 @@ Last updated: 2026-12-19 (Linux container session).
 
 ## Text (`HarfBuzz.Net` package, `src/Gpui.Text`)
 - Shaping/parsing/rasterization moved to the HarfBuzz.Net repository (curiosity-ai/harfbuzz), a full C# port of
-  HarfBuzz in progress; consumed from the local feed `packages/` until published. Its own TODO.md tracks shaping work.
+  HarfBuzz, complete; consumed from nuget.org (26.12.9695, the first published version). Its own TODO.md tracks shaping work.
 - ✅ HarfBuzz.Net 0.1.0-preview.2: the full managed HarfBuzz shaping pipeline (all OpenType complex
   shapers: Arabic, Hebrew, Indic, Khmer, Myanmar, USE, Thai, Hangul; 95.6% of HarfBuzz's in-house
   shaping tests, 100% of AOTS; differential tests against native HarfBuzz), TrueType/CFF outlines,
@@ -987,7 +987,7 @@ Last updated: 2026-12-19 (Linux container session).
   pipelines, e.g. hnsw-sharp): on main, a Windows agent builds every `src/*` library, packs it with a CalVer
   `yy.M.<build id>` version and pushes it through the `nuget-curiosity-org` service connection. By the user's decision
   it runs no tests (they run locally and in the platform sessions). Not yet run in Azure DevOps (YAML parses). Gpui.Text
-  needs HarfBuzz.Net published on the same feed first (it restores from `packages/` until then). The disabled GitHub
+  depends on HarfBuzz.Net from nuget.org. The disabled GitHub
   workflow (`.github/workflows/dotnet.yml.disabled`) still lists what a test run needs (Linux packages, Xvfb). The
   original Rust workflows stay disabled (`*.yml.disabled`).
 - ✅ Visual regression tests (`tests/Gpui.VisualTests`, see its README): every scene of `gpui_visual_tests` on the test
@@ -1096,7 +1096,7 @@ Last updated: 2026-12-19 (Linux container session).
 - 🧪 NuGet packaging: every `src/` library is a package (`src/Directory.Build.props`: id = project name, one
   `GpuiVersion` (0.1.0-preview.1), Apache-2.0, README + license, snupkg symbols; a description per project).
   `scripts/pack.sh [version]` writes `artifacts/packages`; CI packs on Linux and uploads `nuget-packages`. Gpui.Text
-  depends on HarfBuzz.Net 0.1.0-preview.5, which consumers get from the `packages/` feed until it is published.
+  depends on HarfBuzz.Net, published on nuget.org (first 26.12.9695).
   Validated here: a console app restoring Gpui.Platform/Gpui.Text/Gpui.Renderer.Software from the two feeds builds
   and runs. Nothing is published. ⬜ Publishing (nuget.org key, signing), XML docs in the packages.
 - ✅ `examples/Image`, `examples/Svg` (headless `--screenshot`). The image example uses a `file://` URI instead of HTTP.
