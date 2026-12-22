@@ -661,8 +661,8 @@ public sealed partial class ExplorerView
         }
         info.AddRange(
         [
-            (win ? "Date created" : "Created", Formatting.Date(entry.Created, now)),
-            (win ? "Date modified" : "Modified", Formatting.Date(entry.Modified, now)),
+            (win ? "Date created" : "Created", win ? Formatting.WindowsDate(entry.Created) : Formatting.Date(entry.Created, now)),
+            (win ? "Date modified" : "Modified", win ? Formatting.WindowsDate(entry.Modified) : Formatting.Date(entry.Modified, now)),
             (win ? "Location" : "Where", WhereText(entry)),
         ]);
         return pane
@@ -842,10 +842,10 @@ public sealed partial class ExplorerView
                 new MenuEntry("menu-cut", "Cut", Do(cx, (v, _, c) => v.PutSelectionOnClipboard(TransferKind.Move, c))) { Icon = Icons.Cut, Shortcut = Controls.Shortcut("Ctrl+X") },
                 new MenuEntry("menu-copy", single ? "Copy" : $"Copy {Folder.SelectedCount} Items", Do(cx, (v, _, c) => v.PutSelectionOnClipboard(TransferKind.Copy, c))) { Icon = Symbol.Copy, Shortcut = Controls.Shortcut("Ctrl+C") },
                 new MenuEntry("menu-paste", "Paste", Do(cx, (v, _, c) => v.Paste(false, c))) { Icon = Icons.Paste, Shortcut = Controls.Shortcut("Ctrl+V"), Enabled = CanPaste(cx.App) },
-                new MenuEntry("menu-copy-path", single ? "Copy Path" : "Copy Paths", Do(cx, (v, _, c) => v.CopySelectedPaths(c))) { Icon = Symbol.Link, Shortcut = Controls.Shortcut("Ctrl+Shift+C") },
+                new MenuEntry("menu-copy-path", win ? "Copy as path" : single ? "Copy Path" : "Copy Paths", Do(cx, (v, _, c) => v.CopySelectedPaths(c))) { Icon = Symbol.Link, Shortcut = Controls.Shortcut("Ctrl+Shift+C") },
                 MenuEntry.Separator,
                 new MenuEntry("menu-rename", "Rename", Do(cx, (v, w, c) => v.StartRename(w, c))) { Icon = Symbol.Pencil, Shortcut = "F2", Enabled = single },
-                new MenuEntry("menu-trash", win ? "Delete" : "Move to Trash", Do(cx, (v, _, c) => v.TrashSelection(c))) { Icon = Symbol.Trash, Shortcut = win ? "Delete" : "⌘⌫" },
+                new MenuEntry("menu-trash", win ? "Delete" : "Move to Trash", Do(cx, (v, _, c) => v.TrashSelection(c))) { Icon = Symbol.Trash, Shortcut = win ? "Delete" : Controls.Shortcut("Ctrl+Backspace") },
                 new MenuEntry("menu-delete", win ? "Permanently delete…" : "Delete Immediately…", Do(cx, (v, _, c) => v.ConfirmDeleteSelection(c))) { Kind = MenuEntryKind.Destructive, Shortcut = win ? "Shift+Delete" : null },
             ]);
         }
@@ -865,8 +865,44 @@ public sealed partial class ExplorerView
                 new MenuEntry("menu-copy-path", "Copy Path", Do(cx, (v, _, c) => v.CopySelectedPaths(c))) { Icon = Symbol.Link },
             ];
         }
-        Div list = Controls.Menu("context-menu", theme, entries, (_, app) => cx.WeakEntity.Update(app, (v, c) => v.CloseMenus(c)), minWidth: win ? 240 : 220);
-        return Controls.ContextMenu(menu.Position, list);
+        Action<Window, App> dismiss = (_, app) => cx.WeakEntity.Update(app, (v, c) => v.CloseMenus(c));
+        if (!win || !menu.OnItems || Folder.SelectedCount == 0)
+        {
+            return Controls.ContextMenu(menu.Position, Controls.Menu("context-menu", theme, entries, dismiss, minWidth: win ? 240 : 220));
+        }
+        // Windows 11's context menu: the common commands as an icon row above the list.
+        Div Command(string id, IconSource icon, string tooltip, bool enabled, Action<ExplorerView, Window, Context<ExplorerView>> action)
+        {
+            Action<Window, App> run = Do(cx, action);
+            return Probe(Controls.IconButton(id, theme, icon, (_, w, app) => run(w, app), state: enabled ? ControlState.Normal : ControlState.Disabled, tooltip: tooltip), id);
+        }
+        Div icons = Div()
+            .Flex()
+            .FlexRow()
+            .ItemsCenter()
+            .JustifyBetween()
+            .Px(Px(4))
+            .Pb(Px(4))
+            .Child(Command("context-cut", Icons.Cut, "Cut", true, (v, _, c) => v.PutSelectionOnClipboard(TransferKind.Move, c)))
+            .Child(Command("context-copy", Symbol.Copy, "Copy", true, (v, _, c) => v.PutSelectionOnClipboard(TransferKind.Copy, c)))
+            .Child(Command("context-rename", Symbol.Pencil, "Rename", single, (v, w, c) => v.StartRename(w, c)))
+            .Child(Command("context-share", Icons.Share, "Share", true, (v, _, c) => v.CopySelectedPaths(c)))
+            .Child(Command("context-delete", Symbol.Trash, "Delete", true, (v, _, c) => v.TrashSelection(c)));
+        entries.RemoveAll(e => e.Id is "menu-cut" or "menu-copy" or "menu-rename" or "menu-trash");
+        // The list keeps its rows but sits inside the outer flyout, which owns the dismissal.
+        Div list = Controls.Menu("context-menu", theme, entries, (_, _) => { }, minWidth: 260)
+            .Bg(Hsla.TransparentBlack)
+            .BorderW(Px(0))
+            .Shadow([])
+            .P(Px(0));
+        Div flyout = Controls.Popover(theme)
+            .WithId("context-flyout")
+            .P(Px(4))
+            .OnMouseDownOut((_, w, app) => dismiss(w, app))
+            .Child(icons)
+            .Child(Div().H(Px(1)).Mx(Px(-4)).Mb(Px(2)).Bg(theme.Separator))
+            .Child(list);
+        return Controls.ContextMenu(menu.Position, flyout);
     }
 
     /// <summary>"Replace or keep both?" — asked when pasted or dropped items meet names already at the destination.</summary>
@@ -889,7 +925,10 @@ public sealed partial class ExplorerView
         replace = Probe(replace, "conflict-replace");
         skip = Probe(skip, "conflict-skip");
         stop = Probe(stop, "conflict-stop");
-        IReadOnlyList<Div?> buttons = theme.IsWindows ? [keepBoth, replace, skip, stop] : [stop, skip, replace, keepBoth];
+        // A ContentDialog's buttons sit side by side; a macOS alert with more than two stacks them, the default on top.
+        IReadOnlyList<Div?> buttons = theme.IsWindows
+            ? [keepBoth, replace, skip, stop]
+            : [Div().Flex().FlexCol().Gap(Px(8)).Flex1().Child(keepBoth.WFull()).Child(replace.WFull()).Child(skip.WFull()).Child(stop.WFull())];
         return Deferred(Controls.Dialog("conflict", theme, DialogFocus, title, message, Symbol.Copy, buttons,
             Answer(ConflictChoice.KeepBoth), Answer(null))).WithPriority(2);
     }

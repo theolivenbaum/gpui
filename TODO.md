@@ -1034,6 +1034,13 @@ Last updated: 2026-12-19 (Linux container session).
 - ⬜ Phase 2: migrate DatabaseExplorer, FileExplorer, VideoEditor and Paint onto the shared controls (delete their
   `Controls.cs`/`TextField.cs`; follow `samples/Shared/README.md`), add their Windows screenshots and tests. On native
   macOS, `--style windows` still shows AppKit's traffic lights over the caption row.
+- ✅ FileExplorer migrated (both styles; Windows 11: tabs in the caption row, address row, File Explorer command bar,
+  navigation pane with Quick access / This PC, Details view columns and formats, icon-row context menu). New: copy/cut/
+  paste with keep both / replace / skip, chunked copies with status-bar progress and Stop on the background executor,
+  undo (move, copy, rename, trash, new folder), drag and drop between folders, onto sidebar places, breadcrumb segments
+  and tabs (move on one volume, copy across; Alt/Ctrl copies), OS file drops (`ExternalPaths`: copy, Shift moves),
+  outbound drags (`ExternalDragPayload`), tabs, editable address bar. Tests: 90 in `tests/Gpui.Samples.FileExplorer.Tests`.
+  ⬜ Not run on Windows/macOS (Recycle Bin can't be undone: no path back); copies don't keep permissions or ACLs.
 - 🟡 Framework gaps the samples hit: ✅ in-place image pixel updates (`RenderImage.WritePixels`, see Core), public
   `PathBuilder.StrokeOutline` and stroke API, custom prompts via `SetPromptBuilder` (verified with a themed sheet),
   `OnWindowShouldClose` + later `Window.Close` (Linux backends + headless), OS file drops as `ExternalPaths`

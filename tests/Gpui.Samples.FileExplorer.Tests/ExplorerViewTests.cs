@@ -311,6 +311,28 @@ public sealed class ExplorerViewTests : IDisposable
     }
 
     [Fact]
+    public void AnImagesDimensionsArriveAfterThePreviewSettles()
+    {
+        string path = _dir.Combine("home", "Documents", "real.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using (FileStream file = File.Create(path))
+        {
+            PngWriter.Write(file, 4, 3, new byte[4 * 3 * 3]);
+        }
+        (TestAppContext cx, TestWindowHandle<ExplorerView> window) = Open();
+        window.RootView.Update(cx.App, (v, c) =>
+        {
+            v.Folder.SelectPath(path);
+            v.AfterSelectionChange(c);
+        });
+        // The screenshot waits on PreviewPending, so the Dimensions row is always in it.
+        Assert.True(View(cx, window).PreviewPending);
+        Settle(cx, window);
+        Assert.False(View(cx, window).PreviewPending);
+        Assert.Equal((4, 3), View(cx, window).PreviewDimensions);
+    }
+
+    [Fact]
     public void IconViewMovesByColumnsAndRows()
     {
         (TestAppContext cx, TestWindowHandle<ExplorerView> window) = Open();

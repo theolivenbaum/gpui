@@ -11,8 +11,8 @@ namespace Gpui.Samples.FileExplorer;
 /// <c>--root</c> is a folder of the demo home, e.g. <c>--root Pictures</c>).</item>
 /// <item><c>--select &lt;name&gt;</c>: select this item of the start folder.</item>
 /// <item><c>--icons</c>: start in icon view.</item>
-/// <item><c>--state tabs|menu|sort-menu|conflict</c>: open with three tabs, the item context menu, the Sort menu, or
-/// the "keep both or replace" dialog (for screenshots).</item>
+/// <item><c>--state tabs|menu|sort-menu|conflict|progress</c>: open with three tabs, the item context menu, the Sort
+/// menu, the "keep both or replace" dialog, or a copy in progress (for screenshots).</item>
 /// </list>
 /// </summary>
 public static class Program
@@ -115,6 +115,17 @@ public static class Program
                                 File.Copy(source, Path.Combine(other, Path.GetFileName(source)), overwrite: true);
                             }
                             v.StartTransfer(new Model.TransferJob(sources, other, Model.TransferKind.Copy), c);
+                            break;
+                        case "progress":
+                            // A copy frozen part way, to show the status bar's progress.
+                            List<string> pictures = [.. Directory.GetFiles(Path.Combine(v.Home, "Pictures"))];
+                            RunningTransfer frozen = new(new Model.TransferJob(pictures, Path.Combine(v.Home, "Desktop"), Model.TransferKind.Copy));
+                            frozen.Progress.TotalItems = pictures.Count;
+                            frozen.Progress.SetTotalBytes(pictures.Sum(p => new FileInfo(p).Length));
+                            frozen.Progress.AddBytes(frozen.Progress.TotalBytes * 3 / 5);
+                            frozen.Progress.Current(Path.GetFileName(pictures[0]));
+                            v.Transfers.Add(frozen);
+                            c.Notify();
                             break;
                         default:
                             break;
