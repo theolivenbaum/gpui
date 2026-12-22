@@ -83,6 +83,11 @@ public sealed partial class TestWindow
 
     public void SetEdited(bool edited) => Edited = edited;
 
+    /// <summary>The last <see cref="SetNativeTitlebarVisibility"/> value (true until changed).</summary>
+    public bool NativeTitlebarVisible { get; private set; } = true;
+
+    public void SetNativeTitlebarVisibility(bool visible) => NativeTitlebarVisible = visible;
+
     public int CharacterPalettesShown { get; private set; }
 
     public void ShowCharacterPalette() => CharacterPalettesShown++;

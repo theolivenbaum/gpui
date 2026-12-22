@@ -351,4 +351,25 @@ public class SampleRegressionTests
         }
         sub.Dispose();
     }
+
+    // ---- 5. Hiding the native titlebar (and macOS's traffic lights) for client-drawn caption buttons -------
+
+    private sealed class Empty : IRender<Empty>
+    {
+        public IIntoElement Render(Window window, Context<Empty> cx) => Div();
+    }
+
+    [Fact]
+    public void SetNativeTitlebarVisibilityReachesThePlatformWindow()
+    {
+        // Rust's Window::set_native_titlebar_visibility (macOS hides the titlebar container, traffic lights
+        // included; other platforms ignore it). Rust's macOS backend doesn't act on WindowDecorations::Client.
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new Empty()));
+        Assert.True(window.PlatformWindow.NativeTitlebarVisible);
+        window.Visual.Update((w, _) => w.SetNativeTitlebarVisibility(false));
+        Assert.False(window.PlatformWindow.NativeTitlebarVisible);
+        window.Visual.Update((w, _) => w.SetNativeTitlebarVisibility(true));
+        Assert.True(window.PlatformWindow.NativeTitlebarVisible);
+    }
 }

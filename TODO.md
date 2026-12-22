@@ -998,7 +998,7 @@ Last updated: 2026-12-19 (Linux container session).
   Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
   ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
   implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops today, so Windows windows never build a tree).
-- macOS: 🧪 see checklist above. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
+- macOS: 🧪 see checklist above. 🧪 `TitlebarOptions.AppearsTransparent` (or no titlebar) → full-size content view, transparent titlebar, hidden title (Rust's window creation); `Window.SetNativeTitlebarVisibility(false)` hides the titlebar container, traffic lights included (Rust's `set_native_titlebar_visibility`, re-applied on resize). Compiled, not run here. Rust's macOS backend ignores `WindowDecorations.Client`, so the port does too. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
   `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
   ⬜ Native views (Rust's `window/native_views.rs`): `AttachNativeView` (retain the `NSView` in a GPUI-owned container
@@ -1033,7 +1033,8 @@ Last updated: 2026-12-19 (Linux container session).
   (tests: `tests/Gpui.Samples.Controls.Tests`, 30). DiskUsage migrated (both styles, Windows screenshots and test).
 - ✅ Phase 2: DatabaseExplorer, FileExplorer, VideoEditor and Paint migrated onto the shared controls (below), with
   Windows 11 screenshots and tests. ⬜ On native macOS, `--style windows` still shows AppKit's traffic lights over the
-  caption row. ⬜ Shared suggestions from the migrations: a tree row / `NavItem` with indent, chevron and icon color;
+  caption row (Framework: 🧪 `Window.SetNativeTitlebarVisibility(false)` now hides them, as in Rust; the samples
+  still have to call it). ⬜ Shared suggestions from the migrations: a tree row / `NavItem` with indent, chevron and icon color;
   a `Pivot<T>`; `Dialog` with a width and a form layout; `TextField` character filter and max length; `Menu` header
   slot; `Controls.Attached` positions at the trigger's top-left instead of its bottom-left.
 - ✅ DatabaseExplorer migrated (shared controls, both styles; Windows: caption row, command bar, TreeView-style schema
