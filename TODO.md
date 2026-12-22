@@ -1031,9 +1031,11 @@ Last updated: 2026-12-19 (Linux container session).
   ContentDialog, caption row with 46 × 32 caption buttons and a command bar). `--style macos|windows`, default the
   host OS. Segoe UI Variable when installed, else Inter (Segoe is never bundled). `samples/Controls`: the gallery
   (tests: `tests/Gpui.Samples.Controls.Tests`, 30). DiskUsage migrated (both styles, Windows screenshots and test).
-- ⬜ Phase 2: migrate DatabaseExplorer, FileExplorer, VideoEditor and Paint onto the shared controls (delete their
-  `Controls.cs`/`TextField.cs`; follow `samples/Shared/README.md`), add their Windows screenshots and tests. On native
-  macOS, `--style windows` still shows AppKit's traffic lights over the caption row.
+- ✅ Phase 2: DatabaseExplorer, FileExplorer, VideoEditor and Paint migrated onto the shared controls (below), with
+  Windows 11 screenshots and tests. ⬜ On native macOS, `--style windows` still shows AppKit's traffic lights over the
+  caption row. ⬜ Shared suggestions from the migrations: a tree row / `NavItem` with indent, chevron and icon color;
+  a `Pivot<T>`; `Dialog` with a width and a form layout; `TextField` character filter and max length; `Menu` header
+  slot; `Controls.Attached` positions at the trigger's top-left instead of its bottom-left.
 - ✅ DatabaseExplorer migrated (shared controls, both styles; Windows: caption row, command bar, TreeView-style schema
   pane, Fluent grid selection) with cell editing (double-click/Return, pending edits, Commit/Revert in one
   transaction keyed by primary key or rowid, rolled back on error, prompts before discarding or closing), CSV export
@@ -1046,21 +1048,27 @@ Last updated: 2026-12-19 (Linux container session).
   and tabs (move on one volume, copy across; Alt/Ctrl copies), OS file drops (`ExternalPaths`: copy, Shift moves),
   outbound drags (`ExternalDragPayload`), tabs, editable address bar. Tests: 90 in `tests/Gpui.Samples.FileExplorer.Tests`.
   ⬜ Not run on Windows/macOS (Recycle Bin can't be undone: no path back); copies don't keep permissions or ACLs.
-- 🟡 Framework gaps the samples hit: ✅ in-place image pixel updates (`RenderImage.WritePixels`, see Core), public
+- ✅ Framework gaps the samples hit: ✅ in-place image pixel updates (`RenderImage.WritePixels`, see Core), public
   `PathBuilder.StrokeOutline` and stroke API, custom prompts via `SetPromptBuilder` (verified with a themed sheet),
   `OnWindowShouldClose` + later `Window.Close` (Linux backends + headless), OS file drops as `ExternalPaths`
-  (X11/Wayland) — ⬜ the samples still have to adopt them (Paint's tiles, DiskUsage's selection outline, the themed
-  sheet, Paint's close prompt, VideoEditor's drop import; Paint's raw `FileDropEvent` listener keeps working).
-  ⬜ No audio output (VideoEditor previews silently).
+  (X11/Wayland), `Window.RequestClose` for app-drawn close buttons — adopted by the samples (Paint's tiles and close
+  prompt, VideoEditor's preview and drop import, the themed sheet). ⬜ DiskUsage's selection outline still uses an
+  even-odd fill instead of the public stroke API.
+  VideoEditor brings its own audio output (`samples/VideoEditor/Audio`: PulseAudio ✅ Linux, waveOut / AudioQueue 🧪
+  compiled, untested on Windows/macOS); GPUI itself still has none.
 - ✅ Paint migrated (shared controls, both styles; Windows 11 style after Windows 11 Paint: caption row with File/Edit/View
   menus and Save/Undo/Redo, a command bar of labelled groups, Fluent slider/wells/flyouts, zoom slider). Adopted the
   framework gaps: one long-lived `RenderImage` per tile written in place (dirty rect only, 0 bytes allocated per redraw,
   `RendererTests`), Save / Don't Save / Cancel on close (`OnWindowShouldClose` + `window.Prompt` + `Window.Close`),
   `OnDrop<ExternalPaths>` with a `DragOver` frame. Added rotate 90°/180° and flip (canvas or selection, undoable).
-  ⬜ The app-drawn close buttons (Windows caption, macOS traffic lights in `samples/Shared`) call `Window.Close()`, which
-  skips `OnWindowShouldClose`, so they close without the prompt where the app draws them (Linux, headless); the native
-  Win32/AppKit/WM close goes through it. Windows/macOS untested.
-- ⬜ VideoEditor: no project save/load, no OS file-drop import.
+  ✅ App-drawn close buttons (Windows caption, macOS traffic lights) call `Window.RequestClose()`, which asks
+  `OnWindowShouldClose` like the OS close. Windows/macOS untested.
+- ✅ VideoEditor migrated: shared controls (local Controls/TextField gone), both styles (Windows 11: caption row,
+  Clipchamp-like command bar, pivot inspector, Fluent sliders/swatches, ContentDialog export; Windows screenshots),
+  `.vproj` project files (source-generated JSON, relative media paths, dirty title, Save/Don't Save/Cancel on close,
+  New/Open), OS file drops onto the bin or the timeline at the drop position (with a drop indicator), audio playback
+  with the audio clock driving the playhead, the preview composited in place into one `RenderImage`. Tests: 63.
+  🧪 Windows/macOS: waveOut/AudioQueue output, native panels and drops untested.
 
 ## Infrastructure
 

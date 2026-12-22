@@ -23,17 +23,19 @@ dotnet run --project samples/Paint -- --screenshot p.png # headless: save the fi
 
 `FileExplorer`, `DiskUsage` and `VideoEditor` take `--demo` to work on generated demo content (a folder tree, a
 sparse-file tree, a generated project); add it for screenshots. `--state <name>` opens an app-defined state for
-screenshots (the gallery's `menu`, `sheet`, …). DiskUsage and the gallery are on the shared controls and support both
-styles; the other apps still use their own control copies (in the macOS style) until they are migrated. Each sample's README lists its own options, what was
+screenshots (the gallery's `menu`, `sheet`, …). Every app is on the shared controls and supports both
+styles (`--style macos|windows`). Each sample's README lists its own options, what was
 ported from its reference app and what was left out; `NOTICE.md` carries the upstream MIT notice.
 
 | | |
 |---|---|
 | ![Controls, macOS](Controls/screenshot-macos-light.png) | ![Controls, Windows 11](Controls/screenshot-windows-dark.png) |
 | ![DiskUsage, Windows 11](DiskUsage/screenshot-windows-light.png) | ![DiskUsage treemap, Windows 11](DiskUsage/screenshot-windows-dark.png) |
-| ![DatabaseExplorer](DatabaseExplorer/screenshot-light.png) | ![FileExplorer](FileExplorer/screenshot-light.png) |
+| ![DatabaseExplorer](DatabaseExplorer/screenshot-light.png) | ![DatabaseExplorer, Windows 11](DatabaseExplorer/screenshot-windows-dark.png) |
+| ![FileExplorer](FileExplorer/screenshot-light.png) | ![FileExplorer, Windows 11](FileExplorer/screenshot-windows-light.png) |
 | ![DiskUsage](DiskUsage/screenshot-light.png) | ![DiskUsage treemap](DiskUsage/screenshot-treemap-dark.png) |
-| ![VideoEditor](VideoEditor/screenshot-light.png) | ![Paint](Paint/screenshot-dark.png) |
+| ![VideoEditor](VideoEditor/screenshot-light.png) | ![VideoEditor, Windows 11](VideoEditor/screenshot-windows-dark.png) |
+| ![Paint](Paint/screenshot-dark.png) | ![Paint, Windows 11](Paint/screenshot-windows-light.png) |
 
 Validated on Linux (headless tests, X11 under Xvfb). The platform-specific parts (trash, reveal in file manager,
 file dialogs) have Windows and macOS code paths that have not been run yet.

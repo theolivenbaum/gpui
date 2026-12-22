@@ -8,6 +8,7 @@ public class EditorTests
     private static (TestAppContext Cx, TestWindowHandle<EditorView> Window, EditorView View) Open(Project? project = null)
     {
         var cx = new TestAppContext(0);
+        cx.Update(SampleApp.Install);
         cx.Update(EditorView.BindKeys);
         Project demo = project ?? DemoProject.Create();
         TestWindowHandle<EditorView> window = cx.OpenWindow((w, a) => EditorView.Build(w, a, demo), new Size<Pixels>(1320, 840));
