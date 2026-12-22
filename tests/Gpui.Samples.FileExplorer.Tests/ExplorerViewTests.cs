@@ -356,9 +356,13 @@ public sealed class ExplorerViewTests : IDisposable
         Assert.NotNull(view.Menu);
         Assert.True(view.Menu.OnItems);
         Assert.Equal(["budget.csv"], SelectedNames(view));
+        // Escape closes the menu but keeps the selection; a second Escape clears it.
         window.SimulateKeystrokes("escape");
         window.DrawIfDirty();
         Assert.Null(View(cx, window).Menu);
+        Assert.Equal(["budget.csv"], SelectedNames(View(cx, window)));
+        window.SimulateKeystrokes("escape");
+        Assert.Empty(SelectedNames(View(cx, window)));
     }
 
     [Fact]

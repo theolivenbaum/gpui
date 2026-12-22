@@ -347,7 +347,11 @@ public sealed partial class ExplorerView
             }))
             .OnAction(cx.Listener<ClearSelection>((v, _, _, c) =>
             {
-                v.Menu = null;
+                if (v.Menu is not null)
+                {
+                    v.CloseMenu(c);
+                    return;
+                }
                 v.Folder.ClearSelection();
                 v.AfterSelectionChange(c);
             }))
@@ -690,7 +694,6 @@ public sealed partial class ExplorerView
             .Gap(Px(12))
             .OverflowHidden();
 
-        List<FileEntry> selected = Folder.SelectedCount <= 64 ? [.. Folder.SelectedEntries] : [];
         if (Folder.SelectedCount > 1)
         {
             return pane
