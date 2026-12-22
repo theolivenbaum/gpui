@@ -146,7 +146,7 @@ public class DemoTreeTests
         {
             Assert.True(Directory.Exists(Path.Combine(home, name)), name);
         }
-        Assert.Equal(["Home", "Desktop", "Documents", "Downloads"], Places.Favorites(home).Select(p => p.Name));
+        Assert.Equal(["Home", "Desktop", "Documents", "Downloads", "Pictures", "Music"], Places.Favorites(home).Select(p => p.Name));
         Assert.Equal(2000, Directory.GetFiles(Path.Combine(home, "Downloads", "Sensor Data")).Length);
         Assert.Equal(now - TimeSpan.FromHours(1), Directory.GetLastWriteTime(Path.Combine(home, "Documents")));
 

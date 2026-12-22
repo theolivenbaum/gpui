@@ -1,17 +1,17 @@
 namespace Gpui.Samples.FileExplorer.Model;
 
 /// <summary>A sidebar item: a name, the folder it opens and its icon.</summary>
-public sealed record Place(string Name, string Path, string Icon);
+public sealed record Place(string Name, string Path, IconSource Icon);
 
 /// <summary>The sidebar's Favorites and Locations (rustyfiles' <c>places</c>).</summary>
 public static class Places
 {
-    /// <summary>Home, Desktop, Documents, Downloads (those that exist) under <paramref name="home"/>.</summary>
+    /// <summary>Home, Desktop, Documents, Downloads, Pictures, Music (those that exist) under <paramref name="home"/>.</summary>
     public static IReadOnlyList<Place> Favorites(string home)
     {
-        List<Place> places = [new("Home", home, Icons.Home)];
-        (string Name, string Icon)[] folders = [("Desktop", Icons.Desktop), ("Documents", Icons.DocumentsFolder), ("Downloads", Icons.Downloads)];
-        foreach ((string name, string icon) in folders)
+        List<Place> places = [new("Home", home, Symbol.Home)];
+        (string Name, IconSource Icon)[] folders = [("Desktop", Icons.Desktop), ("Documents", Icons.DocumentsFolder), ("Downloads", Icons.Downloads), ("Pictures", Symbol.Image), ("Music", Icons.Audio)];
+        foreach ((string name, IconSource icon) in folders)
         {
             string path = System.IO.Path.Combine(home, name);
             if (Directory.Exists(path))
@@ -46,7 +46,7 @@ public static class Places
                 continue;
             }
             string name = root == "/" ? RootName() : VolumeName(drive, root);
-            string icon = drive.DriveType is DriveType.Removable or DriveType.CDRom ? Icons.Eject : drive.DriveType == DriveType.Network ? Icons.Network : Icons.Drive;
+            IconSource icon = drive.DriveType is DriveType.Removable or DriveType.CDRom ? Icons.Eject : drive.DriveType == DriveType.Network ? Icons.Network : Icons.Drive;
             if (!places.Any(p => p.Path == root))
             {
                 places.Add(new Place(name, root, icon));

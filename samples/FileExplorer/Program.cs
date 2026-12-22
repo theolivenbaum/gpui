@@ -11,13 +11,15 @@ namespace Gpui.Samples.FileExplorer;
 /// <c>--root</c> is a folder of the demo home, e.g. <c>--root Pictures</c>).</item>
 /// <item><c>--select &lt;name&gt;</c>: select this item of the start folder.</item>
 /// <item><c>--icons</c>: start in icon view.</item>
+/// <item><c>--state tabs|menu|sort-menu|conflict</c>: open with three tabs, the item context menu, the Sort menu, or
+/// the "keep both or replace" dialog (for screenshots).</item>
 /// </list>
 /// </summary>
 public static class Program
 {
     public static void Main(string[] args)
     {
-        string? root = Argument(args, "--root");
+        string? root = SampleApp.ArgumentAfter(args, "--root");
         bool demo = args.Contains("--demo");
         ExplorerOptions options;
         if (demo)
@@ -39,9 +41,13 @@ public static class Program
         {
             options = options with { Mode = ViewMode.Icons };
         }
-        if (Argument(args, "--select") is { } select)
+        if (SampleApp.ArgumentAfter(args, "--select") is { } select)
         {
             options = options with { Select = select };
+        }
+        if (SampleApp.ArgumentAfter(args, "--state") == "tabs")
+        {
+            options = options with { ExtraTabs = [Path.Combine(options.Home, "Downloads"), Path.Combine(options.Home, "Pictures")] };
         }
 
         SampleApp.Run(args, cx => Launch(cx, options));
@@ -53,12 +59,72 @@ public static class Program
         ExplorerKeys.Bind(cx);
         cx.BindKeys(KeyBinding.Create("secondary-q", new Quit()));
         cx.OnAction<Quit>((_, app) => app.Quit());
-        _ = cx.OpenWindow(SampleApp.WindowOptions(cx, "File Explorer", 1180, 720, 640, 400) with { Focus = true },
-            (window, app) => ExplorerView.Build(window, app, options));
+        _ = cx.OpenWindow(SampleApp.WindowOptions(cx, "File Explorer", 1180, 720, 640, 400) with { Focus = true }, (window, app) =>
+        {
+            Entity<ExplorerView> view = ExplorerView.Build(window, app, options);
+            // The screenshot waits for the folder, the preview (an image's dimensions) and any state to be shown.
+            SampleApp.ScreenshotWhen(a => view.Read(a) is { IsLoading: false, PreviewPending: false } v && v.Tabs.All(t => !t.IsLoading) && StateShown(v, a));
+            if (SampleApp.State is { } state)
+            {
+                ShowState(view, state, window, app);
+            }
+            return view;
+        });
         cx.Activate(true);
     }
 
-    private static string? Argument(string[] args, string name) => args.SkipWhile(a => a != name).Skip(1).FirstOrDefault();
+    private static bool s_stateShown;
+
+    private static bool StateShown(ExplorerView view, App cx) => SampleApp.State switch
+    {
+        "conflict" => view.PendingConflict is not null,
+        "menu" or "sort-menu" => s_stateShown,
+        _ => true,
+    };
+
+    /// <summary>Opens the <c>--state</c> once the folder is loaded.</summary>
+    private static void ShowState(Entity<ExplorerView> view, string state, Window window, App cx)
+    {
+        WindowId id = window.Id;
+        _ = cx.Spawn(async acx =>
+        {
+            while (acx.Update(app => view.Read(app).IsLoading || view.Read(app).PreviewPending))
+            {
+                await acx.Timer(TimeSpan.FromMilliseconds(20));
+            }
+            acx.Update(app => app.UpdateWindow(id, (w, a) =>
+            {
+                view.Update(a, (v, c) =>
+                {
+                    switch (state)
+                    {
+                        case "menu":
+                            Theme theme = Theme.For(w);
+                            int index = v.Folder.CursorIndex;
+                            float top = v.ContentTop(theme) + ExplorerView.HeaderHeightFor(theme) + 4 + ((index + 0.6f) * ExplorerView.RowHeightFor(theme));
+                            v.ShowContextMenuForTest(new Point<Pixels>(Px(theme.Metrics.SidebarWidth + 200), Px(top)), c);
+                            break;
+                        case "sort-menu":
+                            v.ToggleToolbarMenu(ToolbarMenu.Sort, c);
+                            break;
+                        case "conflict":
+                            List<string> sources = [.. v.Folder.SelectedEntries.Select(e => e.FullPath)];
+                            string other = Path.Combine(v.Home, "Desktop");
+                            foreach (string source in sources)
+                            {
+                                File.Copy(source, Path.Combine(other, Path.GetFileName(source)), overwrite: true);
+                            }
+                            v.StartTransfer(new Model.TransferJob(sources, other, Model.TransferKind.Copy), c);
+                            break;
+                        default:
+                            break;
+                    }
+                    s_stateShown = true;
+                });
+                return true;
+            }));
+        });
+    }
 }
 
 public sealed record Quit : IAction;

@@ -138,25 +138,57 @@ public static class FileOperations
     /// (<c>files/</c> plus a <c>.trashinfo</c> in <c>info/</c>, so desktop trash apps can restore it) elsewhere.
     /// <paramref name="trashDirectory"/> overrides the location (tests).
     /// </summary>
-    public static void MoveToTrash(IEnumerable<string> paths, string? trashDirectory = null)
+    /// <returns>Each item's original path and where it went in the trash (null in the Recycle Bin, which the sample can't restore from).</returns>
+    public static IReadOnlyList<(string Original, string? Trashed)> MoveToTrash(IEnumerable<string> paths, string? trashDirectory = null)
     {
         trashDirectory ??= DefaultTrashDirectory();
+        List<(string, string?)> moved = [];
         foreach (string path in paths)
         {
             if (trashDirectory is null && OperatingSystem.IsWindows())
             {
                 RecycleOnWindows(path);
+                moved.Add((path, null));
                 continue;
             }
             if (trashDirectory is null)
             {
                 throw new IOException("This system has no trash.");
             }
-            MoveToTrashDirectory(path, trashDirectory, freedesktop: !OperatingSystem.IsMacOS() || trashDirectory != DefaultTrashDirectory());
+            moved.Add((path, MoveToTrashDirectory(path, trashDirectory, freedesktop: !OperatingSystem.IsMacOS() || trashDirectory != DefaultTrashDirectory())));
         }
+        return moved;
     }
 
-    private static void MoveToTrashDirectory(string path, string trash, bool freedesktop)
+    /// <summary>Puts trashed items back (undo of Move to Trash), removing their freedesktop.org <c>.trashinfo</c>; keeps both on a clash.</summary>
+    public static IReadOnlyList<(string Source, string Result)> PutBack(IReadOnlyList<(string Original, string? Trashed)> items)
+    {
+        List<(string Original, string Result)> placed = [];
+        foreach ((string original, string? trashed) in items)
+        {
+            if (trashed is null)
+            {
+                continue;
+            }
+            placed.Add((original, trashed));
+        }
+        IReadOnlyList<(string Source, string Result)> restored = FileTransfer.MoveBack(placed);
+        foreach ((string _, string? trashed) in items)
+        {
+            if (trashed is not null && Path.GetDirectoryName(trashed) is { } files && Path.GetFileName(files) == "files"
+                && Path.GetDirectoryName(files) is { } trash)
+            {
+                string info = Path.Combine(trash, "info", Path.GetFileName(trashed) + ".trashinfo");
+                if (File.Exists(info))
+                {
+                    File.Delete(info);
+                }
+            }
+        }
+        return restored;
+    }
+
+    private static string MoveToTrashDirectory(string path, string trash, bool freedesktop)
     {
         string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
         string files = freedesktop ? Path.Combine(trash, "files") : trash;
@@ -194,6 +226,7 @@ public static class FileOperations
             {
                 File.Move(path, target);
             }
+            return target;
         }
         catch (IOException)
         {
@@ -222,5 +255,5 @@ public static class FileOperations
         }
     }
 
-    private static bool Exists(string path) => File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
+    internal static bool Exists(string path) => File.Exists(path) || Directory.Exists(path) || new FileInfo(path).LinkTarget is not null;
 }
