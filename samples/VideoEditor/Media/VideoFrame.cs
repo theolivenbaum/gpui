@@ -65,6 +65,10 @@ public static class Raster
         {
             return dst;
         }
+        if (coverage == 256 && src >= 0xFF000000)
+        {
+            return src;
+        }
         // Scale the premultiplied source by coverage, two channels at a time.
         uint rb = (((src & 0x00FF00FF) * coverage) >> 8) & 0x00FF00FF;
         uint ag = (((src >> 8) & 0x00FF00FF) * coverage) & 0xFF00FF00;
@@ -174,8 +178,11 @@ public static class Raster
         }
     }
 
-    /// <summary>Fills a rounded rectangle with premultiplied <paramref name="argb"/>.</summary>
-    public static void FillRounded(VideoFrame dst, RectF rect, float radius, uint argb)
+    /// <summary>
+    /// Fills a rounded rectangle with premultiplied <paramref name="argb"/>, skipping <paramref name="exclude"/> (an area
+    /// something opaque will cover anyway). Coverage is only computed near the edges and corners.
+    /// </summary>
+    public static void FillRounded(VideoFrame dst, RectF rect, float radius, uint argb, RectF? exclude = null)
     {
         radius = Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2);
         int x0 = Math.Max(0, (int)MathF.Floor(rect.X)), x1 = Math.Min(dst.Width, (int)MathF.Ceiling(rect.Right));
@@ -184,22 +191,53 @@ public static class Raster
         for (int y = y0; y < y1; y++)
         {
             Span<uint> row = pixels.Slice(y * dst.Width, dst.Width);
-            for (int x = x0; x < x1; x++)
+            float py = y + 0.5f;
+            // Columns [fullLeft, fullRight) are fully covered on this row.
+            int fullLeft = x1, fullRight = x1;
+            if (py - rect.Y >= 1 && rect.Bottom - py >= 1)
             {
-                row[x] = Over(row[x], argb, RoundedCoverage(x + 0.5f, y + 0.5f, rect, radius));
+                bool band = py - rect.Y >= radius + 1 && rect.Bottom - py >= radius + 1;
+                float inset = band ? 1 : radius + 1;
+                fullLeft = Math.Clamp((int)MathF.Ceiling(rect.X + inset), x0, x1);
+                fullRight = Math.Clamp((int)MathF.Floor(rect.Right - inset), fullLeft, x1);
+            }
+            int skipLeft = fullRight, skipRight = fullRight;
+            if (exclude is { } ex && py >= ex.Y && py < ex.Bottom)
+            {
+                skipLeft = Math.Clamp((int)MathF.Ceiling(ex.X), fullLeft, fullRight);
+                skipRight = Math.Clamp((int)MathF.Floor(ex.Right), skipLeft, fullRight);
+            }
+            for (int x = x0; x < fullLeft; x++)
+            {
+                row[x] = Over(row[x], argb, RoundedCoverage(x + 0.5f, py, rect, radius));
+            }
+            for (int x = fullLeft; x < skipLeft; x++)
+            {
+                row[x] = Over(row[x], argb, 256);
+            }
+            for (int x = skipRight; x < fullRight; x++)
+            {
+                row[x] = Over(row[x], argb, 256);
+            }
+            for (int x = fullRight; x < x1; x++)
+            {
+                row[x] = Over(row[x], argb, RoundedCoverage(x + 0.5f, py, rect, radius));
             }
         }
     }
 
-    /// <summary>A soft drop shadow under a rounded rectangle: stacked, expanding translucent rounded rectangles.</summary>
+    /// <summary>A soft drop shadow under a rounded rectangle: stacked, expanding translucent rounded rectangles around it.</summary>
     public static void Shadow(VideoFrame dst, RectF rect, float radius, float blur, float alpha)
     {
         const int Steps = 6;
+        // The layer covers its own rect: only the ring around it needs shadow.
+        var inner = new RectF(rect.X + radius, rect.Y + radius, rect.Width - (2 * radius), rect.Height - (2 * radius));
+        RectF? exclude = inner.Width > 0 && inner.Height > 0 ? inner : null;
         for (int i = Steps; i >= 1; i--)
         {
             float grow = blur * i / Steps;
             var r = new RectF(rect.X - grow, rect.Y - grow + (blur * 0.35f), rect.Width + (2 * grow), rect.Height + (2 * grow));
-            FillRounded(dst, r, radius + grow, Argb(0x000000, alpha / Steps));
+            FillRounded(dst, r, radius + grow, Argb(0x000000, alpha / Steps), exclude);
         }
     }
 

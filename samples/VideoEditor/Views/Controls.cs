@@ -157,7 +157,7 @@ public static class Controls
             .BorderColor(selected ? theme.Accent : Hex(0x000000, 0))
             .CursorPointer()
             .OnClick(onClick)
-            .Child(Div().SizeFull().RoundedFull().Bg(fill).Border1().BorderColor(Hex(0x000000, theme.IsDark ? 0.3f : 0.12f)));
+            .Child(Div().SizeFull().RoundedFull().Bg(fill).Border1().BorderColor(theme.IsDark ? Hex(0xffffff, 0.22f) : Hex(0x000000, 0.12f)));
     }
 
     /// <summary>An 11 px all-caps section header in the tertiary color.</summary>

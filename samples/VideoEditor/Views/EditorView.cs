@@ -131,8 +131,15 @@ public sealed partial class EditorView : IRender<EditorView>
             {
                 EditorView view = handle.RootView(a).Read(a);
                 window.Focus(view.FocusHandle);
-                // Start on a frame with a title on screen.
-                handle.RootView(a).Update(a, (v, c) => v.Seek(2.2, c));
+                // Start on a frame with a title on screen, the title selected in the inspector.
+                handle.RootView(a).Update(a, (v, c) =>
+                {
+                    v.Seek(2.2, c);
+                    if (v.Project.Track(DemoProject.TitlesTrack)?.ClipAt(2.2) is { } title)
+                    {
+                        v.Select(title.Id, c);
+                    }
+                });
             }));
         });
         cx.Activate(true);

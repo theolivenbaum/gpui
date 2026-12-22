@@ -89,6 +89,28 @@ public sealed partial class EditorView
         return null;
     }
 
+    /// <summary>The clip under <paramref name="x"/> on <paramref name="track"/>: one containing it, else one within 2 px.</summary>
+    private (Clip Clip, Bounds<Pixels> Bounds)? HitClip(Track track, float x)
+    {
+        (Clip, Bounds<Pixels>)? near = null;
+        foreach (Clip clip in track.Clips)
+        {
+            if (ClipBounds(clip.Id) is not { } b)
+            {
+                continue;
+            }
+            if (x >= b.Left.Value && x <= b.Right.Value)
+            {
+                return (clip, b);
+            }
+            if (x >= b.Left.Value - 2 && x <= b.Right.Value + 2)
+            {
+                near ??= (clip, b);
+            }
+        }
+        return near;
+    }
+
     private double TimeAtX(float x) => _bounds.TryGetValue("lanes", out Bounds<Pixels> lanes) ? Scale.ToSeconds(x - lanes.Left.Value) : 0;
 
     private void LanesMouseDown(MouseDownEvent e, Window window, Context<EditorView> cx)
@@ -105,20 +127,20 @@ public sealed partial class EditorView
             Seek(TimeAtX(x), cx);
             return;
         }
-        if (TrackAtY(y) is { } track)
+        if (TrackAtY(y) is { } track && HitClip(track, x) is { } hit)
         {
-            foreach (Clip clip in track.Clips)
+            (Clip clip, Bounds<Pixels> b) = hit;
+            float zone = Math.Min(TimelineLayout.TrimZone, b.Size.Width.Value / 4);
+            DragKind kind = x <= b.Left.Value + zone ? DragKind.TrimStart : x >= b.Right.Value - zone ? DragKind.TrimEnd : DragKind.Move;
+            Select(clip.Id, cx);
+            // The grab offset keeps the grabbed point under the mouse: from the start for moves, from the edge for trims.
+            double anchor = kind switch
             {
-                if (ClipBounds(clip.Id) is not { } b || x < b.Left.Value - 2 || x > b.Right.Value + 2)
-                {
-                    continue;
-                }
-                float zone = Math.Min(TimelineLayout.TrimZone, b.Size.Width.Value / 4);
-                DragKind kind = x <= b.Left.Value + zone ? DragKind.TrimStart : x >= b.Right.Value - zone ? DragKind.TrimEnd : DragKind.Move;
-                Select(clip.Id, cx);
-                BeginDrag(new EditorDrag(kind, NextGesture(), clip.Id, TimeAtX(x) - clip.Start), cx);
-                return;
-            }
+                DragKind.TrimEnd => clip.End,
+                DragKind.Move or DragKind.TrimStart or DragKind.Scrub or DragKind.Slider => clip.Start,
+            };
+            BeginDrag(new EditorDrag(kind, NextGesture(), clip.Id, TimeAtX(x) - anchor), cx);
+            return;
         }
         // Empty space: deselect and scrub, like clicking the ruler.
         Select(null, cx);
@@ -168,8 +190,9 @@ public sealed partial class EditorView
             case DragKind.TrimStart:
             {
                 (double minStart, _) = Edits.TrimLimits(Project, id);
-                double? guide = Snapping.Nearest(time, targets, threshold);
-                double start = Math.Clamp(guide ?? time, minStart, clip.End - Edits.MinDuration);
+                double edge = time - drag.GrabOffset;
+                double? guide = Snapping.Nearest(edge, targets, threshold);
+                double start = Math.Clamp(guide ?? edge, minStart, clip.End - Edits.MinDuration);
                 SnapGuide = guide is not null && Math.Abs(start - guide.Value) < 1e-9 ? guide : null;
                 Apply(p => Edits.TrimClip(p, id, start, clip.End), cx, key);
                 break;
@@ -177,8 +200,9 @@ public sealed partial class EditorView
             case DragKind.TrimEnd:
             {
                 (_, double maxEnd) = Edits.TrimLimits(Project, id);
-                double? guide = Snapping.Nearest(time, targets, threshold);
-                double end = Math.Clamp(guide ?? time, clip.Start + Edits.MinDuration, maxEnd);
+                double edge = time - drag.GrabOffset;
+                double? guide = Snapping.Nearest(edge, targets, threshold);
+                double end = Math.Clamp(guide ?? edge, clip.Start + Edits.MinDuration, maxEnd);
                 SnapGuide = guide is not null && Math.Abs(end - guide.Value) < 1e-9 ? guide : null;
                 Apply(p => Edits.TrimClip(p, id, clip.Start, end), cx, key);
                 break;
@@ -442,8 +466,8 @@ public sealed partial class EditorView
             // A selection ring drawn over the content, with trim handles at both ends.
             block = block
                 .Child(Div().Absolute().Inset(Px(0)).Rounded(Px(Radius)).Border2().BorderColor(theme.Accent))
-                .Child(Div().Absolute().Left(Px(2)).Top(Px((h / 2) - 8)).W(Px(4)).H(Px(16)).RoundedFull().Bg(Hex(0xffffff)).Shadow(theme.ControlShadow))
-                .Child(Div().Absolute().Right(Px(2)).Top(Px((h / 2) - 8)).W(Px(4)).H(Px(16)).RoundedFull().Bg(Hex(0xffffff)).Shadow(theme.ControlShadow));
+                .Child(Div().Absolute().Left(Px(3)).Top(Px((h / 2) - 7)).W(Px(3)).H(Px(14)).RoundedFull().Bg(theme.Accent))
+                .Child(Div().Absolute().Right(Px(3)).Top(Px((h / 2) - 7)).W(Px(3)).H(Px(14)).RoundedFull().Bg(theme.Accent));
         }
         return block;
     }
