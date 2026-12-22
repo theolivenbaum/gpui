@@ -51,8 +51,8 @@ public sealed partial class ExplorerView : IRender<ExplorerView>
     public const float HeaderHeight = 28;
     public const float PreviewWidth = 264;
     public const float StatusHeight = 26;
-    public const float TileWidth = 104;
-    public const float TileHeight = 108;
+    public const float TileWidth = 112;
+    public const float TileHeight = 118;
 
     private readonly ExplorerOptions _options;
     private int _loadGeneration;
@@ -103,6 +103,8 @@ public sealed partial class ExplorerView : IRender<ExplorerView>
     public string? PreviewPath { get; private set; }
     public string? PreviewText { get; private set; }
     public int? PreviewItemCount { get; private set; }
+    /// <summary>An image's pixel size, read from its header.</summary>
+    public (int Width, int Height)? PreviewDimensions { get; private set; }
 
     public UniformListScrollHandle ListScroll { get; } = new();
     public UniformListScrollHandle GridScroll { get; } = new();
@@ -358,6 +360,41 @@ public sealed partial class ExplorerView : IRender<ExplorerView>
 
     internal int GridColumns => _gridColumns;
 
+    /// <summary>What has been typed for type-to-select; cleared a second after the last key.</summary>
+    public string TypeSelectBuffer { get; private set; } = "";
+    private int _typeSelectGeneration;
+    public static readonly TimeSpan TypeSelectTimeout = TimeSpan.FromSeconds(1);
+
+    /// <summary>A printable key typed into the list: extends the type-to-select prefix and selects the first match.</summary>
+    internal void TypeSelect(KeyDownEvent e, Window window, Context<ExplorerView> cx)
+    {
+        Keystroke key = e.Keystroke;
+        if (RenamingPath is not null || key.KeyChar is not { Length: 1 } text
+            || key.Modifiers.Has(Modifiers.Control) || key.Modifiers.Has(Modifiers.Alt) || key.Modifiers.Has(Modifiers.Platform)
+            || char.IsControl(text[0]) || (text[0] == ' ' && TypeSelectBuffer.Length == 0))
+        {
+            return;
+        }
+        TypeSelectBuffer += text;
+        int generation = ++_typeSelectGeneration;
+        if (Folder.SelectByPrefix(TypeSelectBuffer))
+        {
+            AfterSelectionChange(cx);
+        }
+        window.StopPropagation();
+        _ = cx.Spawn(async (weak, acx) =>
+        {
+            await acx.Timer(TypeSelectTimeout);
+            acx.Update(weak, (v, _) =>
+            {
+                if (v._typeSelectGeneration == generation)
+                {
+                    v.TypeSelectBuffer = "";
+                }
+            });
+        });
+    }
+
     /// <summary>After the selection changed: scroll the cursor into view and refresh the preview.</summary>
     internal void AfterSelectionChange(Context<ExplorerView> cx)
     {
@@ -382,25 +419,30 @@ public sealed partial class ExplorerView : IRender<ExplorerView>
         PreviewPath = entry?.FullPath;
         PreviewText = null;
         PreviewItemCount = null;
+        PreviewDimensions = null;
         if (entry is null)
         {
             return;
         }
-        bool text = FileTypes.HasTextPreview(entry) && !FileTypes.HasImagePreview(entry);
-        if (!text && !entry.IsFolder)
+        bool image = FileTypes.HasImagePreview(entry);
+        bool text = FileTypes.HasTextPreview(entry) && !image;
+        if (!text && !image && !entry.IsFolder)
         {
             return;
         }
         _ = cx.Spawn(async (weak, acx) =>
         {
-            (string? preview, int? count) = await acx.BackgroundExecutor.Spawn(() => Task.FromResult(
-                entry.IsFolder ? ((string?)null, DirectoryLoader.CountItems(entry.FullPath)) : (TextPreview.Load(entry.FullPath), (int?)null)));
+            (string? preview, int? count, (int, int)? size) = await acx.BackgroundExecutor.Spawn(() => Task.FromResult(
+                entry.IsFolder ? ((string?)null, DirectoryLoader.CountItems(entry.FullPath), ((int, int)?)null)
+                : image ? (null, null, ImageInfo.ReadDimensions(entry.FullPath))
+                : (TextPreview.Load(entry.FullPath), (int?)null, ((int, int)?)null)));
             acx.Update(weak, (v, c) =>
             {
                 if (generation == v._previewGeneration)
                 {
                     v.PreviewText = preview;
                     v.PreviewItemCount = count;
+                    v.PreviewDimensions = size;
                     c.Notify();
                 }
             });

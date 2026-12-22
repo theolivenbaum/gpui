@@ -360,4 +360,40 @@ public sealed class ExplorerViewTests : IDisposable
         window.DrawIfDirty();
         Assert.Null(View(cx, window).Menu);
     }
+
+    [Fact]
+    public void TypingInTheListSelectsByNamePrefixUntilAPause()
+    {
+        (TestAppContext cx, TestWindowHandle<ExplorerView> window) = Open();
+        window.SimulateInput("ph");
+        Assert.Equal(["photo.png"], SelectedNames(View(cx, window)));
+        Assert.Equal("ph", View(cx, window).TypeSelectBuffer);
+        cx.AdvanceClock(ExplorerView.TypeSelectTimeout + TimeSpan.FromMilliseconds(100));
+        Assert.Equal("", View(cx, window).TypeSelectBuffer);
+        window.SimulateInput("P");
+        Assert.Equal(["Projects"], SelectedNames(View(cx, window)));
+    }
+
+    [Fact]
+    public void LargeFoldersRenderOnlyTheVisibleRows()
+    {
+        for (int i = 0; i < 1500; i++)
+        {
+            _dir.File($"home/Big/item-{i:0000}.txt", "x");
+        }
+        (TestAppContext cx, TestWindowHandle<ExplorerView> window) = Open(new ExplorerOptions
+        {
+            Home = Root,
+            StartPath = Path.Combine(Root, "Big"),
+            WatchFileSystem = false,
+            Locations = [],
+        });
+        Assert.Equal(1500, View(cx, window).Folder.Visible.Count);
+        // Far fewer glyph runs than rows: the list is virtualized.
+        Assert.True(window.Scene.MonochromeSprites.Count < 1500 * 2, $"{window.Scene.MonochromeSprites.Count} sprites");
+        window.SimulateKeystrokes("end");
+        window.DrawIfDirty();
+        Assert.Equal(["item-1499.txt"], SelectedNames(View(cx, window)));
+        Assert.True(View(cx, window).ListScroll.ScrollOffset > Px(1000));
+    }
 }

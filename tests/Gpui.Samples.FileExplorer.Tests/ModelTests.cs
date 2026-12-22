@@ -246,6 +246,18 @@ public class FolderModelTests
     }
 
     [Fact]
+    public void SelectByPrefixPicksTheFirstMatchInDisplayOrder()
+    {
+        FolderModel model = Model("beta", "Alpha", "alpine/");
+        Assert.True(model.SelectByPrefix("al"));
+        Assert.Equal(["alpine"], Selected(model));
+        Assert.True(model.SelectByPrefix("ALPH"));
+        Assert.Equal(["Alpha"], Selected(model));
+        Assert.False(model.SelectByPrefix("z"));
+        Assert.Equal(["Alpha"], Selected(model));
+    }
+
+    [Fact]
     public void ContextClickKeepsASelectionThatContainsTheItem()
     {
         FolderModel model = Model("a", "b", "c");

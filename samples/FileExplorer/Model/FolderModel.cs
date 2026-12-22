@@ -176,6 +176,27 @@ public sealed class FolderModel
         Click(Math.Clamp(index, 0, _visible.Count - 1), move == CursorMove.Extend && CursorIndex >= 0 ? SelectGesture.Extend : SelectGesture.Replace);
     }
 
+    /// <summary>
+    /// Type-to-select (Finder, rustyfiles' quick jump): selects the first row, in display order, whose name starts with
+    /// <paramref name="prefix"/> (case-insensitive). Returns whether one matched.
+    /// </summary>
+    public bool SelectByPrefix(string prefix)
+    {
+        if (prefix.Length == 0)
+        {
+            return false;
+        }
+        for (int i = 0; i < _visible.Count; i++)
+        {
+            if (_visible[i].Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                Click(i, SelectGesture.Replace);
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void SelectAll()
     {
         foreach (FileEntry entry in _visible)

@@ -356,6 +356,7 @@ public sealed partial class ExplorerView
             .OnAction(cx.Listener<MoveToTrash>((v, _, _, c) => v.TrashSelection(c)))
             .OnAction(cx.Listener<DeletePermanently>((v, _, _, c) => v.ConfirmDeleteSelection(c)))
             .OnAction(cx.Listener<CopyPath>((v, _, _, c) => v.CopySelectedPaths(c)))
+            .OnKeyDown(cx.Listener<KeyDownEvent>((v, e, w, c) => v.TypeSelect(e, w, c)))
             .OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, e, w, c) => v.PressBackground(e, w, c)))
             .OnMouseDown(MouseButton.Right, cx.Listener<MouseDownEvent>((v, e, w, c) => v.PressBackground(e, w, c)));
 
@@ -382,7 +383,8 @@ public sealed partial class ExplorerView
                     .Flex1()
                     .WFull()
                     .Pt(Px(4))
-                    .TrackScroll(ListScroll));
+                    .TrackScroll(ListScroll))
+                .Child(ScrollThumb(ListScroll, theme));
         }
         else
         {
@@ -393,9 +395,32 @@ public sealed partial class ExplorerView
                     .Flex1()
                     .WFull()
                     .Pt(Px(8))
-                    .TrackScroll(GridScroll));
+                    .TrackScroll(GridScroll))
+                .Child(ScrollThumb(GridScroll, theme));
         }
         return content.Child(area);
+    }
+
+    /// <summary>A thin overlay scroll indicator (macOS overlay scrollers) when the list is taller than its viewport.</summary>
+    private static Div ScrollThumb(UniformListScrollHandle handle, Theme theme)
+    {
+        float viewport = handle.Bounds.Size.Height.Value;
+        float content = handle.ContentHeight.Value;
+        if (viewport <= 0 || content <= viewport + 1)
+        {
+            return Div();
+        }
+        float track = viewport - 8;
+        float thumb = MathF.Max(28, track * viewport / content);
+        float progress = Math.Clamp(-handle.Offset.Y.Value / (content - viewport), 0, 1);
+        return Div()
+            .Absolute()
+            .Right(Px(3))
+            .Top(Px(4 + ((track - thumb) * progress)))
+            .W(Px(6))
+            .H(Px(thumb))
+            .RoundedFull()
+            .Bg(theme.Text.Opacity(theme.IsDark ? 0.3f : 0.25f));
     }
 
     private Div RenderHeader(Theme theme, Columns columns, Context<ExplorerView> cx)
@@ -577,9 +602,9 @@ public sealed partial class ExplorerView
         bool renaming = RenamingPath == entry.FullPath;
         int i = index;
         IIntoElement icon = FileTypes.HasImagePreview(entry)
-            ? Img(ImageSource.File(entry.FullPath)).MaxW(Px(60)).MaxH(Px(56)).ObjectFit(ObjectFit.Contain)
+            ? Img(ImageSource.File(entry.FullPath)).MaxW(Px(70)).MaxH(Px(64)).ObjectFit(ObjectFit.Contain).Rounded(Px(3))
             : entry.IsFolder
-                ? Icon(Icons.Folder, 58, TypeColor(FileType.Folder, theme))
+                ? Icon(Icons.Folder, 64, TypeColor(FileType.Folder, theme))
                 : DocumentTile(entry, theme);
         return Div()
             .WithId(index)
@@ -605,7 +630,7 @@ public sealed partial class ExplorerView
                     .Flex()
                     .ItemsCenter()
                     .JustifyCenter()
-                    .Size(Px(68))
+                    .Size(Px(78))
                     .Rounded(Px(Theme.RadiusMedium))
                     .When(selected, d => d.Bg(theme.Text.Opacity(theme.IsDark ? 0.14f : 0.08f)))
                     .Child(icon))
@@ -636,8 +661,8 @@ public sealed partial class ExplorerView
             .ItemsCenter()
             .JustifyCenter()
             .Gap(Px(3))
-            .W(Px(44))
-            .H(Px(56))
+            .W(Px(48))
+            .H(Px(60))
             .Rounded(Px(4))
             .Bg(theme.IsDark ? theme.Control : theme.Surface)
             .Border1()
@@ -708,10 +733,17 @@ public sealed partial class ExplorerView
             entry.IsFolder
                 ? ("Contents", PreviewPath == entry.FullPath && PreviewItemCount is { } count ? Formatting.Items(count) : "--")
                 : ("Size", Formatting.Size(entry.Size)),
+        ];
+        if (PreviewPath == entry.FullPath && PreviewDimensions is { } dimensions)
+        {
+            info.Add(("Dimensions", $"{dimensions.Width} × {dimensions.Height}"));
+        }
+        info.AddRange(
+        [
             ("Created", Formatting.Date(entry.Created, now)),
             ("Modified", Formatting.Date(entry.Modified, now)),
             ("Where", WhereText(entry)),
-        ];
+        ]);
         return pane
             .Child(PreviewBox(theme, visual, height))
             .Child(

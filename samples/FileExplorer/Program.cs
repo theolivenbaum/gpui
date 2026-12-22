@@ -7,7 +7,9 @@ namespace Gpui.Samples.FileExplorer;
 /// <c>--light</c>):
 /// <list type="bullet">
 /// <item><c>--root &lt;dir&gt;</c>: open this folder (default: your home folder).</item>
-/// <item><c>--demo</c>: generate a demo home folder in a temporary directory and browse it.</item>
+/// <item><c>--demo</c>: generate a demo home folder in a temporary directory and browse it (with <c>--demo</c>, a relative
+/// <c>--root</c> is a folder of the demo home, e.g. <c>--root Pictures</c>).</item>
+/// <item><c>--select &lt;name&gt;</c>: select this item of the start folder.</item>
 /// <item><c>--icons</c>: start in icon view.</item>
 /// </list>
 /// </summary>
@@ -24,8 +26,8 @@ public static class Program
             options = new ExplorerOptions
             {
                 Home = home,
-                StartPath = Path.Combine(home, "Documents"),
-                Select = "Cover Art.png",
+                StartPath = Path.Combine(home, root ?? "Documents"),
+                Select = root is null ? "Cover Art.png" : null,
             };
         }
         else
@@ -35,7 +37,11 @@ public static class Program
         }
         if (args.Contains("--icons"))
         {
-            options = options with { Mode = ViewMode.Icons, Select = null };
+            options = options with { Mode = ViewMode.Icons };
+        }
+        if (Argument(args, "--select") is { } select)
+        {
+            options = options with { Select = select };
         }
 
         SampleApp.Run(args, cx => Launch(cx, options));
