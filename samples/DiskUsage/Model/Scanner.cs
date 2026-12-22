@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Enumeration;
+using Gpui.Scheduler;
 
 namespace Gpui.Samples.DiskUsage;
 
@@ -65,7 +66,16 @@ public static class Scanner
 
     private readonly record struct Entry(string Name, NodeKind Kind, long Length, DateTime Modified);
 
-    public static ScanResult Scan(string path, ScanProgress progress, CancellationToken cancellation = default)
+    /// <summary>Scans <paramref name="path"/> on the calling thread.</summary>
+    public static ScanResult Scan(string path, ScanProgress progress, CancellationToken cancellation = default) =>
+        ScanAsync(path, progress, null, cancellation).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Scans <paramref name="path"/>. With an <paramref name="executor"/>, the folders of the first
+    /// <see cref="ParallelDepth"/> levels are scanned as concurrent background tasks (disk scans wait on I/O, so this
+    /// pays off even on one core), like the reference's rayon pool.
+    /// </summary>
+    public static async Task<ScanResult> ScanAsync(string path, ScanProgress progress, BackgroundExecutor? executor, CancellationToken cancellation = default)
     {
         string root = Path.GetFullPath(path);
         if (!Directory.Exists(root))
@@ -73,18 +83,27 @@ public static class Scanner
             throw new DirectoryNotFoundException($"“{path}” is not a folder.");
         }
         var stopwatch = Stopwatch.StartNew();
-        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(root));
-        var node = new FileNode(name.Length == 0 ? root : name, NodeKind.Directory, null, root)
+        var node = new FileNode(DisplayName(root), NodeKind.Directory, null, root)
         {
             Modified = Directory.GetLastWriteTimeUtc(root),
         };
-        var extensions = new ExtensionStats.Builder();
         progress.AddDirectory(root);
-        ScanDirectory(node, root, progress, extensions, cancellation);
-        return new ScanResult(node, extensions.Build(), stopwatch.Elapsed, progress.Snapshot().Errors);
+        await ScanDirectory(node, root, progress, executor, cancellation);
+        ExtensionStats extensions = ExtensionStats.From(node);
+        return new ScanResult(node, extensions, stopwatch.Elapsed, progress.Snapshot().Errors);
     }
 
-    private static void ScanDirectory(FileNode node, string path, ScanProgress progress, ExtensionStats.Builder extensions, CancellationToken cancellation)
+    /// <summary>Folders this many levels deep or less scan their subfolders concurrently.</summary>
+    public const int ParallelDepth = 2;
+
+    /// <summary>The name shown for a scanned folder ("/" and drive roots keep their path).</summary>
+    public static string DisplayName(string path)
+    {
+        string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+        return name.Length == 0 ? path : name;
+    }
+
+    private static async ValueTask ScanDirectory(FileNode node, string path, ScanProgress progress, BackgroundExecutor? executor, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
         List<Entry> entries = [];
@@ -108,8 +127,7 @@ public static class Scanner
         }
 
         List<FileNode> children = new(entries.Count);
-        long size = 0, items = 0;
-        DateTime latest = node.Modified;
+        List<Task>? concurrent = null;
         foreach (Entry entry in entries)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -123,27 +141,45 @@ public static class Scanner
                         continue;
                     }
                     progress.AddDirectory(childPath);
-                    if (node.Depth + 1 < MaxDepth)
+                    if (node.Depth + 1 >= MaxDepth)
                     {
-                        ScanDirectory(child, childPath, progress, extensions, cancellation);
+                        break;
+                    }
+                    if (executor is not null && node.Depth < ParallelDepth)
+                    {
+                        (concurrent ??= []).Add(executor.Spawn(() => ScanDirectory(child, childPath, progress, executor, cancellation).AsTask()));
+                    }
+                    else
+                    {
+                        await ScanDirectory(child, childPath, progress, null, cancellation);
                     }
                     break;
                 case NodeKind.File:
                     child.Size = entry.Length;
                     progress.AddFile(entry.Length);
-                    extensions.Add(child.Extension, entry.Length);
                     break;
                 case NodeKind.Symlink:
                     progress.AddFile(0);
                     break;
             }
+            children.Add(child);
+        }
+        if (concurrent is not null)
+        {
+            // Awaited on the executor's scheduler (no ConfigureAwait(false)) so tests stay deterministic.
+            await Task.WhenAll(concurrent);
+        }
+
+        long size = 0, items = 0;
+        DateTime latest = node.Modified;
+        foreach (FileNode child in children)
+        {
             size += child.Size;
             items += child.Items + 1;
             if (child.Modified > latest)
             {
                 latest = child.Modified;
             }
-            children.Add(child);
         }
         node.Size = size;
         node.Items = items;

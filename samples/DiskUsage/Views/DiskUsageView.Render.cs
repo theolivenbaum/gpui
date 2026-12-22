@@ -538,7 +538,7 @@ public sealed partial class DiskUsageView
             .Gap(Px(18))
             .Flex1()
             .Px(Px(32))
-            .Child(Div().TextSize(Px(Theme.TextHeadline)).FontWeight(FontWeight.Semibold).Child($"Scanning “{Path.GetFileName(Path.TrimEndingDirectorySeparator(ScanPath))}”…"))
+            .Child(Div().TextSize(Px(Theme.TextHeadline)).FontWeight(FontWeight.Semibold).Child($"Scanning “{Scanner.DisplayName(ScanPath)}”…"))
             .Child(Div().Flex().FlexRow().Gap(Px(8))
                 .Child(Stat(Format.Count(p.Files), "files"))
                 .Child(Stat(Format.Count(p.Directories), "folders"))

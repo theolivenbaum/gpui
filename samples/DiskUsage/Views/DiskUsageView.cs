@@ -179,7 +179,8 @@ public sealed partial class DiskUsageView : IRender<DiskUsageView>
         _pathField.Update(cx, (field, fcx) => field.SetText(path, fcx));
 
         CancellationToken token = cancellation.Token;
-        Task<ScanResult> work = cx.BackgroundExecutor.Spawn(() => Task.FromResult(Scanner.Scan(path, progress, token)));
+        Gpui.Scheduler.BackgroundExecutor executor = cx.BackgroundExecutor;
+        Task<ScanResult> work = executor.Spawn(() => Scanner.ScanAsync(path, progress, executor, token));
         _ = cx.Spawn(async (self, acx) =>
         {
             ScanResult? result = null;

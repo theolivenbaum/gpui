@@ -18,7 +18,7 @@ public sealed class ChartPalette
             : [0x007aff, 0xff9500, 0x34c759, 0xaf52de, 0xff2d55, 0x30b0c7, 0xffcc00, 0x5856d6, 0xa2845e, 0x00c7be];
         Branches = [.. branches.Select(Soften)];
         Extensions = [.. extensions.Select(Soften)];
-        Other = dark ? Theme.FromHex(0x636366) : Theme.FromHex(0xaeaeb2);
+        Other = dark ? Theme.FromHex(0x5a5a5e) : Theme.FromHex(0xc7c7cc);
         Background = dark ? Theme.Dark.Surface : Theme.Light.Surface;
     }
 

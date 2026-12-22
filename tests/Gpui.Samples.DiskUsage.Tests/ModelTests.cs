@@ -32,6 +32,25 @@ public class ScannerTests
     }
 
     [Fact]
+    public void ConcurrentScansOnTheBackgroundExecutorMatchSequentialOnes()
+    {
+        using var tree = new TempTree();
+        DemoTree.Create(tree.Root, DateTime.UtcNow);
+        ScanResult sequential = Scanner.Scan(tree.Root, new ScanProgress());
+        var cx = new TestAppContext(7);
+        var progress = new ScanProgress();
+        ScanResult concurrent = cx.RunUntil(cx.Executor.Spawn(() => Scanner.ScanAsync(tree.Root, progress, cx.Executor)));
+        Assert.Equal(sequential.Root.Size, concurrent.Root.Size);
+        Assert.Equal(sequential.Root.Items, concurrent.Root.Items);
+        Assert.Equal(Flatten(sequential.Root), Flatten(concurrent.Root));
+        Assert.Equal(sequential.Extensions.All, concurrent.Extensions.All);
+        Assert.Equal(concurrent.Root.Size, progress.Snapshot().Bytes);
+
+        static List<string> Flatten(FileNode node) =>
+            [$"{node.FullPath} {node.Size} {node.Items}", .. node.Children.SelectMany(Flatten)];
+    }
+
+    [Fact]
     public void ExtensionTotalsAreSortedAndColorTheLargest()
     {
         using TempTree tree = TempTree.Sample();
