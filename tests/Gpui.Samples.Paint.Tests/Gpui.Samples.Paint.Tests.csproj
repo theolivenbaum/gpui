@@ -7,6 +7,8 @@
     <Using Include="Gpui" />
     <Using Include="Gpui.Testing" />
     <Using Include="Gpui.Samples.Paint" />
+    <Using Include="Gpui.Samples" />
+    <Using Include="Gpui.Samples.Ui" />
     <Using Include="System.Numerics" />
     <Using Include="Gpui.Units" Static="true" />
   </ItemGroup>

@@ -19,17 +19,19 @@ public class WindowTests
         public float LineHeight(float fontSize) => 10;
     }
 
-    private static (TestAppContext Cx, TestWindowHandle<PaintWindow> Window, PaintState State) Open(PaintState? state = null, bool realText = false)
+    internal static (TestAppContext Cx, TestWindowHandle<PaintWindow> Window, PaintState State) Open(PaintState? state = null, bool realText = false,
+        UiStyle style = UiStyle.MacOS, bool dark = false)
     {
         TestAppContext cx = realText ? new TestAppContext(0, new OpenTypeTextSystem(new HarfBuzz.Collection.FontCollection())) : new TestAppContext(0);
         cx.Update(app =>
         {
-            SampleApp.LoadFonts(app);
+            SampleApp.Install(app);
             PaintKeys.Bind(app);
         });
         state ??= new PaintState(new Document(300, 200)) { TextRasterizer = realText ? null : new BlockText() };
         TestWindowHandle<PaintWindow> window = cx.OpenWindow((w, app) =>
         {
+            Theme.Override(w, style, dark);
             Entity<PaintWindow> view = PaintWindow.Build(w, app, state);
             w.Focus(view.Read(app).FocusHandle);
             return view;
@@ -39,9 +41,9 @@ public class WindowTests
         return (cx, window, state);
     }
 
-    private static PaintWindow View(TestAppContext cx, TestWindowHandle<PaintWindow> window) => window.RootView.Read(cx.App);
+    internal static PaintWindow View(TestAppContext cx, TestWindowHandle<PaintWindow> window) => window.RootView.Read(cx.App);
 
-    private static void Drag(TestAppContext cx, TestWindowHandle<PaintWindow> window, Vector2 from, Vector2 to, MouseButton button = MouseButton.Left, Modifiers modifiers = Modifiers.None)
+    internal static void Drag(TestAppContext cx, TestWindowHandle<PaintWindow> window, Vector2 from, Vector2 to, MouseButton button = MouseButton.Left, Modifiers modifiers = Modifiers.None)
     {
         PaintWindow view = View(cx, window);
         Point<Pixels> start = view.WindowPoint(from), end = view.WindowPoint(to);
@@ -287,22 +289,29 @@ public class WindowTests
         Assert.Equal(PaintColor.FromRgb(0x1d1d1f), state.Primary);
     }
 
-    [Fact]
-    public void RendersInBothThemes()
+    [Theory]
+    [InlineData(UiStyle.MacOS, false)]
+    [InlineData(UiStyle.MacOS, true)]
+    [InlineData(UiStyle.Windows11, false)]
+    [InlineData(UiStyle.Windows11, true)]
+    public void RendersInEveryStyleAndAppearance(UiStyle style, bool dark)
     {
-        foreach (bool dark in new[] { false, true })
-        {
-            Theme.ForcedDark = dark;
-            try
-            {
-                (_, TestWindowHandle<PaintWindow> window, _) = Open();
-                Assert.True(window.Scene.Quads.Count > 0);
-            }
-            finally
-            {
-                Theme.ForcedDark = null;
-            }
-        }
+        (TestAppContext cx, TestWindowHandle<PaintWindow> window, PaintState state) = Open(style: style, dark: dark);
+        Assert.True(window.Scene.Quads.Count > 0);
+        Assert.True(View(cx, window).Renderer.TileCount > 0);
+        // Icons: the ten tools and the commands around them.
+        Assert.True(window.Scene.MonochromeSprites.Count > 20);
+        // The menus, the size popover and the color picker open in both styles.
+        cx.Update(app => window.Window.Let(w => window.RootView.Update(app, (v, c) => v.ToggleMenu(PaintMenu.Rotate, c))));
+        window.DrawIfDirty();
+        cx.Update(app => window.Window.Let(w => window.RootView.Update(app, (v, c) => v.ToggleSizePopover(w, c))));
+        window.DrawIfDirty();
+        Assert.Null(View(cx, window).OpenMenu);
+        cx.Update(app => window.Window.Let(w => window.RootView.Update(app, (v, c) => v.OpenColorPicker(ColorSlot.Primary, w, c))));
+        window.DrawIfDirty();
+        Assert.Equal(ColorSlot.Primary, View(cx, window).PickerSlot);
+        Assert.False(View(cx, window).SizePopoverOpen);
+        _ = state;
     }
 }
 
