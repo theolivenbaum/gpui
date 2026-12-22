@@ -102,6 +102,19 @@ public sealed partial class Window
     /// </summary>
     public void OnWindowShouldClose(Func<Window, App, bool> shouldClose) => _shouldClose = shouldClose;
 
+    /// <summary>
+    /// Closes the window the way the user's close does: asks the <see cref="OnWindowShouldClose"/> callback first and
+    /// closes only if it allows it. App-drawn close buttons (client-side decorations) use this; <see cref="Close"/>
+    /// closes without asking.
+    /// </summary>
+    public void RequestClose()
+    {
+        if (ShouldClose())
+        {
+            Close();
+        }
+    }
+
     private bool ShouldClose() =>
         _shouldClose is not { } shouldClose || _disposed || _app.Updating(() => shouldClose(this, _app));
 

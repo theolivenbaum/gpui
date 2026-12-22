@@ -220,7 +220,7 @@ public static class WindowChrome
             .FlexShrink0()
             .Child(Caption("minimize", Symbol.CaptionMinimize, WindowControlArea.Min, w => w.Minimize(), false, highlight == CaptionHighlight.Minimize))
             .Child(Caption("maximize", window.IsMaximized ? Symbol.CaptionRestore : Symbol.CaptionMaximize, WindowControlArea.Max, w => w.Zoom(), false, highlight == CaptionHighlight.Maximize))
-            .Child(Caption("close", Symbol.CaptionClose, WindowControlArea.Close, w => w.Close(), true, highlight == CaptionHighlight.Close));
+            .Child(Caption("close", Symbol.CaptionClose, WindowControlArea.Close, w => w.RequestClose(), true, highlight == CaptionHighlight.Close));
     }
 
     /// <summary>The close / minimize / zoom buttons (12 px circles, 8 px apart).</summary>
@@ -236,7 +236,7 @@ public static class WindowChrome
             .Gap(Px(8))
             .W(Px(TrafficLightsWidth - 12))
             .FlexShrink0()
-            .Child(Light("close", active ? Theme.FromHex(0xff5f57) : inactive, WindowControlArea.Close, (w, _) => w.Close()))
+            .Child(Light("close", active ? Theme.FromHex(0xff5f57) : inactive, WindowControlArea.Close, (w, _) => w.RequestClose()))
             .Child(Light("minimize", active ? Theme.FromHex(0xfebc2e) : inactive, WindowControlArea.Min, (w, _) => w.Minimize()))
             .Child(Light("zoom", active ? Theme.FromHex(0x28c840) : inactive, WindowControlArea.Max, (w, _) => w.Zoom()));
     }

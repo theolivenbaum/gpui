@@ -108,6 +108,28 @@ public class AppWindowApiTests
     }
 
     [Fact]
+    public void RequestCloseAsksShouldCloseLikeTheTitleBarButton()
+    {
+        // App-drawn close buttons (client decorations) must go through OnWindowShouldClose, as the OS close does.
+        var cx = new TestAppContext(0);
+        var window = Open(cx);
+        int asked = 0;
+        bool allow = false;
+        window.Window.OnWindowShouldClose((_, _) => { asked++; return allow; });
+
+        window.Window.RequestClose();
+        cx.RunUntilParked();
+        Assert.Equal(1, asked);
+        Assert.Single(cx.App.Windows);
+
+        allow = true;
+        window.Window.RequestClose();
+        cx.RunUntilParked();
+        Assert.Equal(2, asked);
+        Assert.Empty(cx.App.Windows);
+    }
+
+    [Fact]
     public void AWindowKeptOpenForAnAsyncConfirmationClosesWhenTheAppSaysSo()
     {
         // Paint's unsaved-changes prompt: refuse the close, ask, then close programmatically on "Discard".
