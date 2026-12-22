@@ -24,6 +24,12 @@ Last updated: 2026-12-19 (Linux container session).
 5. App/window APIs that are default no-ops on Windows (Rust implements them): credentials (Credential Manager),
    `Restart`, `SetWindowAppearance` (dark title bars), `RegisterUrlScheme`, `HideCursorUntilMouseMoves`, `WindowStack`;
    window `Visibility` (+ change callback), `SetBackgroundAppearance` (Mica/acrylic), `RenderToImage`.
+6. Client-side decorations (written blind, never run): `Win32Window` with `WindowDecorations.Client` removes the caption
+   in `WM_NCCALCSIZE` (keeping side/bottom resize borders), maps `WindowControlArea`s to `HTCAPTION`/`HTMINBUTTON`/
+   `HTMAXBUTTON`/`HTCLOSE` in `WM_NCHITTEST`, forwards `WM_NCMOUSEMOVE` over the caption buttons for hover, and runs the
+   buttons on `WM_NCLBUTTONUP`. Check with `dotnet run --project samples/Controls`: caption drag, double-click maximize,
+   the three buttons, hover, snap layouts on the maximize button, top-edge resize, maximized insets; whether
+   `WM_NCACTIVATE` needs handling; that `Segoe UI Variable` is picked up as the Windows 11 style font.
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
@@ -287,7 +293,7 @@ Last updated: 2026-12-19 (Linux container session).
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
   `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
   no-op platform methods). ✅ Wayland (`xdg_toplevel.move/resize/show_window_menu`, tiling states). ✅ X11 (see Platforms).
-  ⬜ Backends: `WM_NCHITTEST` (Windows), traffic lights (macOS). ⬜ window positioning on displays, blurred background.
+  🧪 Backends: `WM_NCHITTEST` (Windows; untested, see "Next session on Windows"). ⬜ traffic lights (macOS). ⬜ window positioning on displays, blurred background.
   Also added: `Window.RequestAttention`/`IPlatformWindow.RequestAttention` (X11 urgency hint; ✅ Wayland: an
   xdg-activation token without a press's serial, Rust's `request_attention`, nothing while active; Sway E2E
   `RequestAttentionAsksForATokenWithoutThePressesSerial`) and `WindowOptions.Icon` (`RenderImage`, X11 `_NET_WM_ICON`;
@@ -982,13 +988,26 @@ Last updated: 2026-12-19 (Linux container session).
   ported in part from an MIT Rust GPUI app in `.references/samples`: DatabaseExplorer (cellar; SQLite via
   Microsoft.Data.Sqlite), FileExplorer (rustyfiles), DiskUsage (disk-usage-analyzer; sunburst + treemap),
   VideoEditor (Cut; ffmpeg when present, generated media otherwise), Paint (petit-paint). Tests:
-  `tests/Gpui.Samples.*.Tests` (242). Linux validated (headless + X11/Xvfb); Windows/macOS paths (trash, reveal,
+  `tests/Gpui.Samples.*.Tests` (274 with the gallery). Linux validated (headless + X11/Xvfb); Windows/macOS paths (trash, reveal,
   dialogs) untested.
-- ⬜ Shared controls: each sample has its own Button/Segmented/Slider/TextField copies; move them into
-  `samples/Shared`, plus theme tokens the agents asked for (inactive selection, alternate row, scrim, canvas
-  backdrop, progress track) and a screenshot wait for async work.
+- ✅ Shared controls (`samples/Shared/Controls`, namespace `Gpui.Samples.Ui`, guide in `samples/Shared/README.md`):
+  Button (kinds, sizes), IconButton, Segmented<T>, Toggle, Checkbox, RadioButton, Slider and DragArea (window-level
+  drag tracking), ProgressBar, TextField (box/search/bare), Menu/ContextMenu, Popover, Tooltip, Sheet/Dialog and
+  `PromptSheet` (installed as the prompt builder, so `window.Prompt` is themed), ListRow, NavItem, Sidebar, Card,
+  Badge, Swatch, SectionHeader, Separator, the `Symbol` icon set. Theme tokens added: inactive selection, alternate row,
+  scrim, canvas, card, popover, input, recess, track, knob, strong border, disabled text, accent pressed; metrics per
+  style; cached shadows. `SampleApp`: `--style`, `--state`, `ScreenshotWhen` (settled-wait instead of a fixed delay),
+  `PositionalArguments`, `Install` for tests.
+- ✅ Windows 11 style: `UiStyle { MacOS, Windows11 }` × light/dark (four token sets; Fluent 2 colors, 4/8 px radii,
+  32 px controls, elevation strokes, ToggleSwitch, slider thumb, segmented with the accent pill, NavigationView items,
+  ContentDialog, caption row with 46 × 32 caption buttons and a command bar). `--style macos|windows`, default the
+  host OS. Segoe UI Variable when installed, else Inter (Segoe is never bundled). `samples/Controls`: the gallery
+  (tests: `tests/Gpui.Samples.Controls.Tests`, 30). DiskUsage migrated (both styles, Windows screenshots and test).
+- ⬜ Phase 2: migrate DatabaseExplorer, FileExplorer, VideoEditor and Paint onto the shared controls (delete their
+  `Controls.cs`/`TextField.cs`; follow `samples/Shared/README.md`), add their Windows screenshots and tests. On native
+  macOS, `--style windows` still shows AppKit's traffic lights over the caption row.
 - ⬜ Framework gaps the samples hit: no in-place update of an image's pixels in the atlas (Paint allocates a small
-  `RenderImage` per re-rendered tile); `PathBuilder.StrokeOutline` is internal; the fallback prompt is unthemed;
+  `RenderImage` per re-rendered tile); `PathBuilder.StrokeOutline` is internal; (the fallback prompt is replaced by the samples' `PromptSheet`);
   no audio output (VideoEditor previews silently).
 - ⬜ Paint: no unsaved-changes prompt on window close. VideoEditor: no project save/load, no OS file-drop import.
 

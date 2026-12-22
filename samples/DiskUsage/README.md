@@ -4,6 +4,8 @@ A disk usage analyzer in the spirit of DaisyDisk and WinDirStat, built with the 
 
 ![Sunburst, light](screenshot-light.png)
 ![Treemap, dark](screenshot-treemap-dark.png)
+![Windows 11 style, light](screenshot-windows-light.png)
+![Windows 11 style, dark](screenshot-windows-dark.png)
 
 ## What it does
 
@@ -37,6 +39,7 @@ and theme and replayed every frame; hover and selection only add overlays, and h
 dotnet run --project samples/DiskUsage -- ~/Projects        # scan a folder
 dotnet run --project samples/DiskUsage -- --demo            # generate and scan a demo tree (sparse files, ~1,700 items)
 dotnet run --project samples/DiskUsage -- --demo --view treemap --dark --screenshot out.png
+dotnet run --project samples/DiskUsage -- --demo --style windows       # the Windows 11 style (default: the host OS's)
 dotnet test --project tests/Gpui.Samples.DiskUsage.Tests
 ```
 
@@ -56,7 +59,9 @@ layout, geometry reuse).
 Added here: files in the tree and charts (the reference lists folders only), a squarified treemap colored by file
 type with a legend (the reference's treemap is slice-and-dice by folder), hover tooltips, selection shared between
 list and chart, sortable columns, keyboard navigation, the path field and folder picker, live progress with files per
-second and the current path, reveal/open/trash, and the macOS-like light and dark styling.
+second and the current path, reveal/open/trash, and the light and dark styling in the macOS and Windows 11 styles,
+built from the shared controls (`samples/Shared/Controls`): on Windows a caption row and command bar, Fluent controls
+and list selection with the accent pill. Screenshots wait until the scan finished (`SampleApp.ScreenshotWhen`).
 
 Left out: allocated-size accounting (`st_blocks`), hard-link de-duplication and skipping other mounts (the reference
 reads them from `stat`; .NET exposes neither block counts nor device ids, so sizes are logical file lengths); the
