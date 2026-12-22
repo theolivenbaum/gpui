@@ -400,12 +400,12 @@ public sealed class ExplorerView : IRender<ExplorerView>
     }
 
     /// <summary>Opens a table or view: puts its browse query in the editor and runs it (cellar's table tab).</summary>
-    public void OpenRelation(string name, Context<ExplorerView> cx)
+    public Task OpenRelation(string name, Context<ExplorerView> cx)
     {
         SelectedRelation = name;
         string sql = SqliteSession.BrowseQuery(name, BrowseLimit);
         Editor.Update(cx, (editor, ecx) => editor.SetText(sql, ecx));
-        Run(sql, cx);
+        return Run(sql, cx);
     }
 
     /// <summary>Loads a history entry into the editor; <paramref name="run"/> also runs it.</summary>
@@ -1195,6 +1195,11 @@ public sealed class ExplorerView : IRender<ExplorerView>
                 app.Activate(true);
             });
             await opened!;
+            // Let the first query (the demo's, or the first table) finish.
+            while (acx.Update(app => window.RootView(app).Read(app) is { Running: true } or { Opening: true }))
+            {
+                await acx.Timer(TimeSpan.FromMilliseconds(20));
+            }
             if (state is not null)
             {
                 await ShowState(state, window, acx);
@@ -1217,7 +1222,7 @@ public sealed class ExplorerView : IRender<ExplorerView>
         switch (state)
         {
             case "edit":
-                await Update((v, _, c) => { v.OpenRelation("products", c); return v.Run(SqliteSession.BrowseQuery("products", BrowseLimit), c); });
+                await Update((v, _, c) => v.OpenRelation("products", c));
                 await acx.Timer(TimeSpan.FromMilliseconds(50));
                 await Update((v, w, c) =>
                 {
@@ -1254,12 +1259,8 @@ public sealed class ExplorerView : IRender<ExplorerView>
                 });
                 break;
             case "menu":
-                await Update((v, w, c) =>
-                {
-                    v.OpenRelation("customers", c);
-                    return null;
-                });
-                await acx.Timer(TimeSpan.FromMilliseconds(100));
+                await Update((v, _, c) => v.OpenRelation("customers", c));
+                await acx.Timer(TimeSpan.FromMilliseconds(50));
                 await Update((v, w, c) =>
                 {
                     Theme theme = Theme.For(w);

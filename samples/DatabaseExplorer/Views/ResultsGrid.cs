@@ -727,7 +727,7 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
                 .Flex()
                 .ItemsCenter()
                 .OverflowHidden()
-                .When(cell.IsNumeric && !pending, d => d.JustifyEnd())
+                .When(cells[column].IsNumeric || (pending && cell.IsNumeric), d => d.JustifyEnd())
                 .When(pending, d => d.Bg(PendingFill(theme, failed)))
                 .When(current, d => d.Rounded(Px(theme.Metrics.SmallRadius)).Border2().BorderColor(CurrentCellBorder(theme, selection)))
                 .OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, e, w, c) => v.OnCellMouseDown(row, col, e, w, c)))

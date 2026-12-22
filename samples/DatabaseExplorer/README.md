@@ -1,9 +1,17 @@
 # Database Explorer
 
-A small SQLite explorer built with the C# GPUI port, in the samples' shared macOS-like style.
+A small SQLite explorer built with the C# GPUI port on the samples' shared controls, in both shared styles: macOS
+and Windows 11 (`--style windows`), light and dark.
 
-![Database Explorer, light](screenshot-light.png)
-![Database Explorer, dark](screenshot-dark.png)
+| macOS | Windows 11 |
+|---|---|
+| ![macOS, light](screenshot-light.png) | ![Windows 11, light](screenshot-windows-light.png) |
+| ![macOS, dark](screenshot-dark.png) | ![Windows 11, dark](screenshot-windows-dark.png) |
+| ![Editing cells, macOS](screenshot-edit-light.png) | ![Editing cells, Windows 11](screenshot-windows-edit-light.png) |
+
+In the Windows 11 style the window has the caption row (icon, "file - Database Explorer", caption buttons), a command
+bar (Run, Open, Refresh, the location), the schema in a navigation pane on Mica with TreeView rows and the accent pill,
+the content on the rounded layer, Fluent selection in the grid and Fluent menus, flyouts and dialogs.
 
 ## What it does
 
@@ -19,12 +27,29 @@ A small SQLite explorer built with the C# GPUI port, in the samples' shared macO
   header to sort (ascending, descending, off), NULL dimmed and italic, numbers right-aligned, row numbers, row
   selection with the mouse or ↑/↓/Page Up/Page Down, Ctrl/Cmd+C copies the row as tab-separated values, overlay
   scrollbars (draggable; Shift+wheel scrolls sideways). Up to 10,000 rows are read per query.
+- **Editing cells**: when the rows come from one table and include its primary key (or `rowid` for a table without
+  one; SQLite's column metadata tells table columns from expressions), double-click a cell or select it and press
+  Return to edit it; Return keeps the value as a pending edit (tinted cell, a dot on the row), Escape cancels, ←/→
+  move between cells, Ctrl/Cmd+Backspace or the cell's context menu sets NULL (the menu also reverts a cell and copies
+  the value or row). The results bar counts the changes; **Commit** (Ctrl/Cmd+S) writes them in one transaction (one
+  `UPDATE … WHERE key IS …` per row, values bound so column affinity stores numbers as numbers) and shows the stored
+  values; if a statement fails, the whole transaction is rolled back, the failing row turns red and the error shows
+  above the grid. **Revert** drops them. Running other SQL, opening a table or database, or closing the window with
+  pending edits asks first (the themed prompt). Joins, expressions and results without the key are read-only (a lock
+  in the results bar says so).
+- **Filter**: the search field in the results bar (Ctrl/Cmd+F) shows only rows where any cell contains the text
+  (ignoring case); Escape clears it. Sorting keeps the filter; the bar shows "n of m rows".
+- **CSV export**: the export button (Ctrl/Cmd+Shift+E) asks where to save (`PromptForNewPath`) and writes the shown
+  rows (sorted, filtered, with pending edits) as RFC 4180 CSV with the full values, on the background executor.
 - **Status bar**: database, SQLite version, object counts; the last run's row count (or rows affected) and time.
   Failed queries show SQLite's message in the results area.
-- **History**: every run, newest first, with status, rows, duration and time. Click to load it into the editor,
-  double-click to run it again.
-- **Opening files**: pass a path on the command line, or use **Open…** (Ctrl/Cmd+O): type a path and press Return,
-  **Browse…** for the system file dialog (`PromptForPaths`), or go back to the demo database.
+- **History**: every run, newest first, with status, database, rows, duration and time. Click to load it into the
+  editor, double-click to run it again. It is kept between runs in
+  `<LocalApplicationData>/gpui-samples/DatabaseExplorer/history.json` (System.Text.Json with a source-generated
+  context, so it works with Native AOT); screenshots don't read or write it.
+- **Opening files**: pass a path on the command line, drop a file from the file manager on the window, or use
+  **Open…** (Ctrl/Cmd+O): type a path and press Return, **Browse…** for the system file dialog (`PromptForPaths`),
+  or go back to the demo database.
 - **Demo database**: on first start the app writes a small store database (categories, products, customers,
   orders, order items: about 2,500 rows, two views, five indexes, some NULLs) from a fixed seed to
   `<LocalApplicationData>/gpui-samples/DatabaseExplorer/store-demo.sqlite` (the temp folder if there's none), and
@@ -36,7 +61,9 @@ A small SQLite explorer built with the C# GPUI port, in the samples' shared macO
 dotnet run --project samples/DatabaseExplorer                          # demo database
 dotnet run --project samples/DatabaseExplorer -- path/to/file.sqlite   # another database
 dotnet run --project samples/DatabaseExplorer -- --dark                # force the dark theme
-dotnet run --project samples/DatabaseExplorer -- --screenshot out.png  # headless: save the first frame and quit
+dotnet run --project samples/DatabaseExplorer -- --style windows       # the Windows 11 style (default: the host's)
+dotnet run --project samples/DatabaseExplorer -- --screenshot out.png  # headless: save the settled frame and quit
+dotnet run --project samples/DatabaseExplorer -- --state edit --screenshot out.png  # also: history, filter, menu, open
 dotnet test --project tests/Gpui.Samples.DatabaseExplorer.Tests
 ```
 
@@ -52,13 +79,17 @@ trim or AOT analyzer warnings.
 ## Code
 
 - `Model/`: plain C#, no UI. `SqliteSession` (open, introspect with row counts, run SQL and decode values by storage
-  class), `DemoDatabase`, `SqlTokenizer` (highlighting and statement counting), `TextBuffer` (the editor's text,
-  selection, moves, undo), `ColumnSizing` (auto-fit, resize, horizontal virtualization), `ResultSorter`,
-  `QueryHistory`, `CellValue`.
-- `Views/`: `ExplorerView` (window, titlebar, toolbar, status bar, open popover; runs database work on the background
-  executor), `Sidebar`, `CodeEditor` + `CodeEditorElement` (a custom element that shapes only visible lines and caches
-  them per text version), `ResultsGrid` (built inside `ViewportElement`, which knows its size at prepaint, so
-  virtualization is right on the first frame), `HistoryPanel`, `Controls`, `Icons`.
+  class, resolve a result's `EditTarget`, apply edits in a transaction), `DemoDatabase`, `SqlTokenizer` (highlighting
+  and statement counting), `TextBuffer` (the editor's text, selection, moves, undo), `ColumnSizing` (auto-fit, resize,
+  horizontal virtualization), `ResultSorter`, `ResultFilter`, `CellEdits` (pending edits → row updates), `CsvWriter`,
+  `QueryHistory` + `HistoryStore`, `CellValue` (display text, plus the exact value when the display shortens it).
+- `Views/`: `ExplorerView` (window chrome and toolbar, results bar, status bar, open flyout, prompts; runs database
+  and file work on the background executor), `Sidebar`, `CodeEditor` + `CodeEditorElement` (a custom element that
+  shapes only visible lines and caches them per text version), `ResultsGrid` (built inside `ViewportElement`, which
+  knows its size at prepaint, so virtualization is right on the first frame; the cell editor is a shared bare
+  `TextField`), `HistoryPanel`, `Icons` (the schema icons; the rest come from the shared `Symbol` set). Buttons,
+  segmented control, text fields, menus, badges, list rows and the window frame are the shared controls
+  (`samples/Shared`), sized from `theme.Metrics`.
 
 ## Ported from Cellar, and left out
 
@@ -67,6 +98,9 @@ Ported (as C#, simplified to one SQLite file): the SQLite driver's introspection
 widths with min/max bounds and sampled rows, header resize with double-click refit, sort toggling with the
 resize-suppresses-sort rule, horizontal column virtualization, and query history with status, rows and timing.
 
-Left out: other engines (Postgres, MySQL, SQL Server, …), connection management and secrets, SSH tunnels, cell
-editing and pending-change commits, paging, filters, the ER diagram, schema diff, AI assistant, command palette,
-CSV import/export and persistent history.
+Also ported, since: cell editing with pending changes and commit/revert, a quick filter, CSV export and persistent
+history (as above).
+
+Left out: other engines (Postgres, MySQL, SQL Server, …), connection management and secrets, SSH tunnels, inserting
+and deleting rows, editing blobs, paging, server-side filters, the ER diagram, schema diff, AI assistant, command
+palette and CSV import.

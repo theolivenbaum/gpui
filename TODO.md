@@ -1034,6 +1034,11 @@ Last updated: 2026-12-19 (Linux container session).
 - ⬜ Phase 2: migrate DatabaseExplorer, FileExplorer, VideoEditor and Paint onto the shared controls (delete their
   `Controls.cs`/`TextField.cs`; follow `samples/Shared/README.md`), add their Windows screenshots and tests. On native
   macOS, `--style windows` still shows AppKit's traffic lights over the caption row.
+- ✅ DatabaseExplorer migrated (shared controls, both styles; Windows: caption row, command bar, TreeView-style schema
+  pane, Fluent grid selection) with cell editing (double-click/Return, pending edits, Commit/Revert in one
+  transaction keyed by primary key or rowid, rolled back on error, prompts before discarding or closing), CSV export
+  (`PromptForNewPath`), a results filter, history saved as JSON (source-generated), and OS file drop to open. Tests: 68.
+  Untested on Windows/macOS: the save dialog and the native close prompt path.
 - 🟡 Framework gaps the samples hit: ✅ in-place image pixel updates (`RenderImage.WritePixels`, see Core), public
   `PathBuilder.StrokeOutline` and stroke API, custom prompts via `SetPromptBuilder` (verified with a themed sheet),
   `OnWindowShouldClose` + later `Window.Close` (Linux backends + headless), OS file drops as `ExternalPaths`
