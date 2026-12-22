@@ -399,7 +399,8 @@ Last updated: 2026-12-19 (Linux container session).
   modified, another key was released or focus moved: `Window.FocusGeneration`; `ClickEvent` now also carries
   `KeyboardClickEvent`, with Rust's `Position`/`MousePosition`/`ClickCount`/`IsRightClick`/`IsMiddleClick`/
   `StandardClick`/`FirstFocus`), `OnAuxClick` (right/middle/navigation; mouse clicks now fire for the button that went
-  down, as Rust), `OnDragMove<T>` (`DragMoveEvent<T>`), `OnFileDropExit`, `BlockMouseExceptScroll`,
+  down, as Rust; a clickable element no longer stops the mouse down, its own `OnMouseDown` listeners run, the
+  focus listener runs after them, and clicks fire in the bubble phase innermost first: `SampleRegressionTests`), `OnDragMove<T>` (`DragMoveEvent<T>`), `OnFileDropExit`, `BlockMouseExceptScroll`,
   `WithDynamicPrepaintOrder`, `Debug()`/`DebugBelow()` (outline painted before the background, as Rust; the hover text
   with the element id/source location is not ported), drag cursor styles (`App.ActiveDragCursorStyle`/
   `SetActiveDragCursorStyle`; a drag's cursor wins over hovered elements), native drags (`Div.ExternalDragPayload<T>`,
