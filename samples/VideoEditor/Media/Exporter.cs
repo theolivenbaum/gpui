@@ -177,16 +177,15 @@ public static class Exporter
         bool any = false;
         foreach (Track track in project.Tracks)
         {
-            // Audio tracks, and the sound of video files on visible video/overlay tracks.
-            bool sounds = track.Kind == TrackKind.Audio ? !track.Muted : track.Kind is TrackKind.Video or TrackKind.Overlay && !track.Hidden && !track.Muted;
-            if (!sounds)
+            // Audio tracks, and the sound of video files on visible video/overlay tracks (the preview's rules).
+            if (!Audio.AudioMixer.Sounds(track))
             {
                 continue;
             }
             foreach (Clip clip in track.Clips)
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (project.Asset(clip.Asset) is not { } asset || (track.Kind != TrackKind.Audio && !(asset.HasAudio && asset.Path is not null)))
+                if (project.Asset(clip.Asset) is not { } asset || !Audio.AudioMixer.HasSound(track, asset))
                 {
                     continue;
                 }
@@ -197,9 +196,8 @@ public static class Exporter
                     double local = (double)i / AudioRate;
                     float sample = asset.Generator is { } generator ? Generators.Sample(generator, clip.SourceIn + local)
                         : decoded is not null && i < decoded.Length ? decoded[i] : 0;
-                    // Short fades at the clip's edges avoid clicks.
-                    float fade = (float)Math.Clamp(Math.Min(local, clip.Duration - local) / 0.02, 0, 1);
-                    mix[start + i] += sample * (float)clip.Volume * fade;
+                    // The preview mixer's gain: the clip's volume with short fades at its edges (no clicks).
+                    mix[start + i] += sample * Audio.AudioMixer.Gain(clip, local);
                     any = true;
                 }
             }

@@ -238,6 +238,13 @@ public sealed class MediaLibrary : IMediaFrames, IDisposable
 
     // ---- Import ----------------------------------------------------------------------------
 
+    /// <summary>Whether <paramref name="path"/> is a still image the app decodes itself (no ffmpeg needed).</summary>
+    public static bool IsImagePath(string path)
+    {
+        string extension = System.IO.Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        return ImageDecoder.Extensions.Contains(extension) && extension != "gif";
+    }
+
     /// <summary>Reads what <paramref name="path"/> is: a still image (decoded here), or video/audio (probed by ffprobe).</summary>
     public static async Task<MediaAsset?> ProbeFileAsync(string path)
     {

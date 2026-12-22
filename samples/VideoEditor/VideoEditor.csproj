@@ -3,6 +3,7 @@
     <RootNamespace>Gpui.Samples.VideoEditor</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Using Include="Gpui.Samples.Ui" />
     <InternalsVisibleTo Include="Gpui.Samples.VideoEditor.Tests" />
   </ItemGroup>
 </Project>

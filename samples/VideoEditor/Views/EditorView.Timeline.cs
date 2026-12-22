@@ -137,7 +137,7 @@ public sealed partial class EditorView
             double anchor = kind switch
             {
                 DragKind.TrimEnd => clip.End,
-                DragKind.Move or DragKind.TrimStart or DragKind.Scrub or DragKind.Slider => clip.Start,
+                DragKind.Move or DragKind.TrimStart or DragKind.Scrub => clip.Start,
             };
             BeginDrag(new EditorDrag(kind, NextGesture(), clip.Id, TimeAtX(x) - anchor), cx);
             return;
@@ -208,7 +208,6 @@ public sealed partial class EditorView
                 break;
             }
             case DragKind.Scrub:
-            case DragKind.Slider:
                 break;
         }
     }
@@ -238,15 +237,48 @@ public sealed partial class EditorView
         return best;
     }
 
-    private void DropMedia(MediaDrag drag, Point<Pixels> position, Context<EditorView> cx)
+    /// <summary>Where a drag over the timeline would drop at <paramref name="position"/> (snapped like a move), or null outside the lanes.</summary>
+    public DropTarget? DropTargetAt(Point<Pixels> position, MediaKind? kind)
     {
+        if (!_bounds.TryGetValue("lanes", out Bounds<Pixels> lanes) || !lanes.Contains(position))
+        {
+            return null;
+        }
         double time = Math.Max(0, TimeAtX(position.X.Value));
         if (SnappingEnabled && Snapping.Nearest(time, Snapping.Targets(Project, Playhead, null), Snapping.ThresholdPixels / PixelsPerSecond) is { } snapped)
         {
             time = snapped;
         }
-        AddToTimeline(drag.Asset, time, TrackAtY(position.Y.Value)?.Id, cx);
+        Track? track = TrackAtY(position.Y.Value);
+        return new DropTarget(kind is { } k && track?.Accepts(k) == false ? null : track?.Id, time);
     }
+
+    /// <summary>The drop indicator while media is dragged over the timeline (bin items and OS files).</summary>
+    public DropTarget? DropHover { get; private set; }
+
+    /// <summary>The name shown on the drop indicator.</summary>
+    public string? DropHoverLabel { get; private set; }
+
+    private void DragHover(Point<Pixels> position, MediaKind? kind, string label, Context<EditorView> cx)
+    {
+        DropTarget? target = DropTargetAt(position, kind);
+        if (target != DropHover || label != DropHoverLabel)
+        {
+            DropHover = target;
+            DropHoverLabel = target is null ? null : label;
+            cx.Notify();
+        }
+    }
+
+    private void DropMedia(MediaDrag drag, Point<Pixels> position, Context<EditorView> cx)
+    {
+        DropHover = null;
+        DropTarget target = DropTargetAt(position, drag.Kind) ?? new DropTarget(null, Math.Max(0, TimeAtX(position.X.Value)));
+        AddToTimeline(drag.Asset, target.Time, target.Track, cx);
+    }
+
+    private static string DropLabel(IReadOnlyList<string> paths) =>
+        paths.Count == 1 ? Path.GetFileName(paths[0]) : $"{paths.Count} files";
 
     private void ScrollTimeline(ScrollWheelEvent e, Context<EditorView> cx)
     {
@@ -294,7 +326,12 @@ public sealed partial class EditorView
             .OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, e, w, c) => v.LanesMouseDown(e, w, c)))
             .OnScrollWheel(cx.Listener<ScrollWheelEvent>((v, e, _, c) => v.ScrollTimeline(e, c)))
             .OnDrop(cx.Listener<MediaDrag>((v, drag, w, c) => v.DropMedia(drag, w.MousePosition, c)))
+            .OnDrop(cx.Listener<ExternalPaths>((v, paths, w, c) =>
+                v.DropFiles(paths.Paths, DropPlacement.AtTime, v.DropTargetAt(w.MousePosition, null) ?? default, c)))
+            .OnDragMove(cx.Listener<DragMoveEvent<MediaDrag>>((v, e, _, c) => v.DragHover(e.Event.Position, e.Drag.Kind, e.Drag.Name, c)))
+            .OnDragMove(cx.Listener<DragMoveEvent<ExternalPaths>>((v, e, _, c) => v.DragHover(e.Event.Position, null, DropLabel(e.Drag.Paths), c)))
             .DragOver<MediaDrag>(s => s.Bg(theme.Accent.Opacity(0.05f)))
+            .DragOver<ExternalPaths>(s => s.Bg(theme.Accent.Opacity(0.05f)))
             .Cursor(Drag?.Kind is DragKind.Move ? CursorStyle.ClosedHand : Drag?.Kind is DragKind.TrimStart or DragKind.TrimEnd ? CursorStyle.ResizeLeftRight : CursorStyle.Arrow);
         foreach (Track track in project.Tracks)
         {
@@ -303,6 +340,10 @@ public sealed partial class EditorView
         if (SnapGuide is { } guide)
         {
             lanes = lanes.Child(Div().Absolute().Top(Px(0)).Bottom(Px(0)).W(Px(1)).Left(Px((float)Scale.ToX(guide))).Bg(theme.Yellow));
+        }
+        if (DropHover is { } drop)
+        {
+            lanes = lanes.Child(DropIndicator(drop, theme));
         }
         lanes = lanes.Child(PlayheadMarker(theme));
 
@@ -318,14 +359,32 @@ public sealed partial class EditorView
             .Child(lanes);
     }
 
+    /// <summary>Where a drag would drop: the target track row tinted and outlined, a line at the time with the media's name.</summary>
+    private Div DropIndicator(DropTarget drop, Theme theme)
+    {
+        float x = (float)Scale.ToX(drop.Time);
+        Div layer = Div().Absolute().Inset(Px(0));
+        if (drop.Track is { } trackId && TrackRows(trackId) is { } rows && _bounds.TryGetValue("lanes", out Bounds<Pixels> lanes))
+        {
+            float top = rows.Top - lanes.Top.Value;
+            layer = layer.Child(Div().Absolute().Left(Px(0)).Right(Px(0)).Top(Px(top)).H(Px(rows.Bottom - rows.Top))
+                .Bg(theme.Accent.Opacity(theme.IsDark ? 0.16f : 0.09f)).Border1().BorderColor(theme.Accent.Opacity(0.6f)));
+        }
+        return layer
+            .Child(Div().Absolute().Top(Px(0)).Bottom(Px(0)).Left(Px(x - 1)).W(Px(2)).Bg(theme.Accent))
+            .Child(Div().Absolute().Top(Px(TimelineLayout.RulerHeight + 2)).Left(Px(x + 4)).Px(Px(6)).H(Px(20)).Flex().ItemsCenter()
+                .Rounded(Px(theme.Metrics.SmallRadius)).Bg(theme.Accent).TextColor(theme.OnAccent).TextSize(Px(theme.Metrics.CaptionText))
+                .WhitespaceNowrap().Child(DropHoverLabel ?? "Media"));
+    }
+
     private Div TrackHeader(Track track, Theme theme, Context<EditorView> cx)
     {
-        Icon icon = track.Kind switch
+        IconSource icon = track.Kind switch
         {
-            TrackKind.Video => Icon.Film,
-            TrackKind.Overlay => Icon.Layers,
-            TrackKind.Text => Icon.Text,
-            TrackKind.Audio => Icon.Music,
+            TrackKind.Video => Icons.Source(Icon.Film),
+            TrackKind.Overlay => Icons.Source(Icon.Layers),
+            TrackKind.Text => Icons.Source(Icon.Text),
+            TrackKind.Audio => Icons.Source(Icon.Music),
         };
         bool audio = track.Kind == TrackKind.Audio;
         bool off = audio ? track.Muted : track.Hidden;
@@ -341,13 +400,13 @@ public sealed partial class EditorView
             .Pr(Px(6))
             .BorderB1()
             .BorderColor(theme.Separator)
-            .Child(Div().Flex().ItemsCenter().JustifyCenter().Size(Px(22)).Rounded(Px(Theme.RadiusSmall)).Bg(ClipColor(theme, track.Kind).Opacity(theme.IsDark ? 0.25f : 0.14f))
-                .Child(Icons.Of(icon, ClipColor(theme, track.Kind), 14)))
+            .Child(Div().Flex().ItemsCenter().JustifyCenter().Size(Px(22)).Rounded(Px(theme.Metrics.SmallRadius)).Bg(ClipColor(theme, track.Kind).Opacity(theme.IsDark ? 0.25f : 0.14f))
+                .Child(Controls.Icon(icon, ClipColor(theme, track.Kind), 14)))
             .Child(Div().Flex1().MinW0().Truncate().TextColor(off ? theme.TertiaryText : theme.Text).Child(track.Name))
-            .Child(Controls.IconButton($"track-toggle-{id.Value}", theme, audio ? (off ? Icon.SpeakerOff : Icon.Speaker) : (off ? Icon.EyeOff : Icon.Eye),
+            .Child(Controls.IconButton($"track-toggle-{id.Value}", theme, audio ? Icons.Source(off ? Icon.SpeakerOff : Icon.Speaker) : off ? Icons.Source(Icon.EyeOff) : Symbol.Eye,
                 cx.Listener<ClickEvent>((v, _, _, c) => v.Apply(p => Edits.UpdateTrack(p, id, t => audio ? t with { Muted = !t.Muted } : t with { Hidden = !t.Hidden }), c,
                     done: audio ? (off ? "Unmuted " : "Muted ") + track.Name : (off ? "Showing " : "Hid ") + track.Name)),
-                size: 24, iconSize: 14, color: off ? theme.TertiaryText : theme.SecondaryText));
+                ControlSize.Small, tooltip: audio ? (off ? "Unmute" : "Mute") : off ? "Show" : "Hide", color: off ? theme.TertiaryText : theme.SecondaryText));
     }
 
     private Div RenderRuler(Theme theme)

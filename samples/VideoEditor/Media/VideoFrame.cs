@@ -8,11 +8,28 @@ namespace Gpui.Samples.VideoEditor.Media;
 /// the layout <see cref="RenderImage.FromBgra"/>, ffmpeg's <c>bgra</c> pixel format and the software renderer share.
 /// The byte array is exactly <c>Width * Height * 4</c> long so it can back a <see cref="RenderImage"/>.
 /// </summary>
-public sealed class VideoFrame(int width, int height)
+public sealed class VideoFrame
 {
-    public int Width { get; } = Math.Max(1, width);
-    public int Height { get; } = Math.Max(1, height);
-    public byte[] Bytes { get; } = GC.AllocateUninitializedArray<byte>(Math.Max(1, width) * Math.Max(1, height) * 4);
+    public VideoFrame(int width, int height)
+        : this(width, height, GC.AllocateUninitializedArray<byte>(Math.Max(1, width) * Math.Max(1, height) * 4))
+    {
+    }
+
+    /// <summary>A frame over existing pixels, e.g. a <see cref="RenderImage"/>'s, to composite into it in place.</summary>
+    public VideoFrame(int width, int height, byte[] bytes)
+    {
+        Width = Math.Max(1, width);
+        Height = Math.Max(1, height);
+        if (bytes.Length < Width * Height * 4)
+        {
+            throw new ArgumentException("The pixel buffer is smaller than the frame.", nameof(bytes));
+        }
+        Bytes = bytes;
+    }
+
+    public int Width { get; }
+    public int Height { get; }
+    public byte[] Bytes { get; }
 
     /// <summary>The source time this frame shows (for decoded frames).</summary>
     public double Time { get; set; }

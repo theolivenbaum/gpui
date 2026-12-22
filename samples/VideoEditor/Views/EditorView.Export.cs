@@ -51,12 +51,18 @@ public sealed partial class EditorView
         Pause(cx);
         ExportFormat format = Ffmpeg.IsAvailable ? ExportFormat.Mp4 : ExportFormat.PngSequence;
         Export = new ExportSheet { Format = format, OutputPath = DefaultExportPath(Project, format) };
+        FileMenuOpen = false;
+        window.Focus(SheetFocus);
         cx.Notify();
     }
 
     public void CloseExport(Context<EditorView> cx)
     {
-        Export?.Cancellation?.Cancel();
+        if (Export is null)
+        {
+            return;
+        }
+        Export.Cancellation?.Cancel();
         Export = null;
         cx.Notify();
     }
@@ -116,21 +122,24 @@ public sealed partial class EditorView
         return task;
     }
 
-    private Div RenderExportSheet(Window window, Context<EditorView> cx, Theme theme, ExportSheet sheet)
+    private IIntoElement RenderExportSheet(Window window, Context<EditorView> cx, Theme theme, ExportSheet sheet)
     {
+        bool win = theme.IsWindows;
         (int width, int height) = ExportSize(Project.Canvas, sheet.ShortSide);
         int frames = Exporter.FrameCount(Project, Project.FrameRate);
         bool ffmpeg = Ffmpeg.IsAvailable;
         bool locked = sheet.Running;
+        ControlState lockedState = locked ? ControlState.Disabled : ControlState.Normal;
         Div body = Div()
             .Flex()
             .FlexCol()
-            .Gap(Px(14))
-            .Child(Div().Flex().FlexCol().Gap(Px(2))
-                .Child(Div().TextSize(Px(Theme.TextHeadline)).FontWeight(FontWeight.Semibold).Child("Export"))
-                .Child(Div().TextSize(Px(12)).TextColor(theme.SecondaryText)
-                    .Child($"{Project.Name} · {Timecode.Format(Project.Duration, Project.FrameRate)} · {frames} frames at {Project.FrameRate:0} fps")))
-            .Child(SheetRow(theme, "Format", Controls.Segmented("export-format", theme, [(ExportFormat.Mp4, "MP4 video"), (ExportFormat.PngSequence, "PNG sequence")], sheet.Format,
+            .Gap(Px(win ? 16 : 14))
+            .Child(Div().Flex().FlexCol().Gap(Px(win ? 4 : 2))
+                .Child(Div().TextSize(Px(win ? theme.Metrics.SubtitleText : theme.Metrics.HeadlineText)).FontWeight(FontWeight.Semibold).Child("Export"))
+                .Child(Div().TextSize(Px(win ? theme.Metrics.BodyText : 12)).TextColor(theme.SecondaryText)
+                    .Child($"{DocumentName} · {Timecode.Format(Project.Duration, Project.FrameRate)} · {frames} frames at {Project.FrameRate:0} fps")))
+            .Child(SheetRow(theme, "Format", Controls.Segmented<ExportFormat>("export-format", theme,
+                [new(ExportFormat.Mp4, "MP4 video", Enabled: ffmpeg), new(ExportFormat.PngSequence, "PNG sequence")], sheet.Format,
                 (format, _, app) => cx.Entity.Update(app, (v, c) =>
                 {
                     sheet.Format = format;
@@ -139,17 +148,17 @@ public sealed partial class EditorView
                         sheet.OutputPath = DefaultExportPath(v.Project, format);
                     }
                     c.Notify();
-                }), f => !locked && (f != ExportFormat.Mp4 || ffmpeg))))
-            .Child(SheetRow(theme, "Resolution", Controls.Segmented("export-size", theme, [(720, "720p"), (1080, "1080p")], sheet.ShortSide,
+                }), SegmentedWidth.Fill, lockedState)))
+            .Child(SheetRow(theme, "Resolution", Controls.Segmented<int>("export-size", theme, [new(720, "720p"), new(1080, "1080p")], sheet.ShortSide,
                 (size, _, app) => cx.Entity.Update(app, (_, c) =>
                 {
                     sheet.ShortSide = size;
                     c.Notify();
-                }), _ => !locked)))
+                }), SegmentedWidth.Fill, lockedState)))
             .Child(SheetRow(theme, "Save to", Div().Flex().FlexRow().ItemsCenter().Gap(Px(8))
-                .Child(Div().Flex1().MinW0().TextSize(Px(12)).TextColor(theme.SecondaryText).TextEllipsisMiddle().WhitespaceNowrap().OverflowHidden().Child(sheet.OutputPath))
-                .Child(Controls.Button("export-choose", theme, "Choose…", cx.Listener<ClickEvent>((v, _, _, c) => v.ChooseExportPath(c)), disabled: locked))))
-            .Child(Div().TextSize(Px(Theme.TextSmall)).TextColor(theme.TertiaryText)
+                .Child(Div().Flex1().MinW0().TextSize(Px(win ? theme.Metrics.BodyText : 12)).TextColor(theme.SecondaryText).TextEllipsisMiddle().WhitespaceNowrap().OverflowHidden().Child(sheet.OutputPath))
+                .Child(Controls.Button("export-choose", theme, "Choose…", cx.Listener<ClickEvent>((v, _, _, c) => v.ChooseExportPath(c)), state: lockedState, size: ControlSize.Small))))
+            .Child(Div().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.TertiaryText)
                 .Child(ffmpeg ? $"{width} × {height}, H.264 with the audio track mixed in." : $"{width} × {height}. Install FFmpeg to export MP4 video."));
 
         if (sheet.Progress is { } progress)
@@ -161,59 +170,103 @@ public sealed partial class EditorView
                 null => ($"Rendering frame {progress.Frame} of {progress.TotalFrames}…", theme.SecondaryText),
             };
             body = body.Child(Div().Flex().FlexCol().Gap(Px(6))
-                .Child(Div().Relative().H(Px(6)).WFull().RoundedFull().Bg(theme.IsDark ? Hex(0xffffff, 0.12f) : Hex(0x000000, 0.08f))
-                    .Child(Div().Absolute().Left(Px(0)).Top(Px(0)).Bottom(Px(0)).RoundedFull().Bg(sheet.Result is { Succeeded: false } ? theme.Red : theme.Accent)
-                        .W(Relative((float)progress.Fraction))))
-                .Child(Div().TextSize(Px(12)).TextColor(color).Truncate().Child(text)));
+                .Child(Controls.ProgressBar(theme, progress.Fraction, state: sheet.Result is { Succeeded: false } ? ControlState.Disabled : ControlState.Normal))
+                .Child(Div().TextSize(Px(theme.Metrics.CaptionText)).TextColor(color).Truncate().Child(text)));
         }
 
-        Div buttons = Div().Flex().FlexRow().JustifyEnd().Gap(Px(8)).Pt(Px(4));
+        List<Div> buttons = [];
         if (sheet.Result is { Succeeded: true } done)
         {
-            buttons = buttons
-                .Child(Controls.Button("export-reveal", theme, "Show in Folder", cx.Listener<ClickEvent>((_, _, _, c) => c.App.RevealPath(done.OutputPath))))
-                .Child(Controls.Button("export-done", theme, "Done", cx.Listener<ClickEvent>((v, _, _, c) => v.CloseExport(c)), kind: ButtonKind.Primary));
+            buttons.Add(Controls.Button("export-reveal", theme, "Show in Folder", cx.Listener<ClickEvent>((_, _, _, c) => c.App.RevealPath(done.OutputPath))));
+            buttons.Add(Controls.Button("export-done", theme, "Done", cx.Listener<ClickEvent>((v, _, _, c) => v.CloseExport(c)), kind: ButtonKind.Primary));
         }
         else
         {
-            buttons = buttons
-                .Child(Controls.Button("export-cancel", theme, "Cancel", cx.Listener<ClickEvent>((v, _, _, c) =>
-                {
-                    if (sheet.Running)
-                    {
-                        sheet.Cancellation?.Cancel();
-                    }
-                    else
-                    {
-                        v.CloseExport(c);
-                    }
-                })))
-                .Child(Controls.Button("export-start", theme, sheet.Result is null ? "Export" : "Try Again", cx.Listener<ClickEvent>((v, _, _, c) => v.StartExport(c)),
-                    kind: ButtonKind.Primary, disabled: locked));
+            buttons.Add(Controls.Button("export-cancel", theme, "Cancel", cx.Listener<ClickEvent>((v, _, _, c) => v.CancelExport(c))));
+            buttons.Add(Controls.Button("export-start", theme, sheet.Result is null ? "Export" : "Try Again", cx.Listener<ClickEvent>((v, _, _, c) => v.StartExport(c)),
+                kind: ButtonKind.Primary, state: lockedState));
         }
-        body = body.Child(buttons);
+        if (win)
+        {
+            // Fluent ContentDialog order: the primary button first, the buttons sharing the footer's width.
+            buttons.Reverse();
+        }
+        Div row = Div().Flex().FlexRow().Gap(Px(8)).When(!win, d => d.JustifyEnd());
+        foreach (Div button in buttons)
+        {
+            row = row.Child(win ? button.Flex1() : button);
+        }
 
-        return Div()
+        Div card = win
+            ? Div()
+                .WithId("export-sheet")
+                .Flex()
+                .FlexCol()
+                .W(Px(500))
+                .Rounded(Px(theme.Metrics.CardRadius))
+                .Bg(theme.Popover)
+                .Border1()
+                .BorderColor(theme.IsDark ? Theme.FromHex(0xffffff, 0.08f) : Theme.FromHex(0x000000, 0.06f))
+                .Shadow(theme.DialogShadow)
+                .OverflowHidden()
+                .Child(Div().P(Px(24)).Child(body))
+                .Child(Div().P(Px(24)).BorderT1().BorderColor(theme.Separator).Bg(theme.WindowBackground).Child(row))
+            : Div()
+                .WithId("export-sheet")
+                .Flex()
+                .FlexCol()
+                .Gap(Px(16))
+                .W(Px(480))
+                .P(Px(20))
+                .Rounded(Px(theme.Metrics.CardRadius + 2))
+                .Bg(theme.Popover)
+                .Border1()
+                .BorderColor(theme.Separator)
+                .Shadow(theme.DialogShadow)
+                .Child(body)
+                .Child(row);
+        return Deferred(Div()
             .WithId("export-backdrop")
+            .KeyContext(Controls.SheetContext)
+            .TrackFocus(SheetFocus)
             .Absolute()
             .Inset(Px(0))
             .Flex()
-            .ItemsStart()
-            .JustifyCenter()
-            .Pt(Px(Theme.TitlebarHeight))
-            .Bg(Hex(0x000000, theme.IsDark ? 0.35f : 0.18f))
+            .FlexCol()
+            .ItemsCenter()
+            .When(win, d => d.JustifyCenter())
+            .When(!win, d => d.Pt(Px(theme.Metrics.ToolbarHeight + 12)))
+            .Bg(theme.Scrim)
             .Occlude()
-            .Child(Div()
-                .WithId("export-sheet")
-                .W(Px(460))
-                .P(Px(20))
-                .Bg(theme.Surface)
-                .RoundedBl(Px(Theme.RadiusLarge))
-                .RoundedBr(Px(Theme.RadiusLarge))
-                .Border1()
-                .BorderColor(theme.Border)
-                .Shadow(theme.PopoverShadow)
-                .Child(body));
+            .FontFamily(theme.Font)
+            .TextSize(Px(theme.Metrics.BodyText))
+            .TextColor(theme.Text)
+            .OnAction(cx.Listener<SheetConfirm>((v, _, _, c) =>
+            {
+                if (v.Export is { Result: { Succeeded: true } })
+                {
+                    v.CloseExport(c);
+                }
+                else
+                {
+                    v.StartExport(c);
+                }
+            }))
+            .OnAction(cx.Listener<SheetCancel>((v, _, _, c) => v.CancelExport(c)))
+            .Child(card)).WithPriority(2);
+    }
+
+    /// <summary>Cancels a running export, else closes the sheet.</summary>
+    public void CancelExport(Context<EditorView> cx)
+    {
+        if (Export is { Running: true } sheet)
+        {
+            sheet.Cancellation?.Cancel();
+        }
+        else
+        {
+            CloseExport(cx);
+        }
     }
 
     private static Div SheetRow(Theme theme, string label, IIntoElement control) =>
@@ -222,7 +275,8 @@ public sealed partial class EditorView
             .FlexRow()
             .ItemsCenter()
             .Gap(Px(12))
-            .Child(Div().W(Px(76)).FlexShrink0().TextRight().TextSize(Px(12)).TextColor(theme.SecondaryText).Child(label))
+            .Child(Div().W(Px(theme.IsWindows ? 84 : 76)).FlexShrink0().When(!theme.IsWindows, d => d.TextRight())
+                .TextSize(Px(theme.IsWindows ? theme.Metrics.BodyText : 12)).TextColor(theme.SecondaryText).Child(label))
             .Child(Div().Flex1().MinW0().Child(control));
 
     private void ChooseExportPath(Context<EditorView> cx)
