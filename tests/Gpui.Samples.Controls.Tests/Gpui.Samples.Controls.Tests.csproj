@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Gpui.Samples.Gallery.Tests</RootNamespace>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
     <ProjectReference Include="../../samples/Controls/Controls.csproj" />

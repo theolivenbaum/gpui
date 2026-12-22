@@ -74,6 +74,7 @@ public sealed class GalleryView : IRender<GalleryView>
         switch (state?.ToLowerInvariant())
         {
             case "menu":
+                window.Focus(_focus);
                 Section = GallerySection.Overlays;
                 MenuPosition = new Point<Pixels>(Px(560), Px(300));
                 break;
@@ -508,8 +509,9 @@ public sealed class GalleryView : IRender<GalleryView>
                 .BorderDashed()
                 .BorderColor(theme.StrongBorder)
                 .TextColor(theme.SecondaryText)
-                .OnMouseDown(MouseButton.Right, cx.Listener<MouseDownEvent>((v, e, _, c) =>
+                .OnMouseDown(MouseButton.Right, cx.Listener<MouseDownEvent>((v, e, w, c) =>
                 {
+                    w.Focus(v._focus);
                     v.MenuPosition = e.Position;
                     c.Notify();
                 }))
