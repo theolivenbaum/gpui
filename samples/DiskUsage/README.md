@@ -31,7 +31,11 @@ A disk usage analyzer in the spirit of DaisyDisk and WinDirStat, built with the 
 
 Chart geometry (ring paths, treemap cells and their gradient fills) is built once per zoom level, size, tree change
 and theme and replayed every frame; hover and selection only add overlays, and hit testing allocates nothing
-(see `ChartTests.ChartsReuseGeometryUntilTheViewChanges`).
+(see `ChartTests.ChartsReuseGeometryUntilTheViewChanges`). The sunburst's selection outline is a 2 px stroke with round
+joins (`PathBuilder.Stroke` + `StrokeOptions(2, LineJoin.Round)`), tessellated once per selection with
+`StrokeOutline()` and painted with `window.PaintPath` without allocating
+(`ChartTests.TheSelectionOutlineIsAStrokeBuiltOnceAndPaintedWithoutAllocating`). The list's disclosure triangles are the
+shared `Controls.Disclosure` (the list is a tree table, so its rows stay `ListRow`s with columns).
 
 ## Running
 

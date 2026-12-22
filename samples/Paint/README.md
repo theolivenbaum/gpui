@@ -50,7 +50,13 @@ macos|windows`, `--light|--dark`):
   Shapes (line, rectangle, ellipse; outline or fill), Size (a Fluent slider, soft/hard edge), Colors (Color 1 ringed,
   Color 2, the palette and recent colors as circles, Edit colors opening the picker flyout) — the canvas on its layer,
   and a status bar with the pointer position, selection and canvas size, and a zoom slider. Menus, flyouts and the
-  close prompt are the shared Fluent menu, popover and ContentDialog.
+  close prompt are the shared Fluent menu, popover and ContentDialog; the caption row is the shared
+  `WindowChrome.CaptionBar` (its menus and buttons don't drag the window).
+
+Shared pieces used where the app had local workarounds: menus and flyouts hang below their buttons with
+`Controls.Attached`; the canvas size and hex color fields use `TextField.CharacterFilter` / `MaxLength` (digits, 4;
+hex and `#`, 9) and the text tool's field `MaxLength`; the palette, recent colors and color wells are flat
+`Controls.Swatch`es (click: primary color, right-click: secondary).
 
 ## How it works
 

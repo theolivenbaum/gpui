@@ -94,6 +94,8 @@ public class GalleryTests
     [InlineData("sheet")]
     [InlineData("prompt")]
     [InlineData("inputs")]
+    [InlineData("form")]
+    [InlineData("choices")]
     public void StatesFromTheCommandLine(string state)
     {
         (TestAppContext cx, TestWindowHandle<GalleryView> window, GalleryView view) = Open(UiStyle.MacOS, false, state);
@@ -118,6 +120,18 @@ public class GalleryTests
                 break;
             case "inputs":
                 Assert.Equal(GallerySection.Inputs, view.Section);
+                break;
+            case "form":
+                Assert.Equal(GalleryDialog.Form, view.Dialog);
+                window.SimulateKeystrokes("enter");
+                Assert.Equal(GalleryDialog.None, view.Dialog);
+                Assert.Equal("exported", view.LastAction);
+                break;
+            case "choices":
+                Assert.Equal(GalleryDialog.Choices, view.Dialog);
+                window.SimulateKeystrokes("escape");
+                Assert.Equal(GalleryDialog.None, view.Dialog);
+                Assert.Equal("stopped", view.LastAction);
                 break;
         }
     }
@@ -146,5 +160,22 @@ public class GalleryTests
         window.DrawIfDirty();
         Assert.True(window.PlatformWindow.NativeTitlebarVisible);
         _ = cx;
+    }
+
+    [Theory]
+    [InlineData(UiStyle.MacOS)]
+    [InlineData(UiStyle.Windows11)]
+    public void TheTreeExpandsCollapsesAndSelects(UiStyle style)
+    {
+        (TestAppContext cx, TestWindowHandle<GalleryView> window, GalleryView view) = Open(style, false, "lists");
+        Assert.Contains("controls", view.ExpandedTreeItems);
+        window.RootView.Update(cx.App, (v, c) => v.ToggleTreeItem("controls", c));
+        window.DrawIfDirty();
+        Assert.DoesNotContain("controls", view.ExpandedTreeItems);
+        int collapsed = window.Scene.MonochromeSprites.Count;
+        window.RootView.Update(cx.App, (v, c) => v.ToggleTreeItem("controls", c));
+        window.DrawIfDirty();
+        // Expanding shows the two files again (their icons and names).
+        Assert.True(window.Scene.MonochromeSprites.Count > collapsed + 2);
     }
 }

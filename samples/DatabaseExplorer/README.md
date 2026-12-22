@@ -84,10 +84,12 @@ trim or AOT analyzer warnings.
   horizontal virtualization), `ResultSorter`, `ResultFilter`, `CellEdits` (pending edits → row updates), `CsvWriter`,
   `QueryHistory` + `HistoryStore`, `CellValue` (display text, plus the exact value when the display shortens it).
 - `Views/`: `ExplorerView` (window chrome and toolbar, results bar, status bar, open flyout, prompts; runs database
-  and file work on the background executor), `Sidebar`, `CodeEditor` + `CodeEditorElement` (a custom element that
+  and file work on the background executor), `Sidebar` (an unpadded `Controls.Sidebar` of `Controls.TreeRow`s),
+  `CodeEditor` + `CodeEditorElement` (a custom element that
   shapes only visible lines and caches them per text version), `ResultsGrid` (built inside `ViewportElement`, which
   knows its size at prepaint, so virtualization is right on the first frame; the cell editor is a shared bare
-  `TextField`), `HistoryPanel`, `Icons` (the schema icons; the rest come from the shared `Symbol` set). Buttons,
+  `TextField`; the grid re-renders when it takes focus, so its row stays drawn as the active selection while the editor
+  is focused), `HistoryPanel`, `Icons` (the schema icons; the rest come from the shared `Symbol` set). Buttons,
   segmented control, text fields, menus, badges, list rows and the window frame are the shared controls
   (`samples/Shared`), sized from `theme.Metrics`.
 

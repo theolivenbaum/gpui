@@ -335,7 +335,7 @@ public sealed class GalleryView : IRender<GalleryView>
                 .Child(Div().Flex().FlexCol().Gap(Px(16)).Flex1().MinW0()
                     .Child(Buttons(theme, cx)).Child(Inputs(theme, cx)).Child(Lists(window, theme, cx)))
                 .Child(Div().Flex().FlexCol().Gap(Px(16)).Flex1().MinW0()
-                    .Child(Toggles(theme, cx)).Child(Overlays(theme, cx)).Child(Indicators(window, theme)));
+                    .Child(Toggles(theme, cx)).Child(Overlays(theme, cx)).Child(Indicators(window, theme, cx)));
         }
         else
         {
@@ -346,7 +346,7 @@ public sealed class GalleryView : IRender<GalleryView>
                 GallerySection.Inputs => Inputs(theme, cx),
                 GallerySection.Lists => Lists(window, theme, cx),
                 GallerySection.Overlays => Overlays(theme, cx),
-                GallerySection.Indicators => Indicators(window, theme),
+                GallerySection.Indicators => Indicators(window, theme, cx),
                 GallerySection.All => Div(),
             });
         }
@@ -587,7 +587,7 @@ public sealed class GalleryView : IRender<GalleryView>
                 "controls" => Controls.Badge(theme, "2", theme.IsWindows ? BadgeTone.Accent : BadgeTone.Neutral),
                 _ => null,
             };
-            tree = tree.Child(Controls.TreeRow(ElementId.Named("tree", (ulong)tree.GetHashCode() ^ (ulong)id.Length), theme,
+            tree = tree.Child(Controls.TreeRow(ElementId.Named("tree-" + id, 0), theme,
                     Controls.Selection(SelectedTreeItem == id, window, _listFocus), depth, icon, label, expansion,
                     (_, app) => cx.Entity.Update(app, (v, c) => v.ToggleTreeItem(target, c)),
                     iconColor: folder ? theme.Folder : null, trailing: trailing,
@@ -601,7 +601,7 @@ public sealed class GalleryView : IRender<GalleryView>
         }
         return Div().Flex().FlexRow().Gap(Px(16)).ItemsStart()
             .Child(tree)
-            .Child(Div().Flex1().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.SecondaryText)
+            .Child(Div().Flex1().MinW0().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.SecondaryText)
                 .Child("Tree rows: indent, disclosure, icon color, trailing counts and badges (the pin shows on hover), and the list selection."));
 
         bool Visible(string item)
@@ -638,7 +638,14 @@ public sealed class GalleryView : IRender<GalleryView>
 
     private Div Overlays(Theme theme, Context<GalleryView> cx)
     {
-        Div menu = Controls.Menu("menu-preview", theme, MenuItems(cx), (_, _) => { }, highlighted: 1);
+        Div menu = Controls.Menu("menu-preview", theme, MenuItems(cx), (_, _) => { }, highlighted: 1,
+            header: Controls.MenuIconRow("menu-icons", theme,
+            [
+                new MenuEntry("cut", "Cut", (_, app) => cx.Entity.Update(app, (v, c) => v.Do("cut", c))) { Icon = Symbol.Copy, Shortcut = Controls.Shortcut("Ctrl+X") },
+                new MenuEntry("rename-icon", "Rename", (_, app) => cx.Entity.Update(app, (v, c) => v.Do("rename", c))) { Icon = Symbol.Pencil },
+                new MenuEntry("share-icon", "Share") { Icon = Symbol.Export, Enabled = false },
+                new MenuEntry("delete-icon", "Delete", (_, app) => cx.Entity.Update(app, (v, c) => v.Do("delete", c))) { Icon = Symbol.Trash, Kind = MenuEntryKind.Destructive },
+            ], (_, _) => { }));
         Div tooltip = Controls.Tooltip(theme, "Move to Trash", Controls.Shortcut("Ctrl+Backspace"));
         Div popover = Controls.Popover(theme).W(Px(220)).P(Px(12)).Gap(Px(8))
             .Child(Div().FontWeight(FontWeight.Semibold).Child("Popover"))
@@ -654,6 +661,8 @@ public sealed class GalleryView : IRender<GalleryView>
         Div actions = Div().Flex().FlexRow().FlexWrap().Gap(Px(8))
             .Child(Controls.Button("show-sheet", theme, "Show Sheet…", cx.Listener<ClickEvent>((v, _, w, c) => v.OpenSheet(w, c))))
             .Child(Controls.Button("show-prompt", theme, "Show Prompt…", cx.Listener<ClickEvent>((v, _, w, c) => v.ShowPrompt(w, c))))
+            .Child(Controls.Button("show-form", theme, "Form Dialog…", cx.Listener<ClickEvent>((v, _, w, c) => v.OpenDialog(GalleryDialog.Form, w, c))))
+            .Child(Controls.Button("show-choices", theme, "Three Choices…", cx.Listener<ClickEvent>((v, _, w, c) => v.OpenDialog(GalleryDialog.Choices, w, c))))
             .Child(Div()
                 .WithId("menu-target")
                 .Flex()
@@ -684,8 +693,21 @@ public sealed class GalleryView : IRender<GalleryView>
         return Card(theme, "Menus, popovers and dialogs", 520, content);
     }
 
-    private static Div Indicators(Window window, Theme theme)
+    private Div Indicators(Window window, Theme theme, Context<GalleryView> cx)
     {
+        Div palette = Div().Flex().FlexRow().ItemsCenter().Gap(Px(4));
+        Hsla[] colors = [theme.Red, theme.Orange, theme.Yellow, theme.Green, theme.Teal, theme.Blue, theme.Purple, theme.Pink, theme.Text, theme.Folder];
+        for (int i = 0; i < colors.Length; i++)
+        {
+            Hsla color = colors[i];
+            palette = palette.Child(Controls.Swatch(ElementId.Named("palette", (ulong)i), theme, color, false,
+                (_, _, app) => cx.Entity.Update(app, (v, c) => { v.PaletteColor = color; c.Notify(); }), SwatchShape.Square, 18, SwatchStyle.Flat,
+                (_, app) => cx.Entity.Update(app, (v, c) => { v.PaletteSecondary = color; c.Notify(); }), tooltip: "Click: primary", tooltipDetail: "Right-click: secondary"));
+        }
+        palette = palette
+            .Child(Div().W(Px(8)))
+            .Child(Controls.Swatch("well-primary", theme, PaletteColor, true, null, SwatchShape.Circle, 26, SwatchStyle.Flat))
+            .Child(Controls.Swatch("well-secondary", theme, PaletteSecondary, false, null, SwatchShape.Circle, 22, SwatchStyle.Flat));
         Div swatches = Row(
             Controls.Swatch("swatch-blue", theme, theme.Blue, true, null),
             Controls.Swatch("swatch-green", theme, theme.Green, false, null),
@@ -711,6 +733,7 @@ public sealed class GalleryView : IRender<GalleryView>
             .Child(Controls.Separator(theme))
             .Child(Row(Caption(theme, "Badges"), badges))
             .Child(Row(Caption(theme, "Swatches"), swatches))
+            .Child(Row(Caption(theme, "Flat"), palette))
             .Child(Row(Caption(theme, "Window"), chrome))
             .Child(Row(Caption(theme, "Headers"), Controls.SectionHeader(theme, "Section"), Controls.SectionHeader(theme, "Inspector", LetterCase.Upper)));
         return Card(theme, "Indicators", 600, content);

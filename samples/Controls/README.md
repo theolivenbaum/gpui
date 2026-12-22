@@ -18,5 +18,6 @@ dotnet test --project tests/Gpui.Samples.Controls.Tests
 ```
 
 `--state` opens a state on launch: `menu` (a context menu), `sheet` (the confirmation sheet), `prompt`
-(`window.Prompt`, drawn by the themed prompt sheet), or a section name (`buttons`, `toggles`, `inputs`, `lists`,
+(`window.Prompt`, drawn by the themed prompt sheet), `form` (a form dialog), `choices` (an alert with three buttons,
+stacked on macOS), or a section name (`buttons`, `toggles`, `inputs`, `lists`,
 `overlays`, `indicators`).

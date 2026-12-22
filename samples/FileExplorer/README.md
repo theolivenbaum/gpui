@@ -92,7 +92,10 @@ landscapes, Music, hidden files) to `$TMPDIR/gpui-file-explorer-demo`, replacing
   transfers, drops, undo), `ExplorerView.Render.cs` (frame, macOS toolbar and tab bar, Windows tabs, address row and
   command bar, menus), `ExplorerView.Content.cs` (sidebar, list and icon views, preview, status bar, context menu,
   conflict dialog); key bindings in `Actions.cs`. Buttons, text fields, menus, sheets, dialogs, rows and the sidebar
-  are the shared controls; the list, grid, tabs and navigation-pane tree are this app's, styled from the theme.
+  are the shared controls — the navigation pane's items are `Controls.TreeRow`s (indent, chevron, colored icons, the
+  pin on hover), the Windows context menu's icon row is `Menu`'s header (`Controls.MenuIconRow`), the conflict alert
+  is `Controls.Dialog` (stacked on macOS) and folders take `theme.Folder`; the list, grid and tabs are this app's,
+  styled from the theme.
 - `Icons/`: monochrome 24 × 24 SVG icons for file types, places and the command bar (cut, paste, share, sort, view,
   pin, …), embedded; the rest are the shared `Symbol`s.
 

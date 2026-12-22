@@ -50,6 +50,7 @@ Colors (all `Hsla`):
 | `SelectionInactive`, `SelectionInactiveText` | selected row while the list isn't focused / the window isn't key |
 | `RowHover`, `AlternateRow` | hovered row; every other row |
 | `FocusRing`, `Scrim` | keyboard focus ring; the dimming layer behind sheets |
+| `Folder` | folder icons: Finder's blue (macOS), File Explorer's manila (Windows; `Yellow` turns lemon in dark) |
 | `Red` … `Pink` | the system palette of the style |
 
 Shadows (cached arrays, no per-frame allocation): `PopoverShadow`, `ControlShadow` (Fluent: the elevation stroke),
@@ -81,21 +82,24 @@ your view; callbacks take `(…, Window, App)`. Wrap view methods with `cx.Liste
 | Button | `Button(id, theme, label?, onClick?, icon?, ButtonKind kind = Bordered, ControlSize size = Regular, state, shortcut?, tooltip?)` — kinds `Bordered`, `Primary`, `Plain`, `Destructive` (red label), `DestructivePrimary` (red fill), `Toolbar` (bordered on macOS, a subtle AppBarButton on Windows) |
 | IconButton | `IconButton(id, theme, icon, onClick?, size, state, toggled, tooltip?, color?)` |
 | Segmented | `Segmented<T>(id, theme, IReadOnlyList<Segment<T>>, selected, onSelect?, SegmentedWidth.Hug/Fill, state, size)`; `Segment<T>(Value, Label?, Icon?, Enabled)` |
+| Pivot | `Pivot<T>(id, theme, tabs, selected, onSelect?, SegmentedWidth, state)` — text tabs over a page: Fluent Pivot/SelectorBar (semibold selection over the 16 × 3 accent pill) on Windows, `Segmented` on macOS |
 | Toggle | `Toggle(id, theme, on, Action<bool, Window, App>? onChange, label?, state)` — macOS switch / Fluent ToggleSwitch |
 | Checkbox | `Checkbox(id, theme, CheckState, label?, onToggle?, state)` — `Unchecked`, `Checked`, `Mixed` |
 | RadioButton | `RadioButton(id, theme, selected, label, onSelect?, state)` |
 | Slider | `Slider(id, theme, SliderDrag drag, value, min, max, onChange, onCommit?, width?, state, step)` — keep one `SliderDrag` per slider in the view; the drag is tracked at the window level, so it continues outside the slider until release; `onCommit` gets the final value (one undo step) |
 | DragArea | `DragArea(id, width, height, SliderDrag, paint, onChange(x, y, …), cursor)` — a 2D drag surface (color fields, scrubbers) with the same tracking |
 | ProgressBar | `ProgressBar(theme, double? value, phase, state)` — null value = indeterminate, `phase` (0–1, advance with a timer) places the moving segment |
-| TextField | entity: `TextField.Create(cx, placeholder, text, TextFieldChrome.Box/Search/Bare)`; render with `field.AsView()` |
-| Menu | `Menu(id, theme, IReadOnlyList<MenuEntry>, dismiss, minWidth, highlighted)`; `ContextMenu(position, menu)` places it at a window point above everything; `Attached(popover, anchor)` under a `.Relative()` trigger |
+| TextField | entity: `TextField.Create(cx, placeholder, text, TextFieldChrome.Box/Search/Bare)`; render with `field.AsView()`; `CharacterFilter` (`Func<char, bool>`, e.g. `TextField.Digits`, `TextField.HexColor`) and `MaxLength` constrain typing, pasting and IME input |
+| Menu | `Menu(id, theme, IReadOnlyList<MenuEntry>, dismiss, minWidth, highlighted, header?)` — `header` goes above the rows with a full-width separator; `MenuIconRow(id, theme, commands, dismiss)` is Windows 11's cut/copy/rename/share/delete icon strip for it (icon + label tooltip, dismisses, then runs). `ContextMenu(position, menu)` places a menu at a window point above everything; `Attached(popover, anchor, gap)` as the last child of a `.Relative()` trigger hangs it below the trigger (`TopLeft`: left edges aligned, `TopRight`: right edges, `TopCenter`: centered; bottom anchors: above it) |
 | MenuEntry | `new MenuEntry(id, label, action) { Icon, Shortcut, Enabled, Checked, Kind = Normal/Destructive }`, `MenuEntry.Separator`, `MenuEntry.Header("…")` |
 | Popover, Tooltip | `Popover(theme)` (a flyout surface: add children); `Tooltip(theme, text, shortcut?)`; `div.WithTooltip(theme, text, shortcut?)` |
-| Sheet | `Sheet(id, theme, FocusHandle, SheetSpec, onConfirm, onCancel?, extra?)` — scrim + macOS sheet / Fluent ContentDialog; Return confirms, Escape cancels; `new SheetSpec(title, confirmLabel) { Message, Icon, CancelLabel, Tone = Destructive }`. `Dialog(...)` is the un-deferred frame with any buttons |
+| Sheet | `Sheet(id, theme, FocusHandle, SheetSpec, onConfirm, onCancel?, extra?)` — scrim + macOS sheet / Fluent ContentDialog; Return confirms, Escape cancels; `new SheetSpec(title, confirmLabel) { Message, Icon, CancelLabel, Tone = Destructive }` |
+| Dialog | `Dialog(id, theme, focus, title, message?, icon?, buttons, onConfirm?, onCancel?, extra?, width?, DialogLayout.Alert/Form)` — the un-deferred frame (wrap in `Deferred(...).WithPriority(2)`). Buttons in the style's reading order (Windows: primary first; macOS: default last); the dialog sizes them: shared footer width (Windows), side by side (macOS alert, ≤ 2), stacked full width with the default on top (macOS alert, > 2), right-aligned at their own width (macOS form). `Form`: left-aligned title, `message` as the description, `extra` as the form |
 | ListRow | `ListRow(id, theme, RowSelection, RowStripe, height?, state)` + `Selection(selected, window, listFocus)`, `RowText`, `RowSecondaryText`, `RowFill`, `SelectionPill` |
-| NavItem, Sidebar | `NavItem(id, theme, icon?, label, selected, onClick?, trailing?, state)`; `Sidebar(theme, width?)` (the pane) |
+| TreeRow | `TreeRow(id, theme, RowSelection, depth, icon?, label, TreeExpansion.Leaf/Collapsed/Expanded, onToggle?, iconColor?, trailing?, TrailingVisibility.Always/OnHover, height?, indent?, state)` — an outline / TreeView row with the `ListRow` selection rules; add `.OnClick`/`.OnMouseDown` to select. `Disclosure(id, theme, expansion, onToggle?, color?, size)` is its chevron alone (for a tree table's name cell); it toggles on mouse down and stops the press |
+| NavItem, Sidebar | `NavItem(id, theme, icon?, label, selected, onClick?, trailing?, state)`; `Sidebar(theme, width?, SidebarPadding.Padded/None)` (the pane; `None` leaves padding and gaps to the content) |
 | Card, SectionHeader, Separator | `Card(theme)`; `SectionHeader(theme, text, LetterCase)`; `Separator(theme, Orientation.Horizontal/Vertical, length)` |
-| Badge, Swatch | `Badge(theme, text, BadgeTone)`; `Swatch(id, theme, Hsla or Background, selected, onClick?, SwatchShape, size)` |
+| Badge, Swatch | `Badge(theme, text, BadgeTone)`; `Swatch(id, theme, Hsla or Background, selected, onClick?, SwatchShape, size, SwatchStyle.Ringed/Flat, onSecondaryClick?, tooltip?, tooltipDetail?)` — `Flat` fills the swatch (palettes, color wells; accent edge and focus glow when selected); `onSecondaryClick` answers a right-click |
 | Icons | `Controls.Icon(IconSource, color, size)`; `IconSource` converts from a `Symbol`, SVG bytes or an asset path |
 | Focus | `FocusRing(theme, radius)`, `div.WithFocusRing(theme, state, radius)`, `Interactive(div, state, hover, pressed)` for your own controls |
 | Shortcut | `Controls.Shortcut("Ctrl+Shift+S")` → `⇧⌘S` on macOS |
@@ -135,12 +139,21 @@ return WindowChrome.Frame(window, cx.App, theme,
 - Windows 11: a 32 px caption row (app icon and title left; minimize, maximize/restore and close 46 × 32 at the right,
   close hovers #C42B1C), then a 48 px command bar (`leading`, `center` flexible and left-aligned, `trailing`). Use
   `ButtonKind.Toolbar` / `IconButton` there. `ContentLayer` puts the content on the layer surface with its hairline.
+- `WindowChrome.CaptionBar(window, theme, title, icon, leading?, trailing?, height?)`: a Windows 11 caption row with
+  app content (Paint's menus and quick-access buttons before the title), for apps that put commands in the caption.
+- **Buttons on a drag strip.** `Window.WindowControlAreaAt` returns the area of the frontmost hitbox that has one, and
+  ordinary buttons don't stop that search, so a button drawn on the caption row reports `Drag` (on Windows the OS
+  would start a window drag on press). `Titlebar`, `Toolbar` and `CaptionBar` pass their slots through
+  `WindowChrome.CaptionContent(content)`, which makes a `Div` `.Occlude()` in place (other elements are wrapped); the
+  strip still drags around the slots. Wrap a non-interactive title in `WindowChrome.Draggable(...)` so it keeps dragging,
+  and use `CaptionContent` for buttons on a strip you build yourself.
+- In the Windows style `Frame` hides the native titlebar (`window.SetNativeTitlebarVisibility(false)`, AppKit's traffic
+  lights on macOS) and shows it again for the macOS style.
 - `WindowChrome.Titlebar(window, cx, theme, center, trailing)` still works for unmigrated apps (in Windows style it
   renders the caption row with the content before the caption buttons).
 - The caption buttons and drag strip carry `WindowControlArea`s. On a native Win32 window (the samples request
   `WindowDecorations.Client`), the backend maps them in `WM_NCHITTEST`, so they act as the real caption buttons
-  (untested on Windows so far; see TODO.md). On native macOS with `--style windows`, AppKit's traffic lights are still
-  drawn over the titlebar.
+  (untested on Windows so far; see TODO.md).
 
 ## SampleApp
 

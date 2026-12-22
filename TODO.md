@@ -1017,7 +1017,7 @@ Last updated: 2026-12-19 (Linux container session).
   ported in part from an MIT Rust GPUI app in `.references/samples`: DatabaseExplorer (cellar; SQLite via
   Microsoft.Data.Sqlite), FileExplorer (rustyfiles), DiskUsage (disk-usage-analyzer; sunburst + treemap),
   VideoEditor (Cut; ffmpeg when present, generated media otherwise), Paint (petit-paint). Tests:
-  `tests/Gpui.Samples.*.Tests` (274 with the gallery). Linux validated (headless + X11/Xvfb); Windows/macOS paths (trash, reveal,
+  `tests/Gpui.Samples.*.Tests` (404 with the gallery). Linux validated (headless + X11/Xvfb); Windows/macOS paths (trash, reveal,
   dialogs) untested.
 - ✅ Shared controls (`samples/Shared/Controls`, namespace `Gpui.Samples.Ui`, guide in `samples/Shared/README.md`):
   Button (kinds, sizes), IconButton, Segmented<T>, Toggle, Checkbox, RadioButton, Slider and DragArea (window-level
@@ -1031,31 +1031,43 @@ Last updated: 2026-12-19 (Linux container session).
   32 px controls, elevation strokes, ToggleSwitch, slider thumb, segmented with the accent pill, NavigationView items,
   ContentDialog, caption row with 46 × 32 caption buttons and a command bar). `--style macos|windows`, default the
   host OS. Segoe UI Variable when installed, else Inter (Segoe is never bundled). `samples/Controls`: the gallery
-  (tests: `tests/Gpui.Samples.Controls.Tests`, 30). DiskUsage migrated (both styles, Windows screenshots and test).
+  (tests: `tests/Gpui.Samples.Controls.Tests`, 59). DiskUsage migrated (both styles, Windows screenshots and test).
 - ✅ Phase 2: DatabaseExplorer, FileExplorer, VideoEditor and Paint migrated onto the shared controls (below), with
-  Windows 11 screenshots and tests. ⬜ On native macOS, `--style windows` still shows AppKit's traffic lights over the
-  caption row (Framework: 🧪 `Window.SetNativeTitlebarVisibility(false)` now hides them, as in Rust; the samples
-  still have to call it). ⬜ Shared suggestions from the migrations: a tree row / `NavItem` with indent, chevron and icon color;
-  a `Pivot<T>`; `Dialog` with a width and a form layout; `TextField` character filter and max length; `Menu` header
-  slot; `Controls.Attached` positions at the trigger's top-left instead of its bottom-left.
+  Windows 11 screenshots and tests. ✅ The Windows style hides the native titlebar: `WindowChrome.Frame` calls
+  `Window.SetNativeTitlebarVisibility(false)` (true again for the macOS style), so AppKit's traffic lights don't show
+  over the caption row (gallery test on `TestWindow.NativeTitlebarVisible`; 🧪 not run on macOS).
+  ✅ Shared suggestions from the migrations, in both styles and appearances, in the gallery and tested
+  (`SharedAdditionsTests`): `TreeRow` + `Disclosure` (indent, chevron with a toggle, icon color, trailing content shown
+  always or on hover, list selection rules), `Pivot<T>`, `Dialog(width, DialogLayout.Form)` with macOS stacking of more
+  than two buttons, `TextField.CharacterFilter`/`MaxLength`, `Menu(header:)` + `MenuIconRow`,
+  `Sidebar(padding: SidebarPadding.None)`, `Swatch(SwatchStyle.Flat, onSecondaryClick)`, `theme.Folder`;
+  `Controls.Attached` now hangs the popover below the trigger (it sat at the trigger's top-left); caption-row slots
+  don't report as the drag area (`WindowChrome.CaptionContent`, `Draggable`, `CaptionBar`). Adopted: DatabaseExplorer's
+  schema tree, FileExplorer's navigation pane, context-menu icon row, conflict alert and folder color, VideoEditor's
+  pivot and export dialog, Paint's field filters, swatches, attached menus and caption row, DiskUsage's disclosure.
 - ✅ DatabaseExplorer migrated (shared controls, both styles; Windows: caption row, command bar, TreeView-style schema
   pane, Fluent grid selection) with cell editing (double-click/Return, pending edits, Commit/Revert in one
   transaction keyed by primary key or rowid, rolled back on error, prompts before discarding or closing), CSV export
-  (`PromptForNewPath`), a results filter, history saved as JSON (source-generated), and OS file drop to open. Tests: 68.
+  (`PromptForNewPath`), a results filter, history saved as JSON (source-generated), and OS file drop to open. Tests: 68. The grid
+  re-renders when the cell editor takes focus (`OnFocusIn`), since `ContainsFocused` lags a frame for an element shown
+  and focused in one update, as in GPUI.
   Untested on Windows/macOS: the save dialog and the native close prompt path.
 - ✅ FileExplorer migrated (both styles; Windows 11: tabs in the caption row, address row, File Explorer command bar,
   navigation pane with Quick access / This PC, Details view columns and formats, icon-row context menu). New: copy/cut/
   paste with keep both / replace / skip, chunked copies with status-bar progress and Stop on the background executor,
   undo (move, copy, rename, trash, new folder), drag and drop between folders, onto sidebar places, breadcrumb segments
   and tabs (move on one volume, copy across; Alt/Ctrl copies), OS file drops (`ExternalPaths`: copy, Shift moves),
-  outbound drags (`ExternalDragPayload`), tabs, editable address bar. Tests: 90 in `tests/Gpui.Samples.FileExplorer.Tests`.
+  outbound drags (`ExternalDragPayload`), tabs, editable address bar. Tests: 91 in `tests/Gpui.Samples.FileExplorer.Tests`.
+  Row clicks still use `OnMouseUp` + `!HasActiveDrag`: `OnClick` also fires when a drag ends on the pressed row
+  (`ClickingASelectedItemCollapsesTheSelectionButDraggingDoesNot`).
   ⬜ Not run on Windows/macOS (Recycle Bin can't be undone: no path back); copies don't keep permissions or ACLs.
 - ✅ Framework gaps the samples hit: ✅ in-place image pixel updates (`RenderImage.WritePixels`, see Core), public
   `PathBuilder.StrokeOutline` and stroke API, custom prompts via `SetPromptBuilder` (verified with a themed sheet),
   `OnWindowShouldClose` + later `Window.Close` (Linux backends + headless), OS file drops as `ExternalPaths`
   (X11/Wayland), `Window.RequestClose` for app-drawn close buttons — adopted by the samples (Paint's tiles and close
-  prompt, VideoEditor's preview and drop import, the themed sheet). ⬜ DiskUsage's selection outline still uses an
-  even-odd fill instead of the public stroke API.
+  prompt, VideoEditor's preview and drop import, the themed sheet). ✅ DiskUsage's selection outline is a 2 px
+  round-join stroke (`PathBuilder.Stroke` + `WithStyle(StrokeOptions)`), tessellated once per selection and painted
+  without allocating (`ChartTests`).
   VideoEditor brings its own audio output (`samples/VideoEditor/Audio`: PulseAudio ✅ Linux, waveOut / AudioQueue 🧪
   compiled, untested on Windows/macOS); GPUI itself still has none.
 - ✅ Paint migrated (shared controls, both styles; Windows 11 style after Windows 11 Paint: caption row with File/Edit/View

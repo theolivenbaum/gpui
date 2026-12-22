@@ -87,7 +87,9 @@ thumbnails and exports all show real frames.
   (the producer/consumer and the audio clock).
 - `Model/ProjectFile.cs` — the `.vproj` format.
 - `Views/` — the editor window (`EditorView`, split by area: document commands, media bin, preview and toolbar,
-  inspector, timeline, export) and the editor's own icons. Controls come from `samples/Shared`.
+  inspector, timeline, export) and the editor's own icons. Controls come from `samples/Shared`: the inspector's tabs
+  are `Controls.Pivot` (a Fluent pivot on Windows, a segmented control on macOS) and the export dialog is
+  `Controls.Dialog(layout: DialogLayout.Form)`.
 - The preview is one `RenderImage` per preview size: each new frame is composited straight into its pixels and
   marked changed (`MarkPixelsChanged`), so playback re-uploads into the same atlas tile and doesn't allocate.
 - Tests: `tests/Gpui.Samples.VideoEditor.Tests` (model, media, export, project files, audio mixing/ring buffer/clock
