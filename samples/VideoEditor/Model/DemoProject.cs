@@ -38,10 +38,9 @@ public static class DemoProject
         (p, _) = Edits.AddAsset(p, new MediaAsset { Id = default, Name = "Soft Pulse", Kind = MediaKind.Audio, Duration = 30, Generator = GeneratorKind.Pulse });
 
         ClipId c;
-        (p, c) = Edits.AddClip(p, VideoTrack, sunset, 0, 6.5);
-        p = Edits.TrimClip(p, c, 0, 6.5);
+        (p, _) = Edits.AddClip(p, VideoTrack, sunset, 0, 6.5);
         (p, _) = Edits.AddClip(p, VideoTrack, aurora, 6.5, 7.5);
-        (p, c) = Edits.AddClip(p, VideoTrack, waves, 14, 6);
+        (p, _) = Edits.AddClip(p, VideoTrack, waves, 14, 6);
         (p, _) = Edits.AddClip(p, VideoTrack, orbits, 20, 6);
 
         (p, c) = Edits.AddClip(p, OverlayTrack, orbits, 9, 4.5);
