@@ -150,8 +150,8 @@ Last updated: 2026-12-19 (Linux container session).
   - `PathBuilder`: `StrokeOutline` public; Rust's `transform`/`translate`/`scale`/`rotate` (geometry only, before
     stroking), `relative_arc_to`, `with_style(PathStyle::Fill(FillOptions))` (`FillOptions` defaults to even-odd as
     in Rust); `new StrokeOptions()` has Rust's defaults instead of zeros (`PathStrokeTests`: joins at every corner of
-    closed contours including the start, caps, stroked arcs, transforms). ⬜ `PathBuilder`'s own default fill rule is
-    still non-zero where Rust's is even-odd (same result unless contours overlap; changing it would touch samples).
+    closed contours including the start, caps, stroked arcs, transforms). ✅ `PathBuilder`'s default fill rule is even-odd,
+    as Rust's (strokes are still outlined and filled non-zero).
   - External file drops: `FileDropEvent` Entered/Pending/Submit are translated as Rust's `window.rs` does (the files
     become an `ExternalPaths` active drag, then a left-button move/up), so `OnDrop<ExternalPaths>`/`DragOver`/
     `OnDragMove` see OS file-manager drops; the raw `FileDropEvent` is still dispatched in every phase (a C# extra).

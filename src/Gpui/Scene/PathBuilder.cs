@@ -21,7 +21,8 @@ public sealed partial class PathBuilder : IDisposable
 
     public PooledList<int> ContourEnds { get; } = new();
 
-    public FillRule FillRule { get; set; } = FillRule.NonZero;
+    /// <summary>How a fill treats overlapping contours: even-odd by default, as Rust's <c>FillOptions::default()</c>.</summary>
+    public FillRule FillRule { get; set; } = FillRule.EvenOdd;
 
     public PathBuilder MoveTo(Point<Pixels> point)
     {

@@ -372,4 +372,18 @@ public class SampleRegressionTests
         window.Visual.Update((w, _) => w.SetNativeTitlebarVisibility(true));
         Assert.True(window.PlatformWindow.NativeTitlebarVisible);
     }
+
+    // ---- 6. PathBuilder's default fill rule ---------------------------------------------------------
+
+    [Fact]
+    public void PathBuilderFillsEvenOddByDefaultLikeGpui()
+    {
+        // Rust: PathBuilder::default() and PathBuilder::fill() use FillOptions::default(), whose rule is EvenOdd;
+        // strokes are outlined and filled non-zero whatever the rule.
+        using var fill = PathBuilder.Fill();
+        using var constructed = new PathBuilder();
+        Assert.Equal(FillRule.EvenOdd, fill.FillRule);
+        Assert.Equal(FillRule.EvenOdd, constructed.FillRule);
+        Assert.Equal(FillRule.EvenOdd, new FillOptions().FillRule);
+    }
 }
