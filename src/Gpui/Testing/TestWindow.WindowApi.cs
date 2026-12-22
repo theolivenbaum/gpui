@@ -19,6 +19,55 @@ public sealed partial class TestWindow
         Callbacks.VisibilityChange?.Invoke(visibility);
     }
 
+    /// <summary>
+    /// The user asks to close the window (the title bar button, Alt+F4): as the platforms do, GPUI is asked whether it
+    /// may close (<see cref="Window.OnWindowShouldClose"/>) and the window closes only if so. Returns whether it closed.
+    /// </summary>
+    public bool SimulateCloseRequest()
+    {
+        if (!(Callbacks.ShouldClose?.Invoke() ?? true))
+        {
+            return false;
+        }
+        Callbacks.Close?.Invoke();
+        return true;
+    }
+
+    private readonly Queue<(string Message, string? Detail, TaskCompletionSource<int> Answer)> _nativePrompts = new();
+
+    /// <summary>
+    /// Whether the window shows prompts as native dialogs (Rust's test window always does; here off by default, so
+    /// GPUI draws them in the window). Answer them with <see cref="SimulatePromptAnswer"/>.
+    /// </summary>
+    public bool NativePrompts { get; set; }
+
+    /// <summary>Whether a native prompt is waiting for an answer (Rust's <c>has_pending_prompt</c>).</summary>
+    public bool HasPendingPrompt => _nativePrompts.Count > 0;
+
+    /// <summary>The message of the oldest unanswered native prompt.</summary>
+    public string? PendingPromptMessage => _nativePrompts.TryPeek(out var prompt) ? prompt.Message : null;
+
+    public Task<int>? Prompt(PromptLevel level, string message, string? detail, IReadOnlyList<PromptButton> answers)
+    {
+        if (!NativePrompts)
+        {
+            return null;
+        }
+        var answer = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _nativePrompts.Enqueue((message, detail, answer));
+        return answer.Task;
+    }
+
+    /// <summary>Answers the oldest native prompt with the answer at <paramref name="index"/> (Rust's <c>simulate_prompt_answer</c>).</summary>
+    public void SimulatePromptAnswer(int index)
+    {
+        if (!_nativePrompts.TryDequeue(out var prompt))
+        {
+            throw new InvalidOperationException("No native prompt is pending.");
+        }
+        prompt.Answer.SetResult(index);
+    }
+
     /// <summary>Tells GPUI the window moved to another display, as the platform would.</summary>
     public void SimulateDisplayChange() => Callbacks.DisplayChanged?.Invoke();
 

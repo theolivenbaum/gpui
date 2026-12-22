@@ -215,6 +215,47 @@ public class ElementApiTests
     }
 
     [Fact]
+    public void FilesDroppedFromOutsideTheAppReachDropListenersAsExternalPaths()
+    {
+        // window.rs: FileDropEvent::Entered/Pending/Submit become a mouse move/up with an ExternalPaths drag.
+        var cx = new TestAppContext(0);
+        var dropped = new List<string>();
+        var moves = new List<float>();
+        int rawSubmits = 0;
+        var window = Open(cx, _ => Div().Size(Px(300))
+            .Child(Div().Size(Px(50)).OnDrop<ExternalPaths>((paths, _, _) => dropped.AddRange(paths.Paths))
+                .OnDragMove<ExternalPaths>((e, _, _) => moves.Add(e.Event.Position.X.Value)))
+            .Child(Div().Size(Px(50)).OnDrop<ExternalPaths>((_, _, _) => dropped.Add("wrong target")))
+            .Child(Canvas((_, w, _) => w.OnMouseEvent<FileDropEvent>((e, phase, _, _) =>
+                rawSubmits += phase == DispatchPhase.Bubble && e.Phase == FileDropPhase.Submit ? 1 : 0)).Size(Px(1))));
+
+        window.SimulateInput(new FileDropEvent(new Point<Pixels>(200, 200), ["/tmp/clip.mp4", "/tmp/song.ogg"], FileDropPhase.Entered));
+        Assert.Equal(["/tmp/clip.mp4", "/tmp/song.ogg"], cx.App.ActiveDragValue<ExternalPaths>()!.Paths);
+        window.SimulateInput(new FileDropEvent(new Point<Pixels>(20, 20), ["/tmp/clip.mp4", "/tmp/song.ogg"], FileDropPhase.Pending));
+        window.SimulateInput(new FileDropEvent(new Point<Pixels>(25, 20), ["/tmp/clip.mp4", "/tmp/song.ogg"], FileDropPhase.Submit));
+
+        Assert.Equal(["/tmp/clip.mp4", "/tmp/song.ogg"], dropped);
+        Assert.Contains(20f, moves);
+        Assert.False(cx.App.HasActiveDrag);
+        Assert.Equal(1, rawSubmits);
+    }
+
+    [Fact]
+    public void AnExternalDragThatLeavesIsCancelled()
+    {
+        var cx = new TestAppContext(0);
+        int drops = 0;
+        var window = Open(cx, _ => Div().Size(Px(300)).Child(Div().Size(Px(50)).OnDrop<ExternalPaths>((_, _, _) => drops++)));
+        window.SimulateInput(new FileDropEvent(new Point<Pixels>(10, 10), ["/tmp/a"], FileDropPhase.Entered));
+        Assert.True(cx.App.HasActiveDrag);
+        window.SimulateInput(new FileDropEvent(new Point<Pixels>(10, 10), ["/tmp/a"], FileDropPhase.Exited));
+        Assert.False(cx.App.HasActiveDrag);
+        // A plain click afterwards drops nothing.
+        window.SimulateClick(new Point<Pixels>(10, 10));
+        Assert.Equal(0, drops);
+    }
+
+    [Fact]
     public void BlockMouseExceptScrollLetsScrollingThrough()
     {
         var cx = new TestAppContext(0);

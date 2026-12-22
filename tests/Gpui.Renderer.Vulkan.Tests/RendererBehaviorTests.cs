@@ -230,4 +230,119 @@ public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelp
             Assert.Equal(0, allocated);
         }
     }
+
+    private static RasterizedTile SolidTile(int w, int h, uint bgra)
+    {
+        var bytes = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++)
+        {
+            BitConverter.TryWriteBytes(bytes.AsSpan(i * 4), bgra);
+        }
+        return new RasterizedTile(new(new(w), new(h)), bytes);
+    }
+
+    private static Bounds<DevicePixels> DeviceRect(int x, int y, int w, int h) => new(new Point<DevicePixels>(x, y), new Size<DevicePixels>(w, h));
+
+    private static Scene SpriteScene(AtlasTile tile, float w, float h)
+    {
+        var scene = new Scene();
+        scene.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(0, 0, w, h), ContentMask = Mask(w, h), Opacity = 1 });
+        scene.Finish();
+        return scene;
+    }
+
+    [Fact]
+    public void UpdatedTileRegionIsUploadedAloneAndShowsInTheNextFrame()
+    {
+        fixture.Require();
+        {
+            using var renderer = new VulkanRenderer(fixture.Device!);
+            AtlasKey key = AtlasKey.ForImage(21, 0);
+            AtlasTile tile = renderer.Atlas.GetOrInsertWith(key, _ => SolidTile(32, 32, 0xFFFF0000))!.Value;
+            Scene scene = SpriteScene(tile, 32, 32);
+            var fb = new Framebuffer();
+            fb.Resize(32, 32);
+            renderer.Draw(scene, fb);
+            Assert.Equal(0xFFFF0000u, fb.GetPixel(10, 10));
+
+            long uploaded = renderer.Atlas.BytesUploaded;
+            byte[] green = SolidTile(4, 3, 0xFF00FF00).Bytes;
+            Assert.True(renderer.Atlas.UpdateTile(key, DeviceRect(8, 9, 4, 3), green, 16));
+            Assert.Equal(4 * 3 * 4, renderer.Atlas.BytesUploaded - uploaded);
+            // Outside the tile, or for a key with no tile: refused, nothing queued.
+            Assert.False(renderer.Atlas.UpdateTile(key, DeviceRect(30, 30, 4, 4), new byte[64], 16));
+            Assert.False(renderer.Atlas.UpdateTile(AtlasKey.ForImage(22, 0), DeviceRect(0, 0, 1, 1), new byte[4], 4));
+            Assert.Equal(4 * 3 * 4, renderer.Atlas.BytesUploaded - uploaded);
+
+            renderer.Draw(scene, fb);
+            Assert.Equal(0xFF00FF00u, fb.GetPixel(9, 10));
+            Assert.Equal(0xFF00FF00u, fb.GetPixel(11, 11));
+            Assert.Equal(0xFFFF0000u, fb.GetPixel(7, 10));
+            Assert.Equal(0xFFFF0000u, fb.GetPixel(9, 12));
+        }
+        fixture.AssertNoValidationErrors();
+    }
+
+    [Fact]
+    public void RemovedTilesFreeTheirSlotForTheNextTile()
+    {
+        fixture.Require();
+        {
+            using var renderer = new VulkanRenderer(fixture.Device!);
+            AtlasTile red = renderer.Atlas.GetOrInsertWith(AtlasKey.ForImage(31, 0), _ => SolidTile(16, 16, 0xFFFF0000))!.Value;
+            var fb = new Framebuffer();
+            fb.Resize(16, 16);
+            renderer.Draw(SpriteScene(red, 16, 16), fb);
+            renderer.Atlas.Remove(AtlasKey.ForImage(31, 0));
+            AtlasTile blue = renderer.Atlas.GetOrInsertWith(AtlasKey.ForImage(32, 0), _ => SolidTile(12, 12, 0xFF0000FF))!.Value;
+            Assert.Equal(red.TextureId, blue.TextureId);
+            Assert.Equal(red.Bounds.Origin, blue.Bounds.Origin);
+            Assert.Equal(1, renderer.Atlas.TextureCount);
+            // Sample the new tile with its padding: the old red pixels there were cleared.
+            AtlasTile padded = blue with { Bounds = DeviceRect(blue.Bounds.Origin.X.Value - 1, blue.Bounds.Origin.Y.Value - 1, 14, 14) };
+            fb.Resize(14, 14);
+            renderer.Draw(SpriteScene(padded, 14, 14), fb);
+            Assert.Equal(0xFFFFFFFFu, fb.GetPixel(0, 0));
+            Assert.Equal(0xFFFFFFFFu, fb.GetPixel(13, 7));
+            Assert.Equal(0xFF0000FFu, fb.GetPixel(1, 1));
+            Assert.Equal(0xFF0000FFu, fb.GetPixel(12, 12));
+        }
+        fixture.AssertNoValidationErrors();
+    }
+
+    [Fact]
+    public void SteadyStateTileUpdatesDoNotAllocate()
+    {
+        fixture.Require();
+        {
+            using var renderer = new VulkanRenderer(fixture.Device!);
+            AtlasKey key = AtlasKey.ForImage(41, 0);
+            RasterizedTile source = SolidTile(64, 64, 0xFF000000);
+            AtlasTile tile = renderer.Atlas.GetOrInsertWith(key, _ => source)!.Value;
+            Scene scene = SpriteScene(tile, 64, 64);
+            var fb = new Framebuffer();
+            fb.Resize(64, 64);
+            byte[] patch = SolidTile(8, 8, 0xFF00FF00).Bytes;
+            void Update(int i)
+            {
+                Assert.True(renderer.Atlas.UpdateTile(key, DeviceRect(i * 5 % 56, i * 3 % 56, 8, 8), patch, 32));
+                renderer.Draw(scene, fb);
+            }
+            Update(0);
+            Update(1);
+            long allocated = long.MaxValue;
+            for (int attempt = 0; attempt < 5 && allocated != 0; attempt++)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 10; i++)
+                {
+                    Update(i);
+                }
+                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            Assert.Equal(0, allocated);
+            Assert.Equal(0xFF00FF00u, fb.GetPixel((9 * 5 % 56) + 1, (9 * 3 % 56) + 1));
+        }
+        fixture.AssertNoValidationErrors();
+    }
 }

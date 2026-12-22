@@ -258,6 +258,7 @@ public sealed partial class Window : IDisposable
         }
         FrameCount++;
         TimeSpan presentStart = profiler.Now;
+        SyncChangedImages();
         PlatformWindow.Draw(_renderedFrame.Scene);
         profiler.RecordPresent(presentStart, profiler.Now, IsActive, _requestAnimationFrame, sceneAnimating: false);
 
@@ -1024,7 +1025,11 @@ public sealed partial class Window : IDisposable
         });
     }
 
-    /// <summary>Fills a path built with <see cref="PathBuilder"/>.</summary>
+    /// <summary>
+    /// Paints a path built with <see cref="PathBuilder"/>: fills it by its <see cref="PathBuilder.FillRule"/>, or, for a
+    /// stroke builder (<see cref="PathBuilder.Stroke"/>, <see cref="PathBuilder.WithStyle(StrokeOptions)"/>), fills its
+    /// <see cref="PathBuilder.StrokeOutline"/>. Applies the builder's transform, then the window's scale factor.
+    /// </summary>
     public void PaintPath(PathBuilder path, Background color)
     {
         if (path.IsStroke)
@@ -1035,13 +1040,13 @@ public sealed partial class Window : IDisposable
         }
         // Fills close their last contour implicitly, as Rust's PathBuilder::build does.
         path.Close();
-        float s = ScaleFactor;
+        System.Numerics.Matrix3x2 transform = (path.Transformation ?? System.Numerics.Matrix3x2.Identity) * System.Numerics.Matrix3x2.CreateScale(ScaleFactor);
         using var vertices = new SpanOwner<System.Numerics.Vector2>(path.Vertices.Count);
         Span<System.Numerics.Vector2> scaled = vertices.Span;
         ReadOnlySpan<System.Numerics.Vector2> source = path.Vertices.AsReadOnlySpan();
         for (int i = 0; i < source.Length; i++)
         {
-            scaled[i] = source[i] * s;
+            scaled[i] = System.Numerics.Vector2.Transform(source[i], transform);
         }
         Scene.InsertPath(scaled, path.ContourEnds.AsReadOnlySpan(), color.Opacity(ElementOpacity), path.FillRule, ScaledContentMask());
     }

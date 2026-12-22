@@ -290,6 +290,44 @@ public sealed class WaylandHeadlessTests(HeadlessWeston weston) : IClassFixture<
     }
 
     [Fact]
+    public void ShouldCloseKeepsTheWindowOpenUntilTheAppClosesIt()
+    {
+        using WaylandPlatform platform = Connect(weston);
+        var app = new App(platform) { QuitMode = QuitMode.Explicit };
+        int asked = 0;
+        RunUntil(platform,
+            () => platform.Windows.FirstOrDefault()?.CommittedFrames > 0,
+            () => app.Updating(() => app.OpenWindow(new WindowOptions(), (w, a) =>
+            {
+                w.OnWindowShouldClose((_, _) =>
+                {
+                    asked++;
+                    return false;
+                });
+                return a.New(() => new ProbeView());
+            })));
+        WaylandWindow window = Assert.Single(platform.Windows);
+        Window gpuiWindow = Assert.Single(app.Windows);
+
+        // The compositor's close (xdg_toplevel.close) asks the app, which refuses.
+        window.OnToplevelClose();
+        platform.ProcessPendingEvents();
+        Assert.Equal(1, asked);
+        Assert.Single(platform.Windows);
+        Assert.Single(app.Windows);
+        Assert.False(window.IsDisposed);
+        platform.PumpOnce(0);
+        Assert.Single(platform.Windows);
+
+        // The app closes it later itself (after an async confirmation), without being asked again.
+        app.Updating(gpuiWindow.Close);
+        RunUntil(platform, () => platform.Windows.Count == 0 && app.Windows.Count == 0);
+        Assert.Equal(1, asked);
+        // The connection stays healthy after the destroy.
+        platform.PumpOnce(0);
+    }
+
+    [Fact]
     public void WindowDisposeDestroysItsObjects()
     {
         using WaylandPlatform platform = Connect(weston);

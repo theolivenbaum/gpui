@@ -21,8 +21,29 @@ public enum LineCap : byte
     Square,
 }
 
-/// <summary>Stroke parameters (GPUI's <c>StrokeOptions</c>, from lyon). Defaults match lyon's.</summary>
-public readonly record struct StrokeOptions(float LineWidth = 1, LineJoin LineJoin = LineJoin.Miter, LineCap LineCap = LineCap.Butt, float MiterLimit = 4);
+/// <summary>
+/// Stroke parameters (GPUI's <c>StrokeOptions</c>). Defaults match Rust's: 1 px, miter joins (beveled past a miter
+/// limit of 4 line widths), butt caps. Caps apply to the ends of open contours and dashes; closed contours join at
+/// their start.
+/// </summary>
+public readonly record struct StrokeOptions(float LineWidth = 1, LineJoin LineJoin = LineJoin.Miter, LineCap LineCap = LineCap.Butt, float MiterLimit = 4)
+{
+    /// <summary>Rust's defaults (a struct's implicit parameterless constructor would zero the width and miter limit).</summary>
+    public StrokeOptions()
+        : this(1)
+    {
+    }
+}
+
+/// <summary>Fill parameters (GPUI's <c>FillOptions</c>). Rust's default rule is even-odd.</summary>
+public readonly record struct FillOptions(FillRule FillRule)
+{
+    /// <summary>Rust's default: even-odd.</summary>
+    public FillOptions()
+        : this(FillRule.EvenOdd)
+    {
+    }
+}
 
 /// <summary>Strokes, arcs and polygons for <see cref="PathBuilder"/>, ported from GPUI's lyon-based builder.</summary>
 public sealed partial class PathBuilder
@@ -46,6 +67,51 @@ public sealed partial class PathBuilder
     {
         StrokeOptions = options;
         return this;
+    }
+
+    /// <summary>Makes this a filled path with <paramref name="options"/>' rule (Rust's <c>with_style(PathStyle::Fill(options))</c>).</summary>
+    public PathBuilder WithStyle(FillOptions options)
+    {
+        StrokeOptions = null;
+        FillRule = options.FillRule;
+        return this;
+    }
+
+    private Matrix3x2? _transform;
+
+    /// <summary>The transform applied to the path's points when it is painted or outlined (null for none).</summary>
+    public Matrix3x2? Transformation => _transform;
+
+    /// <summary>
+    /// Transforms the path's points by <paramref name="transform"/> when it is painted, replacing any earlier transform
+    /// (Rust's <c>transform</c>). A stroke is outlined after the transform, so its width isn't scaled.
+    /// </summary>
+    public PathBuilder Transform(Matrix3x2 transform)
+    {
+        _transform = transform;
+        return this;
+    }
+
+    /// <summary>Translates the path by <paramref name="offset"/>, after any earlier transform (Rust's <c>translate</c>).</summary>
+    public PathBuilder Translate(Point<Pixels> offset) => Then(Matrix3x2.CreateTranslation(offset.X.Value, offset.Y.Value));
+
+    /// <summary>Scales the path about the origin, after any earlier transform (Rust's <c>scale</c>).</summary>
+    public PathBuilder Scale(float scale) => Then(Matrix3x2.CreateScale(scale));
+
+    /// <summary>Rotates the path about the origin by <paramref name="degrees"/> (clockwise on screen), after any earlier transform (Rust's <c>rotate</c>).</summary>
+    public PathBuilder Rotate(float degrees) => Then(Matrix3x2.CreateRotation(degrees * MathF.PI / 180f));
+
+    private PathBuilder Then(Matrix3x2 next)
+    {
+        _transform = _transform is { } current ? current * next : next;
+        return this;
+    }
+
+    /// <summary>Equivalent to <see cref="ArcTo"/> with <paramref name="to"/> relative to the current point (Rust's <c>relative_arc_to</c>).</summary>
+    public PathBuilder RelativeArcTo(Point<Pixels> radii, Pixels xRotation, bool largeArc, bool sweep, Point<Pixels> to)
+    {
+        EnsureOpen();
+        return ArcTo(radii, xRotation, largeArc, sweep, new Point<Pixels>(_current.X + to.X.Value, _current.Y + to.Y.Value));
     }
 
     /// <summary>Dashes the stroke with alternating on/off lengths (Rust's <c>dash_array</c>).</summary>
@@ -145,11 +211,18 @@ public sealed partial class PathBuilder
         return this;
     }
 
-    /// <summary>The filled outline of this path's stroke, as non-zero polygons. Only for stroke builders.</summary>
-    internal PathBuilder StrokeOutline()
+    /// <summary>
+    /// The region this path's stroke covers, as a new filled builder of non-zero polygons (what
+    /// <see cref="Window.PaintPath"/> fills for a stroke; the private <c>stroke_outline</c> of Rust's <c>build</c>). The
+    /// stroke uses <see cref="StrokeOptions"/> (the default 1 px stroke when this is a fill builder) and the dash array,
+    /// after <see cref="Transformation"/>; the outline has no transform of its own. Use it to hit-test a stroke or to
+    /// combine it with other contours. The caller disposes the result.
+    /// </summary>
+    public PathBuilder StrokeOutline()
     {
         EndContour(closed: false);
         StrokeOptions options = StrokeOptions ?? new StrokeOptions();
+        Matrix3x2 transform = _transform ?? Matrix3x2.Identity;
         var lines = new List<Polyline>(ContourEnds.Count);
         int start = 0;
         ReadOnlySpan<Vector2> vertices = Vertices.AsReadOnlySpan();
@@ -159,7 +232,7 @@ public sealed partial class PathBuilder
             var line = new Polyline { Closed = _contourClosed[i] };
             for (int v = start; v < ends[i]; v++)
             {
-                line.Points.Add(vertices[v]);
+                line.Points.Add(Vector2.Transform(vertices[v], transform));
             }
             lines.Add(line);
             start = ends[i];
@@ -182,7 +255,7 @@ public sealed partial class PathBuilder
             options.MiterLimit,
             _dashArray,
             0);
-        var outline = new PathBuilder();
+        var outline = new PathBuilder { FillRule = FillRule.NonZero };
         foreach (List<Vector2> polygon in Stroker.Stroke(lines, style, Tolerance))
         {
             if (polygon.Count < 3)
