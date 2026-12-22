@@ -1,22 +1,32 @@
 namespace Gpui.Samples.DatabaseExplorer.Tests;
 
-public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
+public partial class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
 {
     private const float Width = 1180, Height = 760;
 
-    private static (TestAppContext Cx, TestWindowHandle<ExplorerView> Window) OpenWindow()
+    internal static (TestAppContext Cx, TestWindowHandle<ExplorerView> Window) OpenWindow(UiStyle style = UiStyle.MacOS, bool dark = false,
+        HistoryStore? store = null)
     {
         var cx = new TestAppContext(0);
-        cx.Update(ExplorerView.BindKeys);
-        TestWindowHandle<ExplorerView> window = cx.OpenWindow(ExplorerView.Build, new Size<Pixels>(Width, Height));
+        cx.Update(app =>
+        {
+            SampleApp.Install(app);
+            ExplorerView.BindKeys(app);
+        });
+        TestWindowHandle<ExplorerView> window = cx.OpenWindow((w, app) =>
+        {
+            Theme.Override(w, style, dark);
+            return ExplorerView.Build(w, app, store);
+        }, new Size<Pixels>(Width, Height));
         cx.RunUntilParked();
         window.DrawIfDirty();
         return (cx, window);
     }
 
-    private (TestAppContext Cx, TestWindowHandle<ExplorerView> Window, ExplorerView View) OpenDemo(AfterOpen after = AfterOpen.BrowseFirstTable)
+    private (TestAppContext Cx, TestWindowHandle<ExplorerView> Window, ExplorerView View) OpenDemo(AfterOpen after = AfterOpen.BrowseFirstTable,
+        UiStyle style = UiStyle.MacOS, bool dark = false)
     {
-        (TestAppContext cx, TestWindowHandle<ExplorerView> window) = OpenWindow();
+        (TestAppContext cx, TestWindowHandle<ExplorerView> window) = OpenWindow(style, dark);
         string path = demo.Copy();
         window.RootView.Update(cx.App, (v, c) => v.Open(path, c, after));
         cx.RunUntilParked();
@@ -108,9 +118,9 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
     public void ClickingATableInTheSidebarOpensIt()
     {
         (TestAppContext cx, TestWindowHandle<ExplorerView> window, ExplorerView view) = OpenDemo(AfterOpen.Nothing);
-        // Titlebar 38, "DATABASE" header (6 + 28), the database row (26), "TABLES" (8 + 28), then one row per table.
-        float firstTable = Theme.TitlebarHeight + 6 + 28 + 26 + 8 + 28;
-        window.SimulateClick(new Point<Pixels>(Px(120), Px(firstTable + Sidebar.RowHeight + 13)));
+        Theme theme = Theme.For(window.Window);
+        float secondTable = ExplorerView.ChromeHeight(theme) + Sidebar.TableRowTop(theme, 1);
+        window.SimulateClick(new Point<Pixels>(Px(120), Px(secondTable + (Sidebar.RowHeight(theme) / 2))));
         cx.RunUntilParked();
         Assert.Equal("customers", view.SelectedRelation);
         Assert.Equal("SELECT * FROM customers LIMIT 500;", EditorText(cx, view));
@@ -133,8 +143,9 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
         window.DrawIfDirty();
         ResultsGrid grid = view.Grid.Read(cx.App);
         int price = view.LastResult!.Columns.ToList().FindIndex(c => c.Name == "price");
-        float headerY = Theme.TitlebarHeight + view.EditorHeight + 1 + 36 + (ResultsGrid.HeaderHeight / 2);
-        float headerX = Theme.SidebarWidth + grid.GutterWidth + grid.Sizing.Left(price) + 12;
+        Theme theme = Theme.For(window.Window);
+        float headerY = view.GridTop(theme) + (grid.HeaderHeight / 2);
+        float headerX = ExplorerView.ContentLeft(theme) + grid.GutterWidth + grid.Sizing.Left(price) + 12;
 
         window.SimulateClick(new Point<Pixels>(Px(headerX), Px(headerY)));
         window.DrawIfDirty();
@@ -147,7 +158,7 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
         Assert.Equal(SortDirection.Descending, grid.SortDirection);
 
         // Click the first row, then move down with the keyboard and copy it.
-        window.SimulateClick(new Point<Pixels>(Px(headerX), Px(headerY + (ResultsGrid.HeaderHeight / 2) + (ResultsGrid.RowHeight / 2))));
+        window.SimulateClick(new Point<Pixels>(Px(headerX), Px(headerY + (grid.HeaderHeight / 2) + (grid.RowHeight / 2))));
         Assert.Equal(0, grid.SelectedRow);
         Assert.True(grid.FocusHandle.IsFocused(window.Window));
         window.SimulateKeystrokes("down down");
@@ -163,8 +174,9 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
         (TestAppContext cx, TestWindowHandle<ExplorerView> window, ExplorerView view) = OpenDemo();
         ResultsGrid grid = view.Grid.Read(cx.App);
         float fitted = grid.Sizing.Widths[1];
-        float edgeX = Theme.SidebarWidth + grid.GutterWidth + grid.Sizing.Left(2) + 2;
-        float headerY = Theme.TitlebarHeight + view.EditorHeight + 1 + 36 + (ResultsGrid.HeaderHeight / 2);
+        Theme theme = Theme.For(window.Window);
+        float edgeX = ExplorerView.ContentLeft(theme) + grid.GutterWidth + grid.Sizing.Left(2) + 2;
+        float headerY = view.GridTop(theme) + (grid.HeaderHeight / 2);
 
         window.Visual.SimulateMouseDown(new Point<Pixels>(Px(edgeX), Px(headerY)));
         window.Visual.SimulateMouseMove(new Point<Pixels>(Px(edgeX + 30), Px(headerY)), MouseButton.Left);
@@ -175,7 +187,7 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
         Assert.True(grid.Sizing.IsUserSet(1));
         Assert.Equal(-1, grid.SortColumn);
 
-        float newEdge = Theme.SidebarWidth + grid.GutterWidth + grid.Sizing.Left(2) - 2;
+        float newEdge = ExplorerView.ContentLeft(theme) + grid.GutterWidth + grid.Sizing.Left(2) - 2;
         window.Visual.SimulateMouseDown(new Point<Pixels>(Px(newEdge), Px(headerY)));
         window.Visual.SimulateMouseUp(new Point<Pixels>(Px(newEdge), Px(headerY)));
         window.Visual.SimulateEvent(new MouseDownEvent(MouseButton.Left, new Point<Pixels>(Px(newEdge), Px(headerY)), Modifiers.None, 2));
@@ -198,10 +210,10 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
         Assert.Equal(0, visible.Start.Value);
         Assert.InRange(visible.End.Value, 5, 30);
 
-        float y = Theme.TitlebarHeight + view.EditorHeight + 100 + 36 + ResultsGrid.HeaderHeight;
-        window.SimulateScroll(new Point<Pixels>(Px(600), Px(y)), new Point<Pixels>(Px(0), Px(-ResultsGrid.RowHeight * 10)));
+        float y = view.GridTop(Theme.For(window.Window)) + grid.HeaderHeight + 100;
+        window.SimulateScroll(new Point<Pixels>(Px(600), Px(y)), new Point<Pixels>(Px(0), Px(-grid.RowHeight * 10)));
         window.DrawIfDirty();
-        Assert.Equal(ResultsGrid.RowHeight * 10, grid.ScrollY);
+        Assert.Equal(grid.RowHeight * 10, grid.ScrollY);
         Assert.Equal(10, grid.VisibleRows().Start.Value);
     }
 
@@ -212,9 +224,9 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
         window.SimulateKeystrokes("secondary-o");
         window.DrawIfDirty();
         Assert.True(view.OpenPopoverVisible);
-        CodeEditor field = view.PathField.Read(cx.App);
+        TextField field = view.PathField.Read(cx.App);
         Assert.True(field.FocusHandle.IsFocused(window.Window));
-        Assert.Equal(view.Session!.Path, field.Text);
+        Assert.Equal(view.Session!.Path, field.Content);
 
         string missing = Path.Combine(demo.Directory, "missing.sqlite");
         window.SimulateInput(missing);
@@ -278,5 +290,7 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
     {
         Assert.Null(ExplorerView.PathArgument(["--dark", "--screenshot", "out.png"]));
         Assert.Equal("db.sqlite", ExplorerView.PathArgument(["--screenshot", "out.png", "db.sqlite"]));
+        Assert.Equal("db.sqlite", ExplorerView.PathArgument(["--style", "windows", "--state", "edit", "db.sqlite"]));
+        Assert.Null(ExplorerView.PathArgument(["--style", "windows", "--state", "edit"]));
     }
 }

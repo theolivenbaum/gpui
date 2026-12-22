@@ -14,11 +14,19 @@ public enum CellKind : byte
 
 /// <summary>
 /// One result cell: its storage class and the text the grid shows. The text is formatted once, when the row is read
-/// on the background thread, so painting a row never formats values.
+/// on the background thread, so painting a row never formats values. When <see cref="Display"/> loses information
+/// (text put on one line or clipped, reals rounded), <see cref="Full"/> keeps the exact value as text: editing, CSV
+/// export and row keys use <see cref="Text"/>.
 /// </summary>
 public readonly record struct CellValue(CellKind Kind, string Display)
 {
     public static CellValue Null { get; } = new(CellKind.Null, "NULL");
+
+    /// <summary>The exact value as text, when <see cref="Display"/> differs from it; else null.</summary>
+    public string? Full { get; init; }
+
+    /// <summary>The exact value as text ("" for NULL; blobs keep their display form).</summary>
+    public string Text => Kind == CellKind.Null ? "" : Full ?? Display;
 
     public bool IsNull => Kind == CellKind.Null;
 
@@ -30,9 +38,18 @@ public readonly record struct CellValue(CellKind Kind, string Display)
 
     public static CellValue FromInteger(long value) => new(CellKind.Integer, value.ToString(CultureInfo.InvariantCulture));
 
-    public static CellValue FromReal(double value) => new(CellKind.Real, FormatReal(value));
+    public static CellValue FromReal(double value)
+    {
+        string display = FormatReal(value);
+        bool exact = double.TryParse(display, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) && parsed.Equals(value);
+        return new(CellKind.Real, display) { Full = exact ? null : value.ToString("R", CultureInfo.InvariantCulture) };
+    }
 
-    public static CellValue FromText(string value) => new(CellKind.Text, SingleLine(value));
+    public static CellValue FromText(string value)
+    {
+        string display = SingleLine(value);
+        return new(CellKind.Text, display) { Full = ReferenceEquals(display, value) ? null : value };
+    }
 
     public static CellValue FromBlob(ReadOnlySpan<byte> value)
     {

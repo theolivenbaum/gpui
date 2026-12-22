@@ -7,6 +7,7 @@
     <Using Include="Gpui" />
     <Using Include="Gpui.Testing" />
     <Using Include="Gpui.Samples" />
+    <Using Include="Gpui.Samples.Ui" />
     <Using Include="Gpui.Samples.DatabaseExplorer" />
     <Using Include="Gpui.Units" Static="true" />
   </ItemGroup>

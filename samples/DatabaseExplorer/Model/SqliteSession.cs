@@ -169,6 +169,7 @@ public sealed class SqliteSession : IDisposable
                 IReadOnlyList<ColumnInfo> columns = [];
                 List<CellValue[]> rows = [];
                 bool truncated = false;
+                EditTarget? target = null;
                 do
                 {
                     if (reader.FieldCount == 0)
@@ -177,6 +178,7 @@ public sealed class SqliteSession : IDisposable
                     }
                     // Each statement that returns rows replaces the previous one's: the grid shows the last.
                     columns = ReadColumns(reader);
+                    target = ResolveEditTarget(reader);
                     rows = [];
                     truncated = false;
                     while (reader.Read())
@@ -200,6 +202,7 @@ public sealed class SqliteSession : IDisposable
                     Truncated = truncated,
                     Elapsed = stopwatch.Elapsed,
                     Statements = SqlTokenizer.CountStatements(sql),
+                    EditTarget = target,
                 }, null);
             }
             catch (SqliteException exception)
@@ -208,6 +211,194 @@ public sealed class SqliteSession : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Where the current result set's rows come from, if they can be written back: every column that comes from a table
+    /// comes from the same one, and the result includes that table's whole key (its primary key, or the rowid).
+    /// Uses SQLite's column metadata (<c>sqlite3_column_table_name</c>/<c>origin_name</c>), so aliases and expression
+    /// columns are told apart from the table's own columns.
+    /// </summary>
+    private EditTarget? ResolveEditTarget(SqliteDataReader reader)
+    {
+        var baseColumns = new string?[reader.FieldCount];
+        string? table = null;
+        try
+        {
+            using System.Data.DataTable? schema = reader.GetSchemaTable();
+            if (schema is null || schema.Rows.Count != baseColumns.Length)
+            {
+                return null;
+            }
+            for (int i = 0; i < baseColumns.Length; i++)
+            {
+                System.Data.DataRow row = schema.Rows[i];
+                if (row["BaseTableName"] is not string tableName || tableName.Length == 0 || row["BaseColumnName"] is not string columnName || columnName.Length == 0)
+                {
+                    continue;
+                }
+                if (table is null)
+                {
+                    table = tableName;
+                }
+                else if (!string.Equals(table, tableName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null; // a join: rows don't map to one table's rows
+                }
+                baseColumns[i] = columnName;
+            }
+        }
+        catch (Exception e) when (e is SqliteException or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+        if (table is null)
+        {
+            return null;
+        }
+        List<string> key = [];
+        using (SqliteCommand command = _connection.CreateCommand())
+        {
+            command.CommandText = "SELECT name FROM pragma_table_info($name) WHERE pk > 0 ORDER BY pk";
+            command.Parameters.AddWithValue("$name", table);
+            using SqliteDataReader keys = command.ExecuteReader();
+            while (keys.Read())
+            {
+                key.Add(keys.GetString(0));
+            }
+        }
+        if (key.Count == 0)
+        {
+            key.Add("rowid");
+        }
+        var keyColumns = new int[key.Count];
+        for (int k = 0; k < key.Count; k++)
+        {
+            int index = Array.FindIndex(baseColumns, c => string.Equals(c, key[k], StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
+            {
+                return null;
+            }
+            keyColumns[k] = index;
+        }
+        return new EditTarget(table, baseColumns, keyColumns);
+    }
+
+    /// <summary>
+    /// The value of a key cell for a WHERE clause, as SQLite stored it; false for blobs (shown abbreviated, so their
+    /// bytes aren't known).
+    /// </summary>
+    public static bool TryKeyValue(CellValue cell, out object? value)
+    {
+        switch (cell.Kind)
+        {
+            case CellKind.Null:
+                value = null;
+                return true;
+            case CellKind.Integer:
+                value = long.Parse(cell.Display, System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            case CellKind.Real:
+                value = double.Parse(cell.Text, System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            case CellKind.Text:
+                value = cell.Text;
+                return true;
+            case CellKind.Blob:
+                value = null;
+                return false;
+        }
+        value = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Writes <paramref name="updates"/> to <paramref name="target"/>'s table in one transaction: one
+    /// <c>UPDATE t SET … WHERE key IS …</c> per row, values bound as text (or NULL) so the column's type affinity
+    /// stores numbers as numbers. Each row is read back, so the grid shows what SQLite stored. If a statement fails
+    /// or a row no longer exists, the transaction is rolled back and nothing changes.
+    /// </summary>
+    public EditOutcome ApplyEdits(EditTarget target, IReadOnlyList<RowUpdate> updates)
+    {
+        lock (_lock)
+        {
+            using SqliteTransaction transaction = _connection.BeginTransaction();
+            var stored = new CellValue[updates.Count][];
+            for (int u = 0; u < updates.Count; u++)
+            {
+                RowUpdate update = updates[u];
+                try
+                {
+                    using SqliteCommand command = _connection.CreateCommand();
+                    command.Transaction = transaction;
+                    var sql = new System.Text.StringBuilder("UPDATE ").Append(QuoteIdentifier(target.Table)).Append(" SET ");
+                    for (int i = 0; i < update.Values.Count; i++)
+                    {
+                        sql.Append(i > 0 ? ", " : "").Append(QuoteIdentifier(target.BaseColumns[update.Values[i].Column]!)).Append(" = $v").Append(i);
+                        command.Parameters.AddWithValue("$v" + i, (object?)update.Values[i].Value ?? DBNull.Value);
+                    }
+                    AppendKey(sql, command, target, update.Key);
+                    command.CommandText = sql.ToString();
+                    if (command.ExecuteNonQuery() == 0)
+                    {
+                        transaction.Rollback();
+                        return new EditOutcome(null, update.Row, "The row no longer exists (it was changed or deleted).");
+                    }
+
+                    // Read the row back by its (possibly edited) key.
+                    var newKey = new object?[update.Key.Count];
+                    for (int k = 0; k < newKey.Length; k++)
+                    {
+                        newKey[k] = update.Key[k];
+                        foreach ((int column, string? value) in update.Values)
+                        {
+                            if (column == target.KeyColumns[k])
+                            {
+                                newKey[k] = value;
+                            }
+                        }
+                    }
+                    using SqliteCommand read = _connection.CreateCommand();
+                    read.Transaction = transaction;
+                    var select = new System.Text.StringBuilder("SELECT ");
+                    for (int i = 0; i < update.Values.Count; i++)
+                    {
+                        select.Append(i > 0 ? ", " : "").Append(QuoteIdentifier(target.BaseColumns[update.Values[i].Column]!));
+                    }
+                    select.Append(" FROM ").Append(QuoteIdentifier(target.Table));
+                    AppendKey(select, read, target, newKey);
+                    read.CommandText = select.ToString();
+                    using SqliteDataReader reader = read.ExecuteReader();
+                    stored[u] = reader.Read() ? ReadRow(reader) : [.. update.Values.Select(v => v.Value is null ? CellValue.Null : CellValue.FromText(v.Value))];
+                }
+                catch (SqliteException exception)
+                {
+                    transaction.Rollback();
+                    return new EditOutcome(null, update.Row, CleanMessage(exception));
+                }
+            }
+            transaction.Commit();
+            return new EditOutcome(stored, -1, null);
+        }
+    }
+
+    private static void AppendKey(System.Text.StringBuilder sql, SqliteCommand command, EditTarget target, IReadOnlyList<object?> key)
+    {
+        sql.Append(" WHERE ");
+        for (int k = 0; k < key.Count; k++)
+        {
+            sql.Append(k > 0 ? " AND " : "").Append(QuoteIdentifier(target.BaseColumns[target.KeyColumns[k]]!)).Append(" IS $k").Append(k);
+            command.Parameters.AddWithValue("$k" + k, key[k] ?? DBNull.Value);
+        }
+    }
+
+    /// <summary>One row's edits: its result row, its key values (in <see cref="EditTarget.KeyColumns"/> order) and the new values (null = NULL).</summary>
+    public sealed record RowUpdate(int Row, IReadOnlyList<object?> Key, IReadOnlyList<(int Column, string? Value)> Values);
+
+    /// <summary>
+    /// The stored values of each update's edited columns (in <see cref="RowUpdate.Values"/> order), or the row that
+    /// failed and why (nothing was written).
+    /// </summary>
+    public readonly record struct EditOutcome(CellValue[][]? Stored, int FailedRow, string? Error);
 
     /// <summary>Either rows or an error.</summary>
     public readonly record struct Result(QueryResult? Value, QueryError? Error);

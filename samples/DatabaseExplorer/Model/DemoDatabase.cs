@@ -16,8 +16,8 @@ public static class DemoDatabase
     public const int CustomerCount = 240;
     public const int OrderCount = 600;
 
-    /// <summary>Where the demo lives: the per-user app data folder, else the temp folder.</summary>
-    public static string DefaultPath
+    /// <summary>The app's data folder: <c>&lt;LocalApplicationData&gt;/gpui-samples/DatabaseExplorer</c>, else under the temp folder.</summary>
+    public static string AppFolder
     {
         get
         {
@@ -26,9 +26,12 @@ public static class DemoDatabase
             {
                 root = System.IO.Path.GetTempPath();
             }
-            return System.IO.Path.Combine(root, "gpui-samples", "DatabaseExplorer", "store-demo.sqlite");
+            return System.IO.Path.Combine(root, "gpui-samples", "DatabaseExplorer");
         }
     }
+
+    /// <summary>Where the demo lives: in <see cref="AppFolder"/>.</summary>
+    public static string DefaultPath => System.IO.Path.Combine(AppFolder, "store-demo.sqlite");
 
     /// <summary>Creates the demo at <paramref name="path"/> unless an up-to-date one is already there; returns the path.</summary>
     public static string EnsureCreated(string path)

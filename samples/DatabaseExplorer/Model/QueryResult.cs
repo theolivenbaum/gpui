@@ -19,6 +19,9 @@ public sealed class QueryResult
     /// <summary>How many statements ran.</summary>
     public int Statements { get; init; } = 1;
 
+    /// <summary>Where edits to these rows go, when they come from one table with its key; null when read-only.</summary>
+    public EditTarget? EditTarget { get; init; }
+
     public bool HasRows => Columns.Count > 0;
 
     public static QueryResult Empty { get; } = new() { Columns = [], Rows = [] };
@@ -26,3 +29,14 @@ public sealed class QueryResult
 
 /// <summary>A query failure SQLite reported (syntax errors, missing tables, constraint violations).</summary>
 public sealed record QueryError(string Message, TimeSpan Elapsed);
+
+/// <summary>
+/// The table a result's rows can be written back to: the result columns that are that table's columns
+/// (<see cref="BaseColumns"/>, null for expressions and other tables' columns) and the result columns holding its key
+/// (the primary key, or the rowid of a table without one), which identify each row in an UPDATE.
+/// </summary>
+public sealed record EditTarget(string Table, IReadOnlyList<string?> BaseColumns, IReadOnlyList<int> KeyColumns)
+{
+    /// <summary>Whether result column <paramref name="column"/> can be edited.</summary>
+    public bool IsEditable(int column) => (uint)column < (uint)BaseColumns.Count && BaseColumns[column] is not null;
+}
