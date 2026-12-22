@@ -884,6 +884,21 @@ public partial class Div : Element, IStyled
             });
         }
 
+        if (_focusHandle is { } focusHandle)
+        {
+            // Registered before the element's own mouse-down listeners, as in GPUI, so it runs after them in
+            // the bubble phase: a listener that stops propagation or prevents the default keeps the focus.
+            window.OnMouseEvent<MouseDownEvent>((e, phase, w, _) =>
+            {
+                if (phase == DispatchPhase.Bubble && hitbox.IsHovered(w) && !w.DefaultPrevented)
+                {
+                    w.Focus(focusHandle);
+                    // A focusable ancestor must not take the focus back (GPUI prevents the default).
+                    w.PreventDefault();
+                }
+            });
+        }
+
         if (_mouseDownListeners is { } downs)
         {
             window.OnMouseEvent<MouseDownEvent>((e, phase, w, cx) =>
@@ -930,12 +945,11 @@ public partial class Div : Element, IStyled
             });
         }
 
-        FocusHandle? focus = _focusHandle;
         List<Action<ClickEvent, Window, App>>? clicks = _clickListeners;
         List<Action<ClickEvent, Window, App>>? auxClicks = _auxClickListeners;
         bool hasClicks = clicks is not null || auxClicks is not null;
         bool hasActiveStyle = _activeStyle is not null;
-        if (hasClicks || focus is not null || hasActiveStyle)
+        if (hasClicks || hasActiveStyle)
         {
             // Without an id there's no cross-frame state, so a frame drawn mid-press loses the click (as in GPUI).
             MouseDownEvent? localPending = null;
@@ -961,48 +975,40 @@ public partial class Div : Element, IStyled
                 {
                     localPending = e;
                 }
-                if (!primary)
-                {
-                    return;
-                }
-                if (focus is not null && !w.DefaultPrevented)
-                {
-                    w.Focus(focus);
-                    // A focusable ancestor must not take the focus back (GPUI prevents the default).
-                    w.PreventDefault();
-                }
-                if (state is not null && hasActiveStyle)
+                if (primary && state is not null && hasActiveStyle)
                 {
                     state.Pressed = true;
                     w.Refresh();
                 }
-                if (clicks is not null)
-                {
-                    w.StopPropagation();
-                }
             });
+            MouseDownEvent? capturedDown = null;
             window.OnMouseEvent<MouseUpEvent>((e, phase, w, cx) =>
             {
-                if (phase != DispatchPhase.Capture)
+                if (phase == DispatchPhase.Capture)
                 {
+                    // Like GPUI, the pending press is taken in the capture phase, so it is cleared even when a
+                    // listener stops propagation, and the click fires in the bubble phase (innermost first).
+                    if (state is { Pressed: true })
+                    {
+                        state.Pressed = false;
+                        w.Refresh();
+                    }
+                    MouseDownEvent? pendingDown = state is not null ? state.PendingClick : localPending;
+                    if (state is not null)
+                    {
+                        if (state.PendingClick is not null && hasClicks)
+                        {
+                            w.Invalidate();
+                        }
+                        state.PendingClick = null;
+                    }
+                    localPending = null;
+                    capturedDown = pendingDown is not null && hitbox.IsHovered(w) ? pendingDown : null;
                     return;
                 }
-                if (state is { Pressed: true })
-                {
-                    state.Pressed = false;
-                    w.Refresh();
-                }
-                MouseDownEvent? pendingDown = state is not null ? state.PendingClick : localPending;
-                if (state is not null)
-                {
-                    if (state.PendingClick is not null && hasClicks)
-                    {
-                        w.Invalidate();
-                    }
-                    state.PendingClick = null;
-                }
-                localPending = null;
-                if (pendingDown is { } down && hitbox.IsHovered(w) && !cx.HasActiveDrag)
+                MouseDownEvent? captured = capturedDown;
+                capturedDown = null;
+                if (captured is { } down && !cx.HasActiveDrag)
                 {
                     // The left button clicks; right, middle and navigation buttons aux-click (Rust's MouseUp bubble).
                     List<Action<ClickEvent, Window, App>>? listeners = down.Button == MouseButton.Left ? clicks : auxClicks;

@@ -225,6 +225,15 @@ public sealed class VisualTestContext : AppContextBase
     }
 
     /// <summary>Sends an input event through the platform window, then runs until parked (Rust's <c>simulate_event</c>).</summary>
+    /// <remarks>
+    /// As in GPUI, running until parked runs every runnable task, background tasks included, so work that never
+    /// waits finishes before this returns. To act while background work is in progress (click "Stop" mid-copy),
+    /// make the work wait between steps on something the test controls, as GPUI tests do: an executor
+    /// <c>Timer</c> (virtual time, elapses only on <see cref="TestAppContext.AdvanceClock"/>) or a
+    /// <see cref="TaskCompletionSource"/>. <see cref="TestWindow.SimulateInput"/> (Rust's
+    /// <c>TestWindow::simulate_input</c>) dispatches without running queued tasks; call
+    /// <see cref="RunUntilParked"/> afterwards.
+    /// </remarks>
     public void SimulateEvent(PlatformInput input)
     {
         PlatformWindow.SimulateInput(input);
