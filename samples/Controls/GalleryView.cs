@@ -13,6 +13,15 @@ public enum GallerySection : byte
 
 public sealed record CloseOverlay : IAction;
 
+public enum GalleryDialog : byte
+{
+    None,
+    /// <summary>A form dialog (<see cref="DialogLayout.Form"/>).</summary>
+    Form,
+    /// <summary>An alert with three choices (stacked on macOS).</summary>
+    Choices,
+}
+
 /// <summary>
 /// The gallery window: a sidebar of sections, and cards showing each shared control in every state (normal, hovered,
 /// pressed, focused, disabled, selected), next to live ones. The toolbar switches the style and the appearance of
@@ -37,6 +46,13 @@ public sealed class GalleryView : IRender<GalleryView>
         DisabledField.Update(cx.App, (f, _) => f.IsEnabled = false);
         SearchField = TextField.Create(cx.App, "Search", chrome: TextFieldChrome.Search);
         FilledSearch = TextField.Create(cx.App, "Search", "invoice", TextFieldChrome.Search);
+        DigitsField = TextField.Create(cx.App, "Digits only, 4 at most", "2048");
+        DigitsField.Update(cx.App, (f, _) =>
+        {
+            f.CharacterFilter = TextField.Digits;
+            f.MaxLength = 4;
+        });
+        FormName = TextField.Create(cx.App, "Name", "Quarterly Report.mp4");
         cx.Subscribe<TextField, TextFieldSubmitted>(NameField, (v, _, e, c) =>
         {
             v.Submitted = e.Text;
@@ -49,6 +65,8 @@ public sealed class GalleryView : IRender<GalleryView>
     public Entity<TextField> DisabledField { get; }
     public Entity<TextField> SearchField { get; }
     public Entity<TextField> FilledSearch { get; }
+    public Entity<TextField> DigitsField { get; }
+    public Entity<TextField> FormName { get; }
 
     public GallerySection Section { get; private set; } = GallerySection.All;
     public bool Wifi { get; private set; } = true;
@@ -64,6 +82,13 @@ public sealed class GalleryView : IRender<GalleryView>
     public string? Submitted { get; private set; }
     public string LastAction { get; private set; } = "";
     public int? PromptAnswer { get; private set; }
+    public string Pivot { get; private set; } = "General";
+    public string SelectedTreeItem { get; private set; } = "gallery";
+    public HashSet<string> ExpandedTreeItems { get; } = ["samples", "controls"];
+    public Hsla PaletteColor { get; private set; } = Theme.Light.Blue;
+    public Hsla PaletteSecondary { get; private set; } = Theme.Light.Orange;
+    /// <summary>The dialog shown over the window: none, the export form or the three-choice alert.</summary>
+    public GalleryDialog Dialog { get; private set; }
 
     public static void BindKeys(App cx) => cx.BindKeys(KeyBinding.Create("escape", new CloseOverlay(), "Gallery"));
 
@@ -83,6 +108,12 @@ public sealed class GalleryView : IRender<GalleryView>
                 break;
             case "prompt":
                 ShowPrompt(window, cx);
+                break;
+            case "form":
+                OpenDialog(GalleryDialog.Form, window, cx);
+                break;
+            case "choices":
+                OpenDialog(GalleryDialog.Choices, window, cx);
                 break;
             case { } name when Enum.TryParse(name, ignoreCase: true, out GallerySection section):
                 Section = section;
@@ -104,9 +135,26 @@ public sealed class GalleryView : IRender<GalleryView>
         cx.Notify();
     }
 
+    public void OpenDialog(GalleryDialog dialog, Window window, Context<GalleryView> cx)
+    {
+        Dialog = dialog;
+        window.Focus(_sheetFocus);
+        cx.Notify();
+    }
+
+    public void ToggleTreeItem(string id, Context<GalleryView> cx)
+    {
+        if (!ExpandedTreeItems.Remove(id))
+        {
+            ExpandedTreeItems.Add(id);
+        }
+        cx.Notify();
+    }
+
     private void CloseSheet(string result, Window window, Context<GalleryView> cx)
     {
         SheetOpen = false;
+        Dialog = GalleryDialog.None;
         LastAction = result;
         window.Focus(_focus);
         cx.Notify();
@@ -159,6 +207,10 @@ public sealed class GalleryView : IRender<GalleryView>
                 cx.Listener<int>((v, _, w, c) => v.CloseSheet("confirmed", w, c)).Adapt(),
                 cx.Listener<int>((v, _, w, c) => v.CloseSheet("cancelled", w, c)).Adapt()));
         }
+        if (Dialog != GalleryDialog.None)
+        {
+            frame = frame.Child(RenderDialog(theme, cx));
+        }
         return Div()
             .WithId("gallery")
             .KeyContext("Gallery")
@@ -170,6 +222,35 @@ public sealed class GalleryView : IRender<GalleryView>
                 c.Notify();
             }))
             .Child(frame);
+    }
+
+    private IIntoElement RenderDialog(Theme theme, Context<GalleryView> cx)
+    {
+        Action<Window, App> Close(string result) => (w, app) => cx.Entity.Update(app, (v, c) => v.CloseSheet(result, w, c));
+        Div Button(string id, string label, string result, ButtonKind kind = ButtonKind.Bordered) =>
+            Controls.Button(id, theme, label, (_, w, app) => Close(result)(w, app), kind: kind, size: theme.IsWindows || Dialog == GalleryDialog.Choices ? ControlSize.Large : ControlSize.Regular);
+        if (Dialog == GalleryDialog.Form)
+        {
+            Div Field(string label, IIntoElement control) =>
+                Div().Flex().FlexRow().ItemsCenter().Gap(Px(12))
+                    .Child(Div().W(Px(84)).FlexShrink0().When(!theme.IsWindows, d => d.TextRight()).TextColor(theme.SecondaryText).Child(label))
+                    .Child(Div().Flex1().MinW0().Child(control));
+            Div form = Div().Flex().FlexCol().Gap(Px(12))
+                .Child(Field("Name", FormName.AsView()))
+                .Child(Field("Format", Controls.Segmented<string>("form-format", theme, [new("MP4", "MP4 video"), new("PNG", "PNG sequence")], "MP4", null, SegmentedWidth.Fill)))
+                .Child(Field("Quality", Controls.Segmented<string>("form-quality", theme, [new("720", "720p"), new("1080", "1080p")], "1080", null, SegmentedWidth.Fill)))
+                .Child(Field("", Controls.Checkbox("form-audio", theme, CheckState.Checked, "Include audio", null)));
+            Div cancel = Button("form-cancel", "Cancel", "form cancelled"), export = Button("form-export", "Export", "exported", ButtonKind.Primary);
+            return Deferred(Controls.Dialog("form-dialog", theme, _sheetFocus, "Export", "Quarterly Report · 2:14 · 1080p at 30 fps", null,
+                theme.IsWindows ? [export, cancel] : [cancel, export], Close("exported"), Close("form cancelled"), form,
+                width: theme.IsWindows ? 520 : 460, layout: DialogLayout.Form)).WithPriority(2);
+        }
+        // Three choices: side by side in a ContentDialog; stacked on macOS, the default on top.
+        Div keep = Button("keep-both", "Keep Both", "kept both", ButtonKind.Primary), replace = Button("replace", "Replace", "replaced"),
+            stop = Button("stop", "Stop", "stopped");
+        return Deferred(Controls.Dialog("choices-dialog", theme, _sheetFocus, "An item named “Report.pdf” already exists in “Documents”.",
+            "Do you want to replace it with the one you're copying, or keep both?", Symbol.Copy,
+            theme.IsWindows ? [keep, replace, stop] : [stop, replace, keep], Close("kept both"), Close("stopped"))).WithPriority(2);
     }
 
     // ---- Toolbar and sidebar ------------------------------------------------------------------------------------
@@ -404,6 +485,7 @@ public sealed class GalleryView : IRender<GalleryView>
             .Child(Row(Caption(theme, "Filled"), Div().Flex1().Child(FilledField.AsView())))
             .Child(Row(Caption(theme, "Disabled"), Div().Flex1().Child(DisabledField.AsView())))
             .Child(Row(Caption(theme, "Search"), Div().Flex1().Child(FilledSearch.AsView())))
+            .Child(Row(Caption(theme, "Filtered"), Div().Flex1().Child(DigitsField.AsView())))
             .Child(Controls.Separator(theme))
             .Child(Row(Caption(theme, "Slider"), Div().Flex1().Child(Controls.Slider("volume", theme, VolumeDrag, Volume, 0, 1,
                 (value, _, app) => cx.Entity.Update(app, (v, c) => { v.Volume = value; c.Notify(); }))),
@@ -417,7 +499,10 @@ public sealed class GalleryView : IRender<GalleryView>
             .Child(Row(Caption(theme, "Fill"), Div().Flex1().Child(Controls.Segmented<int>("fill", theme,
                 [new(0, "Day"), new(1, "Week"), new(2, "Month"), new(3, "Year", Enabled: false)], 1, null, SegmentedWidth.Fill))))
             .Child(Row(Caption(theme, "Disabled"), Controls.Segmented<int>("seg-disabled", theme,
-                [new(0, "On"), new(1, "Off")], 0, null, state: ControlState.Disabled)));
+                [new(0, "On"), new(1, "Off")], 0, null, state: ControlState.Disabled)))
+            .Child(Row(Caption(theme, "Pivot"), Controls.Pivot<string>("pivot", theme,
+                [new("General", "General"), new("Effects", "Effects"), new("Audio", "Audio"), new("Export", "Export", Enabled: false)], Pivot,
+                (value, _, app) => cx.Entity.Update(app, (v, c) => { v.Pivot = value; c.Notify(); }))));
         return Card(theme, "Inputs", 520, content);
     }
 
@@ -456,7 +541,80 @@ public sealed class GalleryView : IRender<GalleryView>
                 .Child(Div().Rounded(Px(theme.Metrics.SmallRadius + 2)).Border1().BorderColor(theme.Separator).Bg(theme.Surface).OverflowHidden().Child(list))
                 .Child(inactive))
             .Child(navs);
-        return Card(theme, "Lists and navigation", 600, content);
+        return Card(theme, "Lists and navigation", 600, Div().Flex().FlexCol().Gap(Px(12)).Child(content).Child(Controls.Separator(theme)).Child(Tree(window, theme, cx)));
+    }
+
+    private static readonly (string Id, string? Parent, int Depth, string Label, Symbol Icon)[] s_tree =
+    [
+        ("samples", null, 0, "samples", Symbol.Folder),
+        ("controls", "samples", 1, "Controls", Symbol.Folder),
+        ("gallery", "controls", 2, "GalleryView.cs", Symbol.Document),
+        ("program", "controls", 2, "Program.cs", Symbol.Document),
+        ("shared", "samples", 1, "Shared", Symbol.Folder),
+        ("theme", "shared", 2, "Theme.cs", Symbol.Document),
+        ("readme", null, 0, "README.md (hover)", Symbol.Document),
+        ("archive", null, 0, "Archive (disabled)", Symbol.Folder),
+    ];
+
+    /// <summary>A file tree of <see cref="Controls.TreeRow"/>s: depth, disclosure, colored icons, counts and a hover-only pin.</summary>
+    private Div Tree(Window window, Theme theme, Context<GalleryView> cx)
+    {
+        Div tree = Div().Flex().FlexCol().Gap(Px(theme.IsWindows ? 2 : 0)).W(Px(320)).KeyContext("GalleryTree").TrackFocus(_listFocus);
+        foreach ((string id, string? parent, int depth, string label, Symbol icon) in s_tree)
+        {
+            if (parent is not null && !Visible(parent))
+            {
+                continue;
+            }
+            bool folder = icon == Symbol.Folder;
+            int children = 0;
+            foreach ((string _, string? p, int _, string _, Symbol _) in s_tree)
+            {
+                children += p == id ? 1 : 0;
+            }
+            TreeExpansion expansion = children == 0 ? TreeExpansion.Leaf : ExpandedTreeItems.Contains(id) ? TreeExpansion.Expanded : TreeExpansion.Collapsed;
+            ControlState state = id switch
+            {
+                "readme" => ControlState.Hovered,
+                "archive" => ControlState.Disabled,
+                _ => ControlState.Normal,
+            };
+            string target = id;
+            IIntoElement? trailing = id switch
+            {
+                "shared" => Div().Child("12"),
+                "readme" => Controls.Icon(Symbol.Star, theme.TertiaryText, 12),
+                "controls" => Controls.Badge(theme, "2", theme.IsWindows ? BadgeTone.Accent : BadgeTone.Neutral),
+                _ => null,
+            };
+            tree = tree.Child(Controls.TreeRow(ElementId.Named("tree", (ulong)tree.GetHashCode() ^ (ulong)id.Length), theme,
+                    Controls.Selection(SelectedTreeItem == id, window, _listFocus), depth, icon, label, expansion,
+                    (_, app) => cx.Entity.Update(app, (v, c) => v.ToggleTreeItem(target, c)),
+                    iconColor: folder ? theme.Folder : null, trailing: trailing,
+                    trailingVisibility: id == "readme" ? TrailingVisibility.OnHover : TrailingVisibility.Always, state: state)
+                .When(state != ControlState.Disabled, d => d.OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, _, w, c) =>
+                {
+                    w.Focus(v._listFocus);
+                    v.SelectedTreeItem = target;
+                    c.Notify();
+                }))));
+        }
+        return Div().Flex().FlexRow().Gap(Px(16)).ItemsStart()
+            .Child(tree)
+            .Child(Div().Flex1().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.SecondaryText)
+                .Child("Tree rows: indent, disclosure, icon color, trailing counts and badges (the pin shows on hover), and the list selection."));
+
+        bool Visible(string item)
+        {
+            foreach ((string id, string? parent, int _, string _, Symbol _) in s_tree)
+            {
+                if (id == item)
+                {
+                    return ExpandedTreeItems.Contains(id) && (parent is null || Visible(parent));
+                }
+            }
+            return false;
+        }
     }
 
     private IReadOnlyList<MenuEntry> MenuItems(Context<GalleryView> cx) =>
