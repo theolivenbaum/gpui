@@ -67,8 +67,8 @@ public static class WindowChrome
             .Gap(Px(8))
             .When(separator, d => d.BorderB1().BorderColor(theme.Separator))
             .Child(DrawsTrafficLights(cx) ? TrafficLights(window, theme) : Div().W(Px(TrafficLightsWidth - 12)).FlexShrink0())
-            .Child(Div().Flex().FlexRow().ItemsCenter().JustifyCenter().Flex1().MinW0().Gap(Px(8)).When(center is not null, d => d.Child(center!)))
-            .When(trailing is not null, d => d.Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6)).Child(trailing!)));
+            .Child(Div().Flex().FlexRow().ItemsCenter().JustifyCenter().Flex1().MinW0().Gap(Px(8)).When(center is not null, d => d.Child(CaptionContent(center!))))
+            .When(trailing is not null, d => d.Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6)).Child(CaptionContent(trailing!))));
     }
 
     /// <summary>
@@ -104,7 +104,9 @@ public static class WindowChrome
                 .Child(CaptionRow(window, theme, title, appIcon ?? Symbol.Grid, null, null))
                 .Child(commandBar);
         }
-        IIntoElement middle = center ?? Div().FontWeight(FontWeight.Semibold).TextColor(window.IsActive ? theme.Text : theme.TertiaryText).Child(title);
+        IIntoElement middle = center is not null
+            ? CaptionContent(center)
+            : Div().FontWeight(FontWeight.Semibold).TextColor(window.IsActive ? theme.Text : theme.TertiaryText).Child(title);
         return DragStrip(Div().WithId("titlebar"), window)
             .Flex()
             .FlexRow()
@@ -117,9 +119,9 @@ public static class WindowChrome
             .BorderB1()
             .BorderColor(theme.Separator)
             .Child(DrawsTrafficLights(cx) ? TrafficLights(window, theme) : Div().W(Px(TrafficLightsWidth - 12)).FlexShrink0())
-            .When(leading is not null, d => d.Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6)).FlexShrink0().Child(leading!)))
+            .When(leading is not null, d => d.Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6)).FlexShrink0().Child(CaptionContent(leading!))))
             .Child(Div().Flex().FlexRow().ItemsCenter().JustifyCenter().Flex1().MinW0().Gap(Px(8)).Child(middle))
-            .When(trailing is not null, d => d.Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6)).FlexShrink0().Child(trailing!)));
+            .When(trailing is not null, d => d.Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6)).FlexShrink0().Child(CaptionContent(trailing!))));
     }
 
     /// <summary>
@@ -176,10 +178,82 @@ public static class WindowChrome
             row = row.Child(Div().FlexShrink().MinW0().Truncate().Child(title));
         }
         row = row
-            .Child(Div().Flex().FlexRow().ItemsCenter().Flex1().MinW0().Gap(Px(8)).When(center is not null, d => d.Child(center!)))
-            .When(trailing is not null, d => d.Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6)).Pr(Px(8)).Child(trailing!)))
+            .Child(Div().Flex().FlexRow().ItemsCenter().Flex1().MinW0().Gap(Px(8)).When(center is not null, d => d.Child(CaptionContent(center!))))
+            .When(trailing is not null, d => d.Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6)).Pr(Px(8)).Child(CaptionContent(trailing!))))
             .Child(CaptionButtons(window, theme).SelfStart());
         return row;
+    }
+
+    /// <summary>
+    /// Makes interactive content placed on a drag strip (a titlebar, a caption row) not report as the
+    /// <see cref="WindowControlArea.Drag"/> area: <see cref="Window.WindowControlAreaAt"/> returns the area of the
+    /// frontmost hitbox that has one, and ordinary buttons don't stop that search, so without this a press on a
+    /// caption-row button would drag the window on Windows (the OS takes the press as a caption drag). A
+    /// <see cref="Div"/> is made to <c>.Occlude()</c> in place (its layout is unchanged); other elements are wrapped in
+    /// an occluding row. Content wrapped with <see cref="Draggable"/> is returned as is. <see cref="Titlebar"/>,
+    /// <see cref="Toolbar"/> and <see cref="CaptionBar"/> pass their slots through it; use it for buttons on a strip
+    /// you build yourself.
+    /// </summary>
+    public static IIntoElement CaptionContent(IIntoElement content) => content switch
+    {
+        DraggableContent draggable => draggable.Content,
+        Div div => div.Occlude(),
+        _ => Div().Flex().FlexRow().ItemsCenter().MinW0().Occlude().Child(content),
+    };
+
+    /// <summary>
+    /// Marks non-interactive slot content (a title, a subtitle) so the strip under it still drags the window: the
+    /// toolbar slots otherwise occlude the drag area (see <see cref="CaptionContent"/>).
+    /// </summary>
+    public static IIntoElement Draggable(IIntoElement content) => new DraggableContent(content);
+
+    private sealed class DraggableContent(IIntoElement content) : IIntoElement
+    {
+        public IIntoElement Content { get; } = content;
+
+        public Element IntoElement() => Content.IntoElement();
+    }
+
+    /// <summary>
+    /// A Windows 11 caption row with app content (Paint's menus and quick-access buttons): the app icon, then
+    /// <paramref name="leading"/>, the <paramref name="title"/>, flexible space, <paramref name="trailing"/> and the
+    /// caption buttons. <paramref name="height"/> defaults to the theme's titlebar height (Paint uses 48 with a 20 px
+    /// icon). The slots don't drag the window (<see cref="CaptionContent"/>); the rest of the row does, and
+    /// double-clicking it maximizes.
+    /// </summary>
+    public static Div CaptionBar(Window window, Theme theme, string? title, IconSource? icon, IIntoElement? leading = null,
+        IIntoElement? trailing = null, float? height = null)
+    {
+        bool active = window.IsActive;
+        float rowHeight = height ?? theme.Metrics.TitlebarHeight;
+        float iconSize = rowHeight > 40 ? 20 : 16;
+        Div row = DragStrip(Div().WithId("titlebar"), window)
+            .Flex()
+            .FlexRow()
+            .ItemsCenter()
+            .H(Px(rowHeight))
+            .FlexShrink0()
+            .WFull()
+            .Pl(Px(rowHeight > 40 ? 14 : 16))
+            .TextSize(Px(12))
+            .TextColor(active ? theme.Text : theme.TertiaryText);
+        if (icon is { } glyph)
+        {
+            row = row.Child(Div().Flex().ItemsCenter().JustifyCenter().Size(Px(iconSize)).Mr(Px(rowHeight > 40 ? 10 : 16)).FlexShrink0()
+                .Child(Controls.Icon(glyph, active ? theme.Accent : theme.TertiaryText, iconSize)));
+        }
+        if (leading is not null)
+        {
+            row = row.Child(Div().Flex().FlexRow().ItemsCenter().FlexShrink0().Child(CaptionContent(leading)));
+        }
+        if (title is not null)
+        {
+            row = row.Child(Div().FlexShrink().MinW0().Truncate().When(leading is not null, d => d.Ml(Px(16))).Child(title));
+        }
+        return row
+            .Child(Div().Flex1())
+            .When(trailing is not null, d => d.Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6)).Pr(Px(8)).Child(CaptionContent(trailing!))))
+            .Child(CaptionButtons(window, theme).SelfStart());
     }
 
     /// <summary>The Windows minimize, maximize/restore and close buttons (46 × 32 each; close turns #C42B1C on hover).</summary>

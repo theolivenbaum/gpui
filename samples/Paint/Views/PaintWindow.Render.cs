@@ -270,18 +270,7 @@ public sealed partial class PaintWindow
             return Div().FlexShrink0().Child(trigger);
         }
         Div list = Controls.Menu($"menu-{menu}", theme, MenuItems(menu, theme), (_, a) => Update(a, (v, c) => v.CloseMenu(c)), minWidth: theme.IsWindows ? 240 : 220);
-        return Below(trigger, Controls.Attached(list, anchor), anchor);
-    }
-
-    /// <summary>
-    /// <paramref name="trigger"/> with <paramref name="popover"/> (an <see cref="Controls.Attached"/> overlay) placed at
-    /// its bottom-left, or bottom-right for a right anchor.
-    /// </summary>
-    private static Div Below(Div trigger, IIntoElement popover, Anchor anchor)
-    {
-        Div corner = Div().Absolute().TopFull();
-        corner = anchor is Anchor.TopRight or Anchor.BottomRight ? corner.Right0() : corner.Left0();
-        return Div().Relative().FlexShrink0().Child(trigger).Child(corner.Child(popover));
+        return Div().Relative().FlexShrink0().Child(trigger).Child(Controls.Attached(list, anchor));
     }
 
     // ---- macOS: unified toolbar ------------------------------------------------------------------------
@@ -329,7 +318,8 @@ public sealed partial class PaintWindow
     /// <summary>The canvas size popover attached below <paramref name="trigger"/> while open.</summary>
     private Div WithSizePopover(Div trigger, Theme theme, Context<PaintWindow> cx, Anchor anchor)
     {
-        return SizePopoverOpen ? Below(trigger, Controls.Attached(SizePopover(theme, cx), anchor, 6), anchor) : Div().FlexShrink0().Child(trigger);
+        Div host = Div().Relative().FlexShrink0().Child(trigger);
+        return SizePopoverOpen ? host.Child(Controls.Attached(SizePopover(theme, cx), anchor, 6)) : host;
     }
 
     private Div SizePopover(Theme theme, Context<PaintWindow> cx)

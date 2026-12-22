@@ -87,6 +87,62 @@ public sealed class TextField : IRender<TextField>, IEntityInputHandler<TextFiel
     public float? FontSize { get; set; }
     /// <summary>A disabled field can't be focused or edited and draws dimmed.</summary>
     public bool IsEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Which characters typing, pasting and input methods may insert (null: any). Rejected characters are dropped from
+    /// the inserted text; <see cref="SetText(string, Context{TextField})"/> isn't filtered.
+    /// </summary>
+    public Func<char, bool>? CharacterFilter { get; set; }
+
+    /// <summary>The most characters (UTF-16 units) the user can enter (null: no limit); inserted text past it is cut.</summary>
+    public int? MaxLength { get; set; }
+
+    /// <summary>Accepts the ASCII digits 0–9 (a <see cref="CharacterFilter"/>).</summary>
+    public static bool Digits(char c) => char.IsAsciiDigit(c);
+
+    /// <summary>Accepts hex digits and '#' (a <see cref="CharacterFilter"/> for color fields).</summary>
+    public static bool HexColor(char c) => char.IsAsciiHexDigit(c) || c == '#';
+
+    /// <summary>
+    /// <paramref name="text"/> with the characters <see cref="CharacterFilter"/> rejects dropped and cut to what fits in
+    /// <see cref="MaxLength"/> once <paramref name="replaced"/> is replaced.
+    /// </summary>
+    private string Constrain(string text, Range replaced)
+    {
+        if (CharacterFilter is { } filter)
+        {
+            int keep = 0;
+            foreach (char c in text)
+            {
+                keep += filter(c) ? 1 : 0;
+            }
+            if (keep != text.Length)
+            {
+                text = string.Create(keep, (text, filter), static (span, state) =>
+                {
+                    int i = 0;
+                    foreach (char c in state.text)
+                    {
+                        if (state.filter(c))
+                        {
+                            span[i++] = c;
+                        }
+                    }
+                });
+            }
+        }
+        if (MaxLength is { } max)
+        {
+            int room = Math.Max(0, max - (Content.Length - (replaced.End.Value - replaced.Start.Value)));
+            if (text.Length > room)
+            {
+                // Don't split a surrogate pair.
+                int cut = room > 0 && char.IsHighSurrogate(text[room - 1]) ? room - 1 : room;
+                text = text[..cut];
+            }
+        }
+        return text;
+    }
     public Range SelectedRange { get; private set; } = new(0, 0);
     public bool SelectionReversed { get; private set; }
     public Range? MarkedRange { get; private set; }
@@ -297,6 +353,12 @@ public sealed class TextField : IRender<TextField>, IEntityInputHandler<TextFiel
             return;
         }
         Range r = range is { } given ? ClampRange(given) : MarkedRange ?? SelectedRange;
+        text = Constrain(text, r);
+        if (text.Length == 0 && r.Start.Value == r.End.Value && MarkedRange is null)
+        {
+            // Nothing accepted and nothing replaced: no change.
+            return;
+        }
         Content = string.Concat(Content.AsSpan(0, r.Start.Value), text, Content.AsSpan(r.End.Value));
         int caret = r.Start.Value + text.Length;
         SelectedRange = new Range(caret, caret);
@@ -313,6 +375,12 @@ public sealed class TextField : IRender<TextField>, IEntityInputHandler<TextFiel
             return;
         }
         Range r = range is { } given ? ClampRange(given) : MarkedRange ?? SelectedRange;
+        if (Constrain(newText, r).Length != newText.Length)
+        {
+            // The composition holds rejected characters or runs past the limit: commit what is accepted as plain text.
+            ReplaceTextInRange(range, newText, window, cx);
+            return;
+        }
         int start = r.Start.Value;
         Content = string.Concat(Content.AsSpan(0, start), newText, Content.AsSpan(r.End.Value));
         MarkedRange = newText.Length > 0 ? new Range(start, start + newText.Length) : null;

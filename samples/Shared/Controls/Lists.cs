@@ -16,8 +16,35 @@ public enum RowStripe : byte
     Alternate,
 }
 
+/// <summary>Whether a tree row has children and, if so, whether they are shown.</summary>
+public enum TreeExpansion : byte
+{
+    /// <summary>No children: an empty disclosure slot keeps the icon aligned with its siblings'.</summary>
+    Leaf,
+    Collapsed,
+    Expanded,
+}
+
+/// <summary>When a row's trailing content (a count, a pin, a badge) is drawn.</summary>
+public enum TrailingVisibility : byte
+{
+    Always,
+    /// <summary>Only while the pointer is over the row (File Explorer's pin, row actions).</summary>
+    OnHover,
+}
+
+/// <summary>Whether <see cref="Controls.Sidebar"/> pads its items and spaces them.</summary>
+public enum SidebarPadding : byte
+{
+    /// <summary>The style's inset and item gap, for a pane of <see cref="Controls.NavItem"/>s.</summary>
+    Padded,
+    /// <summary>No padding and no gap: the pane's content lays itself out (a scrolling tree, a pane with its own header).</summary>
+    None,
+}
+
 public static partial class Controls
 {
+    private const string TreeRowGroup = "ui-tree-row";
     /// <summary>
     /// The selection state of a row in a list that owns <paramref name="listFocus"/>: active when the list (or a
     /// descendant) is focused and the window is key, else inactive.
@@ -135,19 +162,125 @@ public static partial class Controls
     }
 
     /// <summary>
-    /// A sidebar pane: the sidebar fill (macOS source list) or the Mica NavigationView pane, with items laid out in a
-    /// column. Add <see cref="NavItem"/>s and <see cref="SectionHeader"/>s. <paramref name="width"/> defaults to the theme's.
+    /// A tree's disclosure triangle: a chevron pointing right (collapsed) or down (expanded), or an empty slot for a
+    /// leaf, <paramref name="size"/> square. With <paramref name="onToggle"/> it toggles on mouse down and stops the
+    /// press there, so the row under it neither selects nor activates. <paramref name="color"/> defaults to the
+    /// style's chevron color. Use it in your own tree cells (a tree table's name column); <see cref="TreeRow"/> uses it.
     /// </summary>
-    public static Div Sidebar(Theme theme, float? width = null) =>
-        Div()
+    public static Div Disclosure(ElementId id, Theme theme, TreeExpansion expansion, Action<Window, App>? onToggle, Hsla? color = null, float size = 16)
+    {
+        Div slot = Div().WithId(id).Flex().ItemsCenter().JustifyCenter().Size(Px(size)).FlexShrink0().Rounded(Px(theme.IsWindows ? 4 : 3));
+        if (expansion == TreeExpansion.Leaf)
+        {
+            return slot;
+        }
+        Symbol chevron = expansion == TreeExpansion.Expanded ? Symbol.ChevronDown : Symbol.ChevronRight;
+        slot = slot.Child(Icon(chevron, color ?? (theme.IsWindows ? theme.SecondaryText : theme.TertiaryText), theme.IsWindows ? 10 : 11));
+        if (onToggle is null)
+        {
+            return slot;
+        }
+        return slot
+            .Hover(s => s.Bg(theme.RowHover))
+            .OnMouseDown(MouseButton.Left, (_, w, cx) =>
+            {
+                w.StopPropagation();
+                onToggle(w, cx);
+            });
+    }
+
+    /// <summary>
+    /// A tree row (macOS source list / outline row, Fluent TreeView item): indented by <paramref name="depth"/> ×
+    /// <paramref name="indent"/>, a <see cref="Disclosure"/> (toggled with <paramref name="onToggle"/>), an icon in
+    /// <paramref name="iconColor"/> (default: the accent on macOS, secondary text on Windows; the selection text on a
+    /// solid macOS selection), the label, and <paramref name="trailing"/> content (a count, a badge; in the caption
+    /// size and tertiary color), optionally only on hover. Selection follows <see cref="ListRow"/>: get it from
+    /// <see cref="Selection"/>; Fluent draws the <see cref="SelectionPill"/>. Add <c>.OnClick</c> /
+    /// <c>.OnMouseDown</c> for selecting; the disclosure stops its own press. <paramref name="height"/> defaults to the
+    /// theme's row height; a row under 26 px uses a 13 px icon.
+    /// </summary>
+    public static Div TreeRow(ElementId id, Theme theme, RowSelection selection, int depth, IconSource? icon, string label,
+        TreeExpansion expansion = TreeExpansion.Leaf, Action<Window, App>? onToggle = null, Hsla? iconColor = null,
+        IIntoElement? trailing = null, TrailingVisibility trailingVisibility = TrailingVisibility.Always,
+        float? height = null, float? indent = null, ControlState state = ControlState.Normal)
+    {
+        bool win = theme.IsWindows;
+        bool disabled = state == ControlState.Disabled;
+        bool solid = selection == RowSelection.Selected && !win;
+        float rowHeight = height ?? theme.Metrics.RowHeight;
+        Hsla fill = RowFill(theme, selection);
+        Div row = Div()
+            .WithId(id)
+            .Group(TreeRowGroup)
+            .Relative()
+            .Flex()
+            .FlexRow()
+            .ItemsCenter()
+            .Gap(Px(win ? 8 : 6))
+            .H(Px(rowHeight))
+            .FlexShrink0()
+            .Pl(Px((win ? 8 : 4) + (Math.Max(0, depth) * (indent ?? (win ? 16 : 14)))))
+            .Pr(Px(win ? 12 : 8))
+            .Rounded(Px(theme.Metrics.SmallRadius))
+            .WhitespaceNowrap()
+            .TextColor(disabled ? theme.DisabledText : RowText(theme, selection))
+            .When(selection != RowSelection.None, d => d.Bg(fill));
+        if (!disabled && (selection == RowSelection.None || win))
+        {
+            row = row.Interactive(state,
+                s => s.Bg(selection == RowSelection.None ? theme.RowHover : theme.RowHover.WithAlpha(theme.RowHover.A + (fill.A * 0.6f))),
+                s => s.Bg(win ? theme.RowHover.Opacity(0.7f) : theme.RowHover));
+        }
+        if (win && selection != RowSelection.None)
+        {
+            row = row.Child(SelectionPill(theme));
+        }
+        row = row.Child(Disclosure(ElementId.Named("disclosure", 0), theme, expansion, disabled ? null : onToggle,
+            solid ? theme.SelectionText : null));
+        if (icon is { } glyph)
+        {
+            Hsla color = disabled ? theme.DisabledText : solid ? theme.SelectionText : iconColor ?? (win ? theme.SecondaryText : theme.Accent);
+            row = row.Child(Icon(glyph, color, rowHeight < 26 ? 13 : win ? 16 : 15));
+        }
+        row = row.Child(Div().Flex1().MinW0().Truncate().Child(label));
+        if (trailing is not null)
+        {
+            Div end = Div()
+                .Flex()
+                .FlexRow()
+                .ItemsCenter()
+                .FlexShrink0()
+                .TextSize(Px(theme.Metrics.CaptionText))
+                .TextColor(solid ? theme.SelectionText.Opacity(0.8f) : theme.TertiaryText)
+                .Child(trailing);
+            if (trailingVisibility == TrailingVisibility.OnHover && state != ControlState.Hovered)
+            {
+                end = end.Opacity(0).GroupHover(TreeRowGroup, s => s.Opacity(1));
+            }
+            row = row.Child(end);
+        }
+        return row;
+    }
+
+    /// <summary>
+    /// A sidebar pane: the sidebar fill (macOS source list) or the Mica NavigationView pane, with items laid out in a
+    /// column. Add <see cref="NavItem"/>s, <see cref="TreeRow"/>s and <see cref="SectionHeader"/>s. <paramref name="width"/>
+    /// defaults to the theme's; <see cref="SidebarPadding.None"/> drops the inset and the item gap.
+    /// </summary>
+    public static Div Sidebar(Theme theme, float? width = null, SidebarPadding padding = SidebarPadding.Padded)
+    {
+        Div pane = Div()
             .Flex()
             .FlexCol()
-            .Gap(Px(theme.IsWindows ? 4 : 1))
             .W(Px(width ?? theme.Metrics.SidebarWidth))
             .FlexShrink0()
             .HFull()
-            .Px(Px(theme.IsWindows ? 4 : 10))
-            .Py(Px(theme.IsWindows ? 4 : 8))
             .Bg(theme.Sidebar)
             .When(!theme.IsWindows, d => d.BorderR1().BorderColor(theme.Separator));
+        return padding switch
+        {
+            SidebarPadding.Padded => pane.Gap(Px(theme.IsWindows ? 4 : 1)).Px(Px(theme.IsWindows ? 4 : 10)).Py(Px(theme.IsWindows ? 4 : 8)),
+            SidebarPadding.None => pane,
+        };
+    }
 }

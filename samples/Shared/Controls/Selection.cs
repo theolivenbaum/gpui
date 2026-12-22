@@ -284,6 +284,76 @@ public static partial class Controls
         return track;
     }
 
+    /// <summary>
+    /// Text tabs over a page: on Windows a Fluent Pivot / SelectorBar (plain text items, the selected one in the primary
+    /// text color and semibold over a 16 × 3 accent pill, a subtle fill on hover); on macOS, where an inspector or
+    /// settings pane switches pages with a segmented control, <see cref="Segmented{T}"/> with the same
+    /// <paramref name="tabs"/> and <paramref name="width"/>. The caller places it (padding, a hairline below).
+    /// </summary>
+    public static Div Pivot<T>(ElementId id, Theme theme, IReadOnlyList<Segment<T>> tabs, T selected, Action<T, Window, App>? onSelect,
+        SegmentedWidth width = SegmentedWidth.Hug, ControlState state = ControlState.Normal)
+    {
+        if (!theme.IsWindows)
+        {
+            return Segmented(id, theme, tabs, selected, onSelect, width, state);
+        }
+        bool disabled = state == ControlState.Disabled;
+        Div row = Div()
+            .WithId(id)
+            .Flex()
+            .FlexRow()
+            .ItemsCenter()
+            .Gap(Px(4))
+            .H(Px(40))
+            .When(width == SegmentedWidth.Fill, d => d.WFull())
+            .When(width == SegmentedWidth.Hug, d => d.FlexShrink0());
+        EqualityComparer<T> comparer = EqualityComparer<T>.Default;
+        for (int i = 0; i < tabs.Count; i++)
+        {
+            Segment<T> tab = tabs[i];
+            bool on = comparer.Equals(tab.Value, selected);
+            bool enabled = tab.Enabled && !disabled;
+            Hsla fg = !enabled ? theme.DisabledText : on ? theme.Text : theme.SecondaryText;
+            T value = tab.Value;
+            Div item = Div()
+                .WithId(i)
+                .Relative()
+                .Flex()
+                .FlexRow()
+                .ItemsCenter()
+                .JustifyCenter()
+                .Gap(Px(8))
+                .H(Px(36))
+                .Px(Px(12))
+                .Rounded(Px(theme.Metrics.SmallRadius))
+                .TextSize(Px(theme.Metrics.BodyText))
+                .TextColor(fg)
+                .WhitespaceNowrap()
+                .When(width == SegmentedWidth.Fill, d => d.Flex1().MinW0())
+                .When(on, d => d.FontWeight(FontWeight.Semibold))
+                .When(!on && enabled, d => d.Interactive(state, s => s.Bg(theme.RowHover).TextColor(theme.Text), s => s.Bg(theme.RowHover.Opacity(0.7f)).TextColor(theme.TertiaryText)));
+            if (tab.Icon is { } icon)
+            {
+                item = item.Child(Icon(icon, fg, 16));
+            }
+            if (tab.Label is { } label)
+            {
+                item = item.Child(label);
+            }
+            if (on)
+            {
+                item = item.Child(Div().Absolute().Bottom(Px(0)).Left(Px(0)).Right(Px(0)).Flex().JustifyCenter()
+                    .Child(Div().W(Px(16)).H(Px(3)).RoundedFull().Bg(enabled ? theme.Accent : theme.DisabledText)));
+            }
+            if (enabled && !on && onSelect is not null)
+            {
+                item = item.OnClick((_, w, cx) => onSelect(value, w, cx));
+            }
+            row = row.Child(item);
+        }
+        return row;
+    }
+
     // ---- Progress -------------------------------------------------------------------------------------------------
 
     /// <summary>

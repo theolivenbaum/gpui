@@ -78,7 +78,7 @@ public sealed partial class ExplorerView
         "Downloads" => theme.Green,
         "Pictures" => theme.Teal,
         "Music" => theme.Orange,
-        _ => theme.Yellow,
+        _ => theme.Folder,
     };
 
     /// <summary>
@@ -323,8 +323,7 @@ public sealed partial class ExplorerView
 
     private static Hsla TypeColor(FileType type, Theme theme) => type switch
     {
-        // Explorer's folders are manila (a file-type color, not a UI token); Finder's blue.
-        FileType.Folder => theme.IsWindows ? Theme.FromHex(theme.IsDark ? 0xf3c64au : 0xf0b429u) : theme.Blue,
+        FileType.Folder => theme.Folder,
         FileType.Document => theme.Blue,
         FileType.Image => theme.Teal,
         FileType.Video => theme.Purple,

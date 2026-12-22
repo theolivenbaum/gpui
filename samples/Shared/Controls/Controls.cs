@@ -341,12 +341,37 @@ public static partial class Controls
             .Child(text);
     }
 
-    /// <summary>A color swatch: a circle or rounded square with a hairline edge, ringed with the accent when selected.</summary>
+    /// <summary>
+    /// A color swatch, a circle or rounded square. <see cref="SwatchStyle.Ringed"/> (a picker's choices): the color in a
+    /// hairline edge inside a 2 px ring, the accent when selected. <see cref="SwatchStyle.Flat"/> (palettes and color
+    /// wells, any size): the color fills the swatch with a hairline edge that darkens on hover; selected, the edge is
+    /// the accent with the focus glow. <paramref name="onSecondaryClick"/> answers a right-click (a palette's
+    /// secondary color); <paramref name="tooltip"/> and <paramref name="tooltipDetail"/> show on hover.
+    /// </summary>
     public static Div Swatch(ElementId id, Theme theme, Background fill, bool selected, Action<ClickEvent, Window, App>? onClick,
-        SwatchShape shape = SwatchShape.Circle, float size = 24)
+        SwatchShape shape = SwatchShape.Circle, float size = 24, SwatchStyle style = SwatchStyle.Ringed,
+        Action<Window, App>? onSecondaryClick = null, string? tooltip = null, string? tooltipDetail = null)
+    {
+        Div swatch = style switch
+        {
+            SwatchStyle.Ringed => RingedSwatch(id, theme, fill, selected, shape, size),
+            SwatchStyle.Flat => FlatSwatch(id, theme, fill, selected, shape, size, onClick is not null || onSecondaryClick is not null),
+        };
+        if (onClick is not null)
+        {
+            swatch = swatch.OnClick(onClick);
+        }
+        if (onSecondaryClick is not null)
+        {
+            swatch = swatch.OnMouseDown(MouseButton.Right, (_, w, cx) => onSecondaryClick(w, cx));
+        }
+        return tooltip is null ? swatch : swatch.WithTooltip(theme, tooltip, tooltipDetail);
+    }
+
+    private static Div RingedSwatch(ElementId id, Theme theme, Background fill, bool selected, SwatchShape shape, float size)
     {
         float radius = shape == SwatchShape.Circle ? size : theme.Metrics.SmallRadius;
-        Div swatch = Div()
+        return Div()
             .WithId(id)
             .Size(Px(size))
             .FlexShrink0()
@@ -357,13 +382,37 @@ public static partial class Controls
             .Interactive(selected ? ControlState.Disabled : ControlState.Normal, s => s.BorderColor(theme.Border), _ => { })
             .Child(Div().SizeFull().Rounded(Px(Math.Max(0, radius - 3))).Bg(fill).Border1()
                 .BorderColor(theme.IsDark ? Theme.FromHex(0xffffff, 0.2f) : Theme.FromHex(0x000000, 0.12f)));
-        return onClick is null ? swatch : swatch.OnClick(onClick);
     }
 
-    /// <inheritdoc cref="Swatch(ElementId, Theme, Background, bool, Action{ClickEvent, Window, App}?, SwatchShape, float)"/>
+    private static Div FlatSwatch(ElementId id, Theme theme, Background fill, bool selected, SwatchShape shape, float size, bool interactive)
+    {
+        float radius = shape == SwatchShape.Circle ? size / 2 : size < 20 ? 3 : theme.Metrics.SmallRadius;
+        return Div()
+            .WithId(id)
+            .Size(Px(size))
+            .FlexShrink0()
+            .Rounded(Px(radius))
+            .Bg(fill)
+            .Border1()
+            .BorderColor(selected ? theme.Accent : theme.IsDark ? Theme.FromHex(0xffffff, 0.2f) : Theme.FromHex(0x000000, 0.14f))
+            .When(selected, d => d.Shadow(FocusShadow(theme)))
+            .When(!selected && interactive, d => d.Hover(s => s.BorderColor(theme.Text.Opacity(0.6f))));
+    }
+
+    /// <inheritdoc cref="Swatch(ElementId, Theme, Background, bool, Action{ClickEvent, Window, App}?, SwatchShape, float, SwatchStyle, Action{Window, App}?, string?, string?)"/>
     public static Div Swatch(ElementId id, Theme theme, Hsla color, bool selected, Action<ClickEvent, Window, App>? onClick,
-        SwatchShape shape = SwatchShape.Circle, float size = 24) =>
-        Swatch(id, theme, SolidBackground(color), selected, onClick, shape, size);
+        SwatchShape shape = SwatchShape.Circle, float size = 24, SwatchStyle style = SwatchStyle.Ringed,
+        Action<Window, App>? onSecondaryClick = null, string? tooltip = null, string? tooltipDetail = null) =>
+        Swatch(id, theme, SolidBackground(color), selected, onClick, shape, size, style, onSecondaryClick, tooltip, tooltipDetail);
+}
+
+/// <summary>How <see cref="Controls.Swatch(ElementId, Theme, Background, bool, Action{ClickEvent, Window, App}?, SwatchShape, float, SwatchStyle, Action{Window, App}?, string?, string?)"/> draws.</summary>
+public enum SwatchStyle : byte
+{
+    /// <summary>Inside a 2 px ring (the accent when selected): a picker's choices.</summary>
+    Ringed,
+    /// <summary>The color fills the swatch, with a hairline edge: palettes and color wells.</summary>
+    Flat,
 }
 
 public enum LetterCase : byte

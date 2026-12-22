@@ -29,6 +29,15 @@ public sealed record MenuEntry(string Id, string Label, Action<Window, App>? Act
     public static MenuEntry Header(string label) => new("header", label) { Kind = MenuEntryKind.Header };
 }
 
+/// <summary>How <see cref="Controls.Dialog"/> lays out its card.</summary>
+public enum DialogLayout : byte
+{
+    /// <summary>A confirmation: macOS's centered alert, Fluent's ContentDialog.</summary>
+    Alert,
+    /// <summary>A left-aligned title and description over a content slot (a form), the buttons in the footer.</summary>
+    Form,
+}
+
 public enum SheetTone : byte
 {
     Normal,
@@ -90,10 +99,12 @@ public static partial class Controls
     /// <summary>
     /// A menu (context menu, dropdown): rows with an icon, label and shortcut, separators and headers. macOS rows
     /// highlight with the accent; Fluent rows (32 px) with a subtle fill. A click runs the item's action, then
-    /// <paramref name="dismiss"/>; a press outside the menu calls <paramref name="dismiss"/> too.
+    /// <paramref name="dismiss"/>; a press outside the menu calls <paramref name="dismiss"/> too. <paramref name="header"/>
+    /// goes above the rows with a full-width separator under it: Windows 11's row of common commands
+    /// (<see cref="MenuIconRow"/>), a search field, a title.
     /// </summary>
     public static Div Menu(ElementId id, Theme theme, IReadOnlyList<MenuEntry> items, Action<Window, App> dismiss, float minWidth = 200,
-        int highlighted = -1)
+        int highlighted = -1, IIntoElement? header = null)
     {
         bool win = theme.IsWindows;
         bool anyIcon = false, anyCheck = false;
@@ -107,6 +118,12 @@ public static partial class Controls
             .MinW(Px(minWidth))
             .P(Px(win ? 4 : 5))
             .OnMouseDownOut((_, w, cx) => dismiss(w, cx));
+        if (header is not null)
+        {
+            menu = menu
+                .Child(header)
+                .Child(Div().H(Px(1)).Mx(Px(win ? -4 : -5)).My(Px(win ? 2 : 4)).Bg(theme.Separator));
+        }
         for (int i = 0; i < items.Count; i++)
         {
             MenuEntry item = items[i];
@@ -174,18 +191,63 @@ public static partial class Controls
         return menu;
     }
 
+    /// <summary>
+    /// A row of icon buttons for <see cref="Menu"/>'s header: Windows 11's cut / copy / rename / share / delete strip at
+    /// the top of a context menu. Each entry shows its <see cref="MenuEntry.Icon"/> with its label as the tooltip; a
+    /// click calls <paramref name="dismiss"/>, then the entry's action. Disabled entries are dimmed.
+    /// </summary>
+    public static Div MenuIconRow(ElementId id, Theme theme, IReadOnlyList<MenuEntry> commands, Action<Window, App> dismiss)
+    {
+        Div row = Div().WithId(id).Flex().FlexRow().ItemsCenter().JustifyBetween().Gap(Px(4)).Px(Px(theme.IsWindows ? 4 : 2)).Py(Px(2));
+        for (int i = 0; i < commands.Count; i++)
+        {
+            MenuEntry command = commands[i];
+            if (command.Kind is MenuEntryKind.Separator or MenuEntryKind.Header)
+            {
+                continue;
+            }
+            bool enabled = command.Enabled && command.Action is not null;
+            Action<Window, App>? action = command.Action;
+            row = row.Child(IconButton(ElementId.Named(command.Id, (ulong)i), theme, command.Icon ?? Symbol.More,
+                enabled ? (_, w, cx) =>
+                {
+                    dismiss(w, cx);
+                    action!(w, cx);
+                } : null,
+                state: enabled ? ControlState.Normal : ControlState.Disabled, tooltip: command.Shortcut is { } keys ? $"{command.Label} ({keys})" : command.Label,
+                color: command.Kind == MenuEntryKind.Destructive && enabled ? theme.Red : null));
+        }
+        return row;
+    }
+
     /// <summary>Shows <paramref name="menu"/> at a window position (a context menu at the pointer), kept inside the window, above other content.</summary>
     public static IIntoElement ContextMenu(Point<Pixels> position, Div menu) =>
         Deferred(Anchored().Position(position).SnapToWindowWithMargin(Edges<Pixels>.All(Px(8))).Child(menu)).WithPriority(1);
 
     /// <summary>
     /// Shows <paramref name="popover"/> attached to its parent element: place it as the last child of a
-    /// <c>.Relative()</c> trigger. <paramref name="anchor"/> is the popover's corner that meets the trigger's bottom-left.
+    /// <c>.Relative()</c> trigger. <paramref name="anchor"/> is the popover's corner that meets the trigger's matching
+    /// bottom corner: <see cref="Anchor.TopLeft"/> hangs it below the trigger, left edges aligned;
+    /// <see cref="Anchor.TopRight"/> below, right edges aligned; <see cref="Anchor.TopCenter"/> below, centered; the
+    /// bottom anchors put it above the trigger instead.
+    /// <paramref name="gap"/> separates the two. Kept inside the window (8 px margin), above other content.
     /// </summary>
-    public static IIntoElement Attached(Div popover, Anchor anchor = Anchor.TopLeft, float gap = 4) =>
-        Deferred(Anchored().WithAnchor(anchor).SnapToWindowWithMargin(Edges<Pixels>.All(Px(8)))
-                .Child(Div().Pt(Px(anchor is Anchor.TopLeft or Anchor.TopRight ? gap : 0)).Child(popover)))
-            .WithPriority(1);
+    public static IIntoElement Attached(Div popover, Anchor anchor = Anchor.TopLeft, float gap = 4)
+    {
+        // Anchored places its child at its own layout origin, which for an absolute child without insets is the
+        // trigger's top-left; a zero-size corner box puts that origin at the right corner of the trigger.
+        bool below = anchor is Anchor.TopLeft or Anchor.TopRight or Anchor.TopCenter;
+        Div corner = Div().Absolute().Size(Px(0));
+        corner = below ? corner.TopFull() : corner.Top0();
+        corner = anchor switch
+        {
+            Anchor.TopRight or Anchor.BottomRight or Anchor.RightCenter => corner.Right0(),
+            Anchor.TopCenter or Anchor.BottomCenter or Anchor.Center => corner.Left1_2(),
+            Anchor.TopLeft or Anchor.BottomLeft or Anchor.LeftCenter => corner.Left0(),
+        };
+        Div spaced = below ? Div().Pt(Px(gap)).Child(popover) : Div().Pb(Px(gap)).Child(popover);
+        return corner.Child(Deferred(Anchored().WithAnchor(anchor).SnapToWindowWithMargin(Edges<Pixels>.All(Px(8))).Child(spaced)).WithPriority(1));
+    }
 
     // ---- Sheets and dialogs ------------------------------------------------------------------------------------
 
@@ -211,27 +273,43 @@ public static partial class Controls
 
     /// <summary>
     /// The overlay of a sheet or dialog with any buttons: a scrim covering its parent (make the parent
-    /// <c>.Relative()</c>, or wrap it in <c>Deferred</c> as <see cref="Sheet"/> does) and the card. <paramref name="buttons"/>
-    /// are laid out in order (null entries skipped).
+    /// <c>.Relative()</c>, or wrap it in <c>Deferred</c> as <see cref="Sheet"/> does) and the card.
+    /// <para><paramref name="buttons"/> (null entries skipped) are given in the style's reading order (Windows: the
+    /// primary first; macOS: the default last, rightmost); the dialog sizes them: a Fluent ContentDialog footer shares
+    /// its width between them; a macOS alert puts two side by side and stacks more than two vertically, full width,
+    /// the default on top (the order reversed); a macOS form right-aligns them at their own width.</para>
+    /// <para><see cref="DialogLayout.Alert"/>: macOS's centered alert (icon, title, message), Fluent's ContentDialog.
+    /// <see cref="DialogLayout.Form"/>: a left-aligned title, the optional <paramref name="message"/> as a description,
+    /// then <paramref name="extra"/> (the form) — for settings and export dialogs. <paramref name="width"/> defaults
+    /// to the style's (macOS alert 300, form 480; Windows 420, form 500).</para>
     /// </summary>
     public static Div Dialog(ElementId id, Theme theme, FocusHandle focus, string title, string? message, IconSource? icon,
-        IReadOnlyList<Div?> buttons, Action<Window, App>? onConfirm, Action<Window, App>? onCancel, IIntoElement? extra = null)
+        IReadOnlyList<Div?> buttons, Action<Window, App>? onConfirm, Action<Window, App>? onCancel, IIntoElement? extra = null,
+        float? width = null, DialogLayout layout = DialogLayout.Alert)
     {
-        Div row = Div().Flex().FlexRow().Gap(Px(8)).WFull();
+        bool win = theme.IsWindows;
+        bool form = layout == DialogLayout.Form;
+        int count = 0;
         foreach (Div? button in buttons)
         {
-            if (button is not null)
+            count += button is null ? 0 : 1;
+        }
+        bool stacked = !win && !form && count > 2;
+        Div row = stacked ? Div().Flex().FlexCol().Gap(Px(8)).WFull() : Div().Flex().FlexRow().Gap(Px(8)).WFull().When(!win && form, d => d.JustifyEnd());
+        for (int i = 0; i < buttons.Count; i++)
+        {
+            if ((stacked ? buttons[buttons.Count - 1 - i] : buttons[i]) is { } button)
             {
-                row = row.Child(button);
+                row = row.Child(stacked ? button.WFull() : win || !form ? button.Flex1() : button.FlexNone());
             }
         }
         Div card;
-        if (theme.IsWindows)
+        if (win)
         {
             card = Div()
                 .Flex()
                 .FlexCol()
-                .W(Px(420))
+                .W(Px(width ?? (form ? 500 : 420)))
                 .Rounded(Px(theme.Metrics.CardRadius))
                 .Bg(theme.IsDark ? Theme.FromHex(0x2b2b2b) : Theme.FromHex(0xffffff))
                 .Border1()
@@ -241,10 +319,11 @@ public static partial class Controls
                 .Child(Div()
                     .Flex()
                     .FlexCol()
-                    .Gap(Px(12))
+                    .Gap(Px(form ? 16 : 12))
                     .P(Px(24))
-                    .Child(Div().TextSize(Px(theme.Metrics.SubtitleText)).LineHeight(Px(28)).FontWeight(FontWeight.Semibold).Child(title))
-                    .When(message is not null, d => d.Child(Div().TextColor(theme.Text).Child(message!)))
+                    .Child(Div().Flex().FlexCol().Gap(Px(form ? 4 : 12))
+                        .Child(Div().TextSize(Px(theme.Metrics.SubtitleText)).LineHeight(Px(28)).FontWeight(FontWeight.Semibold).Child(title))
+                        .When(message is not null, d => d.Child(Div().TextColor(form ? theme.SecondaryText : theme.Text).Child(message!))))
                     .When(extra is not null, d => d.Child(extra!)))
                 .Child(Div()
                     .P(Px(24))
@@ -253,6 +332,25 @@ public static partial class Controls
                     .Bg(theme.WindowBackground)
                     .Child(row));
         }
+        else if (form)
+        {
+            card = Div()
+                .Flex()
+                .FlexCol()
+                .Gap(Px(16))
+                .W(Px(width ?? 480))
+                .P(Px(20))
+                .Rounded(Px(theme.Metrics.CardRadius + 2))
+                .Bg(theme.Popover)
+                .Border1()
+                .BorderColor(theme.Separator)
+                .Shadow(theme.DialogShadow)
+                .Child(Div().Flex().FlexCol().Gap(Px(2))
+                    .Child(Div().TextSize(Px(theme.Metrics.HeadlineText)).FontWeight(FontWeight.Semibold).Child(title))
+                    .When(message is not null, d => d.Child(Div().TextSize(Px(12)).TextColor(theme.SecondaryText).Child(message!))))
+                .When(extra is not null, d => d.Child(Div().WFull().Child(extra!)))
+                .Child(row);
+        }
         else
         {
             card = Div()
@@ -260,7 +358,7 @@ public static partial class Controls
                 .FlexCol()
                 .ItemsCenter()
                 .Gap(Px(8))
-                .W(Px(300))
+                .W(Px(width ?? 300))
                 .P(Px(18))
                 .Rounded(Px(theme.Metrics.CardRadius + 2))
                 .Bg(theme.Popover)

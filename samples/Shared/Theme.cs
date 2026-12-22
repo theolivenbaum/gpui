@@ -133,6 +133,12 @@ public sealed record Theme
     public required Hsla Purple { get; init; }
     public required Hsla Pink { get; init; }
 
+    /// <summary>
+    /// The folder icon color: Finder's blue on macOS, File Explorer's manila on Windows (a file-type color, kept warm
+    /// in dark mode where <see cref="Yellow"/> turns lemon).
+    /// </summary>
+    public required Hsla Folder { get; init; }
+
     /// <summary>The embedded UI font (Inter, the closest open font to SF Pro). Prefer <see cref="Font"/>, which follows the style.</summary>
     public const string FontFamily = "Inter";
 
@@ -244,6 +250,7 @@ public sealed record Theme
         Blue = FromHex(0x007aff),
         Purple = FromHex(0xaf52de),
         Pink = FromHex(0xff2d55),
+        Folder = FromHex(0x007aff),
     };
 
     /// <summary>macOS, dark.</summary>
@@ -293,6 +300,7 @@ public sealed record Theme
         Blue = FromHex(0x0a84ff),
         Purple = FromHex(0xbf5af2),
         Pink = FromHex(0xff375f),
+        Folder = FromHex(0x0a84ff),
     };
 
     /// <summary>Windows 11, light (Fluent 2 light theme tokens).</summary>
@@ -342,6 +350,7 @@ public sealed record Theme
         Blue = FromHex(0x0078d4),
         Purple = FromHex(0x8764b8),
         Pink = FromHex(0xe3008c),
+        Folder = FromHex(0xf0b429),
     };
 
     /// <summary>Windows 11, dark (Fluent 2 dark theme tokens).</summary>
@@ -391,6 +400,7 @@ public sealed record Theme
         Blue = FromHex(0x60cdff),
         Purple = FromHex(0xb4a0ff),
         Pink = FromHex(0xff8ad8),
+        Folder = FromHex(0xf3c64a),
     };
 
     /// <summary>The token set for <paramref name="style"/> in light or dark.</summary>

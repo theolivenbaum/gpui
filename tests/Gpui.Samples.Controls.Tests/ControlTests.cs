@@ -250,6 +250,33 @@ public class ControlTests
         _ = cx;
     }
 
+    [Theory]
+    [InlineData(Anchor.TopLeft)]
+    [InlineData(Anchor.TopRight)]
+    public void AttachedPopoversHangBelowTheTrigger(Anchor anchor)
+    {
+        int trigger = 0, popover = 0;
+        (TestAppContext cx, TestWindowHandle<Harness> window) = Harness.Open((_, _, _) => Div().SizeFull()
+            .Child(Harness.At(300, 100, 120, Div().WithId("trigger").Relative().WFull().H(Px(30)).OnClick((_, _, _) => trigger++)
+                .Child(Controls.Attached(Div().WithId("popover").W(Px(100)).H(Px(40)).Occlude().OnClick((_, _, _) => popover++), anchor)))));
+        // The trigger's own area stays clickable: the popover isn't laid over it.
+        window.SimulateClick(Harness.P(310, 110));
+        window.SimulateClick(Harness.P(410, 110));
+        Assert.Equal((2, 0), (trigger, popover));
+        // The popover starts 4 px below the trigger's bottom edge, at its left (TopLeft) or right (TopRight) edge.
+        float x = anchor == Anchor.TopLeft ? 305 : 415;
+        float outside = anchor == Anchor.TopLeft ? 415 : 305;
+        window.SimulateClick(Harness.P(x, 132));
+        Assert.Equal(0, popover);
+        window.SimulateClick(Harness.P(x, 136));
+        window.SimulateClick(Harness.P(x, 172));
+        Assert.Equal(2, popover);
+        window.SimulateClick(Harness.P(x, 176));
+        window.SimulateClick(Harness.P(outside, 150));
+        Assert.Equal((2, 2), (trigger, popover));
+        _ = cx;
+    }
+
     [Fact]
     public void StyleAndStateComeFromTheCommandLine()
     {
