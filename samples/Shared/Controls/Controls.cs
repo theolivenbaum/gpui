@@ -37,12 +37,6 @@ public enum ButtonKind : byte
     Toolbar,
 }
 
-public enum Orientation : byte
-{
-    Horizontal,
-    Vertical,
-}
-
 /// <summary>
 /// The shared sample controls, drawn from <see cref="Theme"/> tokens in the macOS or Windows 11 style. Every builder is
 /// stateless: it returns a <see cref="Div"/> for the current frame, and state lives in the view (selected values,
@@ -96,6 +90,22 @@ public static partial class Controls
         theme.IsWindows
             ? [new(theme.FocusRing, new Point<Pixels>(Px(0), Px(0)), Px(0), Px(2), false), .. under ?? []]
             : [new(theme.FocusRing, new Point<Pixels>(Px(0), Px(0)), Px(0), Px(3), false), .. under ?? []];
+
+    /// <summary>
+    /// The keyboard focus ring as an overlay around its parent (make the parent <c>.Relative()</c>): a 3 px accent halo
+    /// on macOS, Fluent's 2 px outer stroke 1 px off the control on Windows. Unlike a shadow, it leaves translucent
+    /// controls' fills alone. <paramref name="radius"/> is the parent's corner radius.
+    /// </summary>
+    public static Div FocusRing(Theme theme, float radius)
+    {
+        float offset = 3, width = theme.IsWindows ? 2 : 3;
+        return Div().Absolute().Top(Px(-offset)).Left(Px(-offset)).Right(Px(-offset)).Bottom(Px(-offset))
+            .Rounded(Px(radius + offset)).BorderW(Px(width)).BorderColor(theme.FocusRing);
+    }
+
+    /// <summary>Adds <see cref="FocusRing"/> to <paramref name="div"/> (made relative) when <paramref name="state"/> is Focused.</summary>
+    public static Div WithFocusRing(this Div div, Theme theme, ControlState state, float radius) =>
+        state == ControlState.Focused ? div.Relative().Child(FocusRing(theme, radius)) : div;
 
     /// <summary>Shows a themed <see cref="Tooltip"/> with <paramref name="text"/> (and a dimmer shortcut) on hover. Needs an id.</summary>
     public static Div WithTooltip(this Div div, Theme theme, string text, string? shortcut = null) =>
@@ -197,10 +207,7 @@ public static partial class Controls
                 .Interactive(state, s => s.Bg(theme.ControlHover),
                     s => s.Bg(theme.ControlPressed).When(win, p => p.TextColor(kind == ButtonKind.Destructive ? theme.Red.Opacity(0.8f) : theme.SecondaryText)));
         }
-        if (state == ControlState.Focused)
-        {
-            button = button.Shadow(FocusShadow(theme, filled ? theme.AccentControlShadow : subtle ? null : theme.ControlShadow));
-        }
+        button = button.WithFocusRing(theme, state, size == ControlSize.Small ? theme.Metrics.SmallRadius : theme.Metrics.ControlRadius);
         if (disabled && !win)
         {
             button = button.Opacity(filled ? 1 : 0.85f);
@@ -261,7 +268,7 @@ public static partial class Controls
             .Interactive(state,
                 s => s.Bg(toggled ? (win ? theme.AccentHover : theme.Accent.Opacity(theme.IsDark ? 0.32f : 0.18f)) : theme.RowHover),
                 s => s.Bg(toggled ? (win ? theme.AccentPressed : theme.Accent.Opacity(0.22f)) : win ? theme.RowHover.Opacity(0.65f) : theme.ControlPressed))
-            .When(state == ControlState.Focused, d => d.Shadow(FocusShadow(theme)))
+            .WithFocusRing(theme, state, size == ControlSize.Small ? theme.Metrics.SmallRadius : theme.Metrics.ControlRadius)
             .Child(Icon(icon, fg, glyph));
         if (tooltip is not null)
         {

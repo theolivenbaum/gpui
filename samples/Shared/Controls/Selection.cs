@@ -64,7 +64,7 @@ public static partial class Controls
                 .When(!disabled && state is ControlState.Normal or ControlState.Focused, d => d
                     .GroupHover(ToggleGroup, s => s.Bg(on ? theme.AccentHover : theme.IsDark ? Theme.FromHex(0xffffff, 0.06f) : Theme.FromHex(0x000000, 0.057f))))
                 .When(state is ControlState.Hovered or ControlState.Pressed, d => d.Bg(on ? theme.AccentHover : theme.RowHover))
-                .When(state == ControlState.Focused, d => d.Shadow(FocusShadow(theme)))
+                .WithFocusRing(theme, state, 10)
                 .Child(knob);
         }
         else
@@ -84,7 +84,7 @@ public static partial class Controls
                 .When(!on, d => d.Shadow([new(Theme.FromHex(0x000000, theme.IsDark ? 0.2f : 0.06f), new Point<Pixels>(Px(0), Px(0)), Px(0), Px(0.5f), false)]))
                 .When(disabled, d => d.Opacity(0.45f))
                 .When(state == ControlState.Pressed, d => d.Bg(on ? theme.AccentPressed : offFill.Opacity(1.4f)))
-                .When(state == ControlState.Focused, d => d.Shadow(FocusShadow(theme)))
+                .WithFocusRing(theme, state, 9)
                 .Child(Div().Size(Px(16)).RoundedFull().Bg(theme.IsDark ? Theme.FromHex(0xe8e8ed) : Hsla.White).Shadow(theme.KnobShadow)
                     .When(state == ControlState.Pressed, d => d.W(Px(19))));
         }
@@ -132,7 +132,7 @@ public static partial class Controls
                 .GroupActive(CheckGroup, s => s.Bg(on ? theme.AccentPressed : theme.ControlPressed)))
             .When(state == ControlState.Hovered, d => d.Bg(on ? theme.AccentHover : win ? theme.RowHover : theme.ControlHover))
             .When(state == ControlState.Pressed, d => d.Bg(on ? theme.AccentPressed : theme.ControlPressed))
-            .When(state == ControlState.Focused, d => d.Shadow(FocusShadow(theme)));
+            .WithFocusRing(theme, state, 4);
         if (check == CheckState.Checked)
         {
             box = box.Child(Icon(Symbol.Check, theme.OnAccent, win ? 14 : 12));
@@ -181,7 +181,7 @@ public static partial class Controls
             .When(!disabled && !selected && state is ControlState.Normal or ControlState.Focused, d => d
                 .GroupHover(CheckGroup, s => s.Bg(win ? theme.RowHover : theme.ControlHover)))
             .When(!selected && state is ControlState.Hovered or ControlState.Pressed, d => d.Bg(win ? theme.RowHover : theme.ControlHover))
-            .When(state == ControlState.Focused, d => d.Shadow(FocusShadow(theme)))
+            .WithFocusRing(theme, state, size / 2)
             .When(selected, d => d.Child(Div().Size(Px(dot)).RoundedFull().Bg(win ? theme.OnAccent : Hsla.White)
                 .When(win && !disabled && state is ControlState.Normal or ControlState.Focused, k => k
                     .GroupHover(CheckGroup, s => s.Size(Px(14)))

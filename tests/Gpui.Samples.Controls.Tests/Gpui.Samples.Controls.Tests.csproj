@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
+    <ProjectReference Include="../../samples/Controls/Controls.csproj" />
+  </ItemGroup>
+</Project>

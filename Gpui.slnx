@@ -16,6 +16,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Gpui.Examples.Tests/Gpui.Examples.Tests.csproj" />
+    <Project Path="tests/Gpui.Samples.Controls.Tests/Gpui.Samples.Controls.Tests.csproj" />
     <Project Path="tests/Gpui.Samples.DatabaseExplorer.Tests/Gpui.Samples.DatabaseExplorer.Tests.csproj" />
     <Project Path="tests/Gpui.Samples.DiskUsage.Tests/Gpui.Samples.DiskUsage.Tests.csproj" />
     <Project Path="tests/Gpui.Samples.FileExplorer.Tests/Gpui.Samples.FileExplorer.Tests.csproj" />
@@ -36,6 +37,7 @@
     <Project Path="benchmarks/Gpui.Benchmarks/Gpui.Benchmarks.csproj" />
   </Folder>
   <Folder Name="/samples/">
+    <Project Path="samples/Controls/Controls.csproj" />
     <Project Path="samples/DatabaseExplorer/DatabaseExplorer.csproj" />
     <Project Path="samples/DiskUsage/DiskUsage.csproj" />
     <Project Path="samples/FileExplorer/FileExplorer.csproj" />

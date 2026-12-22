@@ -3,7 +3,7 @@ namespace Gpui.Samples.Ui;
 public sealed record SheetConfirm : IAction;
 public sealed record SheetCancel : IAction;
 
-public enum MenuItemKind : byte
+public enum MenuEntryKind : byte
 {
     Normal,
     /// <summary>A destructive command, in red.</summary>
@@ -14,7 +14,7 @@ public enum MenuItemKind : byte
 }
 
 /// <summary>One row of <see cref="Controls.Menu"/>.</summary>
-public sealed record MenuItem(string Id, string Label, Action<Window, App>? Action = null)
+public sealed record MenuEntry(string Id, string Label, Action<Window, App>? Action = null)
 {
     public IconSource? Icon { get; init; }
     /// <summary>A shortcut hint shown at the right (already platform-formatted, see <see cref="Controls.Shortcut"/>).</summary>
@@ -22,11 +22,11 @@ public sealed record MenuItem(string Id, string Label, Action<Window, App>? Acti
     public bool Enabled { get; init; } = true;
     /// <summary>Draws a check mark (a toggled option).</summary>
     public bool Checked { get; init; }
-    public MenuItemKind Kind { get; init; }
+    public MenuEntryKind Kind { get; init; }
 
-    public static MenuItem Separator { get; } = new("separator", "") { Kind = MenuItemKind.Separator };
+    public static MenuEntry Separator { get; } = new("separator", "") { Kind = MenuEntryKind.Separator };
 
-    public static MenuItem Header(string label) => new("header", label) { Kind = MenuItemKind.Header };
+    public static MenuEntry Header(string label) => new("header", label) { Kind = MenuEntryKind.Header };
 }
 
 public enum SheetTone : byte
@@ -92,12 +92,12 @@ public static partial class Controls
     /// highlight with the accent; Fluent rows (32 px) with a subtle fill. A click runs the item's action, then
     /// <paramref name="dismiss"/>; a press outside the menu calls <paramref name="dismiss"/> too.
     /// </summary>
-    public static Div Menu(ElementId id, Theme theme, IReadOnlyList<MenuItem> items, Action<Window, App> dismiss, float minWidth = 200,
+    public static Div Menu(ElementId id, Theme theme, IReadOnlyList<MenuEntry> items, Action<Window, App> dismiss, float minWidth = 200,
         int highlighted = -1)
     {
         bool win = theme.IsWindows;
         bool anyIcon = false, anyCheck = false;
-        foreach (MenuItem item in items)
+        foreach (MenuEntry item in items)
         {
             anyIcon |= item.Icon is not null;
             anyCheck |= item.Checked;
@@ -109,22 +109,22 @@ public static partial class Controls
             .OnMouseDownOut((_, w, cx) => dismiss(w, cx));
         for (int i = 0; i < items.Count; i++)
         {
-            MenuItem item = items[i];
+            MenuEntry item = items[i];
             switch (item.Kind)
             {
-                case MenuItemKind.Separator:
+                case MenuEntryKind.Separator:
                     menu = menu.Child(Div().H(Px(1)).Mx(Px(win ? -4 : 6)).My(Px(win ? 2 : 4)).Bg(theme.Separator));
                     continue;
-                case MenuItemKind.Header:
+                case MenuEntryKind.Header:
                     menu = menu.Child(Div().Px(Px(win ? 12 : 8)).Pt(Px(6)).Pb(Px(3)).TextSize(Px(win ? 12 : 11)).FontWeight(FontWeight.Semibold)
                         .TextColor(theme.SecondaryText).Child(item.Label));
                     continue;
-                case MenuItemKind.Normal or MenuItemKind.Destructive:
+                case MenuEntryKind.Normal or MenuEntryKind.Destructive:
                     break;
             }
             bool enabled = item.Enabled && item.Action is not null;
-            Hsla fg = !enabled ? theme.DisabledText : item.Kind == MenuItemKind.Destructive ? theme.Red : theme.Text;
-            Hsla iconColor = !enabled ? theme.DisabledText : item.Kind == MenuItemKind.Destructive ? theme.Red : win ? theme.Text : theme.SecondaryText;
+            Hsla fg = !enabled ? theme.DisabledText : item.Kind == MenuEntryKind.Destructive ? theme.Red : theme.Text;
+            Hsla iconColor = !enabled ? theme.DisabledText : item.Kind == MenuEntryKind.Destructive ? theme.Red : win ? theme.Text : theme.SecondaryText;
             Action<StyleRefinement> hover = win
                 ? s => s.Bg(theme.RowHover)
                 : s => s.Bg(theme.Accent).TextColor(theme.OnAccent);
