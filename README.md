@@ -59,6 +59,7 @@ sealed class Hello : IRender<Hello>
 
   No reflection-based serialization and no runtime code generation, so apps can be trimmed and AOT-compiled.
 - **All 50 GPUI examples** are ported under [`examples/`](examples).
+- **Five sample apps** under [`samples/`](samples) (database explorer, file explorer, disk usage, video editor, paint) in a shared macOS-like style.
 
 ## Faithfulness and performance
 

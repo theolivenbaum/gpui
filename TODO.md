@@ -977,6 +977,21 @@ Last updated: 2026-12-19 (Linux container session).
   ⬜ Accessibility: NSAccessibility elements (an `NSAccessibilityElement` subclass per node under the content view,
   `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
 
+## Samples (`samples/`)
+- ✅ Five apps in a shared macOS-like style (`samples/Shared`: theme tokens, window chrome, launcher, Inter), each
+  ported in part from an MIT Rust GPUI app in `.references/samples`: DatabaseExplorer (cellar; SQLite via
+  Microsoft.Data.Sqlite), FileExplorer (rustyfiles), DiskUsage (disk-usage-analyzer; sunburst + treemap),
+  VideoEditor (Cut; ffmpeg when present, generated media otherwise), Paint (petit-paint). Tests:
+  `tests/Gpui.Samples.*.Tests` (242). Linux validated (headless + X11/Xvfb); Windows/macOS paths (trash, reveal,
+  dialogs) untested.
+- ⬜ Shared controls: each sample has its own Button/Segmented/Slider/TextField copies; move them into
+  `samples/Shared`, plus theme tokens the agents asked for (inactive selection, alternate row, scrim, canvas
+  backdrop, progress track) and a screenshot wait for async work.
+- ⬜ Framework gaps the samples hit: no in-place update of an image's pixels in the atlas (Paint allocates a small
+  `RenderImage` per re-rendered tile); `PathBuilder.StrokeOutline` is internal; the fallback prompt is unthemed;
+  no audio output (VideoEditor previews silently).
+- ⬜ Paint: no unsaved-changes prompt on window close. VideoEditor: no project save/load, no OS file-drop import.
+
 ## Infrastructure
 
 - ⬜ One unreproduced crash: in one full-suite run (machine heavily loaded by parallel agents) the
