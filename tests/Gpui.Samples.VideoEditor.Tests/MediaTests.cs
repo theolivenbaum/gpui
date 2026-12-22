@@ -239,7 +239,7 @@ public class MediaTests
             // Decode a frame back through the same reader the preview uses.
             using var reader = new Ffmpeg.FrameReader(file, 0.05, 30, 32, 18);
             var frame = new VideoFrame(32, 18);
-            Assert.True(await reader.ReadAsync(frame));
+            Assert.True(await reader.ReadAsync(frame, TestContext.Current.CancellationToken));
             Assert.True(frame.Pixels.ToArray().Distinct().Count() > 4);
             // Thumbnails and peaks.
             List<VideoFrame> thumbs = await Ffmpeg.ThumbnailsAsync(file, 0.1, 16, 9);
