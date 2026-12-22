@@ -23,11 +23,16 @@ internal sealed unsafe class Win32Window : IPlatformWindow
     private CursorStyle _cursor = CursorStyle.Arrow;
 
     private readonly bool _isMovable;
+    /// <summary>The app draws the titlebar and caption buttons (<see cref="WindowDecorations.Client"/>).</summary>
+    private readonly bool _clientDecorations;
+    /// <summary>The caption button (HT code) the left button went down on, until it is released.</summary>
+    private int _ncPressed;
 
     public Win32Window(Win32Platform platform, WindowParams options)
     {
         _bounds = options.Bounds;
         _isMovable = options.Options.IsMovable;
+        _clientDecorations = options.Options.WindowDecorations == WindowDecorations.Client;
         uint dpi = User32.GetDpiForSystem();
         _scale = dpi / 96f;
         var rect = new RECT
@@ -46,6 +51,11 @@ internal sealed unsafe class Win32Window : IPlatformWindow
         }
         Win32Platform.Register(Hwnd, this);
         _scale = User32.GetDpiForWindow(Hwnd) / 96f;
+        if (_clientDecorations)
+        {
+            // WM_NCCALCSIZE ran during CreateWindowEx, before the window was registered: recompute the frame now.
+            User32.SetWindowPos(Hwnd, 0, 0, 0, 0, 0, User32.SWP_NOMOVE | User32.SWP_NOSIZE | User32.SWP_NOZORDER | User32.SWP_NOACTIVATE | User32.SWP_FRAMECHANGED);
+        }
         UpdateClientSize();
         if (options.Options.Show)
         {
@@ -94,7 +104,118 @@ internal sealed unsafe class Win32Window : IPlatformWindow
 
     public void Minimize() => User32.ShowWindow(Hwnd, User32.SW_MINIMIZE);
 
-    public void Zoom() => User32.ShowWindow(Hwnd, User32.SW_MAXIMIZE);
+    /// <summary>Maximizes, or restores a maximized window (the maximize/restore caption button).</summary>
+    public void Zoom() => User32.ShowWindow(Hwnd, User32.IsZoomed(Hwnd) ? User32.SW_RESTORE : User32.SW_MAXIMIZE);
+
+    public bool IsMaximized => User32.IsZoomed(Hwnd);
+
+    public Decorations Decorations => _clientDecorations ? Decorations.Client(default) : Decorations.Server;
+
+    /// <summary>The invisible resize border kept around a client-decorated window, in device pixels.</summary>
+    private (int X, int Y) FrameThickness()
+    {
+        uint dpi = User32.GetDpiForWindow(Hwnd);
+        int padding = User32.GetSystemMetricsForDpi(User32.SM_CXPADDEDBORDER, dpi);
+        return (User32.GetSystemMetricsForDpi(User32.SM_CXFRAME, dpi) + padding, User32.GetSystemMetricsForDpi(User32.SM_CYFRAME, dpi) + padding);
+    }
+
+    /// <summary>
+    /// Non-client messages of a client-decorated window: the titlebar is removed (the client area extends to the top
+    /// edge, keeping the side and bottom resize borders), hit testing maps the app's <see cref="WindowControlArea"/>s
+    /// to the caption and its buttons (so snap layouts work), and caption button clicks run here, since a press on
+    /// HTCLOSE etc. never becomes a client mouse message.
+    /// </summary>
+    private bool HandleClientDecorations(uint msg, nuint wParam, nint lParam, out nint result)
+    {
+        result = 0;
+        switch (msg)
+        {
+            case User32.WM_NCCALCSIZE when wParam != 0:
+            {
+                // SAFETY: with wParam TRUE, lParam points at NCCALCSIZE_PARAMS, whose first member is the proposed client RECT.
+                RECT* rect = (RECT*)lParam;
+                (int fx, int fy) = FrameThickness();
+                rect->Left += fx;
+                rect->Right -= fx;
+                rect->Bottom -= fy;
+                if (User32.IsZoomed(Hwnd))
+                {
+                    rect->Top += fy; // a maximized window's frame hangs off the screen
+                }
+                return true;
+            }
+            case User32.WM_NCHITTEST:
+            {
+                nint hit = User32.DefWindowProc(Hwnd, msg, wParam, lParam);
+                if (hit != User32.HTCLIENT)
+                {
+                    result = hit;
+                    return true;
+                }
+                var point = new POINT { X = (short)(lParam & 0xFFFF), Y = (short)((lParam >> 16) & 0xFFFF) };
+                // SAFETY: point is a stack POINT the call converts in place.
+                User32.ScreenToClient(Hwnd, &point);
+                if (!User32.IsZoomed(Hwnd) && point.Y < FrameThickness().Y)
+                {
+                    result = User32.HTTOP;
+                    return true;
+                }
+                // The last frame's control hitboxes; reading them doesn't change app state (Rust's WM_NCHITTEST does the same).
+                MousePosition = new Point<Pixels>(point.X / _scale, point.Y / _scale);
+                result = Callbacks.HitTestWindowControl?.Invoke() switch
+                {
+                    WindowControlArea.Drag => (nint)User32.HTCAPTION,
+                    WindowControlArea.Min => User32.HTMINBUTTON,
+                    WindowControlArea.Max => User32.HTMAXBUTTON,
+                    WindowControlArea.Close => User32.HTCLOSE,
+                    null => User32.HTCLIENT,
+                };
+                return true;
+            }
+            case User32.WM_NCMOUSEMOVE when (int)wParam is User32.HTMINBUTTON or User32.HTMAXBUTTON or User32.HTCLOSE:
+            {
+                // Hovering a caption button: forward the position so the app draws its hover state.
+                var point = new POINT { X = (short)(lParam & 0xFFFF), Y = (short)((lParam >> 16) & 0xFFFF) };
+                // SAFETY: as above.
+                User32.ScreenToClient(Hwnd, &point);
+                MousePosition = new Point<Pixels>(point.X / _scale, point.Y / _scale);
+                var tme = new TRACKMOUSEEVENT { cbSize = (uint)sizeof(TRACKMOUSEEVENT), dwFlags = User32.TME_LEAVE | User32.TME_NONCLIENT, hwndTrack = Hwnd };
+                User32.TrackMouseEvent(&tme);
+                DeferInput(new MouseMoveEvent(MousePosition, null, CurrentModifiers()));
+                return true;
+            }
+            case User32.WM_NCMOUSELEAVE:
+                DeferInput(new MouseExitEvent(MousePosition, null, CurrentModifiers()));
+                return false;
+            case User32.WM_NCLBUTTONDOWN when (int)wParam is User32.HTMINBUTTON or User32.HTMAXBUTTON or User32.HTCLOSE:
+                // Swallowed: DefWindowProc would track and draw classic caption buttons.
+                _ncPressed = (int)wParam;
+                return true;
+            case User32.WM_NCLBUTTONUP when _ncPressed != 0:
+            {
+                int pressed = _ncPressed;
+                _ncPressed = 0;
+                if ((int)wParam == pressed)
+                {
+                    switch (pressed)
+                    {
+                        case User32.HTMINBUTTON:
+                            User32.ShowWindow(Hwnd, User32.SW_MINIMIZE);
+                            break;
+                        case User32.HTMAXBUTTON:
+                            Zoom();
+                            break;
+                        case User32.HTCLOSE:
+                            User32.PostMessage(Hwnd, User32.WM_CLOSE, 0, 0);
+                            break;
+                    }
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
 
     public void ToggleFullscreen()
     {
@@ -218,6 +339,10 @@ internal sealed unsafe class Win32Window : IPlatformWindow
     /// <summary>Called from the window procedure. Records events; never re-enters GPUI.</summary>
     internal bool HandleMessage(uint msg, nuint wParam, nint lParam, out nint result)
     {
+        if (_clientDecorations && HandleClientDecorations(msg, wParam, lParam, out result))
+        {
+            return true;
+        }
         result = 0;
         switch (msg)
         {

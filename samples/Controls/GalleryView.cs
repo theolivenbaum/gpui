@@ -343,7 +343,6 @@ public sealed class GalleryView : IRender<GalleryView>
                 Controls.Button("size-small", theme, "Small", null, size: ControlSize.Small),
                 Controls.Button("size-regular", theme, "Regular", null),
                 Controls.Button("size-large", theme, "Large", null, kind: ButtonKind.Primary, size: ControlSize.Large),
-                Controls.Button("with-icon", theme, "Import", null, Symbol.Import),
                 Controls.Button("with-shortcut", theme, "Find", null, Symbol.Search, shortcut: Controls.Shortcut("Ctrl+F"))))
             .Child(Row(Caption(theme, "Icon"),
                 Controls.IconButton("icon-normal", theme, Symbol.Trash, null, tooltip: "Delete"),

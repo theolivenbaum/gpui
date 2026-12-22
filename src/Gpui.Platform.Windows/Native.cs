@@ -67,7 +67,16 @@ internal static unsafe partial class User32
     public const int CW_USEDEFAULT = unchecked((int)0x80000000), SW_SHOW = 5, SW_MINIMIZE = 6, SW_MAXIMIZE = 3, SW_RESTORE = 9;
     public const uint PM_REMOVE = 1, QS_ALLINPUT = 0x04FF, MWMO_INPUTAVAILABLE = 4, INFINITE = 0xFFFFFFFF;
     public const uint SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
-    public const uint TME_LEAVE = 2;
+    public const uint TME_LEAVE = 2, TME_NONCLIENT = 0x10;
+    public const uint SWP_NOSIZE = 1, SWP_FRAMECHANGED = 0x20;
+
+    // Client-side decorations: the non-client area messages and hit-test codes.
+    public const uint WM_NCCALCSIZE = 0x0083, WM_NCHITTEST = 0x0084, WM_NCMOUSEMOVE = 0x00A0, WM_NCLBUTTONUP = 0x00A2, WM_NCMOUSELEAVE = 0x02A2;
+    public const int HTCLIENT = 1, HTMINBUTTON = 8, HTMAXBUTTON = 9, HTTOP = 12, HTCLOSE = 20;
+    public const int SM_CXFRAME = 32, SM_CYFRAME = 33, SM_CXPADDEDBORDER = 92;
+    [LibraryImport(Lib)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool ScreenToClient(nint hwnd, POINT* point);
+    [LibraryImport(Lib)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsZoomed(nint hwnd);
+    [LibraryImport(Lib)] public static partial int GetSystemMetricsForDpi(int index, uint dpi);
     public const uint CF_UNICODETEXT = 13;
     public static readonly nint DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4;
 }
