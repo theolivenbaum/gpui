@@ -9,7 +9,7 @@
   </PropertyGroup>
   <!-- Every sample compiles the shared theme, launcher and window chrome, and embeds the Inter font (OFL). -->
   <ItemGroup>
-    <Compile Include="$(MSBuildThisFileDirectory)Shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)Shared/**/*.cs" Link="Shared/%(RecursiveDir)%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Shared/Fonts/*.ttf" LogicalName="Fonts/%(Filename)%(Extension)" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Gpui.Platform/Gpui.Platform.csproj" />
     <Using Include="Gpui" />
