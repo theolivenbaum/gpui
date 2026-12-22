@@ -301,4 +301,38 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         RunUntil(platform, () => !platform.Clipboard.IsDragging && drops[^1].Phase == FileDropPhase.Ended,
             describe: () => string.Join(", ", drops.Select(d => d.Phase)));
     }
+
+    private sealed class DropTargetView : IRender<DropTargetView>
+    {
+        public readonly List<string> Dropped = [];
+
+        public IIntoElement Render(Window window, Context<DropTargetView> cx) =>
+            Elements.Div().SizeFull().Child(Elements.Div().Size(Units.Px(150)).OnDrop<ExternalPaths>((paths, _, _) => Dropped.AddRange(paths.Paths)));
+    }
+
+    [Fact]
+    public void DroppedFilesReachAnElementsDropListener()
+    {
+        Require("xdotool");
+        using WaylandPlatform platform = Connect(weston);
+        var app = new App(platform);
+        DropTargetView? view = null;
+        RunUntil(platform,
+            () => platform.Windows.FirstOrDefault() is { CommittedFrames: > 0, IsActive: true },
+            () => app.Updating(() => app.OpenWindow(new WindowOptions(), (_, a) => a.New(() => view = new DropTargetView()))));
+        WaylandWindow window = Assert.Single(platform.Windows);
+        _ = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousemove", "30", "40"]));
+        RunUntil(platform, () => window.IsHovered);
+        _ = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousedown", "1"]));
+        RunUntil(platform, () => platform.LastPointerPressSerial is not null);
+        // A native drag the app didn't start (the kiosk shell has no other client to drag from): to the app it is
+        // files coming from outside, an ExternalPaths drag.
+        Assert.True(window.StartExternalDrag(new ExternalDragPayload.Files(new FileDragPaths([("/tmp/clip.mp4", false)]))));
+        RunUntil(platform, () => app.ActiveDragValue<ExternalPaths>() is not null, describe: () => weston.ReadLog());
+        _ = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mousemove", "60", "70"]));
+        _ = RunUntilCompleted(platform, () => weston.RunToolAsync("xdotool", ["mouseup", "1"]));
+        RunUntil(platform, () => view!.Dropped.Count > 0);
+        Assert.Equal(["/tmp/clip.mp4"], view!.Dropped);
+        RunUntil(platform, () => !platform.Clipboard.IsDragging && !app.HasActiveDrag);
+    }
 }

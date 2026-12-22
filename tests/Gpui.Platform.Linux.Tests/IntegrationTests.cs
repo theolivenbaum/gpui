@@ -164,6 +164,43 @@ public sealed unsafe class DragAndDropTests(XvfbFixture fixture) : IClassFixture
         x.Destroy(source);
     }
 
+    private sealed class DropTargetView : IRender<DropTargetView>
+    {
+        public readonly List<string> Dropped = [];
+
+        public IIntoElement Render(Window window, Context<DropTargetView> cx) =>
+            Div().SizeFull().Child(Div().Size(Px(200)).OnDrop<ExternalPaths>((paths, _, _) => Dropped.AddRange(paths.Paths)));
+    }
+
+    [Fact]
+    public void DroppedFilesReachAnElementsDropListener()
+    {
+        using X11TestApp app = X11TestApp.Start(Server);
+        var window = app.OpenWindow(() => new DropTargetView());
+        window.WaitForFrameAfter(0);
+        using var x = new XClient(Server.Display!);
+        nuint target = window.XWindow;
+        nuint source = x.CreateWindow(0, 0, 1, 1, 0, map: false);
+        nuint xdndSelection = x.Atom("XdndSelection"), uriList = x.Atom("text/uri-list"), copy = x.Atom("XdndActionCopy");
+        Xlib.XSetSelectionOwner(x.Display, xdndSelection, source, 0);
+        x.Sync();
+        const string uris = "file:///tmp/clip.mp4\r\n";
+        x.SendClientMessage(target, target, "XdndEnter", 0, (nint)source, 5 << 24, (nint)uriList);
+        x.SendClientMessage(target, target, "XdndPosition", 0, (nint)source, 0, (40 << 16) | 50, 0, (nint)copy);
+        ServeUntil(x, source, xdndSelection, uris, "XdndStatus");
+        X11TestApp.Poll(() =>
+        {
+            ServeUntil(x, source, xdndSelection, uris, null);
+            return app.Invoke(a => a.ActiveDragValue<ExternalPaths>() is not null);
+        }, "the drop entered as an ExternalPaths drag");
+        x.SendClientMessage(target, target, "XdndDrop", 0, (nint)source, 0, 0);
+        ServeUntil(x, source, xdndSelection, uris, "XdndFinished");
+        X11TestApp.Poll(() => window.Read(v => v.Dropped.Count) > 0, "the element's drop listener ran");
+        Assert.Equal(["/tmp/clip.mp4"], window.Read(v => v.Dropped.ToArray()));
+        Assert.False(app.Invoke(a => a.HasActiveDrag));
+        x.Destroy(source);
+    }
+
     [Fact]
     public void LeavingCancelsTheDrop()
     {

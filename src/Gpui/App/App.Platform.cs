@@ -243,9 +243,6 @@ public sealed partial class App
         return true;
     }
 
-    /// <summary>Whether a native drag started from <paramref name="window"/> was restored there as the active drag.</summary>
-    internal bool HasRestoredPlatformDrag(WindowId window) => _platformDrag is { Suspended: null } drag && drag.Source == window && ActiveDrag is not null;
-
     /// <summary>Hands the active drag to the platform with its external payload, if it has one (Rust's <c>promote_active_drag</c>).</summary>
     internal void PromoteActiveDrag(Window window)
     {
@@ -264,23 +261,38 @@ public sealed partial class App
         window.Refresh();
     }
 
-    /// <summary>The native drag re-entered <paramref name="window"/>: restore it if it started there (Rust's <c>enter_platform_file_drag</c>).</summary>
-    internal void EnterPlatformFileDrag(WindowId window)
+    /// <summary>
+    /// A native file drag entered <paramref name="window"/> (Rust's <c>enter_platform_file_drag</c>): a drag that started
+    /// there is restored; otherwise, unless a drag is already active, the files become the active drag as
+    /// <see cref="ExternalPaths"/>, previewed by nothing.
+    /// </summary>
+    internal void EnterPlatformFileDrag(WindowId window, Point<Pixels> position, IReadOnlyList<string> paths)
     {
         if (_platformDrag is { Suspended: { } drag } platform && platform.Source == window)
         {
             ActiveDrag = drag;
             _platformDrag = (window, null);
         }
+        else if (!HasActiveDrag)
+        {
+            ActiveDrag = new ActiveDrag(new ExternalPaths(paths), static (_, _) => Elements.Empty(), position, null);
+        }
     }
 
-    /// <summary>The restored native drag left <paramref name="window"/> again: suspend it (Rust's <c>exit_platform_file_drag</c>).</summary>
+    /// <summary>
+    /// The native drag left <paramref name="window"/> (Rust's <c>exit_platform_file_drag</c>): the active drag ends here;
+    /// one restored in its source window is suspended again until it comes back.
+    /// </summary>
     internal void ExitPlatformFileDrag(WindowId window)
     {
-        if (HasRestoredPlatformDrag(window))
+        if (ActiveDrag is not { } drag)
         {
-            _platformDrag = (window, ActiveDrag);
-            ActiveDrag = null;
+            return;
+        }
+        ActiveDrag = null;
+        if (_platformDrag is { Suspended: null } platform && platform.Source == window)
+        {
+            _platformDrag = (window, drag);
         }
     }
 

@@ -214,6 +214,19 @@ public sealed record MousePressureEvent(float Pressure, PressureStage Stage, Poi
 
 public sealed record FileDropEvent(Point<Pixels> Position, IReadOnlyList<string> Paths, FileDropPhase Phase) : PlatformInput;
 
+/// <summary>
+/// Files dragged into a window from outside the app, e.g. from the OS file manager (Rust's <c>ExternalPaths</c>). While
+/// such a drag is over a window it is the app's active drag with this value, so <c>Div.OnDrop&lt;ExternalPaths&gt;</c>,
+/// <c>DragOver&lt;ExternalPaths&gt;</c> and <c>OnDragMove&lt;ExternalPaths&gt;</c> see it like an in-app drag.
+/// </summary>
+public sealed class ExternalPaths(IReadOnlyList<string> paths)
+{
+    /// <summary>The dropped paths, in the order the platform offered them.</summary>
+    public IReadOnlyList<string> Paths { get; } = paths;
+
+    public override string ToString() => $"ExternalPaths({string.Join(", ", Paths)})";
+}
+
 public enum FileDropPhase : byte
 {
     Entered,

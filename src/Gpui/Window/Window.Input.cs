@@ -159,16 +159,28 @@ public sealed partial class Window
     }
 
     /// <summary>
-    /// Native drags (Rust's dispatch of <c>FileDropEvent</c>): a drag this window handed to the platform comes back as
-    /// the active drag when it re-enters, its motion and release then act as a mouse drag (so drop listeners see it),
-    /// and its end clears it. Other file drops are dispatched to listeners as they are.
+    /// Native drags (Rust's translation of <c>FileDropEvent</c>s): entering makes the files the active drag
+    /// (<see cref="ExternalPaths"/>, or the app's own drag coming back from the platform), motion and the drop act as a
+    /// left-button mouse move and release, so drop listeners see them like an in-app drag, and leaving or the end of the
+    /// native session clears it. Unlike Rust, the <see cref="FileDropEvent"/> itself is then dispatched in every phase too,
+    /// for listeners that want the raw phases.
     /// </summary>
     private void DispatchFileDrop(FileDropEvent drop)
     {
+        // Rust's Exited and Ended carry no position; the platforms send the last one, so hover stays where the drag was.
+        MousePosition = drop.Position;
         switch (drop.Phase)
         {
             case FileDropPhase.Entered:
-                _app.EnterPlatformFileDrag(Id);
+                _app.EnterPlatformFileDrag(Id, drop.Position, drop.Paths);
+                DispatchMouseEvent(new MouseMoveEvent(drop.Position, MouseButton.Left, Modifiers.None));
+                break;
+            case FileDropPhase.Pending:
+                DispatchMouseEvent(new MouseMoveEvent(drop.Position, MouseButton.Left, Modifiers.None));
+                break;
+            case FileDropPhase.Submit:
+                _app.Activate(true);
+                DispatchMouseEvent(new MouseUpEvent(MouseButton.Left, drop.Position, Modifiers.None, 1));
                 break;
             case FileDropPhase.Exited:
                 _app.ExitPlatformFileDrag(Id);
@@ -178,23 +190,6 @@ public sealed partial class Window
                 _app.EndPlatformDrag(Id);
                 Refresh();
                 break;
-            case FileDropPhase.Pending:
-            case FileDropPhase.Submit:
-                break;
-        }
-        MousePosition = drop.Position;
-        if (_app.HasRestoredPlatformDrag(Id) && drop.Phase is FileDropPhase.Entered or FileDropPhase.Pending or FileDropPhase.Submit)
-        {
-            if (drop.Phase == FileDropPhase.Submit)
-            {
-                _app.Activate(true);
-                DispatchMouseEvent(new MouseUpEvent(MouseButton.Left, drop.Position, Modifiers.None, 1));
-            }
-            else
-            {
-                DispatchMouseEvent(new MouseMoveEvent(drop.Position, MouseButton.Left, Modifiers.None));
-            }
-            return;
         }
         DispatchMouseEvent(drop);
     }
