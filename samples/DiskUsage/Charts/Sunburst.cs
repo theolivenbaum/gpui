@@ -157,6 +157,9 @@ public sealed class SunburstChart : IDisposable
     /// <summary>How many times the geometry was rebuilt (tests check that steady frames reuse it).</summary>
     public int BuildCount { get; private set; }
 
+    /// <summary>How many times the selection outline was stroked (once per selection change).</summary>
+    public int SelectionBuildCount { get; private set; }
+
     /// <summary>Rebuilds the geometry if the zoom root, bounds, tree or palette changed.</summary>
     public void Prepare(FileNode root, Bounds<Pixels> bounds, int version, ChartPalette palette)
     {
@@ -190,27 +193,32 @@ public sealed class SunburstChart : IDisposable
             if (selected != _selectionIndex || _selectionOutline is null)
             {
                 _selectionOutline?.Dispose();
-                _selectionOutline = SegmentPath(segments[selected], 2f, segments[selected]);
+                _selectionOutline = SelectionOutline(segments[selected]);
+                SelectionBuildCount++;
                 _selectionIndex = selected;
             }
             window.PaintPath(_selectionOutline, Background.Solid(selectionColor));
         }
     }
 
-    /// <summary>
-    /// The segment's outline polygon, inset to leave a hairline gap between neighbours; with <paramref name="hole"/>, a
-    /// band of width <paramref name="grow"/> around that segment (even-odd fill), used to outline the selection.
-    /// </summary>
-    private PathBuilder SegmentPath(SunburstSegment s, float grow, SunburstSegment? hole = null)
+    /// <summary>The segment's outline polygon, inset to leave a hairline gap between neighbours.</summary>
+    private PathBuilder SegmentPath(SunburstSegment s, float grow)
     {
         var builder = PathBuilder.Fill();
         AddRing(builder, s, grow);
-        if (hole is { } inner)
-        {
-            AddRing(builder, inner, 0);
-            builder.FillRule = FillRule.EvenOdd;
-        }
         return builder;
+    }
+
+    /// <summary>
+    /// The selection outline: a 2 px stroke with round joins along the segment's edge, 1 px out (so it covers the gap
+    /// and doesn't eat into the segment). Tessellated once into a fill path, since <c>window.PaintPath</c> would
+    /// re-outline a stroke builder every frame.
+    /// </summary>
+    private PathBuilder SelectionOutline(SunburstSegment s)
+    {
+        using PathBuilder stroke = PathBuilder.Stroke(Units.Px(2)).WithStyle(new StrokeOptions(2, LineJoin.Round));
+        AddRing(stroke, s, 1);
+        return stroke.StrokeOutline();
     }
 
     private void AddRing(PathBuilder builder, SunburstSegment s, float grow)

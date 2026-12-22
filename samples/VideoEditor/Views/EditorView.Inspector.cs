@@ -40,9 +40,11 @@ public sealed partial class EditorView
             .Bg(theme.Surface)
             .BorderL1()
             .BorderColor(theme.Separator)
-            .Child(theme.IsWindows ? Pivot(theme, cx) : Div().P(Px(12)).Pb(Px(4)).Child(Controls.Segmented<InspectorTab>("inspector-tabs", theme,
-                [new(InspectorTab.Clip, "Clip"), new(InspectorTab.Canvas, "Canvas")], Tab,
-                (tab, _, app) => cx.Entity.Update(app, (v, c) => v.SetTab(tab, c)), SegmentedWidth.Fill)));
+            .Child(Div()
+                .When(theme.IsWindows, d => d.Flex().ItemsEnd().H(Px(44)).Px(Px(12)).FlexShrink0())
+                .When(!theme.IsWindows, d => d.P(Px(12)).Pb(Px(4)))
+                .Child(Controls.Pivot<InspectorTab>("inspector-tabs", theme, [new(InspectorTab.Clip, "Clip"), new(InspectorTab.Canvas, "Canvas")], Tab,
+                    (tab, _, app) => cx.Entity.Update(app, (v, c) => v.SetTab(tab, c)), theme.IsWindows ? SegmentedWidth.Hug : SegmentedWidth.Fill)));
         Div content = Div()
             .WithId("inspector-content")
             .Flex()
@@ -67,33 +69,6 @@ public sealed partial class EditorView
     {
         Tab = tab;
         cx.Notify();
-    }
-
-    /// <summary>A Fluent Pivot (the header of a TabView-less page): text tabs, the selected one semibold over an accent pill.</summary>
-    private Div Pivot(Theme theme, Context<EditorView> cx)
-    {
-        Div row = Div().WithId("inspector-tabs").Flex().FlexRow().ItemsEnd().Gap(Px(4)).Px(Px(12)).H(Px(44)).FlexShrink0();
-        foreach ((InspectorTab tab, string label) in (ReadOnlySpan<(InspectorTab, string)>)[(InspectorTab.Clip, "Clip"), (InspectorTab.Canvas, "Canvas")])
-        {
-            bool on = Tab == tab;
-            row = row.Child(Div()
-                .WithId(ElementId.Named("pivot", (ulong)tab))
-                .Relative()
-                .Flex()
-                .ItemsCenter()
-                .H(Px(36))
-                .Px(Px(8))
-                .Rounded(Px(theme.Metrics.SmallRadius))
-                .TextSize(Px(theme.Metrics.BodyText))
-                .TextColor(on ? theme.Text : theme.SecondaryText)
-                .When(on, d => d.FontWeight(FontWeight.Semibold))
-                .When(!on, d => d.Interactive(ControlState.Normal, s => s.TextColor(theme.Text), s => s.TextColor(theme.TertiaryText))
-                    .OnClick(cx.Listener<ClickEvent>((v, _, _, c) => v.SetTab(tab, c))))
-                .Child(label)
-                .When(on, d => d.Child(Div().Absolute().Bottom(Px(0)).Left(Px(0)).Right(Px(0)).Flex().JustifyCenter()
-                    .Child(Div().W(Px(16)).H(Px(3)).RoundedFull().Bg(theme.Accent)))));
-        }
-        return row;
     }
 
     private static Div Row(Theme theme, string label, IIntoElement control, string? value = null) =>

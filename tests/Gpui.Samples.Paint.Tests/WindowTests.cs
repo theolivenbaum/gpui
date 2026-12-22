@@ -313,6 +313,19 @@ public class WindowTests
         Assert.False(View(cx, window).SizePopoverOpen);
         _ = state;
     }
+
+    [Fact]
+    public void WindowsCaptionButtonsAreNotTheDragArea()
+    {
+        (TestAppContext cx, TestWindowHandle<PaintWindow> window, _) = Open(style: UiStyle.Windows11);
+        WindowControlArea? At(float x, float y) => window.Window.WindowControlAreaAt(new Point<Pixels>(Px(x), Px(y)));
+        // The File menu button (after the 14 px inset and the 20 px icon) and the empty caption.
+        Assert.Null(At(70, 24));
+        Assert.Equal(WindowControlArea.Drag, At(700, 24));
+        Assert.Equal(WindowControlArea.Close, At(1100 - 23, 16));
+        window.SimulateClick(new Point<Pixels>(Px(70), Px(24)));
+        Assert.Equal(PaintMenu.File, View(cx, window).OpenMenu);
+    }
 }
 
 internal static class Let_

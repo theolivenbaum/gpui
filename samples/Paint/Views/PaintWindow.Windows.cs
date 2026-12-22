@@ -26,50 +26,26 @@ public sealed partial class PaintWindow
 
     private Div CaptionRow(Window window, Theme theme)
     {
-        bool active = window.IsActive;
         Div MenuButton(PaintMenu menu, string label) =>
             WithMenu(Controls.Button($"menu-{menu}", theme, label, (_, _, a) => Update(a, (v, c) => v.ToggleMenu(menu, c)), kind: ButtonKind.Toolbar,
-                state: OpenMenu == menu ? ControlState.Pressed : ControlState.Normal).Px(Px(10)).Occlude(), menu, theme);
+                state: OpenMenu == menu ? ControlState.Pressed : ControlState.Normal).Px(Px(10)), menu, theme);
         Div Quick(string id, IconSource icon, Action<ClickEvent, Window, App> onClick, bool enabled, string tooltip) =>
-            Controls.IconButton(id, theme, icon, onClick, state: Enabled(enabled), tooltip: tooltip).Occlude();
+            Controls.IconButton(id, theme, icon, onClick, state: Enabled(enabled), tooltip: tooltip);
 
-        Div title = Div()
-            .Ml(Px(16))
-            .MinW0()
-            .Truncate()
-            .TextSize(Px(12))
-            .TextColor(active ? theme.Text : theme.TertiaryText)
-            .Child($"{(State.IsModified ? "*" : "")}{Path.GetFileNameWithoutExtension(State.DocumentName)} - Paint");
-
-        return Div()
-            .WithId("titlebar")
-            .WindowControlArea(WindowControlArea.Drag)
-            .OnMouseDown(MouseButton.Left, (e, w, _) =>
-            {
-                if (e.ClickCount == 2)
-                {
-                    w.Zoom();
-                }
-            })
+        // The shared caption bar keeps these buttons out of the window's drag area.
+        Div commands = Div()
             .Flex()
             .FlexRow()
             .ItemsCenter()
-            .H(Px(CaptionHeight))
-            .WFull()
-            .FlexShrink0()
-            .Pl(Px(14))
-            .Child(Div().Flex().ItemsCenter().JustifyCenter().Size(Px(20)).Mr(Px(10)).FlexShrink0()
-                .Child(Controls.Icon(Symbol.Palette, active ? theme.Accent : theme.TertiaryText, 20)))
             .Child(MenuButton(PaintMenu.File, "File"))
             .Child(MenuButton(PaintMenu.Edit, "Edit"))
             .Child(MenuButton(PaintMenu.View, "View"))
             .Child(Controls.Separator(theme, Gpui.Orientation.Vertical, 20).Mx(Px(8)))
             .Child(Quick("save", Icons.Floppy, On((v, w, c) => v.Save(false, w, c)), true, $"Save ({Controls.Shortcut("Ctrl+S")})"))
             .Child(Quick("undo", Symbol.Undo, On((v, w, c) => v.UndoStep(w, c)), State.CanUndo, $"{UndoTooltip} ({Controls.Shortcut("Ctrl+Z")})"))
-            .Child(Quick("redo", Symbol.Redo, On((v, w, c) => v.RedoStep(w, c)), State.CanRedo, $"{RedoTooltip} ({Controls.Shortcut("Ctrl+Y")})"))
-            .Child(title)
-            .Child(Div().Flex1())
-            .Child(WindowChrome.CaptionButtons(window, theme).SelfStart());
+            .Child(Quick("redo", Symbol.Redo, On((v, w, c) => v.RedoStep(w, c)), State.CanRedo, $"{RedoTooltip} ({Controls.Shortcut("Ctrl+Y")})"));
+        return WindowChrome.CaptionBar(window, theme, $"{(State.IsModified ? "*" : "")}{Path.GetFileNameWithoutExtension(State.DocumentName)} - Paint",
+            Symbol.Palette, leading: commands, height: CaptionHeight);
     }
 
     // ---- Command bar -----------------------------------------------------------------------------------

@@ -59,8 +59,7 @@ public sealed partial class PaintWindow
     private void OnHexChanged(Entity<TextField> field, Window window, Context<PaintWindow> cx)
     {
         string text = field.Read(cx.App).Content;
-        KeepOnly(field, text, c => char.IsAsciiHexDigit(c) || c == '#', 9, cx.App);
-        if (PaintColor.TryParseHex(field.Read(cx.App).Content, out PaintColor color) && PickerSlot is { } slot)
+        if (PaintColor.TryParseHex(text, out PaintColor color) && PickerSlot is { } slot)
         {
             _hsv = color.ToHsv();
             PickColor(slot, color with { A = 255 }, window, cx);

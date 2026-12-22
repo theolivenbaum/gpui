@@ -29,6 +29,20 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
         WidthField = TextField.Create(cx.App);
         HeightField = TextField.Create(cx.App);
         HexField = TextField.Create(cx.App);
+        TextInput.Update(cx.App, (f, _) => f.MaxLength = MaxTextLength);
+        foreach (Entity<TextField> sizeField in (ReadOnlySpan<Entity<TextField>>)[WidthField, HeightField])
+        {
+            sizeField.Update(cx.App, (f, _) =>
+            {
+                f.CharacterFilter = TextField.Digits;
+                f.MaxLength = 4;
+            });
+        }
+        HexField.Update(cx.App, (f, _) =>
+        {
+            f.CharacterFilter = TextField.HexColor;
+            f.MaxLength = 9;
+        });
         _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldChanged>(HexField, window, (v, field, _, w, c) => v.OnHexChanged(field, w, c)));
         _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldSubmitted>(HexField, window, (v, field, _, w, c) =>
         {
@@ -38,11 +52,7 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
         _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldCancelled>(HexField, window, (v, _, _, w, c) => v.ClosePicker(w, c)));
         _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldChanged>(TextInput, window, (v, field, e, w, c) =>
         {
-            if (e.Text.Length > MaxTextLength)
-            {
-                field.Update(c.App, (f, fc) => f.SetText(e.Text[..MaxTextLength], fc));
-            }
-            v.State.SetText(field.Read(c.App).Content);
+            v.State.SetText(e.Text);
             c.Notify();
         }));
         _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldSubmitted>(TextInput, window, (v, _, _, w, c) =>
@@ -59,7 +69,6 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
         }));
         foreach (Entity<TextField> sizeField in (ReadOnlySpan<Entity<TextField>>)[WidthField, HeightField])
         {
-            _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldChanged>(sizeField, window, (_, field, e, _, c) => KeepOnly(field, e.Text, char.IsAsciiDigit, 4, c.App)));
             _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldSubmitted>(sizeField, window, (v, _, _, w, c) => v.ApplyCanvasSize(w, c)));
             _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldCancelled>(sizeField, window, (v, _, _, w, c) =>
             {
@@ -80,16 +89,6 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
     }
 
     private const int MaxTextLength = 120;
-
-    /// <summary>Drops characters a numeric or hex field doesn't take (the shared field accepts any text).</summary>
-    private static void KeepOnly(Entity<TextField> field, string text, Func<char, bool> accepts, int maxLength, App app)
-    {
-        string kept = new([.. text.Where(accepts).Take(maxLength)]);
-        if (kept != text)
-        {
-            field.Update(app, (f, fc) => f.SetText(kept, fc));
-        }
-    }
 
     public PaintState State { get; }
 

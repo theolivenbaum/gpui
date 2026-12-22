@@ -424,39 +424,19 @@ public sealed partial class PaintWindow
                     Deferred(Anchored().WithAnchor(Anchor.BottomLeft).SnapToWindowWithMargin(Edges<Pixels>.All(Px(8))).Child(ColorPickerPopover(theme, PickerSlot!.Value, cx))))));
     }
 
-    /// <summary>A color well: the color in a hairline frame, ringed with the accent while its picker is open.</summary>
+    /// <summary>A color well: a flat shared swatch, ringed with the accent while its picker is open.</summary>
     private Div ColorWell(string id, Theme theme, PaintColor color, ColorSlot slot, float size, SwatchShape shape)
     {
-        float radius = shape == SwatchShape.Circle ? size / 2 : theme.Metrics.SmallRadius;
-        bool editing = PickerSlot == slot;
         string name = theme.IsWindows ? (slot == ColorSlot.Primary ? "Color 1" : "Color 2") : slot == ColorSlot.Primary ? "Primary color" : "Secondary color";
-        return Div()
-            .WithId(id)
-            .Size(Px(size))
-            .FlexShrink0()
-            .Rounded(Px(radius))
-            .Bg(color.ToHsla())
-            .Border1()
-            .BorderColor(editing ? theme.Accent : theme.IsDark ? Theme.FromHex(0xffffff, 0.25f) : Theme.FromHex(0x000000, 0.18f))
-            .Shadow(editing ? Controls.FocusShadow(theme) : theme.ControlShadow)
-            .OnClick((_, w, a) => Update(a, (v, c) => v.OpenColorPicker(slot, w, c)))
-            .WithTooltip(theme, $"{name} {color.Hex}", "Click to edit · X swaps");
+        return Controls.Swatch(id, theme, color.ToHsla(), PickerSlot == slot, (_, w, a) => Update(a, (v, c) => v.OpenColorPicker(slot, w, c)),
+            shape, size, SwatchStyle.Flat, tooltip: $"{name} {color.Hex}", tooltipDetail: "Click to edit · X swaps");
     }
 
-    /// <summary>A palette color: left-click picks the primary color, right-click the secondary.</summary>
+    /// <summary>A palette color: a click picks the primary color, a right-click the secondary.</summary>
     private Div PaletteSwatch(string id, Theme theme, PaintColor color, float size, SwatchShape shape) =>
-        Div()
-            .WithId(id)
-            .Size(Px(size))
-            .FlexShrink0()
-            .Rounded(Px(shape == SwatchShape.Circle ? size / 2 : 3))
-            .Bg(color.ToHsla())
-            .Border1()
-            .BorderColor(theme.IsDark ? Theme.FromHex(0xffffff, 0.18f) : Theme.FromHex(0x000000, 0.14f))
-            .Hover(s => s.BorderColor(theme.Text.Opacity(0.6f)))
-            .OnMouseDown(MouseButton.Left, (_, w, a) => Update(a, (v, c) => v.PickColor(ColorSlot.Primary, color, w, c)))
-            .OnMouseDown(MouseButton.Right, (_, w, a) => Update(a, (v, c) => v.PickColor(ColorSlot.Secondary, color, w, c)))
-            .WithTooltip(theme, color.Hex, "Right-click: secondary");
+        Controls.Swatch(id, theme, color.ToHsla(), false, (_, w, a) => Update(a, (v, c) => v.PickColor(ColorSlot.Primary, color, w, c)),
+            shape, size, SwatchStyle.Flat, (w, a) => Update(a, (v, c) => v.PickColor(ColorSlot.Secondary, color, w, c)),
+            tooltip: color.Hex, tooltipDetail: "Right-click: secondary");
 
     private static Div EmptySwatch(Theme theme, float size, SwatchShape shape) =>
         Div().Size(Px(size)).FlexShrink0().Rounded(Px(shape == SwatchShape.Circle ? size / 2 : 3)).Border1().BorderColor(theme.Separator).BorderDashed();

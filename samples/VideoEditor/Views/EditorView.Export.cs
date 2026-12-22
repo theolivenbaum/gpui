@@ -134,10 +134,6 @@ public sealed partial class EditorView
             .Flex()
             .FlexCol()
             .Gap(Px(win ? 16 : 14))
-            .Child(Div().Flex().FlexCol().Gap(Px(win ? 4 : 2))
-                .Child(Div().TextSize(Px(win ? theme.Metrics.SubtitleText : theme.Metrics.HeadlineText)).FontWeight(FontWeight.Semibold).Child("Export"))
-                .Child(Div().TextSize(Px(win ? theme.Metrics.BodyText : 12)).TextColor(theme.SecondaryText)
-                    .Child($"{DocumentName} · {Timecode.Format(Project.Duration, Project.FrameRate)} · {frames} frames at {Project.FrameRate:0} fps")))
             .Child(SheetRow(theme, "Format", Controls.Segmented<ExportFormat>("export-format", theme,
                 [new(ExportFormat.Mp4, "MP4 video", Enabled: ffmpeg), new(ExportFormat.PngSequence, "PNG sequence")], sheet.Format,
                 (format, _, app) => cx.Entity.Update(app, (v, c) =>
@@ -174,7 +170,7 @@ public sealed partial class EditorView
                 .Child(Div().TextSize(Px(theme.Metrics.CaptionText)).TextColor(color).Truncate().Child(text)));
         }
 
-        List<Div> buttons = [];
+        List<Div?> buttons = [];
         if (sheet.Result is { Succeeded: true } done)
         {
             buttons.Add(Controls.Button("export-reveal", theme, "Show in Folder", cx.Listener<ClickEvent>((_, _, _, c) => c.App.RevealPath(done.OutputPath))));
@@ -188,72 +184,24 @@ public sealed partial class EditorView
         }
         if (win)
         {
-            // Fluent ContentDialog order: the primary button first, the buttons sharing the footer's width.
+            // Fluent ContentDialog order: the primary button first.
             buttons.Reverse();
         }
-        Div row = Div().Flex().FlexRow().Gap(Px(8)).When(!win, d => d.JustifyEnd());
-        foreach (Div button in buttons)
+        Action<Window, App> confirm = (_, app) => cx.Entity.Update(app, (v, c) =>
         {
-            row = row.Child(win ? button.Flex1() : button);
-        }
-
-        Div card = win
-            ? Div()
-                .WithId("export-sheet")
-                .Flex()
-                .FlexCol()
-                .W(Px(500))
-                .Rounded(Px(theme.Metrics.CardRadius))
-                .Bg(theme.Popover)
-                .Border1()
-                .BorderColor(theme.IsDark ? Theme.FromHex(0xffffff, 0.08f) : Theme.FromHex(0x000000, 0.06f))
-                .Shadow(theme.DialogShadow)
-                .OverflowHidden()
-                .Child(Div().P(Px(24)).Child(body))
-                .Child(Div().P(Px(24)).BorderT1().BorderColor(theme.Separator).Bg(theme.WindowBackground).Child(row))
-            : Div()
-                .WithId("export-sheet")
-                .Flex()
-                .FlexCol()
-                .Gap(Px(16))
-                .W(Px(480))
-                .P(Px(20))
-                .Rounded(Px(theme.Metrics.CardRadius + 2))
-                .Bg(theme.Popover)
-                .Border1()
-                .BorderColor(theme.Separator)
-                .Shadow(theme.DialogShadow)
-                .Child(body)
-                .Child(row);
-        return Deferred(Div()
-            .WithId("export-backdrop")
-            .KeyContext(Controls.SheetContext)
-            .TrackFocus(SheetFocus)
-            .Absolute()
-            .Inset(Px(0))
-            .Flex()
-            .FlexCol()
-            .ItemsCenter()
-            .When(win, d => d.JustifyCenter())
-            .When(!win, d => d.Pt(Px(theme.Metrics.ToolbarHeight + 12)))
-            .Bg(theme.Scrim)
-            .Occlude()
-            .FontFamily(theme.Font)
-            .TextSize(Px(theme.Metrics.BodyText))
-            .TextColor(theme.Text)
-            .OnAction(cx.Listener<SheetConfirm>((v, _, _, c) =>
+            if (v.Export is { Result: { Succeeded: true } })
             {
-                if (v.Export is { Result: { Succeeded: true } })
-                {
-                    v.CloseExport(c);
-                }
-                else
-                {
-                    v.StartExport(c);
-                }
-            }))
-            .OnAction(cx.Listener<SheetCancel>((v, _, _, c) => v.CancelExport(c)))
-            .Child(card)).WithPriority(2);
+                v.CloseExport(c);
+            }
+            else
+            {
+                v.StartExport(c);
+            }
+        });
+        return Deferred(Controls.Dialog("export-sheet", theme, SheetFocus, "Export",
+                $"{DocumentName} · {Timecode.Format(Project.Duration, Project.FrameRate)} · {frames} frames at {Project.FrameRate:0} fps", null,
+                buttons, confirm, (_, app) => cx.Entity.Update(app, (v, c) => v.CancelExport(c)), body, width: win ? 500 : 480, layout: DialogLayout.Form))
+            .WithPriority(2);
     }
 
     /// <summary>Cancels a running export, else closes the sheet.</summary>

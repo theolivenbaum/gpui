@@ -102,6 +102,48 @@ public class ChartTests
         }
     }
 
+    private sealed class ChartHost(Action<Window> paint) : IRender<ChartHost>
+    {
+        public IIntoElement Render(Window window, Context<ChartHost> cx) => Elements.Div().SizeFull().Child(Elements.Canvas((_, w, _) => paint(w)).SizeFull());
+    }
+
+    [Fact]
+    public void TheSelectionOutlineIsAStrokeBuiltOnceAndPaintedWithoutAllocating()
+    {
+        FileNode root = Demo(out _, out TempTree tree);
+        using (tree)
+        {
+            using var sunburst = new SunburstChart();
+            sunburst.Prepare(root, s_bounds, 0, ChartPalette.Light);
+            int selected = sunburst.Layout.IndexOf(root.Children[0]);
+            Assert.True(selected >= 0);
+            int frame = 0;
+            long allocated = 0;
+            var cx = new TestAppContext(0);
+            TestWindowHandle<ChartHost> window = cx.OpenWindow((_, app) => app.New(() => new ChartHost(w =>
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                sunburst.Paint(w, ChartPalette.Light, -1, selected, Hsla.Black);
+                if (frame++ >= 2)
+                {
+                    allocated += GC.GetAllocatedBytesForCurrentThread() - before;
+                }
+            })), new Size<Pixels>(Px(1000), Px(700)));
+            cx.RunUntilParked();
+            window.DrawIfDirty();
+            // One path per segment plus the outline.
+            Assert.Equal(sunburst.Layout.Segments.Count + 1, window.Scene.Paths.Count);
+            for (int i = 0; i < 6; i++)
+            {
+                window.Refresh();
+                window.DrawIfDirty();
+            }
+            Assert.True(frame >= 7, $"{frame} frames");
+            Assert.Equal(0, allocated);
+            Assert.Equal(1, sunburst.SelectionBuildCount);
+        }
+    }
+
     [Fact]
     public void ChartsReuseGeometryUntilTheViewChanges()
     {

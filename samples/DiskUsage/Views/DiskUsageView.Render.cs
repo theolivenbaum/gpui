@@ -203,21 +203,13 @@ public sealed partial class DiskUsageView
         double fraction = node.FractionOfParent;
         bool isRoot = node.Parent is null;
 
-        Div disclosure = Div()
-            .WithId(ElementId.Named("disclosure", (ulong)index))
-            .Flex()
-            .ItemsCenter()
-            .JustifyCenter()
-            .Size(Px(16))
-            .FlexShrink0()
-            .When(expandable && !isRoot, d => d
-                .Child(Controls.Icon(expanded ? Symbol.ChevronDown : Symbol.ChevronRight, secondary, 10))
-                .OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, _, w, c) =>
-                {
-                    w.StopPropagation();
-                    v.List.Toggle(node);
-                    c.Notify();
-                })));
+        Div disclosure = Controls.Disclosure(ElementId.Named("disclosure", (ulong)index), theme,
+            !expandable || isRoot ? TreeExpansion.Leaf : expanded ? TreeExpansion.Expanded : TreeExpansion.Collapsed,
+            (_, app) => cx.Entity.Update(app, (v, c) =>
+            {
+                v.List.Toggle(node);
+                c.Notify();
+            }), secondary);
 
         Div bar = Div()
             .Flex()

@@ -82,42 +82,16 @@ public sealed partial class ExplorerView
     };
 
     /// <summary>
-    /// A Fluent NavigationView tree item: <see cref="Controls.NavItem"/>'s look (36 px, subtle selection fill with the
-    /// accent pill) plus what File Explorer's pane adds: colored folder icons, indentation, an expander chevron, and
-    /// drop targets.
+    /// A navigation pane item: a shared <see cref="Controls.TreeRow"/> (File Explorer's colored folder icons, indentation,
+    /// the expander chevron, the pin on hover) that is also a drop target.
     /// </summary>
     private Div NavPlace(string id, Theme theme, IconSource icon, Hsla iconColor, string label, bool selected, Action<ClickEvent, Window, App>? onClick,
         int depth, IIntoElement? trailing, string? dropFolder, Context<ExplorerView> cx, bool? expanded = null)
     {
-        Div item = Div()
-            .WithId(id)
-            .Group(id)
-            .Relative()
-            .Flex()
-            .FlexRow()
-            .ItemsCenter()
-            .Gap(Px(10))
-            .H(Px(theme.Metrics.NavItemHeight - 4))
-            .Pl(Px(8 + (depth * 20)))
-            .Pr(Px(10))
-            .Rounded(Px(theme.Metrics.SmallRadius))
-            .TextColor(theme.Text)
-            .WhitespaceNowrap()
-            .When(selected, d => d.Bg(theme.Selection))
-            .Interactive(ControlState.Normal, s => s.Bg(selected ? theme.RowHover.WithAlpha(theme.RowHover.A + (theme.Selection.A * 0.5f)) : theme.RowHover),
-                s => s.Bg(theme.RowHover.Opacity(0.7f)));
-        if (selected)
-        {
-            item = item.Child(Controls.SelectionPill(theme));
-        }
-        item = item
-            .Child(Div().W(Px(12)).Flex().JustifyCenter().FlexShrink0().When(expanded is not null, d => d.Child(Controls.Icon(expanded == true ? Symbol.ChevronDown : Symbol.ChevronRight, theme.SecondaryText, 10))))
-            .Child(Controls.Icon(icon, iconColor, 16))
-            .Child(Div().Flex1().MinW0().Truncate().Child(label));
-        if (trailing is not null)
-        {
-            item = item.Child(Div().Opacity(0).GroupHover(id, s => s.Opacity(1)).Child(trailing));
-        }
+        Div item = Controls.TreeRow(id, theme, selected ? RowSelection.Selected : RowSelection.None, depth, icon, label,
+            expanded switch { null => TreeExpansion.Leaf, true => TreeExpansion.Expanded, false => TreeExpansion.Collapsed },
+            iconColor: iconColor, trailing: trailing, trailingVisibility: TrailingVisibility.OnHover,
+            height: theme.Metrics.NavItemHeight - 4, indent: 20);
         if (onClick is not null)
         {
             item = item.OnClick(onClick);
@@ -870,38 +844,16 @@ public sealed partial class ExplorerView
             return Controls.ContextMenu(menu.Position, Controls.Menu("context-menu", theme, entries, dismiss, minWidth: win ? 240 : 220));
         }
         // Windows 11's context menu: the common commands as an icon row above the list.
-        Div Command(string id, IconSource icon, string tooltip, bool enabled, Action<ExplorerView, Window, Context<ExplorerView>> action)
+        MenuEntry Take(string id)
         {
-            Action<Window, App> run = Do(cx, action);
-            return Probe(Controls.IconButton(id, theme, icon, (_, w, app) => run(w, app), state: enabled ? ControlState.Normal : ControlState.Disabled, tooltip: tooltip), id);
+            MenuEntry entry = entries.Find(e => e.Id == id)!;
+            entries.Remove(entry);
+            return entry;
         }
-        Div icons = Div()
-            .Flex()
-            .FlexRow()
-            .ItemsCenter()
-            .JustifyBetween()
-            .Px(Px(4))
-            .Pb(Px(4))
-            .Child(Command("context-cut", Icons.Cut, "Cut", true, (v, _, c) => v.PutSelectionOnClipboard(TransferKind.Move, c)))
-            .Child(Command("context-copy", Symbol.Copy, "Copy", true, (v, _, c) => v.PutSelectionOnClipboard(TransferKind.Copy, c)))
-            .Child(Command("context-rename", Symbol.Pencil, "Rename", single, (v, w, c) => v.StartRename(w, c)))
-            .Child(Command("context-share", Icons.Share, "Share", true, (v, _, c) => v.CopySelectedPaths(c)))
-            .Child(Command("context-delete", Symbol.Trash, "Delete", true, (v, _, c) => v.TrashSelection(c)));
-        entries.RemoveAll(e => e.Id is "menu-cut" or "menu-copy" or "menu-rename" or "menu-trash");
-        // The list keeps its rows but sits inside the outer flyout, which owns the dismissal.
-        Div list = Controls.Menu("context-menu", theme, entries, (_, _) => { }, minWidth: 260)
-            .Bg(Hsla.TransparentBlack)
-            .BorderW(Px(0))
-            .Shadow([])
-            .P(Px(0));
-        Div flyout = Controls.Popover(theme)
-            .WithId("context-flyout")
-            .P(Px(4))
-            .OnMouseDownOut((_, w, app) => dismiss(w, app))
-            .Child(icons)
-            .Child(Div().H(Px(1)).Mx(Px(-4)).Mb(Px(2)).Bg(theme.Separator))
-            .Child(list);
-        return Controls.ContextMenu(menu.Position, flyout);
+        MenuEntry cut = Take("menu-cut"), copy = Take("menu-copy") with { Label = "Copy" }, rename = Take("menu-rename"), trash = Take("menu-trash") with { Shortcut = null };
+        Div icons = Controls.MenuIconRow("context-icons", theme,
+            [cut, copy, rename, new MenuEntry("menu-share", "Share", Do(cx, (v, _, c) => v.CopySelectedPaths(c))) { Icon = Icons.Share }, trash], dismiss);
+        return Controls.ContextMenu(menu.Position, Controls.Menu("context-menu", theme, entries, dismiss, minWidth: 260, header: icons));
     }
 
     /// <summary>"Replace or keep both?" — asked when pasted or dropped items meet names already at the destination.</summary>
@@ -916,18 +868,13 @@ public sealed partial class ExplorerView
             ? $"Do you want to replace it with the one you're {verb}, or keep both?"
             : $"Do you want to replace them with the ones you're {verb}, keep both, or skip them?";
         Action<Window, App> Answer(ConflictChoice? choice) => (w, app) => cx.WeakEntity.Update(app, (v, c) => v.ResolveConflict(choice, w, c));
-        Div keepBoth = Controls.Button("keep-both", theme, "Keep Both", (_, w, app) => Answer(ConflictChoice.KeepBoth)(w, app), kind: ButtonKind.Primary, size: ControlSize.Large).Flex1();
-        Div replace = Controls.Button("replace", theme, "Replace", (_, w, app) => Answer(ConflictChoice.Replace)(w, app), size: ControlSize.Large).Flex1();
-        Div skip = Controls.Button("skip", theme, "Skip", (_, w, app) => Answer(ConflictChoice.Skip)(w, app), size: ControlSize.Large).Flex1();
-        Div stop = Controls.Button("stop", theme, theme.IsWindows ? "Cancel" : "Stop", (_, w, app) => Answer(null)(w, app), size: ControlSize.Large).Flex1();
-        keepBoth = Probe(keepBoth, "conflict-keep-both");
-        replace = Probe(replace, "conflict-replace");
-        skip = Probe(skip, "conflict-skip");
-        stop = Probe(stop, "conflict-stop");
-        // A ContentDialog's buttons sit side by side; a macOS alert with more than two stacks them, the default on top.
-        IReadOnlyList<Div?> buttons = theme.IsWindows
-            ? [keepBoth, replace, skip, stop]
-            : [Div().Flex().FlexCol().Gap(Px(8)).Flex1().Child(keepBoth.WFull()).Child(replace.WFull()).Child(skip.WFull()).Child(stop.WFull())];
+        Div keepBoth = Probe(Controls.Button("keep-both", theme, "Keep Both", (_, w, app) => Answer(ConflictChoice.KeepBoth)(w, app), kind: ButtonKind.Primary, size: ControlSize.Large), "conflict-keep-both");
+        Div replace = Probe(Controls.Button("replace", theme, "Replace", (_, w, app) => Answer(ConflictChoice.Replace)(w, app), size: ControlSize.Large), "conflict-replace");
+        Div skip = Probe(Controls.Button("skip", theme, "Skip", (_, w, app) => Answer(ConflictChoice.Skip)(w, app), size: ControlSize.Large), "conflict-skip");
+        Div stop = Probe(Controls.Button("stop", theme, theme.IsWindows ? "Cancel" : "Stop", (_, w, app) => Answer(null)(w, app), size: ControlSize.Large), "conflict-stop");
+        // A ContentDialog's buttons sit side by side, the primary first; a macOS alert with more than two stacks them,
+        // the default on top (Dialog reverses the macOS reading order, whose default is last).
+        IReadOnlyList<Div?> buttons = theme.IsWindows ? [keepBoth, replace, skip, stop] : [stop, skip, replace, keepBoth];
         return Deferred(Controls.Dialog("conflict", theme, DialogFocus, title, message, Symbol.Copy, buttons,
             Answer(ConflictChoice.KeepBoth), Answer(null))).WithPriority(2);
     }
