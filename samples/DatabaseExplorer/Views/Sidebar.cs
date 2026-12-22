@@ -80,9 +80,9 @@ public static class Sidebar
         {
             foreach (SchemaIndex index in schema.Indexes)
             {
-                list = list.Child(Row(ElementId.Named("index:" + index.Name, 0), 1, theme, false, Icons.Index, theme.SecondaryText, index.Name,
-                    index.Table + (index.IsUnique ? " · unique" : ""), null, FontWeight.Normal)
-                    .Tooltip((w, app) => Tooltip(Theme.For(w), $"{index.Name} ON {index.Table} ({string.Join(", ", index.Columns)})")));
+                list = list.Child(Row(ElementId.Named("index:" + index.Name, 0), 0, theme, false, Icons.Index, theme.SecondaryText, index.Name,
+                    index.IsUnique ? "unique" : null, null, FontWeight.Normal)
+                    .Tooltip((w, app) => Tooltip(Theme.For(w), $"{(index.IsUnique ? "UNIQUE " : "")}INDEX {index.Name} ON {index.Table} ({string.Join(", ", index.Columns)})")));
             }
         }
         return root.Child(list);

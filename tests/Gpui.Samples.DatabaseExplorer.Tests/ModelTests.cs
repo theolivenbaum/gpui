@@ -220,6 +220,8 @@ public class QueryHistoryTests
         history.Add(Entry("  SELECT 1\n"));
         Assert.Equal(["  SELECT 1\n", "SELECT 2"], history.Entries.Select(e => e.Sql));
         Assert.Equal("SELECT 1", history.Entries[0].Summary);
+        Assert.Equal("SELECT a, 'x  y' FROM t;", QueryHistoryEntry.Summarize("-- note\nSELECT a,\n  'x  y' /* c */ FROM t;"));
+        Assert.Equal("-- only", QueryHistoryEntry.Summarize("-- only\n"));
     }
 
     [Fact]

@@ -24,19 +24,15 @@ internal static class HistoryPanel
                 .Child(Div().TextColor(theme.SecondaryText).Child("Queries you run appear here."));
         }
         Font mono = EditorFonts.Get(cx.App).Mono;
-        IReadOnlyList<QueryHistoryEntry> entries = view.History.Entries;
         WeakEntity<ExplorerView> self = cx.WeakEntity;
-        return Elements.UniformList("history", entries.Count, (range, window, app) =>
-            {
-                List<IIntoElement> rows = new(range.End.Value - range.Start.Value);
-                for (int i = range.Start.Value; i < range.End.Value && i < entries.Count; i++)
-                {
-                    rows.Add(Row(i, entries[i], mono, theme, self));
-                }
-                return rows;
-            })
-            .SizeFull()
-            .Py(Px(4));
+        // At most QueryHistory.Capacity rows: a plain scrolling list is enough.
+        Div list = Div().WithId("history").Flex().FlexCol().SizeFull().OverflowYScroll().Py(Px(4));
+        IReadOnlyList<QueryHistoryEntry> entries = view.History.Entries;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            list = list.Child(Row(i, entries[i], mono, theme, self));
+        }
+        return list;
     }
 
     private static Div Row(int index, QueryHistoryEntry entry, Font mono, Theme theme, WeakEntity<ExplorerView> self)
@@ -51,6 +47,7 @@ internal static class HistoryPanel
             .ItemsCenter()
             .Gap(Px(10))
             .H(Px(30))
+            .FlexShrink0()
             .Mx(Px(6))
             .Px(Px(8))
             .Rounded(Px(6))

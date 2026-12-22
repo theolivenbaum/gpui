@@ -3,8 +3,31 @@ namespace Gpui.Samples.DatabaseExplorer;
 /// <summary>One run of the query editor (port of cellar's <c>QueryHistoryRecord</c>, kept in memory).</summary>
 public sealed record QueryHistoryEntry(string Sql, DateTimeOffset ExecutedAt, TimeSpan Elapsed, bool Success, int? RowCount, string? Error)
 {
-    /// <summary>The SQL on one line for the history list.</summary>
-    public string Summary { get; } = CellValue.SingleLine(string.Join(' ', Sql.Split((char[])['\n', '\r', '\t', ' '], StringSplitOptions.RemoveEmptyEntries)));
+    /// <summary>The SQL on one line for the history list, without comments when it has code.</summary>
+    public string Summary { get; } = Summarize(Sql);
+
+    public static string Summarize(string sql)
+    {
+        List<SqlToken> tokens = [];
+        SqlTokenizer.Tokenize(sql, tokens);
+        var text = new System.Text.StringBuilder();
+        bool space = false;
+        foreach (SqlToken token in tokens)
+        {
+            if (token.Kind is SqlTokenKind.Whitespace or SqlTokenKind.Comment)
+            {
+                space = text.Length > 0;
+                continue;
+            }
+            if (space)
+            {
+                text.Append(' ');
+                space = false;
+            }
+            text.Append(sql, token.Start, token.Length);
+        }
+        return CellValue.SingleLine(text.Length > 0 ? text.ToString() : sql.Trim());
+    }
 }
 
 /// <summary>
