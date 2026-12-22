@@ -43,7 +43,8 @@ On macOS, `Ctrl` is `⌘`.
   is the app's state and pointer logic (tools, colors, selection, text); `Viewport` handles zoom and scrolling;
   `ImageCodec` decodes with `Gpui.Imaging` and has a small PNG encoder (GPUI only decodes).
 - **View** (`Views/`): `CanvasRenderer` cuts the canvas, as shown at the current zoom, into 256-pixel device tiles,
-  renders each on the CPU (nearest-neighbor over a checkerboard, plus the pixel grid) into a reused buffer and paints it
+  renders each on the CPU (nearest neighbor from 100% up, plus the pixel grid; a box filter below 100%; over a
+  checkerboard) into a reused buffer and paints it
   as an image at one texel per device pixel. Only tiles the document's dirty region reaches are rendered again, so
   drawing redraws one or two tiles per frame; tiles that scroll away give their buffers back. Overlays (selection,
   text box, brush footprint, resize handles) are quads. `GpuiTextRasterizer` lays text out with GPUI's text system and
