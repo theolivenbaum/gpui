@@ -150,8 +150,8 @@ Last updated: 2026-12-19 (Linux container session).
   - `PathBuilder`: `StrokeOutline` public; Rust's `transform`/`translate`/`scale`/`rotate` (geometry only, before
     stroking), `relative_arc_to`, `with_style(PathStyle::Fill(FillOptions))` (`FillOptions` defaults to even-odd as
     in Rust); `new StrokeOptions()` has Rust's defaults instead of zeros (`PathStrokeTests`: joins at every corner of
-    closed contours including the start, caps, stroked arcs, transforms). ⬜ `PathBuilder`'s own default fill rule is
-    still non-zero where Rust's is even-odd (same result unless contours overlap; changing it would touch samples).
+    closed contours including the start, caps, stroked arcs, transforms). ✅ `PathBuilder`'s default fill rule is even-odd,
+    as Rust's (strokes are still outlined and filled non-zero).
   - External file drops: `FileDropEvent` Entered/Pending/Submit are translated as Rust's `window.rs` does (the files
     become an `ExternalPaths` active drag, then a left-button move/up), so `OnDrop<ExternalPaths>`/`DragOver`/
     `OnDragMove` see OS file-manager drops; the raw `FileDropEvent` is still dispatched in every phase (a C# extra).
@@ -399,7 +399,8 @@ Last updated: 2026-12-19 (Linux container session).
   modified, another key was released or focus moved: `Window.FocusGeneration`; `ClickEvent` now also carries
   `KeyboardClickEvent`, with Rust's `Position`/`MousePosition`/`ClickCount`/`IsRightClick`/`IsMiddleClick`/
   `StandardClick`/`FirstFocus`), `OnAuxClick` (right/middle/navigation; mouse clicks now fire for the button that went
-  down, as Rust), `OnDragMove<T>` (`DragMoveEvent<T>`), `OnFileDropExit`, `BlockMouseExceptScroll`,
+  down, as Rust; a clickable element no longer stops the mouse down, its own `OnMouseDown` listeners run, the
+  focus listener runs after them, and clicks fire in the bubble phase innermost first: `SampleRegressionTests`), `OnDragMove<T>` (`DragMoveEvent<T>`), `OnFileDropExit`, `BlockMouseExceptScroll`,
   `WithDynamicPrepaintOrder`, `Debug()`/`DebugBelow()` (outline painted before the background, as Rust; the hover text
   with the element id/source location is not ported), drag cursor styles (`App.ActiveDragCursorStyle`/
   `SetActiveDragCursorStyle`; a drag's cursor wins over hovered elements), native drags (`Div.ExternalDragPayload<T>`,
@@ -998,7 +999,7 @@ Last updated: 2026-12-19 (Linux container session).
   Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
   ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
   implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops today, so Windows windows never build a tree).
-- macOS: 🧪 see checklist above. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
+- macOS: 🧪 see checklist above. 🧪 `TitlebarOptions.AppearsTransparent` (or no titlebar) → full-size content view, transparent titlebar, hidden title (Rust's window creation); `Window.SetNativeTitlebarVisibility(false)` hides the titlebar container, traffic lights included (Rust's `set_native_titlebar_visibility`, re-applied on resize). Compiled, not run here. Rust's macOS backend ignores `WindowDecorations.Client`, so the port does too. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
   `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
   ⬜ Native views (Rust's `window/native_views.rs`): `AttachNativeView` (retain the `NSView` in a GPUI-owned container
@@ -1033,7 +1034,8 @@ Last updated: 2026-12-19 (Linux container session).
   (tests: `tests/Gpui.Samples.Controls.Tests`, 30). DiskUsage migrated (both styles, Windows screenshots and test).
 - ✅ Phase 2: DatabaseExplorer, FileExplorer, VideoEditor and Paint migrated onto the shared controls (below), with
   Windows 11 screenshots and tests. ⬜ On native macOS, `--style windows` still shows AppKit's traffic lights over the
-  caption row. ⬜ Shared suggestions from the migrations: a tree row / `NavItem` with indent, chevron and icon color;
+  caption row (Framework: 🧪 `Window.SetNativeTitlebarVisibility(false)` now hides them, as in Rust; the samples
+  still have to call it). ⬜ Shared suggestions from the migrations: a tree row / `NavItem` with indent, chevron and icon color;
   a `Pivot<T>`; `Dialog` with a width and a form layout; `TextField` character filter and max length; `Menu` header
   slot; `Controls.Attached` positions at the trigger's top-left instead of its bottom-left.
 - ✅ DatabaseExplorer migrated (shared controls, both styles; Windows: caption row, command bar, TreeView-style schema

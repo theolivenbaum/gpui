@@ -56,6 +56,14 @@ public partial interface IPlatformWindow
     {
     }
 
+    /// <summary>
+    /// Shows or hides the native titlebar, traffic lights included (Rust's <c>set_native_titlebar_visibility</c>;
+    /// macOS only, ignored elsewhere).
+    /// </summary>
+    void SetNativeTitlebarVisibility(bool visible)
+    {
+    }
+
     /// <summary>Shows the platform's emoji and symbol picker (Rust's <c>show_character_palette</c>; macOS only).</summary>
     void ShowCharacterPalette()
     {

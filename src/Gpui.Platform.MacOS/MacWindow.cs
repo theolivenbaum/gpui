@@ -26,6 +26,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
     private bool _disposed;
     private MouseButton? _pressed;
     private CursorStyle _cursor = CursorStyle.Arrow;
+    private bool _nativeTitlebarVisible = true;
 
     public MacWindow(MacPlatform platform, WindowParams options)
     {
@@ -33,7 +34,14 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         RegisterClasses();
         Bounds<Pixels> b = options.Bounds;
         var rect = new CGRect(b.Origin.X.Value, b.Origin.Y.Value, b.Size.Width.Value, b.Size.Height.Value);
-        const ulong style = 1 | 2 | 4 | 8; // titled | closable | miniaturizable | resizable
+        // Rust: a transparent titlebar (or none) lets the content view fill the titlebar area, and hides the title.
+        TitlebarOptions? titlebar = options.Options.Titlebar;
+        bool transparentTitlebar = titlebar is null || titlebar.AppearsTransparent;
+        ulong style = 1 | 2 | 4 | 8; // titled | closable | miniaturizable | resizable
+        if (transparentTitlebar)
+        {
+            style |= 1UL << 15; // NSWindowStyleMaskFullSizeContentView
+        }
         _window = ObjC.SendInitWindow(ObjC.Send(ObjC.Class("NSWindow"), "alloc"), rect, style, 2 /* buffered */, false);
         ObjC.SendBool(_window, "setReleasedWhenClosed:", false);
         _view = ObjC.Send(ObjC.Send(s_viewClass, "alloc"), "init");
@@ -44,6 +52,11 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         ObjC.Send(_window, "setDelegate:", _delegate);
         s_byHandle[_view] = this;
         s_byHandle[_delegate] = this;
+        if (transparentTitlebar)
+        {
+            ObjC.SendBool(_window, "setTitlebarAppearsTransparent:", true);
+            ObjC.SendLong(_window, "setTitleVisibility:", 1); // NSWindowTitleHidden
+        }
         if (options.Options.Titlebar?.Title is { } title)
         {
             SetTitle(title);
@@ -101,6 +114,31 @@ internal sealed unsafe class MacWindow : IPlatformWindow
     public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
 
     public void SetTitle(string title) => ObjC.Send(_window, "setTitle:", ObjC.NSString(title));
+
+    /// <summary>
+    /// Hides or shows the titlebar container (the close button's superview's superview), traffic lights included,
+    /// like Rust's <c>update_native_titlebar_visibility</c>. UNTESTED (no macOS here).
+    /// </summary>
+    public void SetNativeTitlebarVisibility(bool visible)
+    {
+        _nativeTitlebarVisible = visible;
+        UpdateNativeTitlebarVisibility();
+    }
+
+    private void UpdateNativeTitlebarVisibility()
+    {
+        nint close = ObjC.Send(_window, "standardWindowButton:", 0); // NSWindowCloseButton
+        if (close == 0)
+        {
+            return;
+        }
+        nint buttons = ObjC.Send(close, "superview");
+        nint container = buttons == 0 ? 0 : ObjC.Send(buttons, "superview");
+        if (container != 0)
+        {
+            ObjC.SendBool(container, "setHidden:", !_nativeTitlebarVisible);
+        }
+    }
 
     public void Activate() => ObjC.Send(_window, "makeKeyAndOrderFront:", 0);
 
@@ -257,6 +295,11 @@ internal sealed unsafe class MacWindow : IPlatformWindow
     {
         if (s_byHandle.TryGetValue(self, out MacWindow? window))
         {
+            if (!window._nativeTitlebarVisible)
+            {
+                // AppKit lays the titlebar out again on resize; Rust re-applies the visibility from move_traffic_light.
+                window.UpdateNativeTitlebarVisibility();
+            }
             window.Defer(() => window.Callbacks.Resize?.Invoke(window.ContentSize, window.ScaleFactor));
         }
     }

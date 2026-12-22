@@ -95,6 +95,12 @@ public sealed partial class Window
     /// <summary>Marks the window as having unsaved changes (Rust's <c>set_window_edited</c>; only macOS shows it).</summary>
     public void SetWindowEdited(bool edited) => PlatformWindow.SetEdited(edited);
 
+    /// <summary>
+    /// Shows or hides the native titlebar where supported (Rust's <c>set_native_titlebar_visibility</c>). Only macOS
+    /// supports it, and hiding includes the traffic lights: for windows that draw their own caption buttons.
+    /// </summary>
+    public void SetNativeTitlebarVisibility(bool visible) => PlatformWindow.SetNativeTitlebarVisibility(visible);
+
     /// <summary>Sets the application id the desktop groups the window by (Rust's <c>set_app_id</c>).</summary>
     public void SetAppId(string appId) => PlatformWindow.SetAppId(appId);
 
