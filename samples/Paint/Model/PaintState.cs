@@ -572,6 +572,41 @@ public sealed class PaintState
         Selection = null;
     }
 
+    /// <summary>
+    /// Rotates or flips the selection, or, without one (or when it covers the whole canvas), the canvas (one undo
+    /// step). A rotated selection keeps its center and floats until it's dropped, like a moved one.
+    /// </summary>
+    public void Transform(ImageTransform transform)
+    {
+        if (IsDragging)
+        {
+            PointerUp(_drag.Last);
+        }
+        CommitText();
+        if (Selection is { } selection && (selection.IsFloating || selection.Rect.Intersect(Document.Bounds) != Document.Bounds))
+        {
+            if (!selection.IsFloating)
+            {
+                Lift(selection, copy: false);
+            }
+            if (selection.Floating is not { } floating)
+            {
+                return;
+            }
+            PixelRect before = selection.Rect;
+            Bitmap turned = transform.Apply(floating);
+            selection.Floating = turned;
+            selection.Label = transform.UndoLabel();
+            int x = before.X + ((before.Width - turned.Width) / 2), y = before.Y + ((before.Height - turned.Height) / 2);
+            PlaceFloating(selection, x, y);
+            return;
+        }
+        CommitSelection();
+        Selection = null;
+        Document.Replace(transform.Apply(Document.Pixels), transform.UndoLabel());
+        Viewport.Clamp(Document.Width, Document.Height);
+    }
+
     /// <summary>Nudges the selection by whole pixels (arrow keys), lifting it first.</summary>
     public void NudgeSelection(int dx, int dy)
     {

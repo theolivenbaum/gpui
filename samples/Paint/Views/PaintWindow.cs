@@ -25,15 +25,70 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
         State = state ?? new PaintState();
         State.TextRasterizer ??= new GpuiTextRasterizer(cx.App.TextSystem);
         FocusHandle = cx.FocusHandle();
-        TextInput = cx.New<TextField>(_ => new TextField { FocusHandle = cx.FocusHandle(), Placeholder = "Type, then press Return", MaxLength = 120 });
-        WidthField = cx.New<TextField>(_ => new TextField { FocusHandle = cx.FocusHandle(), Accepts = char.IsAsciiDigit, MaxLength = 4 });
-        HeightField = cx.New<TextField>(_ => new TextField { FocusHandle = cx.FocusHandle(), Accepts = char.IsAsciiDigit, MaxLength = 4 });
-        HexField = cx.New<TextField>(_ => new TextField { FocusHandle = cx.FocusHandle(), Accepts = c => char.IsAsciiHexDigit(c) || c == '#', MaxLength = 9 });
-        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldEvent>(HexField, window, (v, field, e, w, c) => v.OnHexField(field, e, w, c)));
-        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldEvent>(TextInput, window, (v, field, e, w, c) => v.OnTextInput(field, e, w, c)));
-        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldEvent>(WidthField, window, (v, _, e, w, c) => v.OnSizeField(e, w, c)));
-        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldEvent>(HeightField, window, (v, _, e, w, c) => v.OnSizeField(e, w, c)));
+        TextInput = TextField.Create(cx.App, "Type, then press Return", chrome: TextFieldChrome.Box);
+        WidthField = TextField.Create(cx.App);
+        HeightField = TextField.Create(cx.App);
+        HexField = TextField.Create(cx.App);
+        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldChanged>(HexField, window, (v, field, _, w, c) => v.OnHexChanged(field, w, c)));
+        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldSubmitted>(HexField, window, (v, field, _, w, c) =>
+        {
+            v.OnHexChanged(field, w, c);
+            v.ClosePicker(w, c);
+        }));
+        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldCancelled>(HexField, window, (v, _, _, w, c) => v.ClosePicker(w, c)));
+        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldChanged>(TextInput, window, (v, field, e, w, c) =>
+        {
+            if (e.Text.Length > MaxTextLength)
+            {
+                field.Update(c.App, (f, fc) => f.SetText(e.Text[..MaxTextLength], fc));
+            }
+            v.State.SetText(field.Read(c.App).Content);
+            c.Notify();
+        }));
+        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldSubmitted>(TextInput, window, (v, _, _, w, c) =>
+        {
+            v.State.CommitText();
+            w.Focus(v.FocusHandle);
+            c.Notify();
+        }));
+        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldCancelled>(TextInput, window, (v, _, _, w, c) =>
+        {
+            v.State.CancelText();
+            w.Focus(v.FocusHandle);
+            c.Notify();
+        }));
+        foreach (Entity<TextField> sizeField in (ReadOnlySpan<Entity<TextField>>)[WidthField, HeightField])
+        {
+            _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldChanged>(sizeField, window, (_, field, e, _, c) => KeepOnly(field, e.Text, char.IsAsciiDigit, 4, c.App)));
+            _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldSubmitted>(sizeField, window, (v, _, _, w, c) => v.ApplyCanvasSize(w, c)));
+            _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldCancelled>(sizeField, window, (v, _, _, w, c) =>
+            {
+                v.SizePopoverOpen = false;
+                w.Focus(v.FocusHandle);
+                c.Notify();
+            }));
+        }
         _subscriptions.Add(cx.ObserveWindowAppearance(window, (_, _, c) => c.Notify()));
+        _subscriptions.Add(cx.ObserveWindowActivation(window, (_, _, c) => c.Notify()));
+        WeakEntity<PaintWindow> weak = cx.WeakEntity;
+        window.OnWindowShouldClose((w, app) =>
+        {
+            bool close = true;
+            weak.Update(app, (v, c) => close = v.ShouldClose(w, c));
+            return close;
+        });
+    }
+
+    private const int MaxTextLength = 120;
+
+    /// <summary>Drops characters a numeric or hex field doesn't take (the shared field accepts any text).</summary>
+    private static void KeepOnly(Entity<TextField> field, string text, Func<char, bool> accepts, int maxLength, App app)
+    {
+        string kept = new([.. text.Where(accepts).Take(maxLength)]);
+        if (kept != text)
+        {
+            field.Update(app, (f, fc) => f.SetText(kept, fc));
+        }
     }
 
     public PaintState State { get; }
@@ -118,29 +173,10 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
 
     // ---- Text tool ----------------------------------------------------------------------------
 
-    private void OnTextInput(Entity<TextField> field, TextFieldEvent e, Window window, Context<PaintWindow> cx)
-    {
-        switch (e)
-        {
-            case TextFieldEvent.Changed:
-                State.SetText(field.Read(cx.App).Content);
-                break;
-            case TextFieldEvent.Submitted:
-                State.CommitText();
-                window.Focus(FocusHandle);
-                break;
-            case TextFieldEvent.Cancelled:
-                State.CancelText();
-                window.Focus(FocusHandle);
-                break;
-        }
-        cx.Notify();
-    }
-
     /// <summary>A text edit just began: empty the field and give it focus.</summary>
     private void StartTextEdit(Window window, Context<PaintWindow> cx)
     {
-        TextInput.Update(cx.App, (field, fcx) => field.SetContent("", fcx));
+        TextInput.Update(cx.App, (field, fcx) => field.SetText("", fcx));
         window.Focus(TextInput.Read(cx.App).FocusHandle);
     }
 
@@ -151,11 +187,13 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
         SizePopoverOpen = !SizePopoverOpen;
         if (SizePopoverOpen)
         {
+            OpenMenu = null;
+            PickerSlot = null;
             State.CommitPending();
             string w = State.Document.Width.ToString(System.Globalization.CultureInfo.InvariantCulture);
             string h = State.Document.Height.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            WidthField.Update(cx.App, (f, c) => f.SetContent(w, c));
-            HeightField.Update(cx.App, (f, c) => f.SetContent(h, c));
+            WidthField.Update(cx.App, (f, c) => f.SetText(w, null, c));
+            HeightField.Update(cx.App, (f, c) => f.SetText(h, null, c));
             window.Focus(WidthField.Read(cx.App).FocusHandle);
         }
         else
@@ -163,23 +201,6 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
             window.Focus(FocusHandle);
         }
         cx.Notify();
-    }
-
-    private void OnSizeField(TextFieldEvent e, Window window, Context<PaintWindow> cx)
-    {
-        switch (e)
-        {
-            case TextFieldEvent.Submitted:
-                ApplyCanvasSize(window, cx);
-                break;
-            case TextFieldEvent.Cancelled:
-                SizePopoverOpen = false;
-                window.Focus(FocusHandle);
-                cx.Notify();
-                break;
-            case TextFieldEvent.Changed:
-                break;
-        }
     }
 
     public void ApplyCanvasSize(Window window, Context<PaintWindow> cx)
@@ -372,72 +393,179 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
         });
     }
 
-    public void Save(bool saveAs, Window window, Context<PaintWindow> cx)
+    public void Save(bool saveAs, Window window, Context<PaintWindow> cx) => _ = cx.Spawn((weak, acx) => SaveAsync(weak, acx, saveAs));
+
+    /// <summary>
+    /// Saves as PNG: to the document's file, or (Save As, or untitled) where the save dialog says. Completes with
+    /// whether it was saved (false when the dialog was cancelled or writing failed).
+    /// </summary>
+    public static async Task<bool> SaveAsync(WeakEntity<PaintWindow> weak, AsyncApp acx, bool saveAs)
     {
-        State.CommitPending();
-        string? path = saveAs ? null : State.FilePath;
-        Bitmap snapshot = State.Document.Pixels.Clone();
-        long version = State.Document.Version;
-        string suggested = State.FilePath is { } current ? Path.GetFileName(current) : "Untitled.png";
-        string directory = State.FilePath is { } existing ? Path.GetDirectoryName(existing) ?? "." : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-        if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+        string? path = null;
+        Bitmap? snapshot = null;
+        long version = 0;
+        string suggested = "Untitled.png";
+        string directory = "";
+        acx.Update(weak, (v, c) =>
         {
-            directory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            v.State.CommitPending();
+            path = saveAs ? null : v.State.FilePath;
+            snapshot = v.State.Document.Pixels.Clone();
+            version = v.State.Document.Version;
+            suggested = v.State.FilePath is { } current ? Path.GetFileName(current) : "Untitled.png";
+            directory = v.State.FilePath is { } existing ? Path.GetDirectoryName(existing) ?? "." : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+            {
+                directory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            }
+            c.Notify();
+        });
+        if (snapshot is null)
+        {
+            return false;
         }
+        if (path is null)
+        {
+            try
+            {
+                path = await acx.Update(app => app.PromptForNewPath(directory, suggested));
+            }
+            catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or PlatformNotSupportedException)
+            {
+                acx.Update(weak, (v, c) => v.ShowNotice("No file dialog on this system", c));
+                return false;
+            }
+            if (path is null)
+            {
+                return false;
+            }
+            if (!Path.HasExtension(path))
+            {
+                path += ".png";
+            }
+        }
+        string target = path;
+        Bitmap pixels = snapshot;
+        string? error = null;
+        await acx.BackgroundExecutor.Spawn(() =>
+        {
+            try
+            {
+                File.WriteAllBytes(target, ImageCodec.EncodePng(pixels));
+            }
+            catch (IOException ex)
+            {
+                error = ex.Message;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                error = ex.Message;
+            }
+            return Task.CompletedTask;
+        });
+        acx.Update(weak, (v, c) =>
+        {
+            if (error is null)
+            {
+                v.State.FilePath = target;
+                v.State.SavedVersion = version;
+                v.ShowNotice($"Saved {Path.GetFileName(target)}", c);
+            }
+            else
+            {
+                v.ShowNotice($"Couldn't save: {error}", c);
+            }
+        });
+        return error is null;
+    }
+
+    /// <summary>Shows a state for screenshots (<c>--state</c>).</summary>
+    public void ShowState(string state, Window window, Context<PaintWindow> cx)
+    {
+        switch (state)
+        {
+            case "picker":
+                OpenColorPicker(ColorSlot.Primary, window, cx);
+                break;
+            case "size":
+                ToggleSizePopover(window, cx);
+                break;
+            case "menu":
+                ToggleMenu(Theme.For(window).IsWindows ? PaintMenu.File : PaintMenu.Rotate, cx);
+                break;
+            case "rotate":
+                ToggleMenu(PaintMenu.Rotate, cx);
+                break;
+            case "close":
+                RequestClose(window, cx);
+                break;
+        }
+    }
+
+    /// <summary>Closes the window as its close button would: asking to save unsaved changes first.</summary>
+    public void RequestClose(Window window, Context<PaintWindow> cx)
+    {
+        if (ShouldClose(window, cx))
+        {
+            window.Close();
+        }
+    }
+
+    // ---- Closing ---------------------------------------------------------------------------------
+
+    private bool _closeConfirmed;
+
+    /// <summary>Whether the save-changes prompt shown on close is waiting for an answer.</summary>
+    public bool ClosePromptOpen { get; private set; }
+
+    /// <summary>
+    /// The window's should-close callback: closes at once without unsaved changes; otherwise asks to save them first
+    /// (Save / Don't Save / Cancel) and keeps the window open until the answer, then closes it unless cancelled (or the
+    /// save didn't happen).
+    /// </summary>
+    private bool ShouldClose(Window window, Context<PaintWindow> cx)
+    {
+        if (_closeConfirmed || !State.IsModified)
+        {
+            return true;
+        }
+        if (!ClosePromptOpen)
+        {
+            ClosePromptOpen = true;
+            PromptToSaveBeforeClosing(window, cx);
+        }
+        return false;
+    }
+
+    private void PromptToSaveBeforeClosing(Window window, Context<PaintWindow> cx)
+    {
+        WindowId handle = window.Id;
+        bool win = Theme.For(window).IsWindows;
+        string name = State.DocumentName;
+        Task<int> answer = window.Prompt(PromptLevel.Warning,
+            win ? $"Do you want to save changes to {name}?" : $"Do you want to save the changes made to “{name}”?",
+            win ? null : "Your changes will be lost if you don't save them.",
+            [PromptButton.Ok("Save"), win ? "Don't save" : "Don't Save", PromptButton.Cancel()]);
         cx.Notify();
         _ = cx.Spawn(async (weak, acx) =>
         {
-            if (path is null)
+            int choice = await answer;
+            bool close = choice switch
             {
-                try
-                {
-                    path = await acx.Update(app => app.PromptForNewPath(directory, suggested));
-                }
-                catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or PlatformNotSupportedException)
-                {
-                    acx.Update(weak, (v, c) => v.ShowNotice("No file dialog on this system", c));
-                    return;
-                }
-                if (path is null)
-                {
-                    return;
-                }
-                if (!Path.HasExtension(path))
-                {
-                    path += ".png";
-                }
-            }
-            string target = path;
-            string? error = null;
-            await acx.BackgroundExecutor.Spawn(() =>
-            {
-                try
-                {
-                    File.WriteAllBytes(target, ImageCodec.EncodePng(snapshot));
-                }
-                catch (IOException ex)
-                {
-                    error = ex.Message;
-                }
-                catch (UnauthorizedAccessException ex)
-                {
-                    error = ex.Message;
-                }
-                return Task.CompletedTask;
-            });
+                0 => await SaveAsync(weak, acx, saveAs: false),
+                1 => true,
+                _ => false,
+            };
             acx.Update(weak, (v, c) =>
             {
-                if (error is null)
-                {
-                    v.State.FilePath = target;
-                    v.State.SavedVersion = version;
-                    v.ShowNotice($"Saved {Path.GetFileName(target)}", c);
-                }
-                else
-                {
-                    v.ShowNotice($"Couldn't save: {error}", c);
-                }
+                v.ClosePromptOpen = false;
+                v._closeConfirmed = close;
+                c.Notify();
             });
+            if (close)
+            {
+                acx.Update(app => app.GetWindow(handle)?.Close());
+            }
         });
     }
 
@@ -457,7 +585,15 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
 
     private void Escape(Window window, Context<PaintWindow> cx)
     {
-        if (SizePopoverOpen)
+        if (OpenMenu is not null)
+        {
+            OpenMenu = null;
+        }
+        else if (PickerSlot is not null)
+        {
+            PickerSlot = null;
+        }
+        else if (SizePopoverOpen)
         {
             SizePopoverOpen = false;
         }

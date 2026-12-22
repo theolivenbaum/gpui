@@ -21,14 +21,16 @@ public sealed partial class PaintWindow
             return;
         }
         PickerSlot = slot;
+        OpenMenu = null;
+        SizePopoverOpen = false;
         PaintColor color = State.ColorFor(slot);
         _hsv = color.ToHsv();
         string hex = color.Hex;
-        HexField.Update(cx.App, (f, c) => f.SetContent(hex, c));
+        HexField.Update(cx.App, (f, c) => f.SetText(hex, null, c));
         cx.Notify();
     }
 
-    private void ClosePicker(Window window, Context<PaintWindow> cx)
+    internal void ClosePicker(Window window, Context<PaintWindow> cx)
     {
         PickerSlot = null;
         if (HexField.Read(cx.App).FocusHandle.IsFocused(window))
@@ -49,29 +51,19 @@ public sealed partial class PaintWindow
         if (!fromHex)
         {
             string hex = color.Hex;
-            HexField.Update(cx.App, (f, c) => f.SetContent(hex, c));
+            HexField.Update(cx.App, (f, c) => f.SetText(hex, c));
         }
         PickColor(slot, color, window, cx);
     }
 
-    private void OnHexField(Entity<TextField> field, TextFieldEvent e, Window window, Context<PaintWindow> cx)
+    private void OnHexChanged(Entity<TextField> field, Window window, Context<PaintWindow> cx)
     {
-        switch (e)
+        string text = field.Read(cx.App).Content;
+        KeepOnly(field, text, c => char.IsAsciiHexDigit(c) || c == '#', 9, cx.App);
+        if (PaintColor.TryParseHex(field.Read(cx.App).Content, out PaintColor color) && PickerSlot is { } slot)
         {
-            case TextFieldEvent.Changed or TextFieldEvent.Submitted:
-                if (PaintColor.TryParseHex(field.Read(cx.App).Content, out PaintColor color) && PickerSlot is { } slot)
-                {
-                    _hsv = color.ToHsv();
-                    PickColor(slot, color with { A = 255 }, window, cx);
-                }
-                if (e == TextFieldEvent.Submitted)
-                {
-                    ClosePicker(window, cx);
-                }
-                break;
-            case TextFieldEvent.Cancelled:
-                ClosePicker(window, cx);
-                break;
+            _hsv = color.ToHsv();
+            PickColor(slot, color with { A = 255 }, window, cx);
         }
     }
 
@@ -99,10 +91,11 @@ public sealed partial class PaintWindow
         Hsla pure = PaintColor.FromHsv(hue, 1, 1).ToHsla();
         const float svHeight = 132;
 
-        Div sv = DragAreas.DragArea("sv", PickerWidth, svHeight, _svDrag,
+        float svRadius = theme.Metrics.SmallRadius + 1;
+        Div sv = Controls.DragArea("sv", PickerWidth, svHeight, _svDrag,
             (bounds, window) =>
             {
-                Corners<Pixels> radius = Corners<Pixels>.All(Px(6));
+                Corners<Pixels> radius = Corners<Pixels>.All(Px(svRadius));
                 window.PaintQuad(PaintQuad.Fill(bounds, pure).WithCornerRadii(radius));
                 window.PaintQuad(PaintQuad.Fill(bounds, LinearGradient(90, LinearColorStop(Theme.FromHex(0xffffff), 0), LinearColorStop(Theme.FromHex(0xffffff, 0), 1))).WithCornerRadii(radius));
                 window.PaintQuad(PaintQuad.Fill(bounds, LinearGradient(180, LinearColorStop(Theme.FromHex(0x000000, 0), 0), LinearColorStop(Theme.FromHex(0x000000), 1))).WithCornerRadii(radius));
@@ -113,7 +106,7 @@ public sealed partial class PaintWindow
             },
             (fx, fy, w, a) => Update(a, (v, c) => v.SetPickerColor((v._hsv.Hue, fx, 1 - fy), w, c)));
 
-        Div hueBar = DragAreas.DragArea("hue", PickerWidth, 14, _hueDrag,
+        Div hueBar = Controls.DragArea("hue", PickerWidth, 14, _hueDrag,
             (bounds, window) =>
             {
                 Corners<Pixels> radius = Corners<Pixels>.All(Px(7));
@@ -124,23 +117,15 @@ public sealed partial class PaintWindow
             },
             (fx, _, w, a) => Update(a, (v, c) => v.SetPickerColor((Math.Clamp(fx, 0, 0.9999f) * 360, v._hsv.Saturation, v._hsv.Value), w, c)));
 
-        return Div()
+        bool win = theme.IsWindows;
+        return Controls.Popover(theme)
             .WithId("color-popover")
             .Occlude()
-            .Flex()
-            .FlexCol()
-            .Gap(Px(10))
-            .P(Px(12))
-            .Rounded(Px(Theme.RadiusLarge))
-            .Bg(theme.Surface)
-            .Border1()
-            .BorderColor(theme.Separator)
-            .Shadow(theme.PopoverShadow)
-            .FontFamily(Theme.FontFamily)
-            .TextSize(Px(Theme.TextBody))
-            .TextColor(theme.Text)
+            .Gap(Px(win ? 12 : 10))
+            .P(Px(win ? 16 : 12))
             .OnMouseDownOut(cx.Listener<MouseDownEvent>((v, _, w, c) => v.ClosePicker(w, c)))
-            .Child(Div().FontWeight(FontWeight.Semibold).Child(slot == ColorSlot.Primary ? "Primary Color" : "Secondary Color"))
+            .Child(Div().FontWeight(FontWeight.Semibold)
+                .Child(win ? (slot == ColorSlot.Primary ? "Color 1" : "Color 2") : slot == ColorSlot.Primary ? "Primary Color" : "Secondary Color"))
             .Child(sv)
             .Child(hueBar)
             .Child(
@@ -148,7 +133,7 @@ public sealed partial class PaintWindow
                     .Flex()
                     .ItemsCenter()
                     .Gap(Px(8))
-                    .Child(Div().Size(Px(26)).FlexShrink0().Rounded(Px(Theme.RadiusSmall + 1)).Bg(current.ToHsla()).Border1().BorderColor(theme.Border))
+                    .Child(Div().Size(Px(win ? 32 : 26)).FlexShrink0().Rounded(Px(win ? 16 : theme.Metrics.SmallRadius + 1)).Bg(current.ToHsla()).Border1().BorderColor(theme.Border))
                     .Child(Div().TextColor(theme.SecondaryText).Child("Hex"))
                     .Child(Div().Flex1().Child(HexField.AsView())));
     }

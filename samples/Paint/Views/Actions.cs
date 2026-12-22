@@ -26,6 +26,8 @@ public sealed record Thicker : IAction;
 public sealed record TogglePixelGrid : IAction;
 public sealed record PickTool(Tool Tool) : IAction;
 public sealed record Nudge(int Dx, int Dy) : IAction;
+/// <summary>Rotates or flips the selection, or the canvas without one.</summary>
+public sealed record TransformImage(ImageTransform Transform) : IAction;
 
 public static class PaintKeys
 {
@@ -33,10 +35,9 @@ public static class PaintKeys
 
     public static void Bind(App cx)
     {
-        TextField.BindKeys(cx);
         const string c = Context;
         // Single keys only when no text field has focus.
-        const string single = "PaintApp && !TextField";
+        const string single = "PaintApp && !UiTextField";
         List<KeyBinding> bindings =
         [
             KeyBinding.Create("secondary-z", new Undo(), c),
@@ -75,10 +76,27 @@ public static class PaintKeys
             KeyBinding.Create("shift-up", new Nudge(0, -10), single),
             KeyBinding.Create("shift-down", new Nudge(0, 10), single),
         ];
+        foreach (ImageTransform transform in ImageTransforms.All)
+        {
+            if (TransformShortcut(transform) is { } keys)
+            {
+                bindings.Add(KeyBinding.Create(keys.Replace("Ctrl+Shift+", "secondary-shift-", StringComparison.Ordinal).ToLowerInvariant(), new TransformImage(transform), c));
+            }
+        }
         foreach (Tool tool in ToolInfo.All)
         {
             bindings.Add(KeyBinding.Create(tool.Key(), new PickTool(tool), single));
         }
         cx.BindKeys([.. bindings]);
     }
+
+    /// <summary>The shortcut of a rotation or flip, as written in menus (before <see cref="Controls.Shortcut"/>).</summary>
+    public static string? TransformShortcut(ImageTransform transform) => transform switch
+    {
+        ImageTransform.RotateRight => "Ctrl+Shift+R",
+        ImageTransform.RotateLeft => "Ctrl+Shift+L",
+        ImageTransform.Rotate180 => null,
+        ImageTransform.FlipHorizontal => "Ctrl+Shift+H",
+        ImageTransform.FlipVertical => "Ctrl+Shift+J",
+    };
 }

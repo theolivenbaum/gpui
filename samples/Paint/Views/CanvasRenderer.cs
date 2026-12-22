@@ -6,9 +6,12 @@ namespace Gpui.Samples.Paint;
 /// Shows the document's bitmap in the window. The canvas, as displayed at the current zoom, is cut into
 /// <see cref="TileSize"/>-pixel square tiles in device pixels; each visible tile is an image GPUI paints at exactly one
 /// texel per device pixel, so it's never resampled (no blur, no seams). Tiles are rendered on the CPU with
-/// nearest-neighbor scaling over a checkerboard (and the pixel grid at high zoom), and only again when the document's
-/// dirty region reaches them, or the zoom, theme or grid changes. Tile buffers are reused; tiles that scroll out of
-/// view give theirs back.
+/// nearest-neighbor scaling over a checkerboard (and the pixel grid at high zoom). Each tile keeps one long-lived
+/// <see cref="RenderImage"/>: when the document's dirty region reaches a tile, only that part of the tile is rendered
+/// again, in place, and marked changed (<see cref="RenderImage.MarkPixelsChanged(int, Bounds{DevicePixels})"/>), so the
+/// window uploads just those pixels into the atlas tile it already holds and nothing is allocated. A zoom, theme or
+/// grid change renders the visible tiles whole, still in place. Tiles that scroll out of view give their image back
+/// to a pool that new tiles reuse.
 /// </summary>
 public sealed class CanvasRenderer
 {
@@ -17,25 +20,53 @@ public sealed class CanvasRenderer
     private const float CheckerSize = 8;
     /// <summary>The pixel grid's line: a mid grey at a quarter opacity (premultiplied), visible on light and dark pixels.</summary>
     private const uint GridLine = 0x42303030;
+    /// <summary>Images kept for reuse beyond the visible tiles; more are dropped from the window's atlas.</summary>
+    private const int MaxFreeImages = 32;
 
     private readonly Dictionary<(int X, int Y), Tile> _tiles = [];
-    private readonly Stack<byte[]> _freeBuffers = new();
+    private readonly Stack<RenderImage> _freeImages = new();
     private readonly List<(int X, int Y)> _stale = [];
     private RenderKey _key;
     private int _frame;
     private Window? _window;
+    // The visible tiles of the last refresh, and the canvas origin in device pixels.
+    private int _tileLeft, _tileTop, _tileRight, _tileBottom, _originX, _originY;
 
-    /// <summary>Tiles rendered since the renderer was made (tests check that small edits redraw few).</summary>
+    /// <summary>Tiles rendered (whole or in part) since the renderer was made (tests check that small edits redraw few).</summary>
     public int TilesRendered { get; private set; }
+
+    /// <summary>Device pixels rendered since the renderer was made (tests check that only dirty rects are redrawn).</summary>
+    public long PixelsRendered { get; private set; }
+
+    /// <summary>Tile images created since the renderer was made (they're reused, so this stays at the visible count).</summary>
+    public int ImagesCreated { get; private set; }
 
     public int TileCount => _tiles.Count;
 
-    private sealed class Tile(byte[] buffer)
+    /// <summary>The image showing tile (<paramref name="x"/>, <paramref name="y"/>), if it's visible.</summary>
+    public RenderImage? TileImage(int x, int y) => _tiles.TryGetValue((x, y), out Tile? tile) ? tile.Image : null;
+
+    private sealed class Tile(RenderImage image)
     {
-        public byte[] Buffer = buffer;
-        public RenderImage? Image;
+        public readonly RenderImage Image = image;
+        /// <summary>Whether the whole tile must be rendered (new, or the zoom, theme or grid changed).</summary>
         public bool Stale = true;
+        /// <summary>The part to render again, in tile pixels (empty when Right &lt;= Left).</summary>
+        public int DirtyLeft, DirtyTop, DirtyRight, DirtyBottom;
         public int LastFrame;
+
+        public void AddDirty(int left, int top, int right, int bottom)
+        {
+            if (DirtyRight <= DirtyLeft || DirtyBottom <= DirtyTop)
+            {
+                (DirtyLeft, DirtyTop, DirtyRight, DirtyBottom) = (left, top, right, bottom);
+                return;
+            }
+            DirtyLeft = Math.Min(DirtyLeft, left);
+            DirtyTop = Math.Min(DirtyTop, top);
+            DirtyRight = Math.Max(DirtyRight, right);
+            DirtyBottom = Math.Max(DirtyBottom, bottom);
+        }
     }
 
     private readonly record struct RenderKey(float DeviceZoom, int Generation, int Width, int Height, bool Grid, bool Dark, float Scale);
@@ -47,11 +78,31 @@ public sealed class CanvasRenderer
     public void Paint(Window window, Document document, float zoom, Point<Pixels> origin, Bounds<Pixels> clip, bool pixelGrid, Theme theme)
     {
         _window = window;
-        _frame++;
         float scale = window.ScaleFactor;
+        Refresh(scale, document, zoom, origin, clip, pixelGrid, theme.IsDark);
+        float s = 1 / scale;
+        for (int ty = _tileTop; ty < _tileBottom; ty++)
+        {
+            for (int tx = _tileLeft; tx < _tileRight; tx++)
+            {
+                Bounds<Pixels> bounds = new(
+                    new Point<Pixels>(Px((_originX + (tx * TileSize)) * s), Px((_originY + (ty * TileSize)) * s)),
+                    new Size<Pixels>(Px(TileSize * s), Px(TileSize * s)));
+                window.PaintImage(bounds, bounds, default, _tiles[(tx, ty)].Image, 0, false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Brings the visible tiles up to date with the document: renders what changed into their images, in place, and
+    /// releases tiles no longer visible. <see cref="Paint"/> calls it; tests call it directly (no window needed).
+    /// </summary>
+    internal void Refresh(float scale, Document document, float zoom, Point<Pixels> origin, Bounds<Pixels> clip, bool pixelGrid, bool dark)
+    {
+        _frame++;
         float deviceZoom = zoom * scale;
         bool grid = pixelGrid && zoom >= Viewport.PixelGridZoom;
-        RenderKey key = new(deviceZoom, document.Generation, document.Width, document.Height, grid, theme.IsDark, scale);
+        RenderKey key = new(deviceZoom, document.Generation, document.Width, document.Height, grid, dark, scale);
         PixelRect dirty = document.TakeDirty();
         if (key != _key)
         {
@@ -71,47 +122,53 @@ public sealed class CanvasRenderer
                 int tx = at.X * TileSize, ty = at.Y * TileSize;
                 if (tx < right && tx + TileSize > left && ty < bottom && ty + TileSize > top)
                 {
-                    tile.Stale = true;
+                    tile.AddDirty(Math.Max(0, left - tx), Math.Max(0, top - ty), Math.Min(TileSize, right - tx), Math.Min(TileSize, bottom - ty));
                 }
             }
         }
 
-        int originX = (int)MathF.Round(origin.X.Value * scale), originY = (int)MathF.Round(origin.Y.Value * scale);
+        _originX = (int)MathF.Round(origin.X.Value * scale);
+        _originY = (int)MathF.Round(origin.Y.Value * scale);
         int shownWidth = (int)MathF.Round(document.Width * deviceZoom), shownHeight = (int)MathF.Round(document.Height * deviceZoom);
         // The visible part of the shown canvas, relative to its origin, in device pixels.
-        int visibleLeft = Math.Max(0, (int)MathF.Floor(clip.Left.Value * scale) - originX);
-        int visibleTop = Math.Max(0, (int)MathF.Floor(clip.Top.Value * scale) - originY);
-        int visibleRight = Math.Min(shownWidth, (int)MathF.Ceiling(clip.Right.Value * scale) - originX);
-        int visibleBottom = Math.Min(shownHeight, (int)MathF.Ceiling(clip.Bottom.Value * scale) - originY);
+        int visibleLeft = Math.Max(0, (int)MathF.Floor(clip.Left.Value * scale) - _originX);
+        int visibleTop = Math.Max(0, (int)MathF.Floor(clip.Top.Value * scale) - _originY);
+        int visibleRight = Math.Min(shownWidth, (int)MathF.Ceiling(clip.Right.Value * scale) - _originX);
+        int visibleBottom = Math.Min(shownHeight, (int)MathF.Ceiling(clip.Bottom.Value * scale) - _originY);
+        (_tileLeft, _tileTop, _tileRight, _tileBottom) = (0, 0, 0, 0);
         if (visibleRight > visibleLeft && visibleBottom > visibleTop)
         {
-            uint light = theme.IsDark ? 0xFF4A4A4E : 0xFFFFFFFF;
-            uint dark = theme.IsDark ? 0xFF3C3C40 : 0xFFE6E6E9;
+            _tileLeft = visibleLeft / TileSize;
+            _tileTop = visibleTop / TileSize;
+            _tileRight = ((visibleRight - 1) / TileSize) + 1;
+            _tileBottom = ((visibleBottom - 1) / TileSize) + 1;
+            uint light = dark ? 0xFF4A4A4E : 0xFFFFFFFF;
+            uint darkSquare = dark ? 0xFF3C3C40 : 0xFFE6E6E9;
             int checker = Math.Max(1, (int)MathF.Round(CheckerSize * scale));
-            for (int ty = visibleTop / TileSize; ty * TileSize < visibleBottom; ty++)
+            for (int ty = _tileTop; ty < _tileBottom; ty++)
             {
-                for (int tx = visibleLeft / TileSize; tx * TileSize < visibleRight; tx++)
+                for (int tx = _tileLeft; tx < _tileRight; tx++)
                 {
                     if (!_tiles.TryGetValue((tx, ty), out Tile? tile))
                     {
-                        tile = new Tile(_freeBuffers.Count > 0 ? _freeBuffers.Pop() : new byte[TileSize * TileSize * 4]);
+                        tile = new Tile(TakeImage());
                         _tiles[(tx, ty)] = tile;
                     }
                     tile.LastFrame = _frame;
-                    if (tile.Stale || tile.Image is null)
+                    if (tile.Stale)
                     {
-                        RenderTile(tile, tx, ty, document.Pixels, deviceZoom, shownWidth, shownHeight, grid, checker, light, dark);
+                        RenderTile(tile, tx, ty, 0, 0, TileSize, TileSize, document.Pixels, deviceZoom, shownWidth, shownHeight, grid, checker, light, darkSquare);
                     }
-                    float s = 1 / scale;
-                    Bounds<Pixels> bounds = new(
-                        new Point<Pixels>(Px((originX + (tx * TileSize)) * s), Px((originY + (ty * TileSize)) * s)),
-                        new Size<Pixels>(Px(TileSize * s), Px(TileSize * s)));
-                    window.PaintImage(bounds, bounds, default, tile.Image!, 0, false);
+                    else if (tile.DirtyRight > tile.DirtyLeft && tile.DirtyBottom > tile.DirtyTop)
+                    {
+                        RenderTile(tile, tx, ty, tile.DirtyLeft, tile.DirtyTop, tile.DirtyRight - tile.DirtyLeft, tile.DirtyBottom - tile.DirtyTop,
+                            document.Pixels, deviceZoom, shownWidth, shownHeight, grid, checker, light, darkSquare);
+                    }
                 }
             }
         }
 
-        // Give back the buffers of tiles that weren't shown this frame.
+        // Give back the images of tiles that weren't shown this frame.
         _stale.Clear();
         foreach ((var at, Tile tile) in _tiles)
         {
@@ -127,39 +184,63 @@ public sealed class CanvasRenderer
         }
     }
 
-    private void Release(Tile tile)
+    private RenderImage TakeImage()
     {
-        if (tile.Image is { } image)
+        if (_freeImages.Count > 0)
         {
-            _window?.DropImage(image);
+            return _freeImages.Pop();
         }
-        _freeBuffers.Push(tile.Buffer);
+        ImagesCreated++;
+        return RenderImage.FromBgra(TileSize, TileSize, new byte[TileSize * TileSize * 4]);
     }
 
-    private void RenderTile(Tile tile, int tx, int ty, Bitmap bitmap, float deviceZoom, int shownWidth, int shownHeight, bool grid, int checker, uint light, uint dark)
+    private void Release(Tile tile)
     {
-        TilesRendered++;
-        if (tile.Image is { } old)
+        if (_freeImages.Count < MaxFreeImages)
         {
-            _window?.DropImage(old);
-        }
-        Span<uint> output = MemoryMarshal.Cast<byte, uint>(tile.Buffer.AsSpan());
-        int x0 = tx * TileSize, y0 = ty * TileSize;
-        int width = Math.Min(TileSize, shownWidth - x0), height = Math.Min(TileSize, shownHeight - y0);
-        if (width < TileSize || height < TileSize)
-        {
-            output.Clear(); // past the canvas: transparent
-        }
-        if (deviceZoom < 1)
-        {
-            RenderReduced(output, x0, y0, width, height, bitmap, deviceZoom, checker, light, dark);
+            // Kept with its atlas tile; whoever reuses it renders it whole, which re-uploads it.
+            _freeImages.Push(tile.Image);
         }
         else
         {
-            RenderEnlarged(output, x0, y0, width, height, bitmap, deviceZoom, grid, checker, light, dark);
+            _window?.DropImage(tile.Image);
         }
-        tile.Image = RenderImage.FromBgra(TileSize, TileSize, tile.Buffer);
+    }
+
+    /// <summary>Renders the part (<paramref name="rx"/>, <paramref name="ry"/>, <paramref name="rw"/> × <paramref name="rh"/>) of a tile into its image.</summary>
+    private void RenderTile(Tile tile, int tx, int ty, int rx, int ry, int rw, int rh, Bitmap bitmap, float deviceZoom, int shownWidth, int shownHeight,
+        bool grid, int checker, uint light, uint dark)
+    {
+        TilesRendered++;
+        PixelsRendered += (long)rw * rh;
+        Span<uint> output = MemoryMarshal.Cast<byte, uint>(tile.Image.Bytes(0).AsSpan());
+        int x0 = tx * TileSize, y0 = ty * TileSize;
+        // The part of the tile the canvas covers; past it the tile is transparent.
+        int validWidth = Math.Clamp(shownWidth - x0, 0, TileSize), validHeight = Math.Clamp(shownHeight - y0, 0, TileSize);
+        for (int j = ry; j < ry + rh; j++)
+        {
+            int clearFrom = j >= validHeight ? rx : Math.Max(rx, validWidth);
+            if (clearFrom < rx + rw)
+            {
+                output.Slice((j * TileSize) + clearFrom, rx + rw - clearFrom).Clear();
+            }
+        }
+        int width = Math.Min(rx + rw, validWidth) - rx, height = Math.Min(ry + rh, validHeight) - ry;
+        if (width > 0 && height > 0)
+        {
+            Span<uint> region = output[((ry * TileSize) + rx)..];
+            if (deviceZoom < 1)
+            {
+                RenderReduced(region, x0 + rx, y0 + ry, width, height, bitmap, deviceZoom, checker, light, dark);
+            }
+            else
+            {
+                RenderEnlarged(region, x0 + rx, y0 + ry, width, height, bitmap, deviceZoom, grid, checker, light, dark);
+            }
+        }
+        tile.Image.MarkPixelsChanged(0, new Bounds<DevicePixels>(new Point<DevicePixels>(rx, ry), new Size<DevicePixels>(rw, rh)));
         tile.Stale = false;
+        tile.DirtyLeft = tile.DirtyTop = tile.DirtyRight = tile.DirtyBottom = 0;
     }
 
     /// <summary>At 100% and above: each device pixel shows the canvas pixel under its center (nearest neighbor).</summary>
@@ -260,8 +341,13 @@ public sealed class CanvasRenderer
     {
         foreach (Tile tile in _tiles.Values)
         {
-            Release(tile);
+            _window?.DropImage(tile.Image);
+        }
+        foreach (RenderImage image in _freeImages)
+        {
+            _window?.DropImage(image);
         }
         _tiles.Clear();
+        _freeImages.Clear();
     }
 }

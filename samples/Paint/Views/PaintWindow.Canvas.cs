@@ -48,7 +48,13 @@ public sealed partial class PaintWindow
             .Flex1()
             .MinH0()
             .OverflowHidden()
-            .Bg(theme.IsDark ? theme.Surface : theme.Sidebar)
+            .Bg(theme.Canvas)
+            // Image files dragged in from the file manager: an accent frame while over the canvas, opened on drop.
+            .Border2()
+            .BorderColor(Hsla.TransparentBlack)
+            .CanDrop((value, _, _) => value is ExternalPaths paths && paths.Paths.Any(IsImagePath))
+            .DragOver<ExternalPaths>(s => s.BorderColor(theme.Accent).Bg(theme.Canvas.Blend(theme.Accent.Opacity(theme.IsDark ? 0.16f : 0.10f))))
+            .OnDrop<ExternalPaths>((paths, w, a) => Update(a, (v, c) => v.OpenDropped(paths.Paths, w, c)))
             .Child(Canvas<AreaFrame>(PrepaintCanvas, (bounds, frame, w, app) => PaintCanvas(bounds, frame, w, app, theme)).Absolute().Inset0().SizeFull());
 
         if (State.Text is { } edit)
@@ -67,11 +73,7 @@ public sealed partial class PaintWindow
                     .Left(Px(left))
                     .Top(Px(top))
                     .W(Px(240))
-                    .P(Px(4))
-                    .Rounded(Px(Theme.RadiusMedium + 2))
-                    .Bg(theme.Surface)
-                    .Shadow(theme.PopoverShadow)
-                    .Child(TextInput.AsView()));
+                    .Child(Controls.Popover(theme).P(Px(4)).Child(TextInput.AsView())));
         }
         return area;
     }
@@ -191,12 +193,25 @@ public sealed partial class PaintWindow
                 });
             }
         });
-        window.OnMouseEvent<FileDropEvent>((e, phase, w, a) =>
+    }
+
+    /// <summary>Whether a dropped file looks like an image this app opens.</summary>
+    public static bool IsImagePath(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" or ".webp";
+
+    /// <summary>Opens the first image of files dropped on the canvas (asking first about unsaved changes).</summary>
+    public void OpenDropped(IReadOnlyList<string> paths, Window window, Context<PaintWindow> cx)
+    {
+        if (paths.FirstOrDefault(IsImagePath) is not { } path)
         {
-            if (phase == DispatchPhase.Bubble && e.Phase == FileDropPhase.Submit && e.Paths.Count > 0)
+            return;
+        }
+        WindowId handle = window.Id;
+        _ = cx.Spawn(async (weak, acx) =>
+        {
+            if (await ConfirmDiscard(weak, acx, handle))
             {
-                string path = e.Paths[0];
-                Update(a, (v, c) => _ = c.Spawn((weak, acx) => LoadFile(weak, acx, path)));
+                await LoadFile(weak, acx, path);
             }
         });
     }
