@@ -144,6 +144,7 @@ public sealed partial class EditorView
         return Div()
             .WithId(ElementId.Named("media", (ulong)id.Value))
             .Group($"media-{id.Value}")
+            .Relative()
             .Flex()
             .FlexRow()
             .ItemsCenter()
@@ -161,6 +162,7 @@ public sealed partial class EditorView
                     v.AddToTimeline(id, v.Playhead, null, c);
                 }
             }))
+            .Child(Probe($"media-{id.Value}"))
             .Child(preview)
             .Child(Div().Flex().FlexCol().Flex1().MinW0()
                 .Child(Div().TextSize(Px(12)).FontWeight(FontWeight.Medium).Truncate().Child(asset.Name))

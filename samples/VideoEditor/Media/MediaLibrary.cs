@@ -40,9 +40,6 @@ public sealed class MediaLibrary : IMediaFrames, IDisposable
 
     public TextMasks Text { get; }
 
-    /// <summary>Images that were dropped from the cache: the view removes them from the sprite atlas.</summary>
-    public List<RenderImage> Evicted { get; } = [];
-
     private void RaiseChanged()
     {
         if (!_disposed)

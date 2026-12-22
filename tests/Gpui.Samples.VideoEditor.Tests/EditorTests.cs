@@ -290,6 +290,24 @@ public class EditorTests
     }
 
     [Fact]
+    public void DraggingFromTheBinDropsOnTheTrackUnderTheMouse()
+    {
+        (_, TestWindowHandle<EditorView> window, EditorView view) = Open();
+        AssetId waves = view.Project.Assets.First(a => a.Name == "Ocean Waves").Id;
+        Point<Pixels> from = Center(view.LayoutBounds[$"media-{waves.Value}"]);
+        (float top, float bottom) = view.TrackRows(DemoProject.OverlayTrack)!.Value;
+        var to = P(view.TimeToWindowX(18), (top + bottom) / 2);
+        window.Visual.SimulateMouseMove(from);
+        window.Visual.SimulateMouseDown(from);
+        window.Visual.SimulateMouseMove(P(from.X.Value + 40, from.Y.Value + 40), MouseButton.Left);
+        window.Visual.SimulateMouseMove(to, MouseButton.Left);
+        window.Visual.SimulateMouseUp(to);
+        Clip added = view.Project.Track(DemoProject.OverlayTrack)!.Clips.Single(c => c.Asset == waves);
+        Assert.Equal(18, added.Start, 1);
+        Assert.Equal(added.Id, view.Selected);
+    }
+
+    [Fact]
     public void ExportSheetOpensWithDefaultsAndCloses()
     {
         (TestAppContext cx, TestWindowHandle<EditorView> window, EditorView view) = Open();
