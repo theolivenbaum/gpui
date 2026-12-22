@@ -258,7 +258,7 @@ public sealed class MediaLibrary : IMediaFrames, IDisposable
             return null;
         }
         return probe.HasVideo && probe.Width > 0
-            ? new MediaAsset { Id = default, Name = name, Kind = MediaKind.Video, Duration = probe.Duration > 0 ? probe.Duration : 10, Path = path, Width = probe.Width, Height = probe.Height, FrameRate = probe.FrameRate }
+            ? new MediaAsset { Id = default, Name = name, Kind = MediaKind.Video, Duration = probe.Duration > 0 ? probe.Duration : 10, Path = path, Width = probe.Width, Height = probe.Height, FrameRate = probe.FrameRate, HasAudio = probe.HasAudio }
             : probe.HasAudio
                 ? new MediaAsset { Id = default, Name = name, Kind = MediaKind.Audio, Duration = probe.Duration, Path = path }
                 : null;

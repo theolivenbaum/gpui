@@ -100,7 +100,7 @@ public sealed partial class EditorView
                         });
                     }, null);
                 }
-            }, cancellation.Token).ConfigureAwait(false);
+            }, cancellation.Token, app.BackgroundExecutor).ConfigureAwait(false);
             foreground.Post(_ => weak.Update(app, (v, c) =>
             {
                 sheet.Result = result;

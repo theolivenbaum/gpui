@@ -55,14 +55,26 @@ public static class Exporter
 
     public static int FrameCount(Project project, double frameRate) => Math.Max(1, (int)Math.Ceiling((project.Duration * frameRate) - 1e-6));
 
-    /// <summary>Runs the export; call from the background executor. <paramref name="progress"/> is called from that thread.</summary>
+    /// <summary>
+    /// Runs the export; call from the background executor. <paramref name="progress"/> is called from that thread. With an
+    /// <paramref name="executor"/>, batches of frames are composited in parallel on it (decoding and writing stay in order).
+    /// </summary>
     public static async Task<ExportResult> RunAsync(Project project, ExportSettings settings, Dictionary<(string, int), AlphaMask?> textMasks,
-        Action<ExportProgress> progress, CancellationToken cancellation)
+        Action<ExportProgress> progress, CancellationToken cancellation, Gpui.Scheduler.BackgroundExecutor? executor = null)
     {
         int total = FrameCount(project, settings.FrameRate);
+        int parallel = executor is null ? 1 : Math.Clamp(Environment.ProcessorCount, 1, 8);
         using var media = new ExportMedia(textMasks, settings.FrameRate);
-        var compositor = new Compositor();
-        var frame = new VideoFrame(settings.Width, settings.Height);
+        var compositors = new Compositor[parallel];
+        var frames = new VideoFrame[parallel];
+        var inputs = new FrameInputs[parallel];
+        for (int k = 0; k < parallel; k++)
+        {
+            compositors[k] = new Compositor();
+            frames[k] = new VideoFrame(settings.Width, settings.Height);
+            inputs[k] = new FrameInputs(media);
+        }
+        var tasks = new Task[parallel];
         Ffmpeg.FrameWriter? writer = null;
         string? wav = null;
         try
@@ -83,27 +95,55 @@ public static class Exporter
                     break;
             }
             var png = new Framebuffer();
-            for (int i = 0; i < total; i++)
+            for (int i = 0; i < total; i += parallel)
             {
                 cancellation.ThrowIfCancellationRequested();
-                double time = i / settings.FrameRate;
-                await media.PrepareAsync(project, time, settings.Width, settings.Height, cancellation).ConfigureAwait(false);
-                compositor.Compose(project, time, frame, media);
-                switch (settings.Format)
+                int batch = Math.Min(parallel, total - i);
+                // Decode in order (readers only go forward), then composite the batch concurrently.
+                for (int k = 0; k < batch; k++)
                 {
-                    case ExportFormat.Mp4:
-                        await writer!.WriteAsync(frame, cancellation).ConfigureAwait(false);
-                        break;
-                    case ExportFormat.PngSequence:
-                        png.Resize(frame.Width, frame.Height);
-                        frame.Pixels.CopyTo(png.Pixels);
-                        await using (FileStream file = File.Create(Path.Combine(settings.OutputPath, $"frame_{i + 1:00000}.png")))
-                        {
-                            PngWriter.Write(file, png);
-                        }
-                        break;
+                    await media.PrepareAsync(project, (i + k) / settings.FrameRate, settings.Width, settings.Height, inputs[k], cancellation).ConfigureAwait(false);
                 }
-                progress(new ExportProgress(i + 1, total));
+                if (batch == 1 || executor is null)
+                {
+                    for (int k = 0; k < batch; k++)
+                    {
+                        compositors[k].Compose(project, (i + k) / settings.FrameRate, frames[k], inputs[k]);
+                    }
+                }
+                else
+                {
+                    for (int k = 0; k < batch; k++)
+                    {
+                        int slot = k;
+                        double time = (i + k) / settings.FrameRate;
+                        tasks[k] = executor.Spawn(() =>
+                        {
+                            compositors[slot].Compose(project, time, frames[slot], inputs[slot]);
+                            return Task.CompletedTask;
+                        });
+                    }
+                    await Task.WhenAll(tasks.AsSpan(0, batch)).ConfigureAwait(false);
+                }
+                for (int k = 0; k < batch; k++)
+                {
+                    VideoFrame frame = frames[k];
+                    switch (settings.Format)
+                    {
+                        case ExportFormat.Mp4:
+                            await writer!.WriteAsync(frame, cancellation).ConfigureAwait(false);
+                            break;
+                        case ExportFormat.PngSequence:
+                            png.Resize(frame.Width, frame.Height);
+                            frame.Pixels.CopyTo(png.Pixels);
+                            await using (FileStream file = File.Create(Path.Combine(settings.OutputPath, $"frame_{i + k + 1:00000}.png")))
+                            {
+                                PngWriter.Write(file, png);
+                            }
+                            break;
+                    }
+                    progress(new ExportProgress(i + k + 1, total));
+                }
             }
             if (writer is not null && !await writer.FinishAsync().ConfigureAwait(false))
             {
@@ -137,14 +177,16 @@ public static class Exporter
         bool any = false;
         foreach (Track track in project.Tracks)
         {
-            if (track.Kind != TrackKind.Audio || track.Muted)
+            // Audio tracks, and the sound of video files on visible video/overlay tracks.
+            bool sounds = track.Kind == TrackKind.Audio ? !track.Muted : track.Kind is TrackKind.Video or TrackKind.Overlay && !track.Hidden && !track.Muted;
+            if (!sounds)
             {
                 continue;
             }
             foreach (Clip clip in track.Clips)
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (project.Asset(clip.Asset) is not { } asset)
+                if (project.Asset(clip.Asset) is not { } asset || (track.Kind != TrackKind.Audio && !(asset.HasAudio && asset.Path is not null)))
                 {
                     continue;
                 }
@@ -188,14 +230,47 @@ public static class Exporter
         return wavPath;
     }
 
-    /// <summary>Export's frame source: sequential ffmpeg readers per file clip, decoded images, prepared text masks.</summary>
-    private sealed class ExportMedia(Dictionary<(string, int), AlphaMask?> textMasks, double frameRate) : IMediaFrames, IDisposable
+    /// <summary>The decoded inputs of one export frame: copies of file frames (so a batch can composite concurrently).</summary>
+    private sealed class FrameInputs(ExportMedia media) : IMediaFrames
+    {
+        private readonly Dictionary<ClipId, VideoFrame> _frames = [];
+        private readonly HashSet<ClipId> _valid = [];
+
+        public void Clear() => _valid.Clear();
+
+        public void Set(ClipId clip, VideoFrame source)
+        {
+            if (!_frames.TryGetValue(clip, out VideoFrame? copy) || copy.Width != source.Width || copy.Height != source.Height)
+            {
+                copy = new VideoFrame(source.Width, source.Height);
+                _frames[clip] = copy;
+            }
+            source.Bytes.CopyTo(copy.Bytes, 0);
+            _valid.Add(clip);
+        }
+
+        public VideoFrame? FileFrame(Clip clip, MediaAsset asset, double sourceTime, int width, int height) =>
+            asset.Kind == MediaKind.Image ? media.Image(asset)
+                : _valid.Contains(clip.Id) && _frames.TryGetValue(clip.Id, out VideoFrame? frame) ? frame : null;
+
+        public AlphaMask? TextMask(string text, float pixelSize) => media.TextMask(text, pixelSize);
+    }
+
+    /// <summary>Export's decoders: sequential ffmpeg readers per file clip, decoded images, prepared text masks.</summary>
+    private sealed class ExportMedia(Dictionary<(string, int), AlphaMask?> textMasks, double frameRate) : IDisposable
     {
         private readonly Dictionary<ClipId, (Ffmpeg.FrameReader Reader, VideoFrame Frame, bool Valid)> _readers = [];
         private readonly Dictionary<string, VideoFrame?> _images = [];
 
-        public async Task PrepareAsync(Project project, double time, int width, int height, CancellationToken cancellation)
+        public VideoFrame? Image(MediaAsset asset) => asset.Path is { } path && _images.TryGetValue(path, out VideoFrame? image) ? image : null;
+
+        public AlphaMask? TextMask(string text, float pixelSize) =>
+            textMasks.TryGetValue((text, TextMasks.Quantize(pixelSize)), out AlphaMask? mask) ? mask : null;
+
+        /// <summary>Decodes what the frame at <paramref name="time"/> needs into <paramref name="inputs"/>.</summary>
+        public async Task PrepareAsync(Project project, double time, int width, int height, FrameInputs inputs, CancellationToken cancellation)
         {
+            inputs.Clear();
             foreach (Track track in project.Tracks)
             {
                 if (track.Hidden || track.Kind is TrackKind.Audio or TrackKind.Text || track.ClipAt(time) is not { } clip
@@ -239,20 +314,12 @@ public static class Exporter
                     entry.Valid = true;
                 }
                 _readers[clip.Id] = entry;
+                if (entry.Valid)
+                {
+                    inputs.Set(clip.Id, entry.Frame);
+                }
             }
         }
-
-        public VideoFrame? FileFrame(Clip clip, MediaAsset asset, double sourceTime, int width, int height)
-        {
-            if (asset.Kind == MediaKind.Image)
-            {
-                return asset.Path is { } path && _images.TryGetValue(path, out VideoFrame? image) ? image : null;
-            }
-            return _readers.TryGetValue(clip.Id, out var entry) && entry.Valid ? entry.Frame : null;
-        }
-
-        public AlphaMask? TextMask(string text, float pixelSize) =>
-            textMasks.TryGetValue((text, TextMasks.Quantize(pixelSize)), out AlphaMask? mask) ? mask : null;
 
         public void Dispose()
         {

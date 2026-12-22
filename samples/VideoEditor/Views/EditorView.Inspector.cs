@@ -159,6 +159,11 @@ public sealed partial class EditorView
         }
         if (track.Kind != TrackKind.Audio)
         {
+            if (asset.HasAudio)
+            {
+                content = content.Child(Section(theme, "Audio",
+                    Row(theme, "Volume", Slider("volume", theme, clip.Volume, 0, 2, ClipSlider(id, (c, v) => c with { Volume = Math.Round(v, 3) }), cx), Percent(clip.Volume))));
+            }
             content = content.Child(Section(theme, "Transform",
                 Row(theme, "Position X", Slider("pos-x", theme, clip.X, -0.5, 0.5, ClipSlider(id, (c, v) => c with { X = Math.Round(v, 3) }), cx), Signed(clip.X)),
                 Row(theme, "Position Y", Slider("pos-y", theme, clip.Y, -0.5, 0.5, ClipSlider(id, (c, v) => c with { Y = Math.Round(v, 3) }), cx), Signed(clip.Y)),

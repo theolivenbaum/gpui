@@ -109,6 +109,7 @@ public sealed partial class EditorView : IRender<EditorView>
 
     private int _mediaGeneration;
     private bool _zoomFitted;
+    private bool _fittedEmpty;
 
     public TimelineScale Scale => new(PixelsPerSecond, ScrollSeconds);
 
@@ -120,13 +121,25 @@ public sealed partial class EditorView : IRender<EditorView>
     public static Entity<EditorView> Build(Window window, App cx, Project project) =>
         cx.New<EditorView>(c => new EditorView(window, c, project));
 
+    /// <summary>Media files to open in a new project instead of the demo (from the command line).</summary>
+    public static IReadOnlyList<string> StartupFiles { get; set; } = [];
+
     public static void Launch(App cx)
     {
         BindKeys(cx);
-        Task<WindowHandle<EditorView>> opening = cx.OpenWindow(SampleApp.WindowOptions(cx, "Video Editor", 1320, 840, 980, 640), (w, a) => Build(w, a, DemoProject.Create()));
+        IReadOnlyList<string> files = StartupFiles;
+        Project project = files.Count > 0 ? DemoProject.Empty("Untitled") : DemoProject.Create();
+        Task<WindowHandle<EditorView>> opening = cx.OpenWindow(SampleApp.WindowOptions(cx, "Video Editor", 1320, 840, 980, 640), (w, a) => Build(w, a, project));
         _ = cx.Spawn(async acx =>
         {
             WindowHandle<EditorView> handle = await opening;
+            if (files.Count > 0)
+            {
+                Entity<EditorView> root = acx.Update(app => handle.RootView(app));
+                acx.Update(app => handle.Update(app, (window, a) => window.Focus(root.Read(a).FocusHandle)));
+                await root.Read(acx.App).ImportFilesAsync(files, root.Downgrade(acx.App), acx, place: true);
+                return;
+            }
             acx.Update(app => handle.Update(app, (window, a) =>
             {
                 EditorView view = handle.RootView(a).Read(a);
@@ -311,7 +324,8 @@ public sealed partial class EditorView : IRender<EditorView>
         return id;
     }
 
-    public async Task ImportFilesAsync(IReadOnlyList<string> paths, WeakEntity<EditorView> weak, AsyncApp acx)
+    /// <summary>Probes and adds files to the bin; with <paramref name="place"/>, also appends each to the end of its track.</summary>
+    public async Task ImportFilesAsync(IReadOnlyList<string> paths, WeakEntity<EditorView> weak, AsyncApp acx, bool place = false)
     {
         foreach (string path in paths)
         {
@@ -325,7 +339,11 @@ public sealed partial class EditorView : IRender<EditorView>
                 }
                 else
                 {
-                    v.AddAsset(asset, c);
+                    AssetId id = v.AddAsset(asset, c);
+                    if (place && v.Project.Tracks.FirstOrDefault(t => t.Accepts(asset.Kind) && t.Kind != TrackKind.Overlay) is { } track)
+                    {
+                        v.AddToTimeline(id, track.Clips.Length > 0 ? track.Clips[^1].End : 0, track.Id, c);
+                    }
                 }
             });
         }
@@ -467,10 +485,11 @@ public sealed partial class EditorView : IRender<EditorView>
     {
         Theme theme = Theme.For(window);
         Entity<EditorView> entity = cx.Entity;
-        if (!_zoomFitted && window.ViewportSize.Width.Value > 0)
+        if ((!_zoomFitted || (_fittedEmpty && Project.Duration > 0)) && window.ViewportSize.Width.Value > 0)
         {
-            // Open with the whole project in view.
+            // Open with the whole project in view (and refit once media lands in an empty project).
             _zoomFitted = true;
+            _fittedEmpty = Project.Duration <= 0;
             double lanes = window.ViewportSize.Width.Value - Theme.SidebarWidth - TimelineLayout.HeaderWidth - 24;
             PixelsPerSecond = Math.Clamp(lanes / Math.Max(5, Project.Duration), TimelineScale.MinZoom, TimelineScale.MaxZoom);
         }

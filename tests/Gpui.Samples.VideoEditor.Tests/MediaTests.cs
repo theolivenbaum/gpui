@@ -176,6 +176,40 @@ public class MediaTests
     }
 
     [Fact]
+    public async Task ParallelExportMatchesSequentialExport()
+    {
+        string a = Path.Combine(Path.GetTempPath(), "videoeditor-test-" + Guid.NewGuid().ToString("N"));
+        string b = Path.Combine(Path.GetTempPath(), "videoeditor-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Project p = DemoProject.Create();
+            var settings = new ExportSettings(a, ExportFormat.PngSequence, 96, 54, 30);
+            var executor = new Gpui.Scheduler.BackgroundExecutor(new Gpui.Scheduler.MainThreadDispatcher());
+            // Only the first 0.4 s, to keep the test quick.
+            Project shortened = p with { Tracks = [.. p.Tracks.Select(t => t with { Clips = [.. t.Clips.Where(c => c.Start < 0.4).Select(c => c with { Duration = 0.4 - c.Start })] })] };
+            ExportResult parallel = await Exporter.RunAsync(shortened, settings, [], _ => { }, CancellationToken.None, executor);
+            ExportResult sequential = await Exporter.RunAsync(shortened, settings with { OutputPath = b }, [], _ => { }, CancellationToken.None);
+            Assert.True(parallel.Succeeded && sequential.Succeeded);
+            Assert.Equal(12, parallel.Frames);
+            foreach (string file in Directory.GetFiles(a))
+            {
+                Assert.Equal(await File.ReadAllBytesAsync(file, TestContext.Current.CancellationToken),
+                    await File.ReadAllBytesAsync(Path.Combine(b, Path.GetFileName(file)), TestContext.Current.CancellationToken));
+            }
+        }
+        finally
+        {
+            foreach (string folder in (string[])[a, b])
+            {
+                if (Directory.Exists(folder))
+                {
+                    Directory.Delete(folder, true);
+                }
+            }
+        }
+    }
+
+    [Fact]
     public async Task ExportCanBeCancelled()
     {
         string folder = Path.Combine(Path.GetTempPath(), "videoeditor-test-" + Guid.NewGuid().ToString("N"));

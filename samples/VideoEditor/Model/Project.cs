@@ -57,6 +57,8 @@ public sealed record MediaAsset
     public int Width { get; init; } = 1920;
     public int Height { get; init; } = 1080;
     public double FrameRate { get; init; } = 30;
+    /// <summary>Whether a video file also carries sound (mixed into exports with the clip's volume).</summary>
+    public bool HasAudio { get; init; }
 
     public bool IsVisual => Kind is MediaKind.Video or MediaKind.Image;
 
