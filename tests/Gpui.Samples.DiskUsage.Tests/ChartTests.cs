@@ -8,7 +8,7 @@ public class ChartTests
     {
         tree = new TempTree();
         DemoTree.Create(tree.Root, DateTime.UtcNow);
-        ScanResult result = Scanner.Scan(tree.Root, new ScanProgress());
+        ScanResult result = Scanner.Scan(tree.Root, new ScanProgress(), TestContext.Current.CancellationToken);
         extensions = result.Extensions;
         return result.Root;
     }
@@ -48,7 +48,7 @@ public class ChartTests
     {
         using var tree = new TempTree();
         tree.Dir("a/b");
-        FileNode root = Scanner.Scan(tree.Root, new ScanProgress()).Root;
+        FileNode root = Scanner.Scan(tree.Root, new ScanProgress(), TestContext.Current.CancellationToken).Root;
         var layout = new SunburstLayout();
         layout.Build(root, s_bounds, ChartPalette.Dark);
         Assert.Empty(layout.Segments);

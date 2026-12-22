@@ -7,7 +7,7 @@ public class ScannerTests
     {
         using TempTree tree = TempTree.Sample();
         var progress = new ScanProgress();
-        ScanResult result = Scanner.Scan(tree.Root, progress);
+        ScanResult result = Scanner.Scan(tree.Root, progress, TestContext.Current.CancellationToken);
         FileNode root = result.Root;
 
         Assert.Equal(9_968_610, root.Size);
@@ -36,7 +36,7 @@ public class ScannerTests
     {
         using var tree = new TempTree();
         DemoTree.Create(tree.Root, DateTime.UtcNow);
-        ScanResult sequential = Scanner.Scan(tree.Root, new ScanProgress());
+        ScanResult sequential = Scanner.Scan(tree.Root, new ScanProgress(), TestContext.Current.CancellationToken);
         var cx = new TestAppContext(7);
         var progress = new ScanProgress();
         ScanResult concurrent = cx.RunUntil(cx.Executor.Spawn(() => Scanner.ScanAsync(tree.Root, progress, cx.Executor)));
@@ -54,7 +54,7 @@ public class ScannerTests
     public void ExtensionTotalsAreSortedAndColorTheLargest()
     {
         using TempTree tree = TempTree.Sample();
-        ExtensionStats stats = Scanner.Scan(tree.Root, new ScanProgress()).Extensions;
+        ExtensionStats stats = Scanner.Scan(tree.Root, new ScanProgress(), TestContext.Current.CancellationToken).Extensions;
         Assert.Equal([".mp4", ".jpg", ".pdf", ".txt", ".cs", ""], stats.All.Select(e => e.Extension));
         Assert.Equal(new ExtensionTotal(".mp4", 8_000_000, 2), stats.All[0]);
         Assert.Equal(12, stats.All.Single(e => e.Extension == ".cs").Files);
@@ -73,7 +73,7 @@ public class ScannerTests
         File.SetUnixFileMode(blocked, UnixFileMode.None);
         try
         {
-            ScanResult result = Scanner.Scan(tree.Root, new ScanProgress());
+            ScanResult result = Scanner.Scan(tree.Root, new ScanProgress(), TestContext.Current.CancellationToken);
             Assert.True(result.Root.Children.Single(c => c.Name == "Blocked").Unreadable);
             Assert.Equal(1, result.Errors);
             Assert.Equal(9_968_610, result.Root.Size);
@@ -87,7 +87,7 @@ public class ScannerTests
     [Fact]
     public void MissingFoldersAndCancellationAreErrors()
     {
-        Assert.Throws<DirectoryNotFoundException>(() => Scanner.Scan("/does-not-exist-gpui-disk-usage", new ScanProgress()));
+        Assert.Throws<DirectoryNotFoundException>(() => Scanner.Scan("/does-not-exist-gpui-disk-usage", new ScanProgress(), TestContext.Current.CancellationToken));
         using TempTree tree = TempTree.Sample();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
@@ -99,7 +99,7 @@ public class ScannerTests
     {
         using var tree = new TempTree();
         DemoTree.Create(tree.Root, DateTime.UtcNow);
-        ScanResult result = Scanner.Scan(tree.Root, new ScanProgress());
+        ScanResult result = Scanner.Scan(tree.Root, new ScanProgress(), TestContext.Current.CancellationToken);
         Assert.True(result.Root.Items > 1000);
         Assert.True(result.Root.Size > 50_000_000_000L);
         Assert.Equal("Virtual Machines", result.Root.Children[0].Name);
@@ -148,7 +148,7 @@ public class FormatTests
 
 public class TreeModelTests
 {
-    private static FileNode Scan(TempTree tree) => Scanner.Scan(tree.Root, new ScanProgress()).Root;
+    private static FileNode Scan(TempTree tree) => Scanner.Scan(tree.Root, new ScanProgress(), TestContext.Current.CancellationToken).Root;
 
     [Fact]
     public void RowsFollowExpansionAndSortOrder()
