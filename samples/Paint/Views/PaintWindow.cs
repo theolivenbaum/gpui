@@ -28,6 +28,8 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
         TextInput = cx.New<TextField>(_ => new TextField { FocusHandle = cx.FocusHandle(), Placeholder = "Type, then press Return", MaxLength = 120 });
         WidthField = cx.New<TextField>(_ => new TextField { FocusHandle = cx.FocusHandle(), Accepts = char.IsAsciiDigit, MaxLength = 4 });
         HeightField = cx.New<TextField>(_ => new TextField { FocusHandle = cx.FocusHandle(), Accepts = char.IsAsciiDigit, MaxLength = 4 });
+        HexField = cx.New<TextField>(_ => new TextField { FocusHandle = cx.FocusHandle(), Accepts = c => char.IsAsciiHexDigit(c) || c == '#', MaxLength = 9 });
+        _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldEvent>(HexField, window, (v, field, e, w, c) => v.OnHexField(field, e, w, c)));
         _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldEvent>(TextInput, window, (v, field, e, w, c) => v.OnTextInput(field, e, w, c)));
         _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldEvent>(WidthField, window, (v, _, e, w, c) => v.OnSizeField(e, w, c)));
         _subscriptions.Add(cx.SubscribeIn<TextField, TextFieldEvent>(HeightField, window, (v, _, e, w, c) => v.OnSizeField(e, w, c)));
@@ -44,7 +46,12 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
 
     public Entity<TextField> HeightField { get; }
 
+    public Entity<TextField> HexField { get; }
+
     public CanvasRenderer Renderer => _renderer;
+
+    /// <summary>A zoom to show the canvas at once it's laid out (<c>--zoom</c> on the command line), around its center.</summary>
+    public float? StartZoom { get; set; }
 
     /// <summary>Whether the canvas size popover is open.</summary>
     public bool SizePopoverOpen { get; private set; }

@@ -360,3 +360,32 @@ public class ViewportTests
         Assert.Equal(100, viewport.Offset.Y);
     }
 }
+
+public class ColorTests
+{
+    [Theory]
+    [InlineData(0xff0000u)]
+    [InlineData(0x3d8bd9u)]
+    [InlineData(0x808080u)]
+    [InlineData(0x000000u)]
+    [InlineData(0xf8cf45u)]
+    public void HsvRoundTrips(uint rgb)
+    {
+        PaintColor color = PaintColor.FromRgb(rgb);
+        (float h, float s, float v) = color.ToHsv();
+        Assert.Equal(color, PaintColor.FromHsv(h, s, v));
+    }
+
+    [Fact]
+    public void ParsesHex()
+    {
+        Assert.True(PaintColor.TryParseHex("#3D8BD9", out PaintColor c));
+        Assert.Equal(PaintColor.FromRgb(0x3d8bd9), c);
+        Assert.True(PaintColor.TryParseHex("f80", out c));
+        Assert.Equal(PaintColor.FromRgb(0xff8800), c);
+        Assert.True(PaintColor.TryParseHex("#11223344", out c));
+        Assert.Equal(new PaintColor(0x11, 0x22, 0x33, 0x44), c);
+        Assert.False(PaintColor.TryParseHex("#12345", out _));
+        Assert.False(PaintColor.TryParseHex("zzzzzz", out _));
+    }
+}

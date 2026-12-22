@@ -224,3 +224,56 @@ public static class Controls
 
     private static Bounds<Pixels> B(float x, float y, float w, float h) => new(new Point<Pixels>(Px(x), Px(y)), new Size<Pixels>(Px(Math.Max(0, w)), Px(h)));
 }
+
+public static class DragAreas
+{
+    /// <summary>
+    /// A <paramref name="width"/>×<paramref name="height"/> area that reports where it's pressed and dragged, as
+    /// fractions (0–1) across and down it; <paramref name="paint"/> draws it.
+    /// </summary>
+    public static Div DragArea(string id, float width, float height, SliderDrag drag, Action<Bounds<Pixels>, Window> paint, Action<float, float, Window, App> onChange) =>
+        Div()
+            .WithId(id)
+            .W(Px(width))
+            .H(Px(height))
+            .FlexShrink0()
+            .Child(Canvas(
+                (bounds, window, _) => window.InsertHitbox(bounds, HitboxBehavior.Normal),
+                (bounds, hitbox, window, _) =>
+                {
+                    paint(bounds, window);
+                    window.SetCursorStyle(CursorStyle.Crosshair, hitbox);
+                    (float, float) At(Point<Pixels> p) => (
+                        Math.Clamp((p.X.Value - bounds.Left.Value) / bounds.Size.Width.Value, 0, 1),
+                        Math.Clamp((p.Y.Value - bounds.Top.Value) / bounds.Size.Height.Value, 0, 1));
+                    window.OnMouseEvent<MouseDownEvent>((e, phase, w, a) =>
+                    {
+                        if (phase == DispatchPhase.Bubble && e.Button == MouseButton.Left && hitbox.IsHovered(w))
+                        {
+                            drag.Active = true;
+                            (float x, float y) = At(e.Position);
+                            onChange(x, y, w, a);
+                        }
+                    });
+                    window.OnMouseEvent<MouseMoveEvent>((e, phase, w, a) =>
+                    {
+                        if (phase == DispatchPhase.Bubble && drag.Active)
+                        {
+                            if (e.PressedButton != MouseButton.Left)
+                            {
+                                drag.Active = false;
+                                return;
+                            }
+                            (float x, float y) = At(e.Position);
+                            onChange(x, y, w, a);
+                        }
+                    });
+                    window.OnMouseEvent<MouseUpEvent>((e, phase, _, _) =>
+                    {
+                        if (phase == DispatchPhase.Bubble && e.Button == MouseButton.Left)
+                        {
+                            drag.Active = false;
+                        }
+                    });
+                }).SizeFull());
+}

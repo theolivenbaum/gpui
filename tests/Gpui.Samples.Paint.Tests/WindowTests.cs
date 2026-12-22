@@ -271,6 +271,23 @@ public class WindowTests
     }
 
     [Fact]
+    public void TheColorPickerEditsTheClickedWell()
+    {
+        (TestAppContext cx, TestWindowHandle<PaintWindow> window, PaintState state) = Open();
+        cx.Update(app => window.Window.Let(w => window.RootView.Update(app, (v, c) => v.OpenColorPicker(ColorSlot.Secondary, w, c))));
+        window.DrawIfDirty();
+        Assert.Equal(ColorSlot.Secondary, View(cx, window).PickerSlot);
+        // Typing a hex value sets the color.
+        cx.Update(app => window.Window.Focus(View(cx, window).HexField.Read(app).FocusHandle));
+        window.SimulateKeystrokes("secondary-a");
+        window.SimulateInput("#ff8800");
+        Assert.Equal(PaintColor.FromRgb(0xff8800), state.Secondary);
+        window.SimulateKeystrokes("enter");
+        Assert.Null(View(cx, window).PickerSlot);
+        Assert.Equal(PaintColor.FromRgb(0x1d1d1f), state.Primary);
+    }
+
+    [Fact]
     public void RendersInBothThemes()
     {
         foreach (bool dark in new[] { false, true })

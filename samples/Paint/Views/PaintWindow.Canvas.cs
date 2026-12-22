@@ -86,6 +86,11 @@ public sealed partial class PaintWindow
         {
             _fitPending = false;
             viewport.Fit(doc.Width, doc.Height);
+            if (StartZoom is { } zoom)
+            {
+                StartZoom = null;
+                viewport.ZoomTo(zoom, viewport.Center, doc.Width, doc.Height);
+            }
             // The status bar shows the zoom: draw again with it.
             app.Defer(a => Update(a, (_, c) => c.Notify()));
         }

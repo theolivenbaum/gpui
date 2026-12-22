@@ -1,6 +1,9 @@
 namespace Gpui.Samples.Paint;
 
-/// <summary>Opens the paint window. Command line: an image path to open, <c>--demo</c> for a demo drawing.</summary>
+/// <summary>
+/// Opens the paint window. Command line: an image path to open, <c>--demo</c> for a demo drawing (also with
+/// <c>--screenshot</c>), <c>--zoom 800</c> to start at a zoom (percent).
+/// </summary>
 public static class PaintApp
 {
     public static void Launch(App cx, string[] args)
@@ -24,6 +27,11 @@ public static class PaintApp
                 {
                     _ = c.Spawn((weak, acx) => PaintWindow.LoadFile(weak, acx, path));
                 });
+            }
+            int zoomAt = Array.IndexOf(args, "--zoom");
+            if (zoomAt >= 0 && zoomAt + 1 < args.Length && float.TryParse(args[zoomAt + 1], System.Globalization.CultureInfo.InvariantCulture, out float percent))
+            {
+                view.Update(app, (v, _) => v.StartZoom = percent / 100);
             }
             window.Focus(view.Read(app).FocusHandle);
             return view;

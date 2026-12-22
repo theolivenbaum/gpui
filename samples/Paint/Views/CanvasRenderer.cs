@@ -15,6 +15,8 @@ public sealed class CanvasRenderer
     public const int TileSize = 256;
     /// <summary>The checkerboard's square size, in logical pixels.</summary>
     private const float CheckerSize = 8;
+    /// <summary>The pixel grid's line: a mid grey at a quarter opacity (premultiplied), visible on light and dark pixels.</summary>
+    private const uint GridLine = 0x42303030;
 
     private readonly Dictionary<(int X, int Y), Tile> _tiles = [];
     private readonly Stack<byte[]> _freeBuffers = new();
@@ -176,7 +178,7 @@ public sealed class CanvasRenderer
                 }
                 if (rowLine || columnLines[i])
                 {
-                    pixel = PixelOps.OverOpaque(0x30202020, pixel);
+                    pixel = PixelOps.OverOpaque(GridLine, pixel);
                 }
                 line[i] = pixel;
             }

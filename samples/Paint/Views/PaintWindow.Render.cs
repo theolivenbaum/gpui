@@ -280,9 +280,10 @@ public sealed partial class PaintWindow
                 .Rounded(Px(5))
                 .Bg(color.ToHsla())
                 .Border1()
-                .BorderColor(theme.Border)
-                .Shadow(theme.ControlShadow)
-                .Tooltip((_, _) => Controls.Tooltip(theme, slot == ColorSlot.Primary ? $"Primary color {color.Hex}" : $"Secondary color {color.Hex}", "X swaps"));
+                .BorderColor(PickerSlot == slot ? theme.Accent : theme.Border)
+                .Shadow(PickerSlot == slot ? [new BoxShadow(theme.FocusRing, new Point<Pixels>(Px(0), Px(0)), Px(0), Px(3), false)] : theme.ControlShadow)
+                .OnClick((_, w, a) => Update(a, (v, c) => v.OpenColorPicker(slot, w, c)))
+                .Tooltip((_, _) => Controls.Tooltip(theme, slot == ColorSlot.Primary ? $"Primary color {color.Hex}" : $"Secondary color {color.Hex}", "Click to edit · X swaps"));
 
         return Div()
             .Relative()
@@ -305,7 +306,10 @@ public sealed partial class PaintWindow
                         v.State.SwapColors();
                         c.Notify();
                     }))
-                    .Tooltip((_, _) => Controls.Tooltip(theme, "Swap colors", "X")));
+                    .Tooltip((_, _) => Controls.Tooltip(theme, "Swap colors", "X")))
+            .When(PickerSlot is not null, d => d.Child(
+                Div().Absolute().Left(Px(50)).Bottom(Px(4)).Child(
+                    Deferred(Anchored().WithAnchor(Anchor.BottomLeft).SnapToWindowWithMargin(Edges<Pixels>.All(Px(8))).Child(ColorPickerPopover(theme, PickerSlot!.Value, cx))))));
     }
 
     // ---- Options and palette bar -------------------------------------------------------------------
