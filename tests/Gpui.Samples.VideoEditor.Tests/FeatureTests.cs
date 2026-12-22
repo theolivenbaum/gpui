@@ -320,6 +320,7 @@ public class FeatureTests
         window.SimulateInput(new FileDropEvent(over, [a, b], FileDropPhase.Submit));
         Settle(cx, window, view);
         Assert.Null(view.DropHover);
+
         Clip[] added = [.. view.Project.Track(DemoProject.OverlayTrack)!.Clips.Where(c => c.Name is "a.png" or "b.png").OrderBy(c => c.Start)];
         Assert.Equal(2, added.Length);
         Assert.Equal(18.4, added[0].Start, 1);

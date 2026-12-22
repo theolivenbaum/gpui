@@ -269,7 +269,7 @@ public sealed partial class EditorView : IRender<EditorView>
                 break;
             case "unsaved":
                 Apply(p => Edits.SetCanvas(p, p.Canvas with { Padding = 0.08 }), cx);
-                _ = ConfirmDiscardAsync(window, cx.WeakEntity, cx.App);
+                PendingWork = cx.Spawn(async (weak, acx) => await ConfirmDiscardAsync(window, weak, acx.App));
                 break;
         }
         cx.Notify();

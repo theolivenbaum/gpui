@@ -359,17 +359,11 @@ public sealed partial class EditorView
             .Child(lanes);
     }
 
-    /// <summary>Where a drag would drop: the target track row tinted and outlined, a line at the time with the media's name.</summary>
+    /// <summary>Where a drag would drop: a line at the time with the media's name (the target track is tinted by <see cref="TrackLane"/>).</summary>
     private Div DropIndicator(DropTarget drop, Theme theme)
     {
         float x = (float)Scale.ToX(drop.Time);
-        Div layer = Div().Absolute().Inset(Px(0));
-        if (drop.Track is { } trackId && TrackRows(trackId) is { } rows && _bounds.TryGetValue("lanes", out Bounds<Pixels> lanes))
-        {
-            float top = rows.Top - lanes.Top.Value;
-            layer = layer.Child(Div().Absolute().Left(Px(0)).Right(Px(0)).Top(Px(top)).H(Px(rows.Bottom - rows.Top))
-                .Bg(theme.Accent.Opacity(theme.IsDark ? 0.16f : 0.09f)).Border1().BorderColor(theme.Accent.Opacity(0.6f)));
-        }
+        Div layer = Div().Absolute().Inset(Px(0)).SizeFull();
         return layer
             .Child(Div().Absolute().Top(Px(0)).Bottom(Px(0)).Left(Px(x - 1)).W(Px(2)).Bg(theme.Accent))
             .Child(Div().Absolute().Top(Px(TimelineLayout.RulerHeight + 2)).Left(Px(x + 4)).Px(Px(6)).H(Px(20)).Flex().ItemsCenter()
@@ -470,7 +464,9 @@ public sealed partial class EditorView
             .WFull()
             .BorderB1()
             .BorderColor(theme.Separator)
-            .When(track.Hidden || track.Muted, d => d.Opacity(0.5f));
+            .When(track.Hidden || track.Muted, d => d.Opacity(0.5f))
+            // The drop target while media is dragged over the timeline.
+            .When(DropHover?.Track == track.Id, d => d.Bg(theme.Accent.Opacity(theme.IsDark ? 0.18f : 0.10f)));
         float width = _bounds.TryGetValue("lanes", out Bounds<Pixels> lanes) ? lanes.Size.Width.Value : 4000;
         foreach (Clip clip in track.Clips)
         {

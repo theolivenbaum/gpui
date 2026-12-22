@@ -1039,8 +1039,15 @@ Last updated: 2026-12-19 (Linux container session).
   `OnWindowShouldClose` + later `Window.Close` (Linux backends + headless), OS file drops as `ExternalPaths`
   (X11/Wayland) — ⬜ the samples still have to adopt them (Paint's tiles, DiskUsage's selection outline, the themed
   sheet, Paint's close prompt, VideoEditor's drop import; Paint's raw `FileDropEvent` listener keeps working).
-  ⬜ No audio output (VideoEditor previews silently).
-- ⬜ Paint: no unsaved-changes prompt on window close. VideoEditor: no project save/load, no OS file-drop import.
+  VideoEditor brings its own audio output (`samples/VideoEditor/Audio`: PulseAudio ✅ Linux, waveOut / AudioQueue 🧪
+  compiled, untested on Windows/macOS); GPUI itself still has none.
+- ⬜ Paint: no unsaved-changes prompt on window close.
+- ✅ VideoEditor migrated: shared controls (local Controls/TextField gone), both styles (Windows 11: caption row,
+  Clipchamp-like command bar, pivot inspector, Fluent sliders/swatches, ContentDialog export; Windows screenshots),
+  `.vproj` project files (source-generated JSON, relative media paths, dirty title, Save/Don't Save/Cancel on close,
+  New/Open), OS file drops onto the bin or the timeline at the drop position (with a drop indicator), audio playback
+  with the audio clock driving the playhead, the preview composited in place into one `RenderImage`. Tests: 63.
+  🧪 Windows/macOS: waveOut/AudioQueue output, native panels and drops untested.
 
 ## Infrastructure
 
