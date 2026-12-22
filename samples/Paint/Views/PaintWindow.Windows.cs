@@ -212,7 +212,6 @@ public sealed partial class PaintWindow
 
     private Div ShapesGroup(Theme theme)
     {
-        bool shape = State.Tool is Tool.Rectangle or Tool.Ellipse;
         return Div()
             .Flex()
             .FlexCol()
@@ -236,7 +235,7 @@ public sealed partial class PaintWindow
                 {
                     v.State.ShapeStyle = style;
                     c.Notify();
-                }), state: Enabled(shape), size: ControlSize.Small));
+                }), size: ControlSize.Small));
     }
 
     private static string SizeGroupLabel(Tool tool) => tool switch
@@ -321,11 +320,7 @@ public sealed partial class PaintWindow
             }), "Swap colors (X)", 24, 24, 14));
         Div edit = RibbonButton("edit-colors", theme, Symbol.Palette, PickerSlot is not null, On((v, w, c) => v.OpenColorPicker(ColorSlot.Primary, w, c)),
             "Edit colors", 44, 64, 22);
-        Div picker = Div().Flex().FlexCol().FlexShrink0().Child(edit);
-        if (PickerSlot is { } slot)
-        {
-            picker = picker.Child(Controls.Attached(ColorPickerPopover(theme, slot, cx), Anchor.TopRight, 6));
-        }
+        Div picker = PickerSlot is { } slot ? Below(edit, Controls.Attached(ColorPickerPopover(theme, slot, cx), Anchor.TopRight, 6), Anchor.TopRight) : edit;
         return Div()
             .Flex()
             .FlexRow()

@@ -213,7 +213,7 @@ public sealed partial class PaintWindow
                 return
                 [
                     new MenuEntry("new", "New", Run((v, w, c) => v.NewImage(w, c))) { Icon = Icons.NewImage, Shortcut = Controls.Shortcut("Ctrl+N") },
-                    new MenuEntry("open", win ? "Open" : "Open…", Run((v, w, c) => v.Open(w, c))) { Icon = Symbol.Open, Shortcut = Controls.Shortcut("Ctrl+O") },
+                    new MenuEntry("open", win ? "Open" : "Open…", Run((v, w, c) => v.Open(w, c))) { Icon = Symbol.Folder, Shortcut = Controls.Shortcut("Ctrl+O") },
                     MenuEntry.Separator,
                     new MenuEntry("save", "Save", Run((v, w, c) => v.Save(false, w, c))) { Icon = win ? Icons.Floppy : Icons.Save, Shortcut = Controls.Shortcut("Ctrl+S") },
                     new MenuEntry("save-as", win ? "Save as" : "Save As…", Run((v, w, c) => v.Save(true, w, c))) { Shortcut = Controls.Shortcut("Ctrl+Shift+S") },
@@ -265,13 +265,23 @@ public sealed partial class PaintWindow
     /// <summary>A trigger with its dropdown menu attached below it while open.</summary>
     private Div WithMenu(Div trigger, PaintMenu menu, Theme theme, Anchor anchor = Anchor.TopLeft)
     {
-        Div wrapper = Div().Flex().FlexCol().FlexShrink0().Child(trigger);
         if (OpenMenu != menu)
         {
-            return wrapper;
+            return Div().FlexShrink0().Child(trigger);
         }
         Div list = Controls.Menu($"menu-{menu}", theme, MenuItems(menu, theme), (_, a) => Update(a, (v, c) => v.CloseMenu(c)), minWidth: theme.IsWindows ? 240 : 220);
-        return wrapper.Child(Controls.Attached(list, anchor));
+        return Below(trigger, Controls.Attached(list, anchor), anchor);
+    }
+
+    /// <summary>
+    /// <paramref name="trigger"/> with <paramref name="popover"/> (an <see cref="Controls.Attached"/> overlay) placed at
+    /// its bottom-left, or bottom-right for a right anchor.
+    /// </summary>
+    private static Div Below(Div trigger, IIntoElement popover, Anchor anchor)
+    {
+        Div corner = Div().Absolute().TopFull();
+        corner = anchor is Anchor.TopRight or Anchor.BottomRight ? corner.Right0() : corner.Left0();
+        return Div().Relative().FlexShrink0().Child(trigger).Child(corner.Child(popover));
     }
 
     // ---- macOS: unified toolbar ------------------------------------------------------------------------
@@ -284,7 +294,7 @@ public sealed partial class PaintWindow
             .ItemsCenter()
             .Gap(Px(2))
             .Child(Controls.IconButton("new", theme, Icons.NewImage, On((v, w, c) => v.NewImage(w, c)), tooltip: $"New Image  {Controls.Shortcut("Ctrl+N")}"))
-            .Child(Controls.IconButton("open", theme, Symbol.Open, On((v, w, c) => v.Open(w, c)), tooltip: $"Open…  {Controls.Shortcut("Ctrl+O")}"))
+            .Child(Controls.IconButton("open", theme, Symbol.Folder, On((v, w, c) => v.Open(w, c)), tooltip: $"Open…  {Controls.Shortcut("Ctrl+O")}"))
             .Child(Controls.IconButton("save", theme, Icons.Save, On((v, w, c) => v.Save(false, w, c)), tooltip: $"Save as PNG  {Controls.Shortcut("Ctrl+S")}"))
             .Child(Div().W(Px(8)))
             .Child(Controls.IconButton("undo", theme, Symbol.Undo, On((v, w, c) => v.UndoStep(w, c)), state: Enabled(State.CanUndo),
@@ -319,8 +329,7 @@ public sealed partial class PaintWindow
     /// <summary>The canvas size popover attached below <paramref name="trigger"/> while open.</summary>
     private Div WithSizePopover(Div trigger, Theme theme, Context<PaintWindow> cx, Anchor anchor)
     {
-        Div wrapper = Div().Flex().FlexCol().FlexShrink0().Child(trigger);
-        return SizePopoverOpen ? wrapper.Child(Controls.Attached(SizePopover(theme, cx), anchor, 6)) : wrapper;
+        return SizePopoverOpen ? Below(trigger, Controls.Attached(SizePopover(theme, cx), anchor, 6), anchor) : Div().FlexShrink0().Child(trigger);
     }
 
     private Div SizePopover(Theme theme, Context<PaintWindow> cx)

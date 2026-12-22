@@ -27,6 +27,8 @@ public static class PaintApp
                 {
                     _ = c.Spawn((weak, acx) => PaintWindow.LoadFile(weak, acx, path));
                 });
+                // Screenshots wait for the image to be read and decoded (or to fail).
+                SampleApp.ScreenshotWhen(a => view.Read(a).State.FilePath is not null || view.Read(a).Notice is not null);
             }
             if (SampleApp.ArgumentAfter(args, "--zoom") is { } zoom && float.TryParse(zoom, System.Globalization.CultureInfo.InvariantCulture, out float percent))
             {

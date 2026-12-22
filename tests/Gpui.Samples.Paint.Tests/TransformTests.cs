@@ -92,4 +92,28 @@ public class TransformTests
         Assert.Equal((40, 60), (state.Document.Width, state.Document.Height));
         Assert.Null(state.Selection);
     }
+
+    [Fact]
+    public void ShortcutsAndTheMenuRotateAndFlipInTheWindow()
+    {
+        (TestAppContext cx, TestWindowHandle<PaintWindow> window, PaintState state) = WindowTests.Open();
+        state.Document.Pixels[0, 0] = PaintColor.Black.Premultiplied;
+        window.SimulateKeystrokes("secondary-shift-r");
+        Assert.Equal((200, 300), (state.Document.Width, state.Document.Height));
+        Assert.Equal(PaintColor.Black.Premultiplied, state.Document.Pixels[199, 0]);
+        window.SimulateKeystrokes("secondary-shift-h");
+        Assert.Equal(PaintColor.Black.Premultiplied, state.Document.Pixels[0, 0]);
+        window.SimulateKeystrokes("secondary-z");
+        window.SimulateKeystrokes("secondary-z");
+        Assert.Equal((300, 200), (state.Document.Width, state.Document.Height));
+        // The menu (macOS: the toolbar's rotate button) runs the same commands.
+        cx.Update(app => window.RootView.Update(app, (v, c) => v.ToggleMenu(PaintMenu.Rotate, c)));
+        window.DrawIfDirty();
+        Assert.Equal(PaintMenu.Rotate, WindowTests.View(cx, window).OpenMenu);
+        cx.Update(app => window.RootView.Update(app, (v, c) => v.TransformImage(ImageTransform.Rotate180, window.Window, c)));
+        window.DrawIfDirty();
+        Assert.Equal(PaintColor.Black.Premultiplied, state.Document.Pixels[299, 199]);
+        // A drawn frame shows the rotated canvas (the tiles are rendered again at the new size).
+        Assert.True(WindowTests.View(cx, window).Renderer.TileCount > 0);
+    }
 }

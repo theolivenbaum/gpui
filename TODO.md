@@ -1040,7 +1040,15 @@ Last updated: 2026-12-19 (Linux container session).
   (X11/Wayland) — ⬜ the samples still have to adopt them (Paint's tiles, DiskUsage's selection outline, the themed
   sheet, Paint's close prompt, VideoEditor's drop import; Paint's raw `FileDropEvent` listener keeps working).
   ⬜ No audio output (VideoEditor previews silently).
-- ⬜ Paint: no unsaved-changes prompt on window close. VideoEditor: no project save/load, no OS file-drop import.
+- ✅ Paint migrated (shared controls, both styles; Windows 11 style after Windows 11 Paint: caption row with File/Edit/View
+  menus and Save/Undo/Redo, a command bar of labelled groups, Fluent slider/wells/flyouts, zoom slider). Adopted the
+  framework gaps: one long-lived `RenderImage` per tile written in place (dirty rect only, 0 bytes allocated per redraw,
+  `RendererTests`), Save / Don't Save / Cancel on close (`OnWindowShouldClose` + `window.Prompt` + `Window.Close`),
+  `OnDrop<ExternalPaths>` with a `DragOver` frame. Added rotate 90°/180° and flip (canvas or selection, undoable).
+  ⬜ The app-drawn close buttons (Windows caption, macOS traffic lights in `samples/Shared`) call `Window.Close()`, which
+  skips `OnWindowShouldClose`, so they close without the prompt where the app draws them (Linux, headless); the native
+  Win32/AppKit/WM close goes through it. Windows/macOS untested.
+- ⬜ VideoEditor: no project save/load, no OS file-drop import.
 
 ## Infrastructure
 

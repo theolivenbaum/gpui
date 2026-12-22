@@ -27,7 +27,7 @@ public class RendererTests
         Assert.Equal(version + 1, image.PixelVersion(0));
         // The dot and a device pixel around it, not the 65,536 of the tile.
         Assert.InRange(renderer.PixelsRendered - pixels, 1, 16);
-        uint shown = BitConverter.ToUInt32(image.Bytes(0), ((44 * CanvasRenderer.TileSize) + 44) * 4);
+        uint shown = BitConverter.ToUInt32(image.Bytes(0)!, ((44 * CanvasRenderer.TileSize) + 44) * 4);
         Assert.Equal(PaintColor.Black.Premultiplied, shown);
         Assert.Equal(9, renderer.ImagesCreated);
     }
