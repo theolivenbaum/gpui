@@ -115,6 +115,13 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
         Assert.Equal("customers", view.SelectedRelation);
         Assert.Equal("SELECT * FROM customers LIMIT 500;", EditorText(cx, view));
         Assert.Equal(DemoDatabase.CustomerCount, view.LastResult!.Rows.Count);
+
+        // Running other SQL from the editor deselects the table.
+        window.SimulateKeystrokes("secondary-a");
+        window.SimulateInput("SELECT 1");
+        window.SimulateKeystrokes("secondary-enter");
+        cx.RunUntilParked();
+        Assert.Null(view.SelectedRelation);
     }
 
     [Fact]

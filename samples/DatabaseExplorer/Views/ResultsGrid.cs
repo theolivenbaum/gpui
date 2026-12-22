@@ -45,7 +45,24 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
     public int RowCount => Result?.Rows.Count ?? 0;
 
     /// <summary>The width of the row-number column.</summary>
-    public float GutterWidth => 18 + (7.2f * Math.Max(2, RowCount.ToString(CultureInfo.InvariantCulture).Length));
+    public float GutterWidth => 18 + (7.2f * Math.Max(2, Digits(RowCount)));
+
+    private static int Digits(int value)
+    {
+        int digits = 1;
+        while (value >= 10)
+        {
+            value /= 10;
+            digits++;
+        }
+        return digits;
+    }
+
+    /// <summary>Row-number labels, formatted once per result (painting a frame doesn't format numbers).</summary>
+    private string?[] _rowLabels = [];
+
+    private string RowLabel(int sourceRow) =>
+        _rowLabels[sourceRow] ??= (sourceRow + 1).ToString(CultureInfo.InvariantCulture);
 
     private float ContentWidth => GutterWidth + Sizing.TotalWidth;
     private float ContentHeight => RowCount * RowHeight;
@@ -56,6 +73,7 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
     public void SetResult(QueryResult result, App cx)
     {
         Result = result;
+        _rowLabels = new string?[result.Rows.Count];
         _order = ResultSorter.Order(result, 0, SortDirection.None);
         SortColumn = -1;
         SortDirection = SortDirection.None;
@@ -297,6 +315,10 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
             body = body.Child(RenderRow(row, columns, gutter, theme, cx));
         }
         body = body.Child(Div().Absolute().Left(Px(0)).Top(Px(0)).Bottom(Px(0)).W(Px(gutter)).BorderR1().BorderColor(theme.Separator));
+        if (RowCount == 0)
+        {
+            body = body.Child(Div().Absolute().Left(Px(gutter)).Right(Px(0)).Top(Px(24)).Flex().JustifyCenter().TextColor(theme.SecondaryText).Child("No rows"));
+        }
         AddScrollbars(ref body, theme, cx);
         return Div().Flex().FlexCol().SizeFull().Child(header).Child(body);
     }
@@ -405,7 +427,7 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
             .Bg(selected ? theme.Selection : theme.Surface)
             .TextSize(Px(Theme.TextSmall))
             .TextColor(dim)
-            .Child((_order[row] + 1).ToString(CultureInfo.InvariantCulture)));
+            .Child(RowLabel(_order[row])));
         return div;
     }
 

@@ -11,7 +11,7 @@ namespace Gpui.Samples.DatabaseExplorer;
 public static class DemoDatabase
 {
     /// <summary>Bumped when the generated schema or data changes, so an old file is rebuilt.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     public const int CustomerCount = 240;
     public const int OrderCount = 600;
@@ -243,8 +243,19 @@ public static class DemoDatabase
 
     private static string Timestamp(DateTime value) => value.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
 
+    /// <summary>Email-safe spelling of a name (the app runs with invariant globalization, so no Unicode normalization).</summary>
     private static string Ascii(string name) =>
-        new([.. name.Normalize(System.Text.NormalizationForm.FormD).Where(char.IsAsciiLetter)]);
+        new([.. name.Select(c => c switch
+        {
+            'á' or 'à' or 'ã' or 'â' or 'ä' => 'a',
+            'é' or 'è' or 'ê' or 'ë' => 'e',
+            'í' or 'ì' => 'i',
+            'ó' or 'ò' or 'õ' or 'ô' or 'ö' => 'o',
+            'ú' or 'ù' or 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            char other => other,
+        }).Where(char.IsAsciiLetter)]);
 
     private static void Exec(SqliteConnection connection, string sql, SqliteTransaction transaction)
     {

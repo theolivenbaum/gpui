@@ -256,6 +256,11 @@ public sealed class ExplorerView : IRender<ExplorerView>
     {
         TextBuffer buffer = Editor.Read(cx.App).Buffer;
         string sql = buffer.HasSelection ? buffer.SelectedText : buffer.Text;
+        if (SelectedRelation is { } relation && sql.Trim() != SqliteSession.BrowseQuery(relation, BrowseLimit))
+        {
+            // The editor no longer shows the opened table: drop its highlight in the sidebar and titlebar.
+            SelectedRelation = null;
+        }
         Run(sql, cx);
     }
 
@@ -447,7 +452,6 @@ public sealed class ExplorerView : IRender<ExplorerView>
 
     private Div Content(Window window, Theme theme, Context<ExplorerView> cx)
     {
-        bool editorFocused = Editor.Read(cx.App).FocusHandle.IsFocused(window);
         return Div()
             .Flex()
             .FlexCol()
@@ -492,8 +496,7 @@ public sealed class ExplorerView : IRender<ExplorerView>
                 {
                     BottomPanel.Results => ResultsPanel(theme),
                     BottomPanel.History => HistoryPanel.Render(this, theme, cx),
-                }))
-            .When(editorFocused, d => d);
+                }));
     }
 
     private Div ResultsToolbar(Theme theme, Context<ExplorerView> cx)

@@ -51,6 +51,8 @@ public class SqliteSessionTests(DemoFixture demo) : IClassFixture<DemoFixture>
         Assert.True(email.IsUnique);
         Assert.Equal("customers", email.Table);
         Assert.Equal(["email"], email.Columns);
+        QueryResult emails = session.Execute("SELECT email FROM customers", 1000).Value!;
+        Assert.All(emails.Rows, row => Assert.Matches("^[a-z]+\\.[a-z]+[0-9]+@example\\.com$", row[0].Display));
         SchemaColumn id = schema.Tables.Single(t => t.Name == "orders").Columns[0];
         Assert.Equal(new SchemaColumn("id", "integer", true, false), id);
     }
