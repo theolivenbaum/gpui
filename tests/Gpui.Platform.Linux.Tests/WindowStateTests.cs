@@ -287,4 +287,32 @@ public sealed class WindowPropertyTests(XvfbFixture fixture) : IClassFixture<Xvf
         x.SendClientMessage(xw, xw, "WM_PROTOCOLS", 0, (nint)x.Atom("WM_DELETE_WINDOW"), 0);
         Assert.True(app.WaitForExit(X11TestApp.DefaultTimeout), "closing the last window quits the app");
     }
+
+    [Fact]
+    public void ShouldCloseKeepsTheWindowOpenUntilTheAppClosesIt()
+    {
+        using X11TestApp app = X11TestApp.Start(Server);
+        var window = app.OpenWindow(() => new FillView(0x101010), Options(o => o));
+        int asked = 0;
+        app.Invoke(a => window.Window(a).OnWindowShouldClose((_, _) =>
+        {
+            asked++;
+            return false;
+        }));
+        using var x = new XClient(Server.Display!);
+        nuint xw = window.XWindow;
+        x.SendClientMessage(xw, xw, "WM_PROTOCOLS", 0, (nint)x.Atom("WM_DELETE_WINDOW"), 0);
+        app.WaitUntil(_ => asked == 1, "the app was asked");
+        // Still open: the app's window, the X window and its frames.
+        int frame = window.FrameCount;
+        app.Invoke(a => window.Window(a).Refresh());
+        window.WaitForFrameAfter(frame);
+        Assert.Single(app.Invoke(a => a.Windows.ToArray()));
+        Assert.True(x.Attributes(xw).Viewable);
+
+        // Later (after an async confirmation, say) the app closes it itself, without asking again.
+        app.Invoke(a => window.Window(a).Close());
+        Assert.True(app.WaitForExit(X11TestApp.DefaultTimeout), "closing the last window quits the app");
+        Assert.Equal(1, asked);
+    }
 }

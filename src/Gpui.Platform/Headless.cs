@@ -62,6 +62,7 @@ public sealed class HeadlessPlatform(IPlatformTextSystem textSystem, MainThreadD
     {
         var window = new HeadlessWindow(options);
         _windows.Add(window);
+        window.Disposed = () => _windows.Remove(window);
         return window;
     }
 
@@ -178,6 +179,20 @@ public sealed class HeadlessWindow(WindowParams options) : IPlatformWindow
 
     public void SavePng(string path) => PngWriter.Write(path, Framebuffer);
 
+    /// <summary>
+    /// Asks to close the window as a user would (a headless window has no title bar): GPUI is asked whether it may
+    /// close (<see cref="Window.OnWindowShouldClose"/>) and the window closes only if so. Returns whether it closed.
+    /// </summary>
+    public bool SimulateCloseRequest()
+    {
+        if (!(Callbacks.ShouldClose?.Invoke() ?? true))
+        {
+            return false;
+        }
+        Callbacks.Close?.Invoke();
+        return true;
+    }
+
     public BgraImage RenderToImage(Scene scene) =>
         _renderer.RenderToImage(scene, new Size<DevicePixels>((int)MathF.Round(_bounds.Size.Width.Value * ScaleFactor), (int)MathF.Round(_bounds.Size.Height.Value * ScaleFactor)));
 
@@ -185,7 +200,19 @@ public sealed class HeadlessWindow(WindowParams options) : IPlatformWindow
     {
     }
 
+    /// <summary>Removes the window from its platform's <see cref="HeadlessPlatform.Windows"/>.</summary>
+    internal Action? Disposed { get; set; }
+
+    /// <summary>Whether the window was closed (GPUI disposed it).</summary>
+    public bool IsClosed { get; private set; }
+
     public void Dispose()
     {
+        if (IsClosed)
+        {
+            return;
+        }
+        IsClosed = true;
+        Disposed?.Invoke();
     }
 }

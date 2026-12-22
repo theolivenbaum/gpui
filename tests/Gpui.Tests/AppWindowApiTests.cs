@@ -107,6 +107,63 @@ public class AppWindowApiTests
         Assert.True(window.PlatformWindow.Callbacks.ShouldClose!());
     }
 
+    [Fact]
+    public void AWindowKeptOpenForAnAsyncConfirmationClosesWhenTheAppSaysSo()
+    {
+        // Paint's unsaved-changes prompt: refuse the close, ask, then close programmatically on "Discard".
+        var cx = new TestAppContext(0);
+        var window = Open(cx);
+        int asked = 0;
+        window.Window.OnWindowShouldClose((w, app) =>
+        {
+            asked++;
+            Task<int> answer = w.Prompt(PromptLevel.Warning, "Discard unsaved changes?", null, [PromptButton.Ok("Discard"), PromptButton.Cancel()]);
+            app.Spawn(async _ =>
+            {
+                if (await answer == 0)
+                {
+                    w.Close();
+                }
+            });
+            return false;
+        });
+
+        Assert.False(window.PlatformWindow.SimulateCloseRequest());
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        Assert.Single(cx.App.Windows);
+        Assert.True(window.Window.HasActivePrompt);
+
+        // Cancel: still open; asking again prompts again.
+        ClickPromptButton(window, 1);
+        cx.RunUntilParked();
+        Assert.Single(cx.App.Windows);
+        Assert.False(window.PlatformWindow.SimulateCloseRequest());
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        ClickPromptButton(window, 0);
+        cx.RunUntilParked();
+        Assert.Empty(cx.App.Windows);
+        Assert.Equal(2, asked);
+    }
+
+    private static void ClickPromptButton(TestWindowHandle<EmptyView> window, int index)
+    {
+        Quad[] buttons = [.. window.Scene.Quads.AsSpan().ToArray().Where(q => q.BorderWidths.Top.Value > 0).OrderBy(q => q.Bounds.Origin.Y.Value)];
+        Quad button = buttons[index];
+        window.SimulateClick(new Point<Pixels>(button.Bounds.Origin.X.Value + 5, button.Bounds.Origin.Y.Value + 5));
+    }
+
+    [Fact]
+    public void ACloseRequestWithoutAHandlerCloses()
+    {
+        var cx = new TestAppContext(0);
+        var window = Open(cx);
+        Assert.True(window.PlatformWindow.SimulateCloseRequest());
+        cx.RunUntilParked();
+        Assert.Empty(cx.App.Windows);
+    }
+
     private sealed class StateView : IRender<StateView>
     {
         public bool Show = true;
