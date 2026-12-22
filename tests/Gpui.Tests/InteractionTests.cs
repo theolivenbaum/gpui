@@ -246,11 +246,13 @@ public class InteractionTests
     {
         public readonly List<string> Dropped = [];
         public int SourceClicks;
+        public bool SourceAcceptsDrops;
 
         public IIntoElement Render(Window window, Context<DragView> cx) =>
             Div().Size(Px(400)).Flex()
                 .Child(Div().WithId("source").Size(Px(50)).Bg(Rgb(0x0000ff))
                     .OnClick((_, _, _) => SourceClicks++)
+                    .When(SourceAcceptsDrops, d => d.OnDrop<Payload>((p, _, _) => Dropped.Add("source:" + p.Name)))
                     .OnDrag(new Payload("card"), (_, _, _, _) => Div().Size(Px(30)).Bg(Rgb(0x00ff00))))
                 .Child(Div().WithId("target").Size(Px(100)).Bg(Rgb(0x000080))
                     .DragOver<Payload>(s => s.Background = Rgb(0xff0000))
@@ -286,6 +288,29 @@ public class InteractionTests
         Assert.Equal(0, cx.Update(app => window.RootView.Read(app).SourceClicks));
         Assert.Empty(QuadsWithColor(window, 0x00ff00));
         Assert.Empty(QuadsWithColor(window, 0xff0000));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADragThatEndsBackOnTheSourceIsNotAClick(bool sourceAcceptsDrops)
+    {
+        // GPUI's drag start takes the pending mouse-down (interactivity.rs), so releasing over the source after a
+        // drag doesn't click it (FileExplorer: dragging a selection must not collapse it to the pressed row).
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new DragView { SourceAcceptsDrops = sourceAcceptsDrops }));
+        window.SimulateMouseMove(new Point<Pixels>(10, 10));
+        window.SimulateInput(new MouseDownEvent(MouseButton.Left, new Point<Pixels>(10, 10), Modifiers.None));
+        window.DrawIfDirty();
+        window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(100, 20), MouseButton.Left, Modifiers.None));
+        window.DrawIfDirty();
+        Assert.True(cx.App.HasActiveDrag);
+        window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(20, 20), MouseButton.Left, Modifiers.None));
+        window.DrawIfDirty();
+        window.SimulateInput(new MouseUpEvent(MouseButton.Left, new Point<Pixels>(20, 20), Modifiers.None));
+        window.DrawIfDirty();
+        Assert.False(cx.App.HasActiveDrag);
+        Assert.Equal(0, cx.Update(app => window.RootView.Read(app).SourceClicks));
     }
 
     [Fact]

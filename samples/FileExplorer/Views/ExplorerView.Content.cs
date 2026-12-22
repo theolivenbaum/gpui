@@ -344,14 +344,7 @@ public sealed partial class ExplorerView
                 w.StopPropagation();
                 v.PressItem(index, e, w, c);
             }))
-            .OnMouseUp(MouseButton.Left, (_, _, app) =>
-            {
-                // A release that ended a drag doesn't collapse the selection.
-                if (!app.HasActiveDrag)
-                {
-                    weak.Update(app, (v, c) => v.ReleaseItem(index, c));
-                }
-            })
+            .OnClick((_, _, app) => weak.Update(app, (v, c) => v.ReleaseItem(index, c)))
             .OnDrag(payload, (files, _, _, _) => DragPreview(files, entry, theme))
             .ExternalDragPayload<DraggedFiles>((files, _, _) =>
                 new ExternalDragPayload.Files(new FileDragPaths(files.Paths.Select(p => (p, Directory.Exists(p))))));
