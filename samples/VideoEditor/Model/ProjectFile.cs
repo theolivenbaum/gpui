@@ -160,6 +160,16 @@ public static class ProjectFile
         int maxId = project.Assets.Select(a => a.Id.Value).Concat(project.Tracks.Select(t => t.Id.Value))
             .Concat(project.AllClips.Select(c => c.Id.Value)).DefaultIfEmpty(0).Max();
         project = project with { NextId = Math.Max(document.NextId, maxId + 1) };
+        foreach (Track track in project.Tracks)
+        {
+            foreach (Clip clip in track.Clips)
+            {
+                if (project.Asset(clip.Asset) is not { } asset || !track.Accepts(asset.Kind))
+                {
+                    throw new ProjectFileException($"The project is damaged: clip {clip.Id.Value} has no usable media.");
+                }
+            }
+        }
         try
         {
             Edits.Validate(project);

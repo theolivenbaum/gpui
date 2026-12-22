@@ -26,7 +26,8 @@ public static class Icons
 {
     private const string Open = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">""";
 
-    private static readonly Dictionary<Icon, byte[]> s_cache = [];
+    // Built once (windows on several threads, e.g. parallel tests, read it).
+    private static readonly byte[][] s_cache = [.. Enum.GetValues<Icon>().Select(icon => Encoding.UTF8.GetBytes(Open + Body(icon) + "</svg>"))];
 
     private static string Body(Icon icon) => icon switch
     {
@@ -44,15 +45,8 @@ public static class Icons
         Icon.Layers => """<path d="M10 3.5l7 3.5-7 3.5-7-3.5z"/><path d="M3 10.5l7 3.5 7-3.5"/><path d="M3 14l7 3.5 7-3.5"/>""",
     };
 
-    public static byte[] Data(Icon icon)
-    {
-        if (!s_cache.TryGetValue(icon, out byte[]? data))
-        {
-            data = Encoding.UTF8.GetBytes(Open + Body(icon) + "</svg>");
-            s_cache[icon] = data;
-        }
-        return data;
-    }
+    /// <summary>The icon's SVG bytes (the same array each time, so the SVG renderer's cache hits).</summary>
+    public static byte[] Data(Icon icon) => s_cache[(int)icon];
 
     /// <summary>The icon as an <see cref="IconSource"/> for the shared controls.</summary>
     public static IconSource Source(Icon icon) => Data(icon);

@@ -465,7 +465,10 @@ public sealed partial class EditorView : IRender<EditorView>
             {
                 continue;
             }
-            MediaAsset? asset = await acx.BackgroundExecutor.Spawn(() => MediaLibrary.ProbeFileAsync(path));
+            // Stills are decoded here (synchronously, on the background executor); video and audio are probed by ffprobe.
+            MediaAsset? asset = MediaLibrary.IsImagePath(path)
+                ? await acx.BackgroundExecutor.Run(() => MediaLibrary.ProbeImage(path))
+                : await acx.BackgroundExecutor.Spawn(() => MediaLibrary.ProbeFileAsync(path));
             weak.Update(acx.App, (v, c) =>
             {
                 if (asset is null)
@@ -685,6 +688,7 @@ public sealed partial class EditorView : IRender<EditorView>
             .FlexCol()
             .Flex1()
             .MinW0()
+            .MinH0()
             .Child(Div().Flex().FlexRow().Flex1().MinH0()
                 .Child(RenderPreview(window, cx, theme))
                 .Child(RenderInspector(window, cx, theme)))

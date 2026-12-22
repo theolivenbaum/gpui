@@ -208,11 +208,8 @@ public sealed partial class EditorView
             Row(theme, "Start", Div().Child(Timecode.Format(clip.Start, Project.FrameRate))),
             Row(theme, "Duration", Div().Child(Timecode.Format(clip.Duration, Project.FrameRate))),
             Row(theme, "Source in", Div().Child(Timecode.Format(clip.SourceIn, Project.FrameRate)))));
-        bool canSplit = clip.Contains(Playhead) && Playhead > clip.Start + Edits.MinDuration && Playhead < clip.End - Edits.MinDuration;
-        return content.Child(Div().Flex().FlexRow().Gap(Px(8)).Pt(Px(4))
-            .Child(Controls.Button("inspector-split", theme, "Split", cx.Listener<ClickEvent>((v, _, _, c) => v.Split(c)), Icons.Source(Icon.Split),
-                state: canSplit ? ControlState.Normal : ControlState.Disabled).Flex1())
-            .Child(Controls.Button("inspector-delete", theme, "Delete", cx.Listener<ClickEvent>((v, _, _, c) => v.DeleteSelected(false, c)), Symbol.Trash, ButtonKind.Destructive).Flex1()));
+        // Split and Delete live in the transport bar (and S / ⌫), not here.
+        return content;
     }
 
     /// <summary>Swatches: round on macOS, Fluent's rounded squares (a ColorPicker's palette) on Windows.</summary>

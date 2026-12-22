@@ -245,6 +245,22 @@ public sealed class MediaLibrary : IMediaFrames, IDisposable
         return ImageDecoder.Extensions.Contains(extension) && extension != "gif";
     }
 
+    /// <summary>Decodes a still image's header and size (null when it isn't one or can't be read).</summary>
+    public static MediaAsset? ProbeImage(string path)
+    {
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(path);
+            return ImageDecoder.TryDecode(bytes) is { Frames: [ImageFrame first, ..] }
+                ? new MediaAsset { Id = default, Name = System.IO.Path.GetFileName(path), Kind = MediaKind.Image, Duration = double.PositiveInfinity, Path = path, Width = first.Width, Height = first.Height }
+                : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Reads what <paramref name="path"/> is: a still image (decoded here), or video/audio (probed by ffprobe).</summary>
     public static async Task<MediaAsset?> ProbeFileAsync(string path)
     {
