@@ -126,7 +126,10 @@ public partial class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFix
         Assert.Equal("SELECT * FROM customers LIMIT 500;", EditorText(cx, view));
         Assert.Equal(DemoDatabase.CustomerCount, view.LastResult!.Rows.Count);
 
-        // Running other SQL from the editor deselects the table.
+        // Running other SQL from the editor deselects the table. (As in GPUI, the click focused the explorer, the
+        // nearest focusable ancestor of the row, so the editor is focused again first, as a click into it would.)
+        Assert.True(view.FocusHandle.IsFocused(window.Window));
+        window.Visual.Update((w, _) => w.Focus(view.Editor.Read(cx.App).FocusHandle));
         window.SimulateKeystrokes("secondary-a");
         window.SimulateInput("SELECT 1");
         window.SimulateKeystrokes("secondary-enter");
