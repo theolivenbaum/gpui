@@ -299,6 +299,11 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
         {
             header = header.Child(HeaderCell(column, result.Columns[column], gutter + Sizing.Left(column) - ScrollX, theme, cx));
         }
+        // Resize handles straddle the column edges, above the cells.
+        for (int column = columns.Start.Value; column < columns.End.Value; column++)
+        {
+            header = header.Child(ResizeHandle(column, gutter + Sizing.Left(column) + Sizing.Widths[column] - ScrollX, cx));
+        }
         // The row-number corner sits above scrolled headers.
         header = header.Child(Div().Absolute().Left(Px(0)).Top(Px(0)).H(Px(HeaderHeight)).W(Px(gutter)).Bg(theme.Surface).BorderR1().BorderColor(theme.Separator));
 
@@ -359,18 +364,23 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
             .Child(Div().FlexShrink().MinW0().Truncate().FontWeight(FontWeight.Semibold).Child(info.Name))
             .When(info.DataType.Length > 0, d => d.Child(Div().FlexShrink0().TextSize(Px(Theme.TextSmall)).TextColor(theme.TertiaryText).Child(info.DataType)))
             .Child(Div().Flex1())
-            .When(sorted, d => d.Child(Icons.Icon(SortDirection == SortDirection.Ascending ? Icons.SortUp : Icons.SortDown, theme.Accent, 12)))
-            .Child(Div()
-                .WithId(ElementId.Named("resize", (ulong)column))
-                .Absolute()
-                .Right(Px(-3))
-                .Top(Px(0))
-                .Bottom(Px(0))
-                .W(Px(7))
-                .Cursor(CursorStyle.ResizeLeftRight)
-                .OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, e, _, c) => v.BeginResize(column, e, c))));
+            .When(sorted, d => d.Child(Icons.Icon(SortDirection == SortDirection.Ascending ? Icons.SortUp : Icons.SortDown, theme.Accent, 12)));
         return cell;
     }
+
+    /// <summary>The grab area on a column's right edge: drag to resize, double-click to refit.</summary>
+    private Div ResizeHandle(int column, float edge, Context<ResultsGrid> cx) =>
+        Div()
+            .WithId(ElementId.Named("resize", (ulong)column))
+            .Absolute()
+            .Left(Px(edge - (ResizeHandleWidth / 2)))
+            .Top(Px(0))
+            .H(Px(HeaderHeight))
+            .W(Px(ResizeHandleWidth))
+            .Cursor(CursorStyle.ResizeLeftRight)
+            .OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, e, _, c) => v.BeginResize(column, e, c)));
+
+    public const float ResizeHandleWidth = 8;
 
     private Div RenderRow(int row, Range columns, float gutter, Theme theme, Context<ResultsGrid> cx)
     {

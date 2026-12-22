@@ -158,6 +158,34 @@ public class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFixture>
     }
 
     [Fact]
+    public void DraggingAHeaderEdgeResizesWithoutSortingAndDoubleClickRefits()
+    {
+        (TestAppContext cx, TestWindowHandle<ExplorerView> window, ExplorerView view) = OpenDemo();
+        ResultsGrid grid = view.Grid.Read(cx.App);
+        float fitted = grid.Sizing.Widths[1];
+        float edgeX = Theme.SidebarWidth + grid.GutterWidth + grid.Sizing.Left(2) + 2;
+        float headerY = Theme.TitlebarHeight + view.EditorHeight + 1 + 36 + (ResultsGrid.HeaderHeight / 2);
+
+        window.Visual.SimulateMouseDown(new Point<Pixels>(Px(edgeX), Px(headerY)));
+        window.Visual.SimulateMouseMove(new Point<Pixels>(Px(edgeX + 30), Px(headerY)), MouseButton.Left);
+        window.Visual.SimulateMouseMove(new Point<Pixels>(Px(edgeX + 60), Px(headerY)), MouseButton.Left);
+        window.Visual.SimulateMouseUp(new Point<Pixels>(Px(edgeX + 60), Px(headerY)));
+        window.DrawIfDirty();
+        Assert.Equal(fitted + 60, grid.Sizing.Widths[1], 0.5f);
+        Assert.True(grid.Sizing.IsUserSet(1));
+        Assert.Equal(-1, grid.SortColumn);
+
+        float newEdge = Theme.SidebarWidth + grid.GutterWidth + grid.Sizing.Left(2) - 2;
+        window.Visual.SimulateMouseDown(new Point<Pixels>(Px(newEdge), Px(headerY)));
+        window.Visual.SimulateMouseUp(new Point<Pixels>(Px(newEdge), Px(headerY)));
+        window.Visual.SimulateEvent(new MouseDownEvent(MouseButton.Left, new Point<Pixels>(Px(newEdge), Px(headerY)), Modifiers.None, 2));
+        window.Visual.SimulateMouseUp(new Point<Pixels>(Px(newEdge), Px(headerY)));
+        Assert.False(grid.Sizing.IsUserSet(1));
+        Assert.Equal(fitted, grid.Sizing.Widths[1], 0.5f);
+        Assert.Equal(-1, grid.SortColumn);
+    }
+
+    [Fact]
     public void GridVirtualizesRowsAndScrolls()
     {
         (TestAppContext cx, TestWindowHandle<ExplorerView> window, ExplorerView view) = OpenDemo();
