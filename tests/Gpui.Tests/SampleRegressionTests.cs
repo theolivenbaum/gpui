@@ -183,4 +183,63 @@ public class SampleRegressionTests
         Assert.True(window.RootView.ReadWith(cx, (v, _) => v.Finished));
         Assert.Equal(0, window.RootView.ReadWith(cx, (v, _) => v.ChunksDone));
     }
+
+    // ---- 3. An absolute element sized only by its left and right insets ------------------------------
+
+    private sealed class InsetView : IRender<InsetView>
+    {
+        public Func<Div, Div> Overlay = d => d;
+
+        public IIntoElement Render(Window window, Context<InsetView> cx) =>
+            Div().Size(Px(300)).Child(
+                Div().Relative().Ml(Px(20)).Mt(Px(10)).W(Px(200)).H(Px(100)).FlexCol()
+                    .Child(Div().H(Px(30)).Bg(Rgb(0x00ff00)))
+                    .Child(Overlay(Div().Absolute().Bg(Rgb(0xff0000)))));
+    }
+
+    [Theory]
+    [InlineData("left-right-top-h")]
+    [InlineData("inset0")]
+    [InlineData("left-right-top-bottom")]
+    public void AnAbsoluteElementStretchedByLeftAndRightInsetsHasTheirWidth(string variant)
+    {
+        // Taffy: with no width, an absolute box's width is the containing block's minus left and right.
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new InsetView
+        {
+            Overlay = variant switch
+            {
+                "left-right-top-h" => d => d.Left(Px(0)).Right(Px(0)).Top(Px(0)).H(Px(4)),
+                "inset0" => d => d.Inset0(),
+                _ => d => d.Left(Px(0)).Right(Px(0)).Top(Px(0)).Bottom(Px(0)),
+            },
+        }));
+        Quad red = Assert.Single(window.Scene.Quads.AsSpan().ToArray(), q => q.Background.SolidColor == (Hsla)Rgb(0xff0000));
+        Assert.Equal((20f, 10f, 200f, variant == "left-right-top-h" ? 4f : 100f),
+            (red.Bounds.Origin.X.Value, red.Bounds.Origin.Y.Value, red.Bounds.Size.Width.Value, red.Bounds.Size.Height.Value));
+    }
+
+    private sealed class NestedInsetView : IRender<NestedInsetView>
+    {
+        public IIntoElement Render(Window window, Context<NestedInsetView> cx) =>
+            // VideoEditor's timeline: a flex row whose lanes column (relative, flex-1, overflow hidden) holds an
+            // absolute layer inset 0 with a track-sized highlight stretched by left/right.
+            Div().Size(Px(300)).Flex().FlexRow()
+                .Child(Div().W(Px(40)).FlexShrink0())
+                .Child(Div().WithId("lanes").Relative().Flex().FlexCol().Flex1().OverflowHidden()
+                    .Child(Div().H(Px(20)).WFull())
+                    .Child(Div().H(Px(50)).WFull())
+                    .Child(Div().Absolute().Inset(Px(0))
+                        .Child(Div().Absolute().Left(Px(0)).Right(Px(0)).Top(Px(20)).H(Px(50)).Bg(Rgb(0xff0000)).Border1().BorderColor(Rgb(0x0000ff)))));
+    }
+
+    [Fact]
+    public void AnInsetHighlightInsideAnAbsoluteInsetLayerHasTheLayersWidth()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new NestedInsetView()));
+        Quad red = Assert.Single(window.Scene.Quads.AsSpan().ToArray(), q => q.Background.SolidColor == (Hsla)Rgb(0xff0000));
+        Assert.Equal((40f, 20f, 260f, 50f),
+            (red.Bounds.Origin.X.Value, red.Bounds.Origin.Y.Value, red.Bounds.Size.Width.Value, red.Bounds.Size.Height.Value));
+    }
 }
