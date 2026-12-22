@@ -1058,8 +1058,8 @@ Last updated: 2026-12-19 (Linux container session).
   undo (move, copy, rename, trash, new folder), drag and drop between folders, onto sidebar places, breadcrumb segments
   and tabs (move on one volume, copy across; Alt/Ctrl copies), OS file drops (`ExternalPaths`: copy, Shift moves),
   outbound drags (`ExternalDragPayload`), tabs, editable address bar. Tests: 91 in `tests/Gpui.Samples.FileExplorer.Tests`.
-  Row clicks still use `OnMouseUp` + `!HasActiveDrag`: `OnClick` also fires when a drag ends on the pressed row
-  (`ClickingASelectedItemCollapsesTheSelectionButDraggingDoesNot`).
+  Row clicks use `OnClick` (with the framework's GPUI click order a drag ending on the pressed row is not a click:
+  `ClickingASelectedItemCollapsesTheSelectionButDraggingDoesNot`, `InteractionTests.ADragThatEndsBackOnTheSourceIsNotAClick`).
   ⬜ Not run on Windows/macOS (Recycle Bin can't be undone: no path back); copies don't keep permissions or ACLs.
 - ✅ Framework gaps the samples hit: ✅ in-place image pixel updates (`RenderImage.WritePixels`, see Core), public
   `PathBuilder.StrokeOutline` and stroke API, custom prompts via `SetPromptBuilder` (verified with a themed sheet),
@@ -1086,6 +1086,8 @@ Last updated: 2026-12-19 (Linux container session).
 
 ## Infrastructure
 
+- ⬜ Flaky under load: `WindowPropertyTests.DialogsAreModalTransientsThatBlockTheirParent` (X11) timed out at 30 s once in
+  a full-suite run on a loaded machine; it passes alone (3/3).
 - ⬜ One unreproduced crash: in one full-suite run (machine heavily loaded by parallel agents) the
   `Gpui.Platform.Linux.Tests` process exited with SIGSEGV (139) after 177 of its tests passed. 12 further runs of
   the project and every later full run passed. If it recurs, capture a dump with `DOTNET_DbgEnableMiniDump=1
