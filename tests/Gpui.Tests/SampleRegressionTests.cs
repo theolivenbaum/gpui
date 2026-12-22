@@ -242,4 +242,113 @@ public class SampleRegressionTests
         Assert.Equal((40f, 20f, 260f, 50f),
             (red.Bounds.Origin.X.Value, red.Bounds.Origin.Y.Value, red.Bounds.Size.Width.Value, red.Bounds.Size.Height.Value));
     }
+
+    // ---- 4. ContainsFocused through deferred, virtualized and prepaint-built children ---------------
+
+    private sealed class PrepaintBuilt(Func<Window, App, IIntoElement> build) : Element
+    {
+        private Element? _content;
+
+        protected override LayoutId RequestLayout(GlobalElementId? id, Window window, App cx)
+        {
+            Style style = Style.Default;
+            style.Size = new SizeOf<Length>(Relative(1), Relative(1));
+            return window.RequestLayout(style, []);
+        }
+
+        protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
+        {
+            Element content = build(window, cx).IntoElement();
+            content.LayoutAsRoot(new SizeOf<AvailableSpace>(AvailableSpace.Definite(bounds.Size.Width), AvailableSpace.Definite(bounds.Size.Height)), window, cx);
+            content.PrepaintAt(bounds.Origin, window, cx);
+            _content = content;
+        }
+
+        protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx) => _content?.PaintInternal(window, cx);
+    }
+
+    private sealed class FocusWithinView(App app, string container) : IRender<FocusWithinView>
+    {
+        public readonly FocusHandle List = app.FocusHandle();
+        public readonly FocusHandle Field = app.FocusHandle();
+        public bool ShowField = true;
+        public readonly List<bool> SeenInRender = [];
+        public readonly List<bool> SeenInPrepaint = [];
+
+        public IIntoElement Render(Window window, Context<FocusWithinView> cx)
+        {
+            SeenInRender.Add(List.ContainsFocused(window));
+            Div Field() => Div().WithId("field").TrackFocus(this.Field).Size(Px(20));
+            IIntoElement child = !ShowField ? Div() : container switch
+            {
+                "direct" => Field(),
+                "deferred" => Deferred(Field()),
+                "uniform" => UniformList("rows", 3, (range, _, _) =>
+                    Enumerable.Range(range.Start.Value, range.End.Value - range.Start.Value)
+                        .Select(i => (IIntoElement)(i == 1 ? Field() : Div().H(Px(20))))).H(Px(100)),
+                _ => new PrepaintBuilt((w, _) =>
+                {
+                    SeenInPrepaint.Add(List.ContainsFocused(w));
+                    return Div().Child(Field());
+                }),
+            };
+            return Div().WithId("list").TrackFocus(List).Size(Px(200)).Child(child);
+        }
+    }
+
+    [Theory]
+    [InlineData("direct")]
+    [InlineData("deferred")]
+    [InlineData("uniform")]
+    [InlineData("prepaint")]
+    public void ContainsFocusedSeesAFocusedDescendantInAnyContainer(string container)
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FocusWithinView(app, container)));
+        FocusWithinView view = window.RootView.Read(cx.App);
+        window.Visual.Update((w, _) => view.Field.Focus(w));
+        window.Visual.RunUntilParked();
+        Assert.True(window.Visual.Update((w, _) => view.List.ContainsFocused(w)));
+        Assert.True(view.SeenInRender[^1]);
+        if (container == "prepaint")
+        {
+            Assert.True(view.SeenInPrepaint[^1]);
+        }
+    }
+
+    [Theory]
+    [InlineData("direct")]
+    [InlineData("deferred")]
+    [InlineData("uniform")]
+    [InlineData("prepaint")]
+    public void ADescendantShownAndFocusedInOneUpdateIsSeenAfterFocusInLikeGpui(string container)
+    {
+        // DatabaseExplorer's cell editor appears and takes focus in one update. GPUI answers contains_focused from
+        // the most recently rendered frame, where the editor isn't yet, so that frame's render sees false in every
+        // container (intended); the focus-in event dispatched after that frame is where a view re-renders.
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new FocusWithinView(app, container) { ShowField = false }));
+        FocusWithinView view = window.RootView.Read(cx.App);
+        int focusIns = 0;
+        Subscription sub = window.Visual.Update((w, app) => w.OnFocusIn(view.List, (_, a) =>
+        {
+            focusIns++;
+            window.RootView.Update(a, (_, c) => c.Notify());
+        }));
+        window.Visual.Update((w, app) => window.RootView.Update(app, (v, c) =>
+        {
+            v.ShowField = true;
+            v.Field.Focus(w);
+            c.Notify();
+        }));
+        window.Visual.RunUntilParked();
+        Assert.Equal(1, focusIns);
+        Assert.True(window.Visual.Update((w, _) => view.List.ContainsFocused(w)));
+        Assert.Equal([false, false, true], view.SeenInRender);
+        if (container == "prepaint")
+        {
+            Assert.Equal([false, true], view.SeenInPrepaint);
+        }
+        sub.Dispose();
+    }
 }

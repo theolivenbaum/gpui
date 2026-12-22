@@ -90,6 +90,12 @@ public sealed class FocusHandle
         cx.Updating(() => window.DispatchActionOn(Id, action));
 
     /// <summary>True if this handle or a descendant in the dispatch tree is focused.</summary>
+    /// <remarks>
+    /// As in GPUI, the dispatch tree is the most recently rendered frame's (during paint, the frame being painted),
+    /// through deferred, virtualized and prepaint-built children alike. A descendant that is shown and focused in
+    /// the same update isn't in that frame yet, so the next render still sees false; re-render from
+    /// <see cref="Window.OnFocusIn"/>, which fires once the frame that contains it is drawn.
+    /// </remarks>
     public bool ContainsFocused(Window window) => window.FocusPathContains(Id);
 }
 
