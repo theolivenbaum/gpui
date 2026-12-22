@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Gpui.Platform;
 using Gpui.Samples.Ui;
 
@@ -29,8 +30,10 @@ public static class WindowChrome
     /// The window's whole frame: <paramref name="titlebar"/> (or an empty strip) above <paramref name="body"/>, on the
     /// theme's window background, in the theme's font. The frame is <c>.Relative()</c>, so sheets cover the window.
     /// </summary>
-    public static Div Frame(Window window, App cx, Theme theme, IIntoElement body, IIntoElement? titlebar = null) =>
-        Div()
+    public static Div Frame(Window window, App cx, Theme theme, IIntoElement body, IIntoElement? titlebar = null)
+    {
+        SyncNativeTitlebar(window, theme);
+        return Div()
             .WithId("window-frame")
             .Relative()
             .Flex()
@@ -42,6 +45,37 @@ public static class WindowChrome
             .TextSize(Px(theme.Metrics.BodyText))
             .Child(titlebar ?? Titlebar(window, cx, theme))
             .Child(Div().Flex().FlexCol().Flex1().MinH0().Child(body));
+    }
+
+    private static readonly ConditionalWeakTable<Window, StrongBox<bool>> s_nativeTitlebar = new();
+
+    /// <summary>
+    /// Hides the native titlebar (AppKit's traffic lights) while the window draws the Windows 11 caption row, and shows
+    /// it again for the macOS style; only calls the platform when the value changes. A no-op off macOS.
+    /// </summary>
+    private static void SyncNativeTitlebar(Window window, Theme theme)
+    {
+        bool visible = !theme.IsWindows;
+        if (s_nativeTitlebar.TryGetValue(window, out StrongBox<bool>? last))
+        {
+            if (last.Value == visible)
+            {
+                return;
+            }
+            last.Value = visible;
+        }
+        else
+        {
+            if (visible)
+            {
+                // Native titlebars start visible.
+                s_nativeTitlebar.Add(window, new StrongBox<bool>(true));
+                return;
+            }
+            s_nativeTitlebar.Add(window, new StrongBox<bool>(false));
+        }
+        window.SetNativeTitlebarVisibility(visible);
+    }
 
     /// <summary>
     /// A titlebar strip: on macOS, <see cref="Theme.TitlebarHeight"/> tall with the traffic lights, then

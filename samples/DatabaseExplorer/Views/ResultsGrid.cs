@@ -32,6 +32,9 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
     }
 
     public FocusHandle FocusHandle { get; }
+
+    /// <summary>How the selected row was last drawn (tests check it stays active while the cell editor has focus).</summary>
+    public RowSelection RenderedSelection { get; private set; }
     /// <summary>The field shown over a cell while it is edited.</summary>
     public Entity<TextField> CellEditor { get; }
     public QueryResult? Result { get; private set; }
@@ -689,6 +692,10 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
     private Div RenderRow(Window window, int row, Range columns, float gutter, Theme theme, Context<ResultsGrid> cx)
     {
         RowSelection selection = Controls.Selection(SelectedRow == row, window, FocusHandle);
+        if (SelectedRow == row)
+        {
+            RenderedSelection = selection;
+        }
         bool solid = selection == RowSelection.Selected && !theme.IsWindows;
         int source = _order[row];
         CellValue[] cells = Result!.Rows[source];

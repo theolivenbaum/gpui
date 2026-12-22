@@ -55,6 +55,10 @@ public partial class ExplorerViewTests
         Assert.Equal(new CellRef(0, price), grid.EditingCell);
         Assert.True(grid.CellEditor.Read(cx.App).FocusHandle.IsFocused(window.Window));
         Assert.Equal(grid.RowAt(0)[price].Text, grid.CellEditor.Read(cx.App).Content);
+        // The row stays drawn as the active selection while its cell editor (inside the grid) has focus (from the
+        // frame after the one that showed the editor).
+        Settle(cx, window);
+        Assert.Equal(RowSelection.Selected, grid.RenderedSelection);
         window.SimulateInput("19.99");
         window.SimulateKeystrokes("enter");
         window.DrawIfDirty();

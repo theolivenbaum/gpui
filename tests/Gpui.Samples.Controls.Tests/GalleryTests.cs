@@ -131,4 +131,20 @@ public class GalleryTests
         Assert.Equal("Ada", view.Submitted);
         _ = cx;
     }
+
+    [Fact]
+    public void TheWindowsStyleHidesTheNativeTitlebar()
+    {
+        (TestAppContext cx, TestWindowHandle<GalleryView> window, _) = Open(UiStyle.MacOS, false);
+        Assert.True(window.PlatformWindow.NativeTitlebarVisible);
+        Theme.Override(window.Window, UiStyle.Windows11, false);
+        window.Refresh();
+        window.DrawIfDirty();
+        Assert.False(window.PlatformWindow.NativeTitlebarVisible);
+        Theme.Override(window.Window, UiStyle.MacOS, true);
+        window.Refresh();
+        window.DrawIfDirty();
+        Assert.True(window.PlatformWindow.NativeTitlebarVisible);
+        _ = cx;
+    }
 }

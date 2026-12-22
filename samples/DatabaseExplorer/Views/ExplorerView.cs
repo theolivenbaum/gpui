@@ -1160,6 +1160,9 @@ public sealed class ExplorerView : IRender<ExplorerView>
             c.Observe(grid, (_, _, vc) => vc.Notify()).Detach();
             _ = v.LoadSavedHistory(c);
         });
+        // The cell editor is shown and focused in one update, so it joins the grid's focus path (ContainsFocused) only
+        // after that frame, as in GPUI: re-render the grid once it has focus, so its selection stays drawn as active.
+        window.OnFocusIn(cellEditor.Read(cx).FocusHandle, (_, app) => grid.Update(app, (_, c) => c.Notify())).Detach();
         window.OnWindowShouldClose((w, app) => view.Update(app, (v, c) => v.ShouldClose(w, c)));
         window.Focus(editor.Read(cx).FocusHandle);
         return view;

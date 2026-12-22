@@ -630,6 +630,20 @@ public sealed class ExplorerViewTests : IDisposable
     }
 
     [Fact]
+    public void ClickingASelectedItemCollapsesTheSelectionButDraggingDoesNot()
+    {
+        (TestAppContext cx, TestWindowHandle<ExplorerView> window) = Open();
+        Select(cx, window, "notes.md", "budget.csv");
+        // A drag that ends back on the pressed row keeps both selected.
+        Drag(window, At(cx, window, "row-notes.md"), At(cx, window, "row-notes.md") + new Point<Pixels>(Px(40), Px(2)));
+        Settle(cx, window);
+        Assert.Equal(["budget.csv", "notes.md"], SelectedNames(View(cx, window)).Order());
+        // A plain click on one of them selects just it.
+        window.SimulateClick(At(cx, window, "row-notes.md"));
+        Assert.Equal(["notes.md"], SelectedNames(View(cx, window)));
+    }
+
+    [Fact]
     public void DraggingItemsOntoAFolderMovesThemAndUndoMovesThemBack()
     {
         (TestAppContext cx, TestWindowHandle<ExplorerView> window) = Open();
