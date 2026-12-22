@@ -135,6 +135,27 @@ Last updated: 2026-12-19 (Linux container session).
   `scroll_handle_tracks_variable_rows_across_layouts`; mutation-checked). The last one found a parity bug, fixed:
   a scrollable `Div` now scrolls over the union of its children's bounds plus padding (Rust's `Div::prepaint` +
   `scroll_extent`, rounded to hundredths) instead of Taffy's content size, which skips zero-sized children.
+- ✅ Gaps the samples hit (framework-gaps branch):
+  - In-place image updates (not in Rust, whose `RenderImage` is immutable): `RenderImage.WritePixels(frame, region,
+    bgra, stride)` / `MarkPixelsChanged(frame[, region])` / `PixelVersion(frame)`. Each frame remembers its last 8
+    changed regions; before presenting, every window uploads the union changed since the version its atlas tile
+    holds (the whole frame when further behind) with `IPlatformAtlas.UpdateTile`, so cached views that didn't render
+    again show the new pixels too (`ImageUpdateTests`). `DropImage` frees the tile's atlas slot (below).
+  - `PathBuilder`: `StrokeOutline` public; Rust's `transform`/`translate`/`scale`/`rotate` (geometry only, before
+    stroking), `relative_arc_to`, `with_style(PathStyle::Fill(FillOptions))` (`FillOptions` defaults to even-odd as
+    in Rust); `new StrokeOptions()` has Rust's defaults instead of zeros (`PathStrokeTests`: joins at every corner of
+    closed contours including the start, caps, stroked arcs, transforms). ⬜ `PathBuilder`'s own default fill rule is
+    still non-zero where Rust's is even-odd (same result unless contours overlap; changing it would touch samples).
+  - External file drops: `FileDropEvent` Entered/Pending/Submit are translated as Rust's `window.rs` does (the files
+    become an `ExternalPaths` active drag, then a left-button move/up), so `OnDrop<ExternalPaths>`/`DragOver`/
+    `OnDragMove` see OS file-manager drops; the raw `FileDropEvent` is still dispatched in every phase (a C# extra).
+    Leaving takes the active drag (Rust's `exit_platform_file_drag`). Tested in core, X11 (XDND) and Wayland (Weston).
+    Not run on Windows/macOS (their backends' drop events go through the same translation).
+  - `OnWindowShouldClose` → false keeps the window open, and `Window.Close` closes it later (async confirmation):
+    tested on the test platform, headless, X11 (WM_DELETE_WINDOW) and Wayland (xdg_toplevel.close);
+    `TestWindow`/`HeadlessWindow.SimulateCloseRequest`. Closed headless windows now leave `HeadlessPlatform.Windows`.
+    `SetPromptBuilder`: an app's own `IPrompt` view replaces the fallback (focus, Enter/Escape, occluding, wins over
+    native dialogs; `PromptTests`); `TestWindow.NativePrompts`/`SimulatePromptAnswer` as Rust's test window.
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA
@@ -704,6 +725,11 @@ Last updated: 2026-12-19 (Linux container session).
   still construct `new SoftwareRenderer()` without the app's background executor, so they draw single-threaded.
 - ➖ Software/Vulkan polychrome sprite transformations: GPUI's `PolychromeSprite` has no transformation (only
   monochrome sprites do), so there is nothing to port.
+- ✅ Software + Vulkan atlases: `IPlatformAtlas.UpdateTile(key, region, pixels, stride)` rewrites part of a cached
+  tile in place (only that region is copied/uploaded; `BytesUploaded` counts it); `Remove` (Rust's `drop_image` path)
+  frees the slot to a free list that later tiles of a fitting size reuse (cleared, padding included, so edge sampling
+  stays transparent), as etagere reuses freed space in Rust. Win32/macOS windows use the same `SoftwareAtlas`
+  (platform-independent code, not run there).
 - ✅ Subpixel (LCD) sprites in both renderers (see Text: dual-source blending on Vulkan, per-channel blending in software).
 - 🟡 **Vulkan** (`src/Gpui.Renderer.Vulkan`): hand-written P/Invoke over libvulkan (function pointers via
   `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr`), device selection (discrete > integrated > virtual > CPU;
@@ -718,6 +744,8 @@ Last updated: 2026-12-19 (Linux container session).
   - ✅ GPU atlas (`VulkanAtlas`: R8 mono/subpixel, BGRA8 poly, staged uploads flushed at frame start, new textures
     cleared). Texture ids are never reused, so sprites referring to evicted textures (`Clear`, device loss) are
     skipped instead of sampling the wrong pixels.
+  - ✅ `UpdateTile`: a sub-rect `vkCmdCopyBufferToImage` into the tile's existing slot, the rows copied into a reused
+    staging array (no allocation in steady state, tested), ordered after earlier frames' reads by the upload barrier.
   - ✅ Per-frame persistently mapped, growable instance buffers (2 frames in flight); zero managed allocations per
     frame in steady state (tested).
   - ✅ Headless offscreen target with readback into a `Framebuffer` (`VulkanRenderer`). Pixel parity with the software
@@ -987,9 +1015,12 @@ Last updated: 2026-12-19 (Linux container session).
 - ⬜ Shared controls: each sample has its own Button/Segmented/Slider/TextField copies; move them into
   `samples/Shared`, plus theme tokens the agents asked for (inactive selection, alternate row, scrim, canvas
   backdrop, progress track) and a screenshot wait for async work.
-- ⬜ Framework gaps the samples hit: no in-place update of an image's pixels in the atlas (Paint allocates a small
-  `RenderImage` per re-rendered tile); `PathBuilder.StrokeOutline` is internal; the fallback prompt is unthemed;
-  no audio output (VideoEditor previews silently).
+- 🟡 Framework gaps the samples hit: ✅ in-place image pixel updates (`RenderImage.WritePixels`, see Core), public
+  `PathBuilder.StrokeOutline` and stroke API, custom prompts via `SetPromptBuilder` (verified with a themed sheet),
+  `OnWindowShouldClose` + later `Window.Close` (Linux backends + headless), OS file drops as `ExternalPaths`
+  (X11/Wayland) — ⬜ the samples still have to adopt them (Paint's tiles, DiskUsage's selection outline, the themed
+  sheet, Paint's close prompt, VideoEditor's drop import; Paint's raw `FileDropEvent` listener keeps working).
+  ⬜ No audio output (VideoEditor previews silently).
 - ⬜ Paint: no unsaved-changes prompt on window close. VideoEditor: no project save/load, no OS file-drop import.
 
 ## Infrastructure
