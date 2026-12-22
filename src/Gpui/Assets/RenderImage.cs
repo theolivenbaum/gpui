@@ -67,8 +67,124 @@ public sealed class RenderImage
     public TimeSpan FrameDuration(int frameIndex) =>
         (uint)frameIndex < (uint)_frames.Length && _frames[frameIndex].Delay > TimeSpan.Zero ? _frames[frameIndex].Delay : TimeSpan.FromMilliseconds(100);
 
-    /// <summary>The frame's premultiplied BGRA bytes, or null for a missing frame.</summary>
+    /// <summary>
+    /// The frame's premultiplied BGRA bytes (rows of <c>4 × width</c> bytes, top to bottom), or null for a missing frame.
+    /// They may be written in place; call <see cref="MarkPixelsChanged(int, Bounds{DevicePixels})"/> afterwards so the
+    /// windows showing the image upload the change.
+    /// </summary>
     public byte[]? Bytes(int frameIndex) => (uint)frameIndex < (uint)_frames.Length ? _frames[frameIndex].Pixels : null;
+
+    // ---- In-place pixel updates (not in Rust GPUI, whose images are immutable) ----------------------------------
+
+    /// <summary>How many recent changes each frame remembers; a window further behind uploads the whole frame.</summary>
+    internal const int ChangeHistory = 8;
+
+    private FrameChanges[]? _changes;
+
+    [System.Runtime.CompilerServices.InlineArray(ChangeHistory)]
+    private struct ChangeRing
+    {
+        private Bounds<DevicePixels> _element;
+    }
+
+    private struct FrameChanges
+    {
+        public int Version;
+        public ChangeRing Regions;
+    }
+
+    /// <summary>
+    /// How many times the frame's pixels were changed with <see cref="WritePixels"/> or
+    /// <see cref="MarkPixelsChanged(int, Bounds{DevicePixels})"/> (0 for an image never changed).
+    /// </summary>
+    public int PixelVersion(int frameIndex) =>
+        _changes is { } changes && (uint)frameIndex < (uint)changes.Length ? changes[frameIndex].Version : 0;
+
+    /// <summary>
+    /// Copies <paramref name="premultipliedBgra"/> (rows <paramref name="sourceStride"/> bytes apart, the first at the
+    /// region's top-left pixel) into <paramref name="region"/> of the frame and marks it changed: every window that
+    /// shows the image re-uploads just that region into the atlas tile it already holds, the next time it draws. The
+    /// region is clipped to the frame. Foreground thread only; notify the view that paints the image to redraw it.
+    /// </summary>
+    public void WritePixels(int frameIndex, Bounds<DevicePixels> region, ReadOnlySpan<byte> premultipliedBgra, int sourceStride)
+    {
+        Bounds<DevicePixels> clipped = ClipToFrame(frameIndex, region);
+        if (clipped.IsEmpty)
+        {
+            return;
+        }
+        int width = _frames[frameIndex].Width;
+        byte[] pixels = _frames[frameIndex].Pixels;
+        int rowBytes = clipped.Size.Width.Value * 4;
+        int dx = clipped.Origin.X.Value - region.Origin.X.Value, dy = clipped.Origin.Y.Value - region.Origin.Y.Value;
+        for (int row = 0; row < clipped.Size.Height.Value; row++)
+        {
+            int source = ((dy + row) * sourceStride) + (dx * 4);
+            int target = (((clipped.Origin.Y.Value + row) * width) + clipped.Origin.X.Value) * 4;
+            premultipliedBgra.Slice(source, rowBytes).CopyTo(pixels.AsSpan(target, rowBytes));
+        }
+        RecordChange(frameIndex, clipped);
+    }
+
+    /// <summary>
+    /// Records that <paramref name="region"/> of the frame's <see cref="Bytes"/> was rewritten in place, so windows
+    /// showing the image re-upload that region (clipped to the frame) the next time they draw. Foreground thread only.
+    /// </summary>
+    public void MarkPixelsChanged(int frameIndex, Bounds<DevicePixels> region)
+    {
+        Bounds<DevicePixels> clipped = ClipToFrame(frameIndex, region);
+        if (!clipped.IsEmpty)
+        {
+            RecordChange(frameIndex, clipped);
+        }
+    }
+
+    /// <summary>Records that the whole frame was rewritten in place.</summary>
+    public void MarkPixelsChanged(int frameIndex) => MarkPixelsChanged(frameIndex, new Bounds<DevicePixels>(default, Size(frameIndex)));
+
+    private Bounds<DevicePixels> ClipToFrame(int frameIndex, Bounds<DevicePixels> region)
+    {
+        if (Svg is not null)
+        {
+            throw new InvalidOperationException("A vector image is rasterized from its SVG; its pixels can't be updated.");
+        }
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)frameIndex, (uint)_frames.Length, nameof(frameIndex));
+        return region.Intersect(new Bounds<DevicePixels>(default, Size(frameIndex)));
+    }
+
+    private void RecordChange(int frameIndex, Bounds<DevicePixels> region)
+    {
+        _changes ??= new FrameChanges[_frames.Length];
+        ref FrameChanges changes = ref _changes[frameIndex];
+        changes.Version++;
+        changes.Regions[changes.Version % ChangeHistory] = region;
+    }
+
+    /// <summary>
+    /// The part of the frame changed since <paramref name="sinceVersion"/> (the union of the changes after it, or the
+    /// whole frame when they are no longer remembered); false when nothing changed.
+    /// </summary>
+    internal bool ChangedSince(int frameIndex, int sinceVersion, out Bounds<DevicePixels> region)
+    {
+        int version = PixelVersion(frameIndex);
+        region = default;
+        if (version == sinceVersion)
+        {
+            return false;
+        }
+        if (sinceVersion > version || version - sinceVersion > ChangeHistory)
+        {
+            region = new Bounds<DevicePixels>(default, Size(frameIndex));
+            return true;
+        }
+        ref FrameChanges changes = ref _changes![frameIndex];
+        region = changes.Regions[version % ChangeHistory];
+        for (int v = sinceVersion + 1; v < version; v++)
+        {
+            region = region.Union(changes.Regions[v % ChangeHistory]);
+        }
+        return true;
+    }
 
     public override string ToString() => $"RenderImage({Id.Value}, {Size(0).Width.Value}×{Size(0).Height.Value}, {FrameCount} frames)";
 }

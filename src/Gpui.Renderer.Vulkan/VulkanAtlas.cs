@@ -3,16 +3,38 @@ using Gpui.Renderer.Vulkan.Interop;
 
 namespace Gpui.Renderer.Vulkan;
 
-/// <summary>A shelf bin packer: rows of increasing y, each as tall as its tallest tile.</summary>
+/// <summary>
+/// A shelf bin packer: rows of increasing y, each as tall as its tallest tile. Freed tiles go on a free list and are
+/// handed to later tiles that fit in them (Rust's etagere allocator also reuses freed space).
+/// </summary>
 internal sealed class ShelfPacker(int size)
 {
     private readonly List<(int Y, int Height, int X)> _shelves = [];
+    private readonly List<(int X, int Y, int Width, int Height)> _free = [];
     private int _nextY;
 
     public int Size { get; } = size;
 
-    public bool TryAllocate(int width, int height, out int x, out int y)
+    /// <summary>Allocates a slot; <paramref name="reused"/> when it was freed before (and may hold old pixels).</summary>
+    public bool TryAllocate(int width, int height, out int x, out int y, out bool reused)
     {
+        reused = false;
+        int best = -1;
+        for (int i = 0; i < _free.Count; i++)
+        {
+            (_, _, int w, int h) = _free[i];
+            if (width <= w && height <= h && height >= h / 2 && (best < 0 || (w * h) < (_free[best].Width * _free[best].Height)))
+            {
+                best = i;
+            }
+        }
+        if (best >= 0)
+        {
+            (x, y, _, _) = _free[best];
+            _free.RemoveAt(best);
+            reused = true;
+            return true;
+        }
         for (int i = 0; i < _shelves.Count; i++)
         {
             (int shelfY, int shelfHeight, int shelfX) = _shelves[i];
@@ -35,6 +57,9 @@ internal sealed class ShelfPacker(int size)
         x = y = 0;
         return false;
     }
+
+    /// <summary>Returns a slot from <see cref="TryAllocate"/> for reuse.</summary>
+    public void Free(int x, int y, int width, int height) => _free.Add((x, y, width, height));
 }
 
 /// <summary>One atlas texture: R8 coverage (monochrome), premultiplied BGRA8 (polychrome) or B, G, R coverage in BGRA8 (subpixel).</summary>
@@ -83,7 +108,13 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
     private bool _disposed;
     private bool _dirty;
 
-    private readonly record struct PendingUpload(VulkanAtlasTexture Texture, int X, int Y, int Width, int Height, byte[] Bytes);
+    /// <summary>A copy into a texture: from <paramref name="Bytes"/>, or from <see cref="_staged"/> at <paramref name="Offset"/> when null.</summary>
+    private readonly record struct PendingUpload(VulkanAtlasTexture Texture, int X, int Y, int Width, int Height, byte[]? Bytes, int Offset, int Length);
+
+    /// <summary>Pixels copied out of callers' buffers for queued uploads (in-place updates, cleared reused slots); reused every frame.</summary>
+    private byte[] _staged = [];
+    private int _stagedLength;
+    private long _bytesUploaded;
 
     public VulkanAtlas(VulkanDevice device)
     {
@@ -158,9 +189,78 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
     {
         lock (_lock)
         {
-            // Like the software atlas, space is reclaimed only by Clear: shelves don't free tiles.
-            _tiles.Remove(key);
+            if (_tiles.Remove(key, out AtlasTile? removed) && removed is { } tile && _textures.TryGetValue(tile.TextureId.Index, out VulkanAtlasTexture? texture))
+            {
+                // Uploads into the slot are recorded after the barrier that waits for earlier frames' reads.
+                int padding = (int)tile.Padding;
+                texture.Packer.Free(tile.Bounds.Origin.X.Value - padding, tile.Bounds.Origin.Y.Value - padding,
+                    tile.Bounds.Size.Width.Value + (2 * padding), tile.Bounds.Size.Height.Value + (2 * padding));
+            }
         }
+    }
+
+    /// <summary>Bytes of pixels queued for upload so far, by inserts and updates (for tests and diagnostics).</summary>
+    public long BytesUploaded
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _bytesUploaded;
+            }
+        }
+    }
+
+    public bool UpdateTile(in AtlasKey key, Bounds<DevicePixels> region, ReadOnlySpan<byte> pixels, int sourceStride)
+    {
+        lock (_lock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!_tiles.TryGetValue(key, out AtlasTile? cached) || cached is not { } tile
+                || !_textures.TryGetValue(tile.TextureId.Index, out VulkanAtlasTexture? texture)
+                || region.IsEmpty || region.Origin.X.Value < 0 || region.Origin.Y.Value < 0
+                || region.Origin.X.Value + region.Size.Width.Value > tile.Bounds.Size.Width.Value
+                || region.Origin.Y.Value + region.Size.Height.Value > tile.Bounds.Size.Height.Value)
+            {
+                return false;
+            }
+            int bytesPerPixel = BytesPerPixel(tile.TextureId.Kind);
+            int width = region.Size.Width.Value, height = region.Size.Height.Value, rowBytes = width * bytesPerPixel;
+            int offset = Stage(rowBytes * height);
+            for (int row = 0; row < height; row++)
+            {
+                pixels.Slice(row * sourceStride, rowBytes).CopyTo(_staged.AsSpan(offset + (row * rowBytes), rowBytes));
+            }
+            Queue(new PendingUpload(texture, tile.Bounds.Origin.X.Value + region.Origin.X.Value, tile.Bounds.Origin.Y.Value + region.Origin.Y.Value,
+                width, height, null, offset, rowBytes * height));
+            return true;
+        }
+    }
+
+    private static int BytesPerPixel(AtlasTextureKind kind) => kind switch
+    {
+        AtlasTextureKind.Monochrome => 1,
+        AtlasTextureKind.Polychrome or AtlasTextureKind.Subpixel => 4,
+    };
+
+    /// <summary>Reserves <paramref name="length"/> bytes of <see cref="_staged"/>, growing it (only until the busiest frame fits).</summary>
+    private int Stage(int length)
+    {
+        int offset = _stagedLength;
+        if (offset + length > _staged.Length)
+        {
+            Array.Resize(ref _staged, Math.Max(offset + length, _staged.Length * 2));
+        }
+        _stagedLength += length;
+        return offset;
+    }
+
+    private void Queue(PendingUpload upload)
+    {
+        _pending.Add(upload);
+        _bytesUploaded += upload.Length;
+        upload.Texture.Dirty = true;
+        _dirty = true;
     }
 
     /// <summary>Evicts every tile and destroys the textures. Sprites that still refer to them miss.</summary>
@@ -172,6 +272,7 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
             _device.WaitIdle();
             _tiles.Clear();
             _pending.Clear();
+            _stagedLength = 0;
             foreach (VulkanAtlasTexture texture in _textures.Values)
             {
                 texture.Dispose();
@@ -222,7 +323,7 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
             ulong bytes = 0;
             foreach (PendingUpload upload in _pending)
             {
-                bytes = AlignUp(bytes + (ulong)upload.Bytes.Length, 16);
+                bytes = AlignUp(bytes + (ulong)upload.Length, 16);
             }
             if (bytes > 0)
             {
@@ -263,10 +364,11 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
             byte* mapped = staging.Current.Mapped;
             foreach (PendingUpload upload in _pending)
             {
-                fixed (byte* src = upload.Bytes)
+                fixed (byte* src = upload.Bytes ?? _staged)
                 {
-                    // SAFETY: Ensure made the staging buffer at least `bytes` long, which covers this range.
-                    Buffer.MemoryCopy(src, mapped + offset, (long)(staging.Current.Size - offset), upload.Bytes.Length);
+                    // SAFETY: Ensure made the staging buffer at least `bytes` long, which covers this range; the source
+                    // range lies inside its array (Insert and UpdateTile checked the lengths).
+                    Buffer.MemoryCopy(src + upload.Offset, mapped + offset, (long)(staging.Current.Size - offset), upload.Length);
                 }
                 var region = new VkBufferImageCopy
                 {
@@ -278,9 +380,10 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
                 // SAFETY: region is a stack local; the staging buffer outlives the command buffer's execution
                 // (the caller waits for this frame's fence before reusing it).
                 api.CmdCopyBufferToImage(cmd, staging.Current.Buffer, upload.Texture.Image.Image, VkImageLayout.TransferDstOptimal, 1, &region);
-                offset = AlignUp(offset + (ulong)upload.Bytes.Length, 16);
+                offset = AlignUp(offset + (ulong)upload.Length, 16);
             }
             _pending.Clear();
+            _stagedLength = 0;
 
             foreach (VulkanAtlasTexture texture in _textures.Values)
             {
@@ -301,11 +404,7 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
     {
         int width = raster.Size.Width.Value;
         int height = raster.Size.Height.Value;
-        int bytesPerPixel = kind switch
-        {
-            AtlasTextureKind.Monochrome => 1,
-            AtlasTextureKind.Polychrome or AtlasTextureKind.Subpixel => 4,
-        };
+        int bytesPerPixel = BytesPerPixel(kind);
         if (raster.Bytes.Length < width * height * bytesPerPixel)
         {
             return null;
@@ -314,9 +413,10 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
         int paddedHeight = height + (2 * Padding);
         VulkanAtlasTexture? texture = null;
         int x = 0, y = 0;
+        bool reused = false;
         foreach (VulkanAtlasTexture candidate in _byKind[(int)kind])
         {
-            if (candidate.Packer.TryAllocate(paddedWidth, paddedHeight, out x, out y))
+            if (candidate.Packer.TryAllocate(paddedWidth, paddedHeight, out x, out y, out reused))
             {
                 texture = candidate;
                 break;
@@ -330,17 +430,31 @@ public sealed unsafe class VulkanAtlas : IPlatformAtlas, IDisposable
                 return null;
             }
             texture = CreateTexture(kind, size);
-            if (!texture.Packer.TryAllocate(paddedWidth, paddedHeight, out x, out y))
+            if (!texture.Packer.TryAllocate(paddedWidth, paddedHeight, out x, out y, out reused))
             {
                 return null;
             }
         }
+        if (reused)
+        {
+            // A freed slot keeps the old tile's texels: upload the tile with a transparent border over the whole slot,
+            // so sampling at its edges stays transparent.
+            int rowBytes = paddedWidth * bytesPerPixel, length = rowBytes * paddedHeight, tileRow = width * bytesPerPixel;
+            int offset = Stage(length);
+            Span<byte> slot = _staged.AsSpan(offset, length);
+            slot.Clear();
+            for (int row = 0; row < height; row++)
+            {
+                raster.Bytes.AsSpan(row * tileRow, tileRow).CopyTo(slot[(((row + Padding) * rowBytes) + (Padding * bytesPerPixel))..]);
+            }
+            Queue(new PendingUpload(texture, x, y, paddedWidth, paddedHeight, null, offset, length));
+        }
+        else
+        {
+            Queue(new PendingUpload(texture, x + Padding, y + Padding, width, height, raster.Bytes, 0, width * height * bytesPerPixel));
+        }
         x += Padding;
         y += Padding;
-        byte[] bytes = raster.Bytes.Length == width * height * bytesPerPixel ? raster.Bytes : raster.Bytes[..(width * height * bytesPerPixel)];
-        _pending.Add(new PendingUpload(texture, x, y, width, height, bytes));
-        texture.Dirty = true;
-        _dirty = true;
         return new AtlasTile(texture.Id, new TileId(_nextTileId++), Padding,
             new Bounds<DevicePixels>(new Point<DevicePixels>(x, y), new Size<DevicePixels>(width, height)));
     }

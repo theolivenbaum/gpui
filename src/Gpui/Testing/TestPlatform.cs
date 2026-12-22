@@ -278,6 +278,20 @@ public sealed class TestAtlas : IPlatformAtlas
 
     public void Remove(in AtlasKey key) => _tiles.Remove(key);
 
+    /// <summary>The in-place updates applied, in order: the key and the region rewritten.</summary>
+    public List<(AtlasKey Key, Bounds<DevicePixels> Region)> Updates { get; } = [];
+
+    public bool UpdateTile(in AtlasKey key, Bounds<DevicePixels> region, ReadOnlySpan<byte> pixels, int sourceStride)
+    {
+        if (!_tiles.TryGetValue(key, out AtlasTile? tile) || tile is not { } t || region.IsEmpty
+            || !new Bounds<DevicePixels>(default, t.Bounds.Size).Intersect(region).Equals(region))
+        {
+            return false;
+        }
+        Updates.Add((key, region));
+        return true;
+    }
+
     /// <summary>Whether a tile for <paramref name="key"/> is cached.</summary>
     public bool Contains(in AtlasKey key) => _tiles.ContainsKey(key);
 }

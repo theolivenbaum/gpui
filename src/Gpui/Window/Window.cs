@@ -258,6 +258,7 @@ public sealed partial class Window : IDisposable
         }
         FrameCount++;
         TimeSpan presentStart = profiler.Now;
+        SyncChangedImages();
         PlatformWindow.Draw(_renderedFrame.Scene);
         profiler.RecordPresent(presentStart, profiler.Now, IsActive, _requestAnimationFrame, sceneAnimating: false);
 

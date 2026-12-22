@@ -128,12 +128,66 @@ public sealed partial class Window
         });
     }
 
+    /// <summary>
+    /// Image frames whose pixels were changed in place (<see cref="RenderImage.WritePixels"/>), with the
+    /// <see cref="RenderImage.PixelVersion"/> this window's atlas tile holds. Synced before every present, so a frame
+    /// painted by a cached view that didn't render again still shows its new pixels.
+    /// </summary>
+    private readonly Dictionary<(ImageId Image, int Frame), (RenderImage Data, int Version)> _changedImages = [];
+    private bool _imageTileBuilt;
+
     /// <summary>The atlas tile holding an image frame, uploading it on first use.</summary>
     private AtlasTile? ImageTile(RenderImage data, int frameIndex)
     {
         data.BitmapPainted = true;
-        return PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForImage(data.Id.Value, frameIndex), _ =>
-            data.Bytes(frameIndex) is { } bytes ? new RasterizedTile(data.Size(frameIndex), bytes) : null);
+        _imageTileBuilt = false;
+        AtlasTile? tile = PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForImage(data.Id.Value, frameIndex), _ =>
+        {
+            _imageTileBuilt = true;
+            return data.Bytes(frameIndex) is { } bytes ? new RasterizedTile(data.Size(frameIndex), bytes) : null;
+        });
+        int version = data.PixelVersion(frameIndex);
+        if (version != 0 && tile is not null)
+        {
+            ref (RenderImage Data, int Version) entry = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
+                _changedImages, (data.Id, frameIndex), out bool tracked);
+            if (!tracked)
+            {
+                // A tile built now holds the current pixels; one built earlier may predate every change.
+                entry = (data, _imageTileBuilt ? version : 0);
+            }
+        }
+        return tile;
+    }
+
+    /// <summary>Uploads the regions of changed image frames into the tiles this window's atlas already holds for them.</summary>
+    private void SyncChangedImages()
+    {
+        if (_changedImages.Count == 0)
+        {
+            return;
+        }
+        IPlatformAtlas atlas = PlatformWindow.SpriteAtlas;
+        foreach ((ImageId Image, int Frame) key in _changedImages.Keys)
+        {
+            ref (RenderImage Data, int Version) entry = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrNullRef(_changedImages, key);
+            RenderImage data = entry.Data;
+            int version = data.PixelVersion(key.Frame);
+            if (!data.ChangedSince(key.Frame, entry.Version, out Bounds<DevicePixels> region))
+            {
+                continue;
+            }
+            entry.Version = version;
+            int width = data.Size(key.Frame).Width.Value;
+            byte[] bytes = data.Bytes(key.Frame)!;
+            int start = ((region.Origin.Y.Value * width) + region.Origin.X.Value) * 4;
+            AtlasKey atlasKey = AtlasKey.ForImage(data.Id.Value, key.Frame);
+            if (!atlas.UpdateTile(atlasKey, region, bytes.AsSpan(start), width * 4))
+            {
+                // Not cached (an atlas that was cleared or replaced) or not updatable: insert it again when painted.
+                atlas.Remove(atlasKey);
+            }
+        }
     }
 
     private static Size<DevicePixels> ToDevice(Size<ScaledPixels> size) =>
@@ -157,6 +211,7 @@ public sealed partial class Window
         for (int i = 0; i < (data.Svg is null || data.BitmapPainted ? data.FrameCount : 0); i++)
         {
             PlatformWindow.SpriteAtlas.Remove(AtlasKey.ForImage(data.Id.Value, i));
+            _changedImages.Remove((data.Id, i));
         }
         foreach (Size<DevicePixels> size in data.SvgRasterSizes)
         {

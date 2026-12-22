@@ -55,7 +55,24 @@ public interface IPlatformAtlas
     /// </summary>
     AtlasTile? GetOrInsertWith(in AtlasKey key, Func<AtlasKey, RasterizedTile?> build);
 
+    /// <summary>
+    /// Frees <paramref name="key"/>'s tile (Rust's <c>PlatformAtlas::remove</c>): its space may be handed to a later
+    /// tile. Sprites already recorded with it must not be drawn again.
+    /// </summary>
     void Remove(in AtlasKey key);
+
+    /// <summary>
+    /// Rewrites <paramref name="region"/> (relative to the tile's top-left texel) of <paramref name="key"/>'s cached tile
+    /// in place, from <paramref name="pixels"/>: rows <paramref name="sourceStride"/> bytes apart, the first at the
+    /// region's top-left pixel, in the tile's format. GPU atlases upload only that region before the next frame they
+    /// draw. Returns false, changing nothing, when no tile is cached for the key or the region isn't inside it; the
+    /// default implementation (an atlas without in-place updates) removes the tile so the caller inserts it again.
+    /// </summary>
+    bool UpdateTile(in AtlasKey key, Bounds<DevicePixels> region, ReadOnlySpan<byte> pixels, int sourceStride)
+    {
+        Remove(key);
+        return false;
+    }
 
     /// <summary>The largest tile side the atlas can hold (Rust's <c>max_texture_dimension</c>).</summary>
     int MaxTextureDimension => int.MaxValue;
