@@ -19,6 +19,7 @@
     <Project Path="tests/Gpui.Samples.DatabaseExplorer.Tests/Gpui.Samples.DatabaseExplorer.Tests.csproj" />
     <Project Path="tests/Gpui.Samples.DiskUsage.Tests/Gpui.Samples.DiskUsage.Tests.csproj" />
     <Project Path="tests/Gpui.Samples.FileExplorer.Tests/Gpui.Samples.FileExplorer.Tests.csproj" />
+    <Project Path="tests/Gpui.Samples.Paint.Tests/Gpui.Samples.Paint.Tests.csproj" />
     <Project Path="tests/Gpui.Imaging.Tests/Gpui.Imaging.Tests.csproj" />
     <Project Path="tests/Gpui.Layout.Tests/Gpui.Layout.Tests.csproj" />
     <Project Path="tests/Gpui.Platform.Linux.Tests/Gpui.Platform.Linux.Tests.csproj" />
@@ -37,6 +38,7 @@
     <Project Path="samples/DatabaseExplorer/DatabaseExplorer.csproj" />
     <Project Path="samples/DiskUsage/DiskUsage.csproj" />
     <Project Path="samples/FileExplorer/FileExplorer.csproj" />
+    <Project Path="samples/Paint/Paint.csproj" />
   </Folder>
   <Folder Name="/examples/">
     <Project Path="examples/HelloWorld/HelloWorld.csproj" />
