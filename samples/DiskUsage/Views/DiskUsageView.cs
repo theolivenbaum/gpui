@@ -31,7 +31,6 @@ public sealed record Rescan : IAction;
 public sealed record ShowSunburst : IAction;
 public sealed record ShowTreemap : IAction;
 public sealed record Dismiss : IAction;
-public sealed record ConfirmSheet : IAction;
 
 /// <summary>How the app was started: the folder to scan, demo mode, and the first chart.</summary>
 public sealed record LaunchOptions(string? Path = null, bool Demo = false, ChartKind View = ChartKind.Sunburst)
@@ -48,7 +47,7 @@ public sealed record LaunchOptions(string? Path = null, bool Demo = false, Chart
                 case "--demo":
                     demo = true;
                     break;
-                case "--screenshot":
+                case "--screenshot" or "--style" or "--state":
                     i++;
                     break;
                 case "--view" when i + 1 < args.Length:
@@ -69,10 +68,11 @@ public sealed record LaunchOptions(string? Path = null, bool Demo = false, Chart
 /// </summary>
 public sealed partial class DiskUsageView : IRender<DiskUsageView>
 {
+    /// <summary>The list's row height in the macOS style (the theme's row height in others).</summary>
     public const float RowHeight = 26;
     private static readonly TimeSpan s_pollInterval = TimeSpan.FromMilliseconds(120);
 
-    private readonly Entity<PathField> _pathField;
+    private readonly Entity<TextField> _pathField;
     private readonly FocusHandle _listFocus = new();
     private readonly FocusHandle _sheetFocus = new();
     private readonly UniformListScrollHandle _listScroll = new();
@@ -93,8 +93,10 @@ public sealed partial class DiskUsageView : IRender<DiskUsageView>
         Trash = trash;
         View = options.View;
         _demo = options.Demo;
-        _pathField = cx.New<PathField>(_ => new PathField { FocusHandle = new FocusHandle(), Placeholder = "Folder to analyze" });
-        cx.Subscribe<PathField, PathSubmitted>(_pathField, (view, _, e, c) => view.StartScan(e.Path, c)).Detach();
+        _pathField = TextField.Create(cx.App, "Folder to analyze");
+        // Escape stays with the window (it stops a scan); Return scans the typed path.
+        _pathField.Update(cx.App, (field, _) => field.ClaimedKeys = TextFieldKeys.Enter);
+        cx.Subscribe<TextField, TextFieldSubmitted>(_pathField, (view, _, e, c) => view.StartScan(e.Text, c)).Detach();
     }
 
     public ITrash Trash { get; set; }
@@ -123,12 +125,12 @@ public sealed partial class DiskUsageView : IRender<DiskUsageView>
 
     public SunburstChart Sunburst => _sunburst;
     public TreemapChart Treemap => _treemap;
-    public Entity<PathField> PathField => _pathField;
+    public Entity<TextField> PathField => _pathField;
     public FocusHandle ListFocus => _listFocus;
 
     public static void BindKeys(App cx)
     {
-        DiskUsage.PathField.BindKeys(cx);
+        Controls.BindKeys(cx);
         const string list = "DiskList";
         cx.BindKeys(
             KeyBinding.Create("up", new SelectPrevious(), list),
@@ -145,9 +147,7 @@ public sealed partial class DiskUsageView : IRender<DiskUsageView>
             KeyBinding.Create("secondary-r", new Rescan()),
             KeyBinding.Create("secondary-1", new ShowSunburst()),
             KeyBinding.Create("secondary-2", new ShowTreemap()),
-            KeyBinding.Create("escape", new Dismiss()),
-            KeyBinding.Create("enter", new ConfirmSheet(), "TrashSheet"),
-            KeyBinding.Create("escape", new Dismiss(), "TrashSheet"));
+            KeyBinding.Create("escape", new Dismiss()));
     }
 
     // ---- Scanning ---------------------------------------------------------------------------

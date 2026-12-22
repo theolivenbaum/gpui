@@ -3,6 +3,6 @@
     <RootNamespace>Gpui.Samples.DiskUsage</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Icons/*.svg" LogicalName="icons/%(Filename)%(Extension)" />
+    <Using Include="Gpui.Samples.Ui" />
   </ItemGroup>
 </Project>

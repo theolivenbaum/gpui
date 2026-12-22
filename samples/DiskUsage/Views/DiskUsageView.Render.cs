@@ -15,14 +15,14 @@ public sealed partial class DiskUsageView
             .FlexCol()
             .SizeFull()
             .Relative()
-            .Child(Div()
+            .Child(WindowChrome.ContentLayer(theme, Div()
                 .Flex()
                 .FlexRow()
                 .Flex1()
                 .MinH0()
                 .Bg(theme.Surface)
-                .Child(ListPane(theme, cx))
-                .Child(ChartPane(window, theme, cx)))
+                .Child(ListPane(window, theme, cx))
+                .Child(ChartPane(window, theme, cx))))
             .Child(StatusBar(theme));
         if (PendingTrash is { } pending)
         {
@@ -57,8 +57,9 @@ public sealed partial class DiskUsageView
     private Div Toolbar(Window window, Theme theme, Context<DiskUsageView> cx)
     {
         bool scanning = State == ScanState.Scanning;
-        bool canAct = Selected is not null && !scanning;
-        Div center = Div()
+        ControlState act = Selected is not null && !scanning ? ControlState.Normal : ControlState.Disabled;
+        ControlState trash = act == ControlState.Normal && Selected?.Parent is not null ? ControlState.Normal : ControlState.Disabled;
+        Div path = Div()
             .Flex()
             .FlexRow()
             .ItemsCenter()
@@ -67,30 +68,33 @@ public sealed partial class DiskUsageView
             .MinW0()
             .MaxW(Px(560))
             .Child(Div().Flex1().MinW0().Child(_pathField.AsView()))
-            .Child(Controls.ToolbarButton("choose", theme, "choose", null, true, cx.Listener<ClickEvent>((v, _, _, c) => v.PromptForFolder(c)), "Choose a folder…"))
+            .Child(Controls.Button("choose", theme, null, cx.Listener<ClickEvent>((v, _, _, c) => v.PromptForFolder(c)), Symbol.FolderPlus,
+                ButtonKind.Toolbar, tooltip: "Choose a folder…"))
             .Child(scanning
-                ? Controls.ToolbarButton("stop", theme, "stop", "Stop", true, cx.Listener<ClickEvent>((v, _, _, c) => v.CancelScan(c)))
-                : Controls.ToolbarButton("scan", theme, "rescan", "Scan", true, cx.Listener<ClickEvent>((v, _, _, c) =>
-                    v.StartScan(v._pathField.Read(c.App).Content.Trim() is { Length: > 0 } typed ? typed : v.ScanPath, c))));
+                ? Controls.Button("stop", theme, "Stop", cx.Listener<ClickEvent>((v, _, _, c) => v.CancelScan(c)), Symbol.Stop, ButtonKind.Toolbar)
+                : Controls.Button("scan", theme, "Scan", cx.Listener<ClickEvent>((v, _, _, c) =>
+                    v.StartScan(v._pathField.Read(c.App).Content.Trim() is { Length: > 0 } typed ? typed : v.ScanPath, c)), Symbol.Refresh, ButtonKind.Toolbar));
         Div trailing = Div()
             .Flex()
             .FlexRow()
             .ItemsCenter()
-            .Gap(Px(6))
-            .Child(Controls.Segmented("view", theme,
-                [("view-sunburst", "sunburst", "Sunburst"), ("view-treemap", "treemap", "Treemap")],
-                View == ChartKind.Sunburst ? 0 : 1,
-                (index, _, app) => cx.Entity.Update(app, (v, c) => v.SetView(index == 0 ? ChartKind.Sunburst : ChartKind.Treemap, c))))
-            .Child(Div().W(Px(1)).H(Px(16)).Mx(Px(2)).Bg(theme.Separator))
-            .Child(Controls.ToolbarButton("reveal", theme, "reveal", null, canAct, cx.Listener<ClickEvent>((v, _, _, c) => v.RevealSelection(c)), "Show in file manager"))
-            .Child(Controls.ToolbarButton("open", theme, "open", null, canAct, cx.Listener<ClickEvent>((v, _, _, c) => v.OpenSelection(c)), "Open"))
-            .Child(Controls.ToolbarButton("trash", theme, "trash", null, canAct && Selected?.Parent is not null, cx.Listener<ClickEvent>((v, _, w, c) => v.RequestTrash(w, c)), "Move to Trash"));
-        return WindowChrome.Titlebar(window, cx.App, theme, center, trailing).H(Px(46));
+            .Gap(Px(theme.IsWindows ? 4 : 6))
+            .Child(Controls.Segmented<ChartKind>("view", theme,
+                [new(ChartKind.Sunburst, "Sunburst", Symbol.Sunburst), new(ChartKind.Treemap, "Treemap", Symbol.Treemap)], View,
+                (kind, _, app) => cx.Entity.Update(app, (v, c) => v.SetView(kind, c))))
+            .Child(Controls.Separator(theme, Orientation.Vertical, 16).Mx(Px(theme.IsWindows ? 6 : 2)))
+            .Child(Controls.IconButton("reveal", theme, Symbol.Search, cx.Listener<ClickEvent>((v, _, _, c) => v.RevealSelection(c)), state: act, tooltip: "Show in file manager"))
+            .Child(Controls.IconButton("open", theme, Symbol.Open, cx.Listener<ClickEvent>((v, _, _, c) => v.OpenSelection(c)), state: act, tooltip: "Open"))
+            .Child(Controls.IconButton("trash", theme, Symbol.Trash, cx.Listener<ClickEvent>((v, _, w, c) => v.RequestTrash(w, c)), state: trash, tooltip: "Move to Trash"));
+        return WindowChrome.Toolbar(window, cx.App, theme, "Disk Usage", center: path, trailing: trailing, appIcon: Symbol.Sunburst);
     }
 
     // ---- Tree list ----------------------------------------------------------------------------
 
-    private Div ListPane(Theme theme, Context<DiskUsageView> cx)
+    /// <summary>The list's row height in <paramref name="theme"/>'s style.</summary>
+    public static float RowHeightFor(Theme theme) => theme.IsWindows ? theme.Metrics.RowHeight : RowHeight;
+
+    private Div ListPane(Window window, Theme theme, Context<DiskUsageView> cx)
     {
         IReadOnlyList<TreeRow> rows = List.Rows;
         return Div()
@@ -126,7 +130,7 @@ public sealed partial class DiskUsageView
                     var items = new List<IIntoElement>(range.End.Value - range.Start.Value);
                     for (int i = range.Start.Value; i < range.End.Value; i++)
                     {
-                        items.Add(Row(rows[i], i, theme, cx));
+                        items.Add(Row(window, rows[i], i, theme, cx));
                     }
                     return items;
                 })
@@ -160,7 +164,7 @@ public sealed partial class DiskUsageView
                     c.Notify();
                 }))
                 .Child(label)
-                .When(active, d => d.Child(Icons.Icon(List.SortDirection == SortDirection.Ascending ? "chevron-up" : "chevron-down", theme.SecondaryText, 10)));
+                .When(active, d => d.Child(Controls.Icon(List.SortDirection == SortDirection.Ascending ? Symbol.ChevronUp : Symbol.ChevronDown, theme.SecondaryText, 10)));
             return width is { } w ? cell.W(Px(w)).FlexShrink0() : cell.Flex1().MinW0();
         }
 
@@ -173,7 +177,7 @@ public sealed partial class DiskUsageView
             .Px(Px(6))
             .BorderB1()
             .BorderColor(theme.Separator)
-            .TextSize(Px(Theme.TextSmall))
+            .TextSize(Px(theme.Metrics.CaptionText))
             .Child(Column("sort-name", "Name", SortColumn.Name, null, false).Pl(Px(28)))
             .Child(Column("sort-size", "Size", SortColumn.Size, SizeColumn, true))
             .Child(Div().W(Px(PercentColumn)).FlexShrink0().Px(Px(8)).TextColor(theme.SecondaryText).Child("% of Folder"))
@@ -181,19 +185,20 @@ public sealed partial class DiskUsageView
             .Child(Column("sort-modified", "Modified", SortColumn.Modified, ModifiedColumn, true));
     }
 
-    private Div Row(TreeRow row, int index, Theme theme, Context<DiskUsageView> cx)
+    private Div Row(Window window, TreeRow row, int index, Theme theme, Context<DiskUsageView> cx)
     {
         FileNode node = row.Node;
-        bool selected = ReferenceEquals(node, Selected);
+        RowSelection selection = Controls.Selection(ReferenceEquals(node, Selected), window, _listFocus);
+        bool solid = selection == RowSelection.Selected && !theme.IsWindows;
         bool expandable = node.HasChildren;
         bool expanded = expandable && List.IsExpanded(node);
-        Hsla text = selected ? theme.SelectionText : node.Unreadable ? theme.Red : theme.Text;
-        Hsla secondary = selected ? theme.SelectionText.WithAlpha(0.85f) : theme.SecondaryText;
-        string icon = node.Kind switch
+        Hsla text = node.Unreadable && !solid ? theme.Red : Controls.RowText(theme, selection);
+        Hsla secondary = Controls.RowSecondaryText(theme, selection);
+        Symbol icon = node.Kind switch
         {
-            NodeKind.Directory => "folder",
-            NodeKind.File => "doc",
-            NodeKind.Symlink => "link",
+            NodeKind.Directory => Symbol.Folder,
+            NodeKind.File => Symbol.Document,
+            NodeKind.Symlink => Symbol.Link,
         };
         double fraction = node.FractionOfParent;
         bool isRoot = node.Parent is null;
@@ -206,7 +211,7 @@ public sealed partial class DiskUsageView
             .Size(Px(16))
             .FlexShrink0()
             .When(expandable && !isRoot, d => d
-                .Child(Icons.Icon(expanded ? "chevron-down" : "chevron-right", secondary, 10))
+                .Child(Controls.Icon(expanded ? Symbol.ChevronDown : Symbol.ChevronRight, secondary, 10))
                 .OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, _, w, c) =>
                 {
                     w.StopPropagation();
@@ -224,31 +229,24 @@ public sealed partial class DiskUsageView
             .Px(Px(8))
             .Child(Div()
                 .Flex1()
-                .H(Px(6))
+                .H(Px(theme.IsWindows ? 4 : 6))
                 .RoundedFull()
-                .Bg(selected ? theme.SelectionText.WithAlpha(0.3f) : theme.Separator)
+                .Bg(solid ? theme.SelectionText.WithAlpha(0.3f) : theme.IsWindows ? theme.Separator.Opacity(1) : theme.Separator)
                 .Child(Div()
                     .HFull()
                     .RoundedFull()
                     .W(Relative((float)Math.Clamp(fraction, 0, 1)))
                     .MinW(Px(fraction > 0 ? 2 : 0))
-                    .Bg(selected ? theme.SelectionText : theme.Accent.WithAlpha(0.8f))))
-            .Child(Div().W(Px(34)).TextRight().TextSize(Px(Theme.TextSmall)).TextColor(secondary).Child(isRoot ? "" : Format.Percent(fraction)));
+                    .Bg(solid ? theme.SelectionText : theme.Accent.WithAlpha(0.8f))))
+            .Child(Div().W(Px(34)).TextRight().TextSize(Px(theme.Metrics.CaptionText)).TextColor(secondary).Child(isRoot ? "" : Format.Percent(fraction)));
 
         return Div()
             .WithId(ElementId.Named("row", (ulong)index))
-            .H(Px(RowHeight))
-            .Px(Px(6))
-            .Child(Div()
-                .Flex()
-                .FlexRow()
-                .ItemsCenter()
-                .SizeFull()
-                .Rounded(Px(Theme.RadiusSmall))
-                .WhitespaceNowrap()
-                .When(selected, d => d.Bg(theme.Selection))
-                .When(!selected, d => d.Hover(s => s.Bg(theme.RowHover)))
-                .When(!selected && index % 2 == 1, d => d.Bg(theme.RowHover.WithAlpha(theme.RowHover.A * 0.5f)))
+            .H(Px(RowHeightFor(theme)))
+            .Px(Px(theme.IsWindows ? 4 : 6))
+            .Py(Px(theme.IsWindows ? 2 : 0))
+            .Child(Controls.ListRow("cells", theme, selection, index % 2 == 1 ? RowStripe.Alternate : RowStripe.None, height: RowHeightFor(theme) - (theme.IsWindows ? 4 : 0))
+                .Px(Px(0))
                 .OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, e, w, c) =>
                 {
                     w.Focus(v._listFocus);
@@ -267,7 +265,7 @@ public sealed partial class DiskUsageView
                     .Gap(Px(4))
                     .Pl(Px(4 + (row.Depth * 16)))
                     .Child(disclosure)
-                    .Child(Icons.Icon(icon, selected ? theme.SelectionText : node.Kind == NodeKind.Directory ? theme.Accent : theme.SecondaryText, 15))
+                    .Child(Controls.Icon(icon, solid ? theme.SelectionText : node.Kind == NodeKind.Directory ? theme.Accent : theme.SecondaryText, 15))
                     .Child(Div()
                         .Flex1()
                         .MinW0()
@@ -276,7 +274,7 @@ public sealed partial class DiskUsageView
                         .TextColor(text)
                         .When(isRoot, d => d.FontWeight(FontWeight.Semibold))
                         .Child(node.Name))
-                    .When(node.Unreadable, d => d.Child(Icons.Icon("warning", selected ? theme.SelectionText : theme.Orange, 13).Mr(Px(4)))))
+                    .When(node.Unreadable, d => d.Child(Controls.Icon(Symbol.Warning, solid ? theme.SelectionText : theme.Orange, 13).Mr(Px(4)))))
                 .Child(Div().W(Px(SizeColumn)).FlexShrink0().Px(Px(8)).TextRight().TextColor(text).Child(Format.Size(node.Size)))
                 .Child(bar)
                 .Child(Div().W(Px(ItemsColumn)).FlexShrink0().Px(Px(8)).TextRight().TextColor(secondary)
@@ -315,7 +313,7 @@ public sealed partial class DiskUsageView
             bool last = i == path.Count - 1;
             if (i > 0)
             {
-                crumbs = crumbs.Child(Icons.Icon("chevron-right", theme.TertiaryText, 10));
+                crumbs = crumbs.Child(Controls.Icon(Symbol.ChevronRight, theme.TertiaryText, 10));
             }
             crumbs = crumbs.Child(Div()
                 .WithId(ElementId.Named("crumb", (ulong)i))
@@ -323,16 +321,16 @@ public sealed partial class DiskUsageView
                 .FlexRow()
                 .ItemsCenter()
                 .Gap(Px(5))
-                .H(Px(22))
+                .H(Px(theme.IsWindows ? 28 : 22))
                 .Px(Px(6))
-                .Rounded(Px(Theme.RadiusSmall))
+                .Rounded(Px(theme.Metrics.SmallRadius))
                 .MinW0()
                 .When(!last, d => d.FlexShrink())
                 .When(last, d => d.FlexShrink0().FontWeight(FontWeight.Semibold))
                 .TextColor(last ? theme.Text : theme.SecondaryText)
                 .Hover(s => s.Bg(theme.RowHover))
                 .OnClick(cx.Listener<ClickEvent>((v, _, _, c) => v.ZoomTo(node, c)))
-                .When(i == 0, d => d.Child(Icons.Icon("disk", last ? theme.Text : theme.SecondaryText, 14)))
+                .When(i == 0, d => d.Child(Controls.Icon(Symbol.Disk, last ? theme.Text : theme.SecondaryText, 14)))
                 .Child(Div().Truncate().Child(node.Name)));
         }
         return Div()
@@ -343,9 +341,10 @@ public sealed partial class DiskUsageView
             .H(Px(40))
             .FlexShrink0()
             .Px(Px(10))
-            .Child(Controls.ToolbarButton("zoom-out", theme, "chevron-left", null, zoom.Parent is not null, cx.Listener<ClickEvent>((v, _, _, c) => v.ZoomOutOne(c)), "Enclosing folder"))
+            .Child(Controls.IconButton("zoom-out", theme, Symbol.ChevronLeft, cx.Listener<ClickEvent>((v, _, _, c) => v.ZoomOutOne(c)), ControlSize.Small,
+                zoom.Parent is not null ? ControlState.Normal : ControlState.Disabled, tooltip: "Enclosing folder"))
             .Child(crumbs)
-            .Child(Div().FlexShrink0().TextSize(Px(Theme.TextSmall)).TextColor(theme.SecondaryText)
+            .Child(Div().FlexShrink0().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.SecondaryText)
                 .Child($"{Format.Size(zoom.Size)} · {Format.Items(zoom.Items)}"));
     }
 
@@ -408,7 +407,7 @@ public sealed partial class DiskUsageView
                     .ItemsCenter()
                     .W(Px(hole))
                     .Child(Div().MaxW(Px(hole)).Truncate().FontWeight(FontWeight.Semibold).TextColor(theme.Text).Child(zoom.Name))
-                    .Child(Div().TextSize(Px(Theme.TextSmall)).TextColor(theme.SecondaryText).Child(Format.Size(zoom.Size)))
+                    .Child(Div().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.SecondaryText).Child(Format.Size(zoom.Size)))
                     .When(zoom.Parent is not null, d => d.Child(Div().Mt(Px(2)).TextSize(Px(10)).TextColor(theme.TertiaryText).Child("Click to go up")))));
         }
 
@@ -438,26 +437,19 @@ public sealed partial class DiskUsageView
             ? $"{Format.Size(node.Size)} · {Format.Items(node.Items)}"
             : node.Kind == NodeKind.Symlink ? "Symbolic link (not followed)" : Format.Size(node.Size);
         double share = zoom.Size > 0 ? (double)node.Size / zoom.Size : 0;
-        return Div()
+        return Controls.Popover(theme)
             .Absolute()
             .Left(Px(x))
             .Top(Px(y))
             .W(Px(width))
-            .Flex()
-            .FlexCol()
             .Gap(Px(2))
             .Px(Px(10))
             .Py(Px(8))
-            .RoundedLg()
-            .Bg(theme.Surface)
-            .Border1()
-            .BorderColor(theme.Border)
-            .Shadow(theme.PopoverShadow)
             .Child(Div().Flex().FlexRow().ItemsCenter().Gap(Px(6))
-                .Child(Icons.Icon(node.IsDirectory ? "folder" : node.Kind == NodeKind.Symlink ? "link" : "doc", node.IsDirectory ? theme.Accent : theme.SecondaryText, 14))
+                .Child(Controls.Icon(node.IsDirectory ? Symbol.Folder : node.Kind == NodeKind.Symlink ? Symbol.Link : Symbol.Document, node.IsDirectory ? theme.Accent : theme.SecondaryText, 14))
                 .Child(Div().Flex1().MinW0().Truncate().FontWeight(FontWeight.Semibold).Child(node.Name)))
-            .Child(Div().TextSize(Px(Theme.TextSmall)).TextColor(theme.SecondaryText).Child(detail))
-            .Child(Div().TextSize(Px(Theme.TextSmall)).TextColor(theme.SecondaryText).Child($"{Format.Percent(share)} of {zoom.Name}"));
+            .Child(Div().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.SecondaryText).Child(detail))
+            .Child(Div().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.SecondaryText).Child($"{Format.Percent(share)} of {zoom.Name}"));
     }
 
     private Bounds<Pixels> SunburstBounds()
@@ -485,7 +477,7 @@ public sealed partial class DiskUsageView
             .FlexShrink0()
             .BorderT1()
             .BorderColor(theme.Separator)
-            .TextSize(Px(Theme.TextSmall));
+            .TextSize(Px(theme.Metrics.CaptionText));
 
         Div Chip(Hsla color, string label, string value) =>
             Div().Flex().FlexRow().ItemsCenter().Gap(Px(5)).WhitespaceNowrap()
@@ -528,8 +520,8 @@ public sealed partial class DiskUsageView
         ScanSnapshot p = Progress;
         Div Stat(string value, string label) =>
             Div().Flex().FlexCol().ItemsCenter().Gap(Px(2)).W(Px(120))
-                .Child(Div().TextSize(Px(Theme.TextHeadline)).FontWeight(FontWeight.Semibold).Child(value))
-                .Child(Div().TextSize(Px(Theme.TextSmall)).TextColor(theme.SecondaryText).Child(label));
+                .Child(Div().TextSize(Px(theme.Metrics.SubtitleText)).FontWeight(FontWeight.Semibold).Child(value))
+                .Child(Div().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.SecondaryText).Child(label));
         return Div()
             .Flex()
             .FlexCol()
@@ -538,18 +530,16 @@ public sealed partial class DiskUsageView
             .Gap(Px(18))
             .Flex1()
             .Px(Px(32))
-            .Child(Div().TextSize(Px(Theme.TextHeadline)).FontWeight(FontWeight.Semibold).Child($"Scanning “{Scanner.DisplayName(ScanPath)}”…"))
+            .Child(Div().TextSize(Px(theme.Metrics.SubtitleText)).FontWeight(FontWeight.Semibold).Child($"Scanning “{Scanner.DisplayName(ScanPath)}”…"))
             .Child(Div().Flex().FlexRow().Gap(Px(8))
                 .Child(Stat(Format.Count(p.Files), "files"))
                 .Child(Stat(Format.Count(p.Directories), "folders"))
                 .Child(Stat(Format.Size(p.Bytes), "found"))
                 .Child(Stat(Format.Rate(FilesPerSecond), "files per second")))
-            .Child(Div().WFull().MaxW(Px(420)).H(Px(4)).RoundedFull().Bg(theme.Separator).OverflowHidden()
-                .Child(Div().HFull().W(Relative(0.35f)).RoundedFull().Bg(theme.Accent)
-                    .Ml(Relative((float)((_scanClock.Elapsed.TotalSeconds * 0.6) % 1.0) * 0.65f))))
-            .Child(Div().WFull().MaxW(Px(420)).TextCenter().TextSize(Px(Theme.TextSmall)).TextColor(theme.SecondaryText).TextEllipsisStart().WhitespaceNowrap().OverflowHidden()
+            .Child(Div().WFull().MaxW(Px(420)).Child(Controls.ProgressBar(theme, null, _scanClock.Elapsed.TotalSeconds * 0.6)))
+            .Child(Div().WFull().MaxW(Px(420)).TextCenter().TextSize(Px(theme.Metrics.CaptionText)).TextColor(theme.SecondaryText).TextEllipsisStart().WhitespaceNowrap().OverflowHidden()
                 .Child(p.CurrentPath is { Length: > 0 } current ? current : ScanPath))
-            .Child(Controls.ToolbarButton("cancel-scan", theme, "stop", "Stop Scan", true, cx.Listener<ClickEvent>((v, _, _, c) => v.CancelScan(c))));
+            .Child(Controls.Button("cancel-scan", theme, "Stop Scan", cx.Listener<ClickEvent>((v, _, _, c) => v.CancelScan(c)), Symbol.Stop));
     }
 
     private Div EmptyPanel(Theme theme, Context<DiskUsageView> cx) =>
@@ -561,12 +551,13 @@ public sealed partial class DiskUsageView
             .Gap(Px(10))
             .Flex1()
             .Px(Px(32))
-            .Child(Icons.Icon("disk", theme.TertiaryText, 44))
-            .Child(Div().TextSize(Px(Theme.TextHeadline)).FontWeight(FontWeight.Semibold).Child(
+            .Child(Controls.Icon(Symbol.Disk, theme.TertiaryText, 44))
+            .Child(Div().TextSize(Px(theme.Metrics.SubtitleText)).FontWeight(FontWeight.Semibold).Child(
                 State == ScanState.Failed ? "Couldn’t scan this folder" : "Choose a folder to analyze"))
             .Child(Div().MaxW(Px(360)).TextCenter().TextColor(theme.SecondaryText).Child(
                 State == ScanState.Failed && Error is not null ? Error : "Type a path above and press Return, or pick a folder."))
-            .Child(Div().Mt(Px(6)).Child(Controls.ToolbarButton("choose-empty", theme, "choose", "Choose Folder…", true, cx.Listener<ClickEvent>((v, _, _, c) => v.PromptForFolder(c)))));
+            .Child(Div().Mt(Px(6)).Child(Controls.Button("choose-empty", theme, "Choose Folder…", cx.Listener<ClickEvent>((v, _, _, c) => v.PromptForFolder(c)),
+                Symbol.FolderPlus, ButtonKind.Primary)));
 
     private Div StatusBar(Theme theme)
     {
@@ -581,72 +572,26 @@ public sealed partial class DiskUsageView
             .FlexRow()
             .ItemsCenter()
             .Gap(Px(12))
-            .H(Px(26))
+            .H(Px(theme.IsWindows ? 28 : 26))
             .FlexShrink0()
-            .Px(Px(12))
-            .BorderT1()
-            .BorderColor(theme.Separator)
+            .Px(Px(theme.IsWindows ? 16 : 12))
+            .When(!theme.IsWindows, d => d.BorderT1().BorderColor(theme.Separator))
             .Bg(theme.WindowBackground)
-            .TextSize(Px(Theme.TextSmall))
+            .TextSize(Px(theme.Metrics.CaptionText))
             .TextColor(Error is not null ? theme.Red : theme.SecondaryText)
             .Child(Div().Flex1().MinW0().Truncate().Child(left))
             .Child(Div().FlexShrink().MinW0().MaxW(Px(420)).TextColor(theme.SecondaryText).TextEllipsisStart().WhitespaceNowrap().OverflowHidden().Child(right));
     }
 
-    private Div TrashSheet(FileNode node, Theme theme, Context<DiskUsageView> cx)
+    private IIntoElement TrashSheet(FileNode node, Theme theme, Context<DiskUsageView> cx)
     {
         string what = node.IsDirectory ? $"the folder “{node.Name}”" : $"“{node.Name}”";
         string detail = node.IsDirectory
             ? $"{Format.Size(node.Size)} in {Format.Items(node.Items)}. You can restore it from the Trash."
             : $"{Format.Size(node.Size)}. You can restore it from the Trash.";
-        Div Button(string id, string label, bool primary, Action<DiskUsageView, Window, Context<DiskUsageView>> action) =>
-            Div()
-                .WithId(id)
-                .Flex()
-                .ItemsCenter()
-                .JustifyCenter()
-                .Flex1()
-                .H(Px(28))
-                .RoundedMd()
-                .Bg(primary ? theme.Red : theme.Control)
-                .TextColor(primary ? theme.OnAccent : theme.Text)
-                .When(primary, d => d.FontWeight(FontWeight.Medium))
-                .When(!primary, d => d.Border1().BorderColor(theme.Border).Shadow(theme.ControlShadow))
-                .Hover(s => s.Opacity(0.9f))
-                .OnClick(cx.Listener<ClickEvent>((v, _, w, c) => action(v, w, c)))
-                .Child(label);
-        return Div()
-            .WithId("trash-sheet")
-            .KeyContext("TrashSheet")
-            .TrackFocus(_sheetFocus)
-            .OnAction(cx.Listener<ConfirmSheet>((v, _, w, c) => v.ConfirmTrash(w, c)))
-            .OnAction(cx.Listener<Dismiss>((v, _, w, c) => v.CancelTrash(w, c)))
-            .Absolute()
-            .Inset(Px(0))
-            .Flex()
-            .FlexCol()
-            .ItemsCenter()
-            // A light scrim behind the sheet (the theme has no token for one).
-            .Bg(Hsla.Black.WithAlpha(theme.IsDark ? 0.35f : 0.12f))
-            .OnMouseDown(MouseButton.Left, (_, w, _) => w.StopPropagation())
-            .Child(Div()
-                .Mt(Px(60))
-                .W(Px(300))
-                .Flex()
-                .FlexCol()
-                .ItemsCenter()
-                .Gap(Px(8))
-                .P(Px(18))
-                .RoundedLg()
-                .Bg(theme.Surface)
-                .Border1()
-                .BorderColor(theme.Border)
-                .Shadow(theme.PopoverShadow)
-                .Child(Icons.Icon("trash", theme.SecondaryText, 32))
-                .Child(Div().TextCenter().FontWeight(FontWeight.Semibold).Child($"Move {what} to the Trash?"))
-                .Child(Div().TextCenter().TextSize(Px(Theme.TextSmall)).TextColor(theme.SecondaryText).Child(detail))
-                .Child(Div().Flex().FlexRow().Gap(Px(8)).WFull().Mt(Px(8))
-                    .Child(Button("sheet-cancel", "Cancel", false, (v, w, c) => v.CancelTrash(w, c)))
-                    .Child(Button("sheet-confirm", "Move to Trash", true, (v, w, c) => v.ConfirmTrash(w, c)))));
+        return Controls.Sheet("trash-sheet", theme, _sheetFocus,
+            new SheetSpec($"Move {what} to the Trash?", "Move to Trash") { Message = detail, Icon = Symbol.Trash, Tone = SheetTone.Destructive },
+            (w, app) => cx.Entity.Update(app, (v, c) => v.ConfirmTrash(w, c)),
+            (w, app) => cx.Entity.Update(app, (v, c) => v.CancelTrash(w, c)));
     }
 }

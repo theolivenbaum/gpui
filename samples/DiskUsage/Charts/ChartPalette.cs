@@ -7,7 +7,7 @@ namespace Gpui.Samples.DiskUsage;
 /// </summary>
 public sealed class ChartPalette
 {
-    private ChartPalette(bool dark)
+    private ChartPalette(bool dark, Hsla background)
     {
         IsDark = dark;
         uint[] branches = dark
@@ -19,13 +19,22 @@ public sealed class ChartPalette
         Branches = [.. branches.Select(Soften)];
         Extensions = [.. extensions.Select(Soften)];
         Other = dark ? Theme.FromHex(0x5a5a5e) : Theme.FromHex(0xc7c7cc);
-        Background = dark ? Theme.Dark.Surface : Theme.Light.Surface;
+        Background = background;
     }
 
-    public static ChartPalette Light { get; } = new(false);
-    public static ChartPalette Dark { get; } = new(true);
+    public static ChartPalette Light { get; } = new(false, Theme.Light.Surface);
+    public static ChartPalette Dark { get; } = new(true, Theme.Dark.Surface);
+    private static readonly ChartPalette s_windowsLight = new(false, Theme.WindowsLight.Surface);
+    private static readonly ChartPalette s_windowsDark = new(true, Theme.WindowsDark.Surface);
 
-    public static ChartPalette For(Theme theme) => theme.IsDark ? Dark : Light;
+    /// <summary>The palette for <paramref name="theme"/>: the same hues, faded toward that style's surface.</summary>
+    public static ChartPalette For(Theme theme) => (theme.Style, theme.IsDark) switch
+    {
+        (UiStyle.MacOS, false) => Light,
+        (UiStyle.MacOS, true) => Dark,
+        (UiStyle.Windows11, false) => s_windowsLight,
+        (UiStyle.Windows11, true) => s_windowsDark,
+    };
 
     public bool IsDark { get; }
     public Hsla[] Branches { get; }

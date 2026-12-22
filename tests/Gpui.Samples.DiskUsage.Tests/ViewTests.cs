@@ -17,12 +17,17 @@ internal sealed class FakeTrash : ITrash
 
 public class ViewTests
 {
-    private static (TestAppContext Cx, TestWindowHandle<DiskUsageView> Window, DiskUsageView View) Open(string? path, FakeTrash trash, ChartKind view = ChartKind.Sunburst)
+    private static (TestAppContext Cx, TestWindowHandle<DiskUsageView> Window, DiskUsageView View) Open(string? path, FakeTrash trash,
+        ChartKind view = ChartKind.Sunburst, UiStyle style = UiStyle.MacOS, bool dark = false)
     {
         var cx = new TestAppContext(0);
         cx.Update(DiskUsageView.BindKeys);
         TestWindowHandle<DiskUsageView> window = cx.OpenWindow(
-            (w, app) => Program.Build(w, app, new LaunchOptions(path, View: view), trash), new Size<Pixels>(1180, 760));
+            (w, app) =>
+            {
+                Theme.Override(w, style, dark);
+                return Program.Build(w, app, new LaunchOptions(path, View: view), trash);
+            }, new Size<Pixels>(1180, 760));
         cx.RunUntilParked();
         window.DrawIfDirty();
         return (cx, window, window.RootView.Read(cx.App));
@@ -238,5 +243,37 @@ public class ViewTests
         Assert.Equal(ScanState.Done, view.State);
         Assert.Equal(20, view.Progress.Files);
         Assert.Equal(9_968_610, view.Progress.Bytes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WorksInTheWindows11Style(bool dark)
+    {
+        using TempTree tree = TempTree.Sample();
+        var trash = new FakeTrash();
+        (TestAppContext cx, TestWindowHandle<DiskUsageView> window, DiskUsageView view) = Open(tree.Root, trash, ChartKind.Treemap, UiStyle.Windows11, dark);
+        Theme theme = Theme.For(window.Window);
+        Assert.True(theme.IsWindows);
+        Assert.Equal(ScanState.Done, view.State);
+
+        // The caption row carries the caption buttons at the right; the command bar sits below it.
+        Assert.Equal(WindowControlArea.Close, window.Window.WindowControlAreaAt(new Point<Pixels>(Px(1180 - 23), Px(16))));
+        Assert.Equal(WindowControlArea.Min, window.Window.WindowControlAreaAt(new Point<Pixels>(Px(1180 - 92 - 23), Px(16))));
+
+        // Rows are 32 px below the 32 px caption row, the 48 px command bar, the 1 px layer edge, the 28 px header and 4 px padding.
+        float top = 32 + 48 + 1 + 28 + 4;
+        window.SimulateClick(new Point<Pixels>(Px(200), Px(top + (2 * DiskUsageView.RowHeightFor(theme)) + 12)));
+        Assert.Same(view.Root!.Children[1], view.Selected);
+
+        // The themed sheet confirms with Return.
+        window.SimulateKeystrokes("delete");
+        Assert.NotNull(view.PendingTrash);
+        window.DrawIfDirty();
+        window.SimulateKeystrokes("enter");
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        Assert.Single(trash.Trashed);
+        Assert.Null(view.PendingTrash);
     }
 }

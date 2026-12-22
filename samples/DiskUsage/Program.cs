@@ -2,7 +2,7 @@ namespace Gpui.Samples.DiskUsage;
 
 /// <summary>
 /// Disk Usage: scans a folder and shows where the space went, as a sortable tree, a sunburst and a treemap.
-/// <c>DiskUsage [folder] [--demo] [--view sunburst|treemap] [--dark|--light] [--screenshot out.png]</c>.
+/// <c>DiskUsage [folder] [--demo] [--view sunburst|treemap] [--dark|--light] [--style macos|windows] [--screenshot out.png]</c>.
 /// </summary>
 public static class Program
 {
@@ -18,9 +18,14 @@ public static class Program
 
     public static void Launch(App cx, LaunchOptions options)
     {
-        cx.SetAssetSource(new EmbeddedResourceAssetSource(typeof(Program).Assembly));
         DiskUsageView.BindKeys(cx);
-        _ = cx.OpenWindow(SampleApp.WindowOptions(cx, "Disk Usage", 1180, 760, 900, 560), (window, app) => Build(window, app, options, SystemTrash.Create()));
+        _ = cx.OpenWindow(SampleApp.WindowOptions(cx, "Disk Usage", 1180, 760, 900, 560), (window, app) =>
+        {
+            Entity<DiskUsageView> view = Build(window, app, options, SystemTrash.Create());
+            // Screenshots wait for the scan to finish.
+            SampleApp.ScreenshotWhen(a => view.Read(a).State != ScanState.Scanning);
+            return view;
+        });
         cx.Activate(true);
     }
 

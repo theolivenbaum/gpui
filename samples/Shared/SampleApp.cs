@@ -97,6 +97,31 @@ public static class SampleApp
         _ => null,
     };
 
+    /// <summary>The options of <see cref="SampleApp"/> that take a value (skip their values when parsing positional arguments).</summary>
+    public static IReadOnlySet<string> OptionsWithValues { get; } = new HashSet<string>(StringComparer.Ordinal) { "--screenshot", "--style", "--state" };
+
+    /// <summary>
+    /// The positional arguments (e.g. a file to open): those that aren't <c>--options</c> or the values of
+    /// <see cref="OptionsWithValues"/> and of the app's own <paramref name="appOptionsWithValues"/>.
+    /// </summary>
+    public static List<string> PositionalArguments(IReadOnlyList<string> args, params ReadOnlySpan<string> appOptionsWithValues)
+    {
+        var positional = new List<string>();
+        for (int i = 0; i < args.Count; i++)
+        {
+            string arg = args[i];
+            if (OptionsWithValues.Contains(arg) || appOptionsWithValues.Contains(arg))
+            {
+                i++;
+            }
+            else if (!arg.StartsWith("--", StringComparison.Ordinal))
+            {
+                positional.Add(arg);
+            }
+        }
+        return positional;
+    }
+
     /// <summary>The argument after <paramref name="flag"/>, if present.</summary>
     public static string? ArgumentAfter(IReadOnlyList<string> args, string flag)
     {
