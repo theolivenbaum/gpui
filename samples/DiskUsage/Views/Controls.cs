@@ -77,7 +77,7 @@ public static class Controls
             .P(Px(2))
             .Gap(Px(2))
             .RoundedMd()
-            .Bg(theme.IsDark ? Theme.FromHex(0xffffff, 0.07f) : Theme.FromHex(0x000000, 0.06f))
+            .Bg(theme.Separator.WithAlpha(theme.Separator.A * 0.7f))
             .FlexShrink0();
         for (int i = 0; i < segments.Count; i++)
         {

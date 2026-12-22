@@ -226,7 +226,7 @@ public sealed partial class DiskUsageView
                 .Flex1()
                 .H(Px(6))
                 .RoundedFull()
-                .Bg(selected ? theme.SelectionText.WithAlpha(0.3f) : theme.IsDark ? Theme.FromHex(0xffffff, 0.1f) : Theme.FromHex(0x000000, 0.08f))
+                .Bg(selected ? theme.SelectionText.WithAlpha(0.3f) : theme.Separator)
                 .Child(Div()
                     .HFull()
                     .RoundedFull()
@@ -248,7 +248,7 @@ public sealed partial class DiskUsageView
                 .WhitespaceNowrap()
                 .When(selected, d => d.Bg(theme.Selection))
                 .When(!selected, d => d.Hover(s => s.Bg(theme.RowHover)))
-                .When(!selected && index % 2 == 1, d => d.Bg(theme.IsDark ? Theme.FromHex(0xffffff, 0.025f) : Theme.FromHex(0x000000, 0.018f)))
+                .When(!selected && index % 2 == 1, d => d.Bg(theme.RowHover.WithAlpha(theme.RowHover.A * 0.5f)))
                 .OnMouseDown(MouseButton.Left, cx.Listener<MouseDownEvent>((v, e, w, c) =>
                 {
                     w.Focus(v._listFocus);
@@ -626,7 +626,8 @@ public sealed partial class DiskUsageView
             .Flex()
             .FlexCol()
             .ItemsCenter()
-            .Bg(Theme.FromHex(0x000000, theme.IsDark ? 0.35f : 0.12f))
+            // A light scrim behind the sheet (the theme has no token for one).
+            .Bg(Hsla.Black.WithAlpha(theme.IsDark ? 0.35f : 0.12f))
             .OnMouseDown(MouseButton.Left, (_, w, _) => w.StopPropagation())
             .Child(Div()
                 .Mt(Px(60))
@@ -637,7 +638,7 @@ public sealed partial class DiskUsageView
                 .Gap(Px(8))
                 .P(Px(18))
                 .RoundedLg()
-                .Bg(theme.IsDark ? Theme.FromHex(0x2c2c2e) : theme.Surface)
+                .Bg(theme.Surface)
                 .Border1()
                 .BorderColor(theme.Border)
                 .Shadow(theme.PopoverShadow)
