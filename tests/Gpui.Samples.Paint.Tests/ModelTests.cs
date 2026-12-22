@@ -389,3 +389,32 @@ public class ColorTests
         Assert.False(PaintColor.TryParseHex("zzzzzz", out _));
     }
 }
+
+public class CanvasRendererTests
+{
+    [Fact]
+    public void ShrinkingAveragesAndEnlargingRepeatsPixels()
+    {
+        Bitmap bitmap = new(4, 2);
+        for (int x = 0; x < 4; x++)
+        {
+            for (int y = 0; y < 2; y++)
+            {
+                bitmap[x, y] = (x + y) % 2 == 0 ? 0xFF000000 : 0xFFFFFFFF;
+            }
+        }
+        uint[] output = new uint[CanvasRenderer.TileSize * CanvasRenderer.TileSize];
+        CanvasRenderer.RenderReduced(output, 0, 0, 2, 1, bitmap, 0.5f, 8, 0xFFFFFFFF, 0xFFE6E6E9);
+        Assert.Equal(0xFF808080u, output[0]);
+        Assert.Equal(0xFF808080u, output[1]);
+
+        CanvasRenderer.RenderEnlarged(output, 0, 0, 12, 2, bitmap, 3, grid: false, 8, 0xFFFFFFFF, 0xFFE6E6E9);
+        Assert.Equal(0xFF000000u, output[0]);
+        Assert.Equal(0xFF000000u, output[2]);
+        Assert.Equal(0xFFFFFFFFu, output[3]);
+        // Transparent pixels show the checkerboard.
+        bitmap[0, 0] = 0;
+        CanvasRenderer.RenderEnlarged(output, 0, 0, 1, 1, bitmap, 1, grid: false, 8, 0xFFFFFFFF, 0xFFE6E6E9);
+        Assert.Equal(0xFFFFFFFFu, output[0]);
+    }
+}

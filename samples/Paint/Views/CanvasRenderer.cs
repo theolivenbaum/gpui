@@ -150,6 +150,21 @@ public sealed class CanvasRenderer
         {
             output.Clear(); // past the canvas: transparent
         }
+        if (deviceZoom < 1)
+        {
+            RenderReduced(output, x0, y0, width, height, bitmap, deviceZoom, checker, light, dark);
+        }
+        else
+        {
+            RenderEnlarged(output, x0, y0, width, height, bitmap, deviceZoom, grid, checker, light, dark);
+        }
+        tile.Image = RenderImage.FromBgra(TileSize, TileSize, tile.Buffer);
+        tile.Stale = false;
+    }
+
+    /// <summary>At 100% and above: each device pixel shows the canvas pixel under its center (nearest neighbor).</summary>
+    internal static void RenderEnlarged(Span<uint> output, int x0, int y0, int width, int height, Bitmap bitmap, float deviceZoom, bool grid, int checker, uint light, uint dark)
+    {
         Span<int> columns = stackalloc int[TileSize];
         Span<bool> columnLines = stackalloc bool[TileSize];
         int lastColumn = bitmap.Width - 1;
@@ -183,8 +198,61 @@ public sealed class CanvasRenderer
                 line[i] = pixel;
             }
         }
-        tile.Image = RenderImage.FromBgra(TileSize, TileSize, tile.Buffer);
-        tile.Stale = false;
+    }
+
+    /// <summary>
+    /// Below 100%: each device pixel shows the average of the canvas pixels it covers (a box filter), so shrunk
+    /// drawings stay smooth instead of aliasing.
+    /// </summary>
+    internal static void RenderReduced(Span<uint> output, int x0, int y0, int width, int height, Bitmap bitmap, float deviceZoom, int checker, uint light, uint dark)
+    {
+        Span<int> starts = stackalloc int[TileSize];
+        Span<int> ends = stackalloc int[TileSize];
+        for (int i = 0; i < width; i++)
+        {
+            (starts[i], ends[i]) = Span(x0 + i, deviceZoom, bitmap.Width);
+        }
+        uint[] pixels = bitmap.Pixels;
+        for (int j = 0; j < height; j++)
+        {
+            int y = y0 + j;
+            (int top, int bottom) = Span(y, deviceZoom, bitmap.Height);
+            Span<uint> line = output.Slice(j * TileSize, width);
+            int checkerRow = (y / checker) & 1;
+            for (int i = 0; i < width; i++)
+            {
+                uint b = 0, g = 0, r = 0, a = 0;
+                for (int row = top; row < bottom; row++)
+                {
+                    int rowStart = row * bitmap.Width;
+                    for (int column = starts[i]; column < ends[i]; column++)
+                    {
+                        uint p = pixels[rowStart + column];
+                        b += p & 0xFF;
+                        g += (p >> 8) & 0xFF;
+                        r += (p >> 16) & 0xFF;
+                        a += p >> 24;
+                    }
+                }
+                uint count = (uint)((bottom - top) * (ends[i] - starts[i]));
+                uint half = count / 2;
+                uint pixel = PixelOps.Pack((b + half) / count, (g + half) / count, (r + half) / count, (a + half) / count);
+                if (pixel >> 24 != 255)
+                {
+                    uint square = (((x0 + i) / checker) & 1) == checkerRow ? light : dark;
+                    pixel = PixelOps.OverOpaque(pixel, square);
+                }
+                line[i] = pixel;
+            }
+        }
+    }
+
+    /// <summary>The canvas pixels device pixel <paramref name="device"/> covers when shrunk by <paramref name="deviceZoom"/>.</summary>
+    private static (int Start, int End) Span(int device, float deviceZoom, int length)
+    {
+        int start = Math.Min(length - 1, (int)(device / deviceZoom));
+        int end = Math.Clamp((int)((device + 1) / deviceZoom), start + 1, length);
+        return (start, end);
     }
 
     /// <summary>Drops every tile (the window is closing or the renderer is replaced).</summary>

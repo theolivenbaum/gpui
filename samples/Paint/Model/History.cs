@@ -22,7 +22,7 @@ public sealed class Change
 public sealed class History
 {
     public const int MaxSteps = 200;
-    public const long MaxBytes = 512L * 1024 * 1024;
+    public const long MaxBytes = 256L * 1024 * 1024;
 
     private readonly List<Change> _undo = [];
     private readonly List<Change> _redo = [];

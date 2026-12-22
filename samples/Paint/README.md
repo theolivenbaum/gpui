@@ -23,7 +23,7 @@ dotnet test --project tests/Gpui.Samples.Paint.Tests
 | Tools | Select `M`, Pencil `P`, Brush `B`, Eraser `E`, Line `L`, Rectangle `R`, Ellipse `O`, Fill `G`, Eyedropper `I`, Text `T` |
 | Colors | Left button paints the primary color, right button the secondary. Click a palette or recent swatch (right-click for the secondary); click a color well to edit it (saturation/brightness, hue, hex). `X` swaps, `D` resets |
 | Size | The options bar's slider, or `[` / `]`. The brush and eraser have a soft or hard edge; rectangles and ellipses are outlined or filled; the fill has a tolerance |
-| Shapes | `Shift` makes squares and circles and snaps lines (and freehand strokes from their start) to 45° |
+| Shapes | `Shift` makes squares and circles, snaps lines to 45°, and draws a freehand stroke straight from where it started |
 | Selection | Drag to select, drag inside to move, `Alt`/`⌥`-drag to duplicate, arrows nudge (`Shift`: 10 px). `Ctrl+C`/`X`/`V` copy, cut and paste (as PNG on the system clipboard), `Delete` clears, `Ctrl+A` selects all, `Ctrl+D`/`Return` drops the selection, `Ctrl+Shift+X` crops to it |
 | Text | Click the canvas, type in the field under it (the text previews on the canvas), `Return` places it, `Esc` cancels |
 | Canvas | Drag the handles on the right and bottom edges, or use the size button in the titlebar |
