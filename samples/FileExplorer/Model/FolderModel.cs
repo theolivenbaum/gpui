@@ -228,6 +228,28 @@ public sealed class FolderModel
         return true;
     }
 
+    /// <summary>Selects exactly the items of <paramref name="paths"/> that are listed (pasted or dropped items); the cursor goes to the first.</summary>
+    public int SelectPaths(IEnumerable<string> paths)
+    {
+        _selected.Clear();
+        int first = int.MaxValue;
+        foreach (string path in paths)
+        {
+            int index = IndexOf(path);
+            if (index >= 0)
+            {
+                _selected.Add(_visible[index].FullPath);
+                first = Math.Min(first, index);
+            }
+        }
+        if (first != int.MaxValue)
+        {
+            CursorPath = _visible[first].FullPath;
+            AnchorPath = CursorPath;
+        }
+        return _selected.Count;
+    }
+
     private void Recompute()
     {
         _visible.Clear();

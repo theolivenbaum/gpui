@@ -54,6 +54,14 @@ public static class Formatting
         return time.ToString("MMM d, yyyy", CultureInfo.InvariantCulture) + " at " + clock;
     }
 
+    /// <summary>File Explorer's Details view date: "12/20/2026 8:41 PM" (US short date and time).</summary>
+    public static string WindowsDate(DateTime time) =>
+        time == default ? "" : time.ToString("M/d/yyyy h:mm tt", CultureInfo.InvariantCulture);
+
+    /// <summary>File Explorer's Details view size: whole kilobytes (1,024 bytes), rounded up, with thousands separators: "1 KB", "14,612 KB".</summary>
+    public static string WindowsSize(long bytes) =>
+        bytes <= 0 ? "0 KB" : ((bytes + 1023) / 1024).ToString("N0", CultureInfo.InvariantCulture) + " KB";
+
     /// <summary>"1 item", "12 items".</summary>
     public static string Items(int count) => count == 1 ? "1 item" : count.ToString("N0", CultureInfo.InvariantCulture) + " items";
 }

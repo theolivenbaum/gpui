@@ -25,20 +25,28 @@ public sealed record FocusSearch : IAction;
 public sealed record TogglePreview : IAction;
 public sealed record ToggleHiddenFiles : IAction;
 public sealed record RefreshFolder : IAction;
-public sealed record DialogConfirm : IAction;
-public sealed record DialogCancel : IAction;
-public sealed record CloseWindow : IAction;
+public sealed record CopyFiles : IAction;
+public sealed record CutFiles : IAction;
+public sealed record PasteFiles : IAction;
+/// <summary>Finder's ⌥⌘V: paste what was copied as a move.</summary>
+public sealed record MoveFilesHere : IAction;
+public sealed record UndoOperation : IAction;
+public sealed record NewTab : IAction;
+public sealed record CloseTab : IAction;
+public sealed record NextTab : IAction;
+public sealed record PreviousTab : IAction;
+public sealed record EditAddress : IAction;
+public sealed record CancelAddress : IAction;
 
 /// <summary>The browser's key bindings ("secondary" is Cmd on macOS and Ctrl elsewhere).</summary>
 public static class ExplorerKeys
 {
     public const string RootContext = "FileExplorer";
     public const string ListContext = "FileList";
-    public const string DialogContext = "Dialog";
+    public const string AddressContext = "AddressBar";
 
     public static void Bind(App cx)
     {
-        TextField.BindKeys(cx);
         cx.BindKeys(
             KeyBinding.Create("secondary-[", new GoBack(), RootContext),
             KeyBinding.Create("secondary-]", new GoForward(), RootContext),
@@ -54,7 +62,16 @@ public static class ExplorerKeys
             KeyBinding.Create("secondary-shift-.", new ToggleHiddenFiles(), RootContext),
             KeyBinding.Create("secondary-r", new RefreshFolder(), RootContext),
             KeyBinding.Create("f5", new RefreshFolder(), RootContext),
-            KeyBinding.Create("secondary-w", new CloseWindow(), RootContext),
+            KeyBinding.Create("secondary-w", new CloseTab(), RootContext),
+            KeyBinding.Create("secondary-t", new NewTab(), RootContext),
+            KeyBinding.Create("ctrl-tab", new NextTab(), RootContext),
+            KeyBinding.Create("ctrl-shift-tab", new PreviousTab(), RootContext),
+            KeyBinding.Create("secondary-shift-]", new NextTab(), RootContext),
+            KeyBinding.Create("secondary-shift-[", new PreviousTab(), RootContext),
+            KeyBinding.Create("secondary-l", new EditAddress(), RootContext),
+            KeyBinding.Create("alt-d", new EditAddress(), RootContext),
+            KeyBinding.Create("secondary-z", new UndoOperation(), RootContext),
+            KeyBinding.Create("escape", new CancelAddress(), AddressContext),
 
             KeyBinding.Create("down", new SelectNext(), ListContext),
             KeyBinding.Create("up", new SelectPrevious(), ListContext),
@@ -77,8 +94,9 @@ public static class ExplorerKeys
             KeyBinding.Create("secondary-alt-backspace", new DeletePermanently(), ListContext),
             KeyBinding.Create("secondary-alt-c", new CopyPath(), ListContext),
             KeyBinding.Create("secondary-shift-c", new CopyPath(), ListContext),
-
-            KeyBinding.Create("enter", new DialogConfirm(), DialogContext),
-            KeyBinding.Create("escape", new DialogCancel(), DialogContext));
+            KeyBinding.Create("secondary-c", new CopyFiles(), ListContext),
+            KeyBinding.Create("secondary-x", new CutFiles(), ListContext),
+            KeyBinding.Create("secondary-v", new PasteFiles(), ListContext),
+            KeyBinding.Create("secondary-alt-v", new MoveFilesHere(), ListContext));
     }
 }

@@ -6,6 +6,9 @@
     <EmbeddedResource Include="Icons/*.svg" LogicalName="icons/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
+    <Using Include="Gpui.Samples.Ui" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Gpui.Samples.FileExplorer.Tests" />
   </ItemGroup>
 </Project>
