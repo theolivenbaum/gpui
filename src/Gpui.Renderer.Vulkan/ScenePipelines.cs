@@ -43,6 +43,8 @@ internal enum InstanceBinding : uint
     Paths = 5,
     PathEdges = 6,
     PathBands = 7,
+    /// <summary>Port-only: CSS gradient stop tables.</summary>
+    GradientStops = 8,
 }
 
 /// <summary>
@@ -61,7 +63,7 @@ internal enum InstanceBinding : uint
 /// </summary>
 internal sealed unsafe class ScenePipelines : IDisposable
 {
-    public const int InstanceBindingCount = 8;
+    public const int InstanceBindingCount = 9;
 
     /// <summary>The depth buffer's format: D32_SFLOAT can be a depth attachment on every Vulkan implementation that matters.</summary>
     public const VkFormat DepthFormat = VkFormat.D32Sfloat;

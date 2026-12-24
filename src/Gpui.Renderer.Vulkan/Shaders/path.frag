@@ -74,6 +74,6 @@ void main() {
     }
     vec4 color = path.flags.x == BG_SOLID
         ? path.color0
-        : background_color(path.color0, path.color1, path.bg_params, path.flags.x, path.flags.y, path.bounds, p);
+        : background_color(path.color0, path.color1, path.bg_params, path.flags.x, path.flags.y, path.bounds, p, path.extra.yz);
     out_color = premultiplied(color, coverage * mask_coverage(path.clip, pixel));
 }

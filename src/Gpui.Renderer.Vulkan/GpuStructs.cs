@@ -79,7 +79,7 @@ internal struct GpuPolySprite
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuPath
 {
-    public const int Size = 7 * 16;
+    public const int Size = 8 * 16;
     public Vector4 Bounds;
     public Vector4 Clip;
     public Vector4 Color0;
@@ -87,6 +87,8 @@ internal struct GpuPath
     public Vector4 BackgroundParams;
     public UInt4 Flags;
     public UInt4 Bands;
+    /// <summary>Port-only: unused, first gradient stop, gradient stop count, unused.</summary>
+    public UInt4 Extra;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -134,6 +136,7 @@ internal static class GpuConvert
             case BackgroundTag.Solid:
             case BackgroundTag.PatternSlash:
             case BackgroundTag.Checkerboard:
+            case BackgroundTag.RadialGradient:
                 return (Color(background.SolidColor), default);
         }
         return (Color(background.SolidColor), default);
@@ -145,10 +148,17 @@ internal static class GpuConvert
     /// software renderer's exact float math, into (period, threshold, stripe x, stripe y): the
     /// shader's <c>fmod</c> on the packed value (≈2²⁴) lost the gap's fractional bits.
     /// </summary>
-    public static Vector4 BackgroundParams(in Background background)
+    public static Vector4 BackgroundParams(in Background background, in Bounds<ScaledPixels> bounds)
     {
         switch (background.Tag)
         {
+            case BackgroundTag.RadialGradient when background.Gradient is { } gradient:
+            {
+                float w = bounds.Size.Width.Value, h = bounds.Size.Height.Value;
+                float cx = gradient.CenterX * w, cy = gradient.CenterY * h;
+                (float rx, float ry) = gradient.Radii(w, h, cx, cy);
+                return new(bounds.Origin.X.Value + cx, bounds.Origin.Y.Value + cy, rx, ry);
+            }
             case BackgroundTag.PatternSlash:
             {
                 float encoded = background.GradientAngleOrPatternHeight;
@@ -163,12 +173,44 @@ internal static class GpuConvert
             case BackgroundTag.Solid:
             case BackgroundTag.LinearGradient:
             case BackgroundTag.Checkerboard:
+            case BackgroundTag.RadialGradient:
                 return new(background.GradientAngleOrPatternHeight, background.Colors[0].Percentage, background.Colors[1].Percentage, 0);
         }
         return new(background.GradientAngleOrPatternHeight, background.Colors[0].Percentage, background.Colors[1].Percentage, 0);
     }
 
-    public static void Write(in Quad quad, ref GpuQuad gpu)
+    /// <summary>
+    /// Port-only: appends a stop-table gradient's stops (prepared color, position) to <paramref name="stops"/> and
+    /// returns (first stop, stop count), or (0, 0) for GPUI's own backgrounds.
+    /// </summary>
+    public static (uint First, uint Count) AppendGradientStops(in Background background, Gpui.Util.Pooling.PooledList<Vector4>? stops)
+    {
+        if (background.Gradient is not { } gradient || stops is null)
+        {
+            return (0, 0);
+        }
+        uint first = (uint)(stops.Count / 2);
+        float opacity = background.GradientOpacity;
+        foreach (LinearColorStop stop in gradient.Stops)
+        {
+            Vector4 c = Color(stop.Color);
+            c.W *= opacity;
+            if (background.ColorSpace == ColorSpace.Oklab)
+            {
+                c = LinearToOklab(SrgbToLinear(c));
+            }
+            stops.Add(c);
+            stops.Add(new Vector4(stop.Percentage, 0, 0, 0));
+        }
+        return (first, (uint)gradient.Stops.Length);
+    }
+
+    /// <summary>The number of stop-table entries (two vectors each) a background needs.</summary>
+    public static int GradientStopCount(in Background background) => background.Gradient?.Stops.Length ?? 0;
+
+    public static void Write(in Quad quad, ref GpuQuad gpu) => Write(quad, ref gpu, null);
+
+    public static void Write(in Quad quad, ref GpuQuad gpu, Gpui.Util.Pooling.PooledList<Vector4>? gradientStops)
     {
         (Vector4 c0, Vector4 c1) = PrepareBackground(quad.Background);
         gpu.Bounds = Rect(quad.Bounds);
@@ -179,8 +221,10 @@ internal static class GpuConvert
         gpu.CornerRadii = Radii(quad.CornerRadii);
         Edges<ScaledPixels> w = quad.BorderWidths;
         gpu.BorderWidths = new(w.Top.Value, w.Right.Value, w.Bottom.Value, w.Left.Value);
-        gpu.BackgroundParams = BackgroundParams(quad.Background);
+        gpu.BackgroundParams = BackgroundParams(quad.Background, quad.Bounds);
         gpu.Flags = new((uint)quad.Background.Tag, (uint)quad.Background.ColorSpace, (uint)quad.BorderStyle, 0);
+        (uint firstStop, uint stopCount) = AppendGradientStops(quad.Background, gradientStops);
+        gpu.Extra = new(0, firstStop, stopCount, 0);
         if (quad.BorderColors is { } sides)
         {
             gpu.BorderColor = Color(sides.Top);
@@ -235,16 +279,18 @@ internal static class GpuConvert
     }
 
     /// <summary>Writes a path whose row bands are (first band, band count, first pixel row, rows per band).</summary>
-    public static void Write(in PaintedPath path, UInt4 bands, ref GpuPath gpu)
+    public static void Write(in PaintedPath path, UInt4 bands, ref GpuPath gpu, Gpui.Util.Pooling.PooledList<Vector4>? gradientStops = null)
     {
         (Vector4 c0, Vector4 c1) = PrepareBackground(path.Color);
         gpu.Bounds = Rect(path.Bounds);
         gpu.Clip = Rect(path.ContentMask.Bounds);
         gpu.Color0 = c0;
         gpu.Color1 = c1;
-        gpu.BackgroundParams = BackgroundParams(path.Color);
+        gpu.BackgroundParams = BackgroundParams(path.Color, path.Bounds);
         gpu.Flags = new((uint)path.Color.Tag, (uint)path.Color.ColorSpace, (uint)path.FillRule, 0);
         gpu.Bands = bands;
+        (uint firstStop, uint stopCount) = AppendGradientStops(path.Color, gradientStops);
+        gpu.Extra = new(0, firstStop, stopCount, 0);
     }
 
     private static float SrgbToLinear(float a) => a < 0.04045f ? a / 12.92f : MathF.Pow((a + 0.055f) / 1.055f, 2.4f);

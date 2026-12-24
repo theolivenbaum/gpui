@@ -120,7 +120,7 @@ vec4 side_border_color(Quad quad, vec2 center_to_point, vec2 half_size) {
 void main() {
     Quad quad = quads[v_instance];
     vec2 position = gl_FragCoord.xy;
-    vec4 background = background_color(quad.color0, quad.color1, quad.bg_params, quad.flags.x, quad.flags.y, quad.bounds, position);
+    vec4 background = background_color(quad.color0, quad.color1, quad.bg_params, quad.flags.x, quad.flags.y, quad.bounds, position, quad.extra.yz);
     float mask = mask_coverage(quad.clip, floor(position));
     vec4 radii = quad.corner_radii;
     vec4 widths = quad.border_widths;

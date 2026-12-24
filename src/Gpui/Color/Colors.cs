@@ -221,6 +221,13 @@ public static class ColorFunctions
 
     public static Gpui.LinearColorStop LinearColorStop(Gpui.Hsla color, float percentage) => new(color, percentage);
 
+    /// <summary>Port-only: a CSS linear gradient with any number of stops (<see cref="Background.LinearGradient(float, ReadOnlySpan{Gpui.LinearColorStop})"/>).</summary>
+    public static Background LinearGradient(float angle, params ReadOnlySpan<Gpui.LinearColorStop> stops) => Background.LinearGradient(angle, stops);
+
+    /// <summary>Port-only: a CSS radial gradient (<see cref="Background.RadialGradient"/>).</summary>
+    public static Background RadialGradient(RadialGradientShape shape, RadialGradientExtent extent, params ReadOnlySpan<Gpui.LinearColorStop> stops) =>
+        Background.RadialGradient(shape, extent, stops);
+
     public static Background PatternSlash(Gpui.Hsla color, float width, float interval) => Background.PatternSlash(color, width, interval);
 
     public static Background Checkerboard(Gpui.Hsla color, float size) => Background.Checkerboard(color, size);
@@ -238,6 +245,189 @@ public enum BackgroundTag : uint
     LinearGradient = 1,
     PatternSlash = 2,
     Checkerboard = 3,
+    /// <summary>Port-only: a CSS radial gradient (<see cref="Background.RadialGradient"/>).</summary>
+    RadialGradient = 4,
+}
+
+/// <summary>Port-only: the ending shape of a radial gradient (CSS <c>circle</c> / <c>ellipse</c>).</summary>
+public enum RadialGradientShape : uint
+{
+    Ellipse = 0,
+    Circle = 1,
+}
+
+/// <summary>Port-only: how big a radial gradient's ending shape is (CSS size keywords).</summary>
+public enum RadialGradientExtent : uint
+{
+    FarthestCorner = 0,
+    ClosestSide = 1,
+    ClosestCorner = 2,
+    FarthestSide = 3,
+}
+
+/// <summary>
+/// Port-only: the stop table of a CSS-style gradient (any number of stops, interpolated premultiplied, as CSS does),
+/// and a radial gradient's geometry. Immutable; shared by every copy of its <see cref="Background"/>.
+/// </summary>
+public sealed class GradientStops : IEquatable<GradientStops>
+{
+    /// <summary>The most stops a gradient keeps; later ones are dropped.</summary>
+    public const int MaxStops = 64;
+
+    private readonly LinearColorStop[] _stops;
+
+    internal GradientStops(LinearColorStop[] stops, RadialGradientShape shape, RadialGradientExtent extent, float centerX, float centerY)
+    {
+        _stops = stops;
+        Shape = shape;
+        Extent = extent;
+        CenterX = centerX;
+        CenterY = centerY;
+    }
+
+    /// <summary>The stops, with CSS's fix-ups applied: positions (fractions of the gradient line) never decrease.</summary>
+    public ReadOnlySpan<LinearColorStop> Stops => _stops;
+
+    public RadialGradientShape Shape { get; }
+
+    public RadialGradientExtent Extent { get; }
+
+    /// <summary>The radial gradient's center, as fractions of the painted bounds.</summary>
+    public float CenterX { get; }
+
+    public float CenterY { get; }
+
+    /// <summary>
+    /// Applies CSS's stop fix-ups (css-images-4 §3.5.3): a NaN position is "auto"; an auto first/last stop goes to
+    /// 0/1, each position is at least the largest one before it, and runs of auto stops are spread evenly between
+    /// their neighbors.
+    /// </summary>
+    internal static LinearColorStop[] Normalize(ReadOnlySpan<LinearColorStop> stops)
+    {
+        if (stops.IsEmpty)
+        {
+            throw new ArgumentException("A gradient needs at least one stop.", nameof(stops));
+        }
+        int count = Math.Min(stops.Length, MaxStops);
+        var result = new LinearColorStop[Math.Max(count, 2)];
+        stops[..count].CopyTo(result);
+        if (count == 1)
+        {
+            result[1] = result[0];
+            result[0] = result[0] with { Percentage = float.IsNaN(result[0].Percentage) ? 0 : result[0].Percentage };
+            result[1] = result[1] with { Percentage = float.IsNaN(result[1].Percentage) ? 1 : result[1].Percentage };
+            count = 2;
+        }
+        if (float.IsNaN(result[0].Percentage))
+        {
+            result[0] = result[0] with { Percentage = 0 };
+        }
+        if (float.IsNaN(result[count - 1].Percentage))
+        {
+            result[count - 1] = result[count - 1] with { Percentage = 1 };
+        }
+        float max = result[0].Percentage;
+        for (int i = 1; i < count; i++)
+        {
+            if (!float.IsNaN(result[i].Percentage))
+            {
+                max = MathF.Max(max, result[i].Percentage);
+                result[i] = result[i] with { Percentage = max };
+            }
+        }
+        for (int i = 1; i < count - 1; i++)
+        {
+            if (!float.IsNaN(result[i].Percentage))
+            {
+                continue;
+            }
+            int end = i;
+            while (float.IsNaN(result[end].Percentage))
+            {
+                end++;
+            }
+            float from = result[i - 1].Percentage, to = result[end].Percentage;
+            int gaps = end - i + 1;
+            for (int j = i; j < end; j++)
+            {
+                result[j] = result[j] with { Percentage = from + ((to - from) * (j - i + 1) / gaps) };
+            }
+            i = end;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The radii (in the units of <paramref name="width"/>) of the ending shape for bounds of the given size, with
+    /// the center at (<paramref name="cx"/>, <paramref name="cy"/>) from the top-left corner (CSS's size keywords).
+    /// </summary>
+    public (float Rx, float Ry) Radii(float width, float height, float cx, float cy)
+    {
+        float left = MathF.Abs(cx), right = MathF.Abs(width - cx), top = MathF.Abs(cy), bottom = MathF.Abs(height - cy);
+        float rx, ry;
+        switch (Extent)
+        {
+            case RadialGradientExtent.ClosestSide:
+                rx = MathF.Min(left, right);
+                ry = MathF.Min(top, bottom);
+                if (Shape == RadialGradientShape.Circle)
+                {
+                    rx = ry = MathF.Min(rx, ry);
+                }
+                break;
+            case RadialGradientExtent.FarthestSide:
+                rx = MathF.Max(left, right);
+                ry = MathF.Max(top, bottom);
+                if (Shape == RadialGradientShape.Circle)
+                {
+                    rx = ry = MathF.Max(rx, ry);
+                }
+                break;
+            case RadialGradientExtent.ClosestCorner:
+            case RadialGradientExtent.FarthestCorner:
+            {
+                bool closest = Extent == RadialGradientExtent.ClosestCorner;
+                float dx = closest ? MathF.Min(left, right) : MathF.Max(left, right);
+                float dy = closest ? MathF.Min(top, bottom) : MathF.Max(top, bottom);
+                if (Shape == RadialGradientShape.Circle)
+                {
+                    rx = ry = MathF.Sqrt((dx * dx) + (dy * dy));
+                }
+                else
+                {
+                    // The side ellipse's aspect ratio, scaled to pass through the corner.
+                    rx = dx * MathF.Sqrt(2f);
+                    ry = dy * MathF.Sqrt(2f);
+                }
+                break;
+            }
+            default:
+                rx = ry = 0;
+                break;
+        }
+        return (MathF.Max(rx, 1e-3f), MathF.Max(ry, 1e-3f));
+    }
+
+    public bool Equals(GradientStops? other) =>
+        other is not null && (ReferenceEquals(this, other)
+            || (Shape == other.Shape && Extent == other.Extent && CenterX.Equals(other.CenterX) && CenterY.Equals(other.CenterY)
+                && _stops.AsSpan().SequenceEqual(other._stops)));
+
+    public override bool Equals(object? obj) => Equals(obj as GradientStops);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Shape);
+        hash.Add(Extent);
+        hash.Add(CenterX);
+        hash.Add(CenterY);
+        foreach (LinearColorStop stop in _stops)
+        {
+            hash.Add(stop);
+        }
+        return hash.ToHashCode();
+    }
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -253,7 +443,8 @@ public struct ColorStops2
 }
 
 /// <summary>
-/// A fill for quads and paths. Layout is shared with the shaders (72 bytes, no implicit padding).
+/// A fill for quads and paths. Renderers convert it for their shaders (GPUI's 72-byte layout plus the port-only
+/// <see cref="Gradient"/> reference).
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct Background : IEquatable<Background>
@@ -263,7 +454,56 @@ public struct Background : IEquatable<Background>
     public Hsla SolidColor;
     public float GradientAngleOrPatternHeight;
     public ColorStops2 Colors;
-    private readonly uint _pad;
+    /// <summary>Port-only: how much <see cref="Opacity"/> faded the <see cref="Gradient"/>'s stops (0: not at all).</summary>
+    private float _gradientFade;
+    private GradientStops? _gradient;
+
+    /// <summary>
+    /// Port-only: the stop table of a CSS-style gradient (<see cref="LinearGradient(float, ReadOnlySpan{LinearColorStop})"/>
+    /// or <see cref="RadialGradient"/>), or null for GPUI's own backgrounds. <see cref="Colors"/> then hold its first
+    /// and last stops.
+    /// </summary>
+    public readonly GradientStops? Gradient => _gradient;
+
+    /// <summary>Port-only: the alpha factor <see cref="Opacity"/> applied to the <see cref="Gradient"/>'s stop colors.</summary>
+    public readonly float GradientOpacity => 1f - _gradientFade;
+
+    /// <summary>
+    /// Port-only: a CSS linear gradient with any number of stops (positions are fractions of the gradient line; NaN
+    /// means CSS "auto"), interpolated with premultiplied alpha as CSS does. The angle follows CSS and GPUI (0 is
+    /// "to top", 90 "to right"). GPUI's two-stop <see cref="LinearGradient(float, LinearColorStop, LinearColorStop)"/>
+    /// interpolates straight alpha and is unchanged.
+    /// </summary>
+    public static Background LinearGradient(float angle, ReadOnlySpan<LinearColorStop> stops)
+    {
+        LinearColorStop[] normalized = GradientStops.Normalize(stops);
+        var background = new Background
+        {
+            Tag = BackgroundTag.LinearGradient,
+            GradientAngleOrPatternHeight = angle,
+            _gradient = new GradientStops(normalized, RadialGradientShape.Ellipse, RadialGradientExtent.FarthestCorner, 0.5f, 0.5f),
+        };
+        background.Colors[0] = normalized[0];
+        background.Colors[1] = normalized[^1];
+        return background;
+    }
+
+    /// <summary>
+    /// Port-only: a CSS radial gradient centered at (<paramref name="centerX"/>, <paramref name="centerY"/>), fractions
+    /// of the painted bounds; stop positions are fractions of the ending shape's radius (NaN: "auto").
+    /// </summary>
+    public static Background RadialGradient(RadialGradientShape shape, RadialGradientExtent extent, ReadOnlySpan<LinearColorStop> stops, float centerX = 0.5f, float centerY = 0.5f)
+    {
+        LinearColorStop[] normalized = GradientStops.Normalize(stops);
+        var background = new Background
+        {
+            Tag = BackgroundTag.RadialGradient,
+            _gradient = new GradientStops(normalized, shape, extent, centerX, centerY),
+        };
+        background.Colors[0] = normalized[0];
+        background.Colors[1] = normalized[^1];
+        return background;
+    }
 
     public static Background Solid(Hsla color) => new() { Tag = BackgroundTag.Solid, SolidColor = color };
 
@@ -309,15 +549,40 @@ public struct Background : IEquatable<Background>
         copy.SolidColor = SolidColor.Opacity(factor);
         copy.Colors[0] = Colors[0].Opacity(factor);
         copy.Colors[1] = Colors[1].Opacity(factor);
+        if (_gradient is not null)
+        {
+            copy._gradientFade = 1f - ((1f - _gradientFade) * factor);
+        }
         return copy;
+    }
+
+    private readonly bool GradientIsTransparent()
+    {
+        if (_gradient is null)
+        {
+            return Colors[0].Color.IsTransparent && Colors[1].Color.IsTransparent;
+        }
+        if (GradientOpacity <= 0f)
+        {
+            return true;
+        }
+        foreach (LinearColorStop stop in _gradient.Stops)
+        {
+            if (!stop.Color.IsTransparent)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     public readonly bool IsTransparent => Tag switch
     {
         BackgroundTag.Solid => SolidColor.IsTransparent,
-        BackgroundTag.LinearGradient => Colors[0].Color.IsTransparent && Colors[1].Color.IsTransparent,
+        BackgroundTag.LinearGradient => GradientIsTransparent(),
         BackgroundTag.PatternSlash => SolidColor.IsTransparent,
         BackgroundTag.Checkerboard => SolidColor.IsTransparent,
+        BackgroundTag.RadialGradient => GradientIsTransparent(),
     };
 
     public readonly bool Equals(Background other) =>
@@ -326,11 +591,13 @@ public struct Background : IEquatable<Background>
         && SolidColor == other.SolidColor
         && GradientAngleOrPatternHeight.Equals(other.GradientAngleOrPatternHeight)
         && Colors[0] == other.Colors[0]
-        && Colors[1] == other.Colors[1];
+        && Colors[1] == other.Colors[1]
+        && _gradientFade.Equals(other._gradientFade)
+        && Equals(_gradient, other._gradient);
 
     public override readonly bool Equals(object? obj) => obj is Background other && Equals(other);
 
-    public override readonly int GetHashCode() => HashCode.Combine(Tag, ColorSpace, SolidColor, GradientAngleOrPatternHeight, Colors[0], Colors[1]);
+    public override readonly int GetHashCode() => HashCode.Combine(Tag, ColorSpace, SolidColor, GradientAngleOrPatternHeight, Colors[0], Colors[1], _gradientFade, _gradient);
 
     public static bool operator ==(Background left, Background right) => left.Equals(right);
 
@@ -342,5 +609,6 @@ public struct Background : IEquatable<Background>
         BackgroundTag.LinearGradient => $"LinearGradient({GradientAngleOrPatternHeight}, {Colors[0]}, {Colors[1]})",
         BackgroundTag.PatternSlash => $"PatternSlash({SolidColor}, {GradientAngleOrPatternHeight})",
         BackgroundTag.Checkerboard => $"Checkerboard({SolidColor}, {GradientAngleOrPatternHeight})",
+        BackgroundTag.RadialGradient => $"RadialGradient({_gradient?.Shape}, {_gradient?.Extent}, {_gradient?.Stops.Length} stops)",
     };
 }

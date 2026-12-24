@@ -134,10 +134,36 @@ internal static class Shaders
 
     // ---- Backgrounds -----------------------------------------------------------------------
 
-    internal readonly record struct PreparedBackground(ColorF Color0, ColorF Color1);
+    /// <summary>
+    /// A background's colors converted once per primitive. For port-only stop-table gradients, <see cref="Stops"/> is
+    /// rented from the shared pool (return it with <see cref="Release"/>) and <see cref="Radial"/> holds a radial
+    /// gradient's center and radii in device pixels.
+    /// </summary>
+    internal readonly record struct PreparedBackground(ColorF Color0, ColorF Color1, ColorF[]? Stops = null, Vector4 Radial = default);
 
-    public static PreparedBackground Prepare(in Background background)
+    public static PreparedBackground Prepare(in Background background, in Bounds<ScaledPixels> bounds)
     {
+        if (background.Gradient is { } gradient)
+        {
+            ReadOnlySpan<LinearColorStop> stops = gradient.Stops;
+            ColorF[] colors = System.Buffers.ArrayPool<ColorF>.Shared.Rent(stops.Length);
+            float opacity = background.GradientOpacity;
+            for (int i = 0; i < stops.Length; i++)
+            {
+                ColorF c = ColorF.From(stops[i].Color);
+                c = c with { A = c.A * opacity };
+                colors[i] = background.ColorSpace == ColorSpace.Oklab ? LinearToOklab(SrgbToLinear(c)) : c;
+            }
+            Vector4 radial = default;
+            if (background.Tag == BackgroundTag.RadialGradient)
+            {
+                float w = bounds.Size.Width.Value, h = bounds.Size.Height.Value;
+                float cx = gradient.CenterX * w, cy = gradient.CenterY * h;
+                (float rx, float ry) = gradient.Radii(w, h, cx, cy);
+                radial = new Vector4(bounds.Origin.X.Value + cx, bounds.Origin.Y.Value + cy, rx, ry);
+            }
+            return new(colors[0], colors[stops.Length - 1], colors, radial);
+        }
         if (background.Tag == BackgroundTag.LinearGradient)
         {
             ColorF c0 = ColorF.From(background.Colors[0].Color);
@@ -152,12 +178,87 @@ internal static class Shaders
         return new(ColorF.From(background.SolidColor), default);
     }
 
+    /// <summary>Returns a prepared background's rented stop colors.</summary>
+    public static void Release(in PreparedBackground prepared)
+    {
+        if (prepared.Stops is { } stops)
+        {
+            System.Buffers.ArrayPool<ColorF>.Shared.Return(stops);
+        }
+    }
+
+    /// <summary>
+    /// Port-only: the color of a stop table at <paramref name="progress"/> along the gradient: the end colors beyond
+    /// the first and last stops, premultiplied interpolation between stops, and a hard switch between stops at the
+    /// same position (CSS).
+    /// </summary>
+    public static ColorF StopTableColor(ReadOnlySpan<LinearColorStop> stops, ReadOnlySpan<ColorF> colors, float progress)
+    {
+        if (progress <= stops[0].Percentage)
+        {
+            return colors[0];
+        }
+        int last = stops.Length - 1;
+        if (progress >= stops[last].Percentage)
+        {
+            return colors[last];
+        }
+        int i = 1;
+        while (i < last && progress >= stops[i].Percentage)
+        {
+            i++;
+        }
+        float start = stops[i - 1].Percentage, end = stops[i].Percentage;
+        float t = end > start ? (progress - start) / (end - start) : 1f;
+        return ColorF.LerpPremultiplied(colors[i - 1], colors[i], t);
+    }
+
+    /// <summary>A point's progress along a linear gradient's line (0 at its start, 1 at its end), as GPUI computes it.</summary>
+    private static float LinearProgress(float angle, in Bounds<ScaledPixels> bounds, Vector2 position)
+    {
+        float radians = ((angle % 360f) - 90f) * (MathF.PI / 180f);
+        var direction = new Vector2(MathF.Cos(radians), MathF.Sin(radians));
+        var size = new Vector2(bounds.Size.Width.Value, bounds.Size.Height.Value);
+        float extent = Vector2.Dot(Vector2.Abs(direction), size);
+        if (extent <= 0f)
+        {
+            return 0f;
+        }
+        Vector2 center = new Vector2(bounds.Origin.X.Value, bounds.Origin.Y.Value) + (size * 0.5f);
+        return 0.5f + (Vector2.Dot(position - center, direction) / extent);
+    }
+
+    private static ColorF Dithered(ColorF color, ColorSpace space, Vector2 position)
+    {
+        if (space == ColorSpace.Oklab)
+        {
+            color = LinearToSrgb(OklabToLinear(color));
+        }
+        float dither = DitherOffset(position);
+        return color with { R = color.R + (dither / 255f), G = color.G + (dither / 255f), B = color.B + (dither / 255f), A = color.A + (dither * 1.5f / 255f) };
+    }
+
     public static ColorF BackgroundColor(in PreparedBackground prepared, in Background background, in Bounds<ScaledPixels> bounds, Vector2 position)
     {
         ColorF color = prepared.Color0;
+        if (background.Gradient is { } gradient && prepared.Stops is { } stopColors)
+        {
+            float progress;
+            if (background.Tag == BackgroundTag.RadialGradient)
+            {
+                Vector4 r = prepared.Radial;
+                progress = ((position - new Vector2(r.X, r.Y)) / new Vector2(r.Z, r.W)).Length();
+            }
+            else
+            {
+                progress = LinearProgress(background.GradientAngleOrPatternHeight, bounds, position);
+            }
+            return Dithered(StopTableColor(gradient.Stops, stopColors, progress), background.ColorSpace, position);
+        }
         switch (background.Tag)
         {
             case BackgroundTag.Solid:
+            case BackgroundTag.RadialGradient:
                 return color;
             case BackgroundTag.LinearGradient:
             {
@@ -175,12 +276,7 @@ internal static class Shaders
                     t = end > start ? Saturate((progress - start) / (end - start)) : (progress >= start ? 1f : 0f);
                 }
                 color = ColorF.Lerp(prepared.Color0, prepared.Color1, t);
-                if (background.ColorSpace == ColorSpace.Oklab)
-                {
-                    color = LinearToSrgb(OklabToLinear(color));
-                }
-                float dither = DitherOffset(position);
-                return color with { R = color.R + (dither / 255f), G = color.G + (dither / 255f), B = color.B + (dither / 255f), A = color.A + (dither * 1.5f / 255f) };
+                return Dithered(color, background.ColorSpace, position);
             }
             case BackgroundTag.PatternSlash:
             {

@@ -79,6 +79,7 @@ struct Path {
     vec4 bg_params;
     uvec4 flags;        // background tag, color space, fill rule, unused
     uvec4 bands;        // first band, band count, first pixel row, rows per band (PathBinning.cs)
+    uvec4 extra;        // port-only: unused, first gradient stop, gradient stop count, unused
 };
 
 layout(std430, set = 0, binding = 0) readonly buffer Quads { Quad quads[]; };
@@ -89,6 +90,9 @@ layout(std430, set = 0, binding = 4) readonly buffer PolySprites { PolySprite po
 layout(std430, set = 0, binding = 5) readonly buffer Paths { Path paths[]; };
 layout(std430, set = 0, binding = 6) readonly buffer PathEdges { vec4 path_edges[]; };
 layout(std430, set = 0, binding = 7) readonly buffer PathBands { uvec2 path_bands[]; }; // first edge, edge count
+// Port-only: CSS gradient stop tables, two vec4 per stop: prepared color (straight alpha; Oklab for Oklab gradients)
+// and (position, 0, 0, 0).
+layout(std430, set = 0, binding = 8) readonly buffer GradientStops { vec4 gradient_stops[]; };
 
 #ifdef STAGE_VERTEX
 vec2 unit_vertex() {
@@ -220,6 +224,7 @@ const uint BG_SOLID = 0u;
 const uint BG_LINEAR_GRADIENT = 1u;
 const uint BG_PATTERN_SLASH = 2u;
 const uint BG_CHECKERBOARD = 3u;
+const uint BG_RADIAL_GRADIENT = 4u;
 
 float srgb_to_linear_c(float a) {
     return a < 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
@@ -255,8 +260,49 @@ float dither_offset(vec2 position) {
     return (float(threshold) + 0.5) * (1.0 / 8.0) - 1.0;
 }
 
-vec4 background_color(vec4 color0, vec4 color1, vec4 params, uint tag, uint color_space, vec4 bounds, vec2 position) {
+// Port-only: a stop table's color at a progress along the gradient (Shaders.StopTableColor).
+vec4 stop_table_color(uint first, uint count, float progress) {
+    if (progress <= gradient_stops[first * 2u + 1u].x) {
+        return gradient_stops[first * 2u];
+    }
+    uint last = first + count - 1u;
+    if (progress >= gradient_stops[last * 2u + 1u].x) {
+        return gradient_stops[last * 2u];
+    }
+    uint i = first + 1u;
+    while (i < last && progress >= gradient_stops[i * 2u + 1u].x) {
+        i++;
+    }
+    float start = gradient_stops[(i - 1u) * 2u + 1u].x;
+    float end = gradient_stops[i * 2u + 1u].x;
+    float t = end > start ? (progress - start) / (end - start) : 1.0;
+    return mix_premultiplied(gradient_stops[(i - 1u) * 2u], gradient_stops[i * 2u], t);
+}
+
+vec4 dithered(vec4 color, uint color_space, vec2 position) {
+    if (color_space == 1u) {
+        color = linear_to_srgb(oklab_to_linear(color));
+    }
+    float dither = dither_offset(position);
+    return color + vec4(dither / 255.0, dither / 255.0, dither / 255.0, dither * 1.5 / 255.0);
+}
+
+// stops: first stop and stop count of a port-only stop table (count 0: none). A radial gradient's params are its
+// center and radii in device pixels.
+vec4 background_color(vec4 color0, vec4 color1, vec4 params, uint tag, uint color_space, vec4 bounds, vec2 position, uvec2 stops) {
     vec4 color = color0;
+    if (stops.y > 0u) {
+        float progress;
+        if (tag == BG_RADIAL_GRADIENT) {
+            progress = length((position - params.xy) / params.zw);
+        } else {
+            float radians = (fmod_t(params.x, 360.0) - 90.0) * (PI / 180.0);
+            vec2 direction = vec2(cos(radians), sin(radians));
+            float extent = dot(abs(direction), bounds.zw);
+            progress = extent > 0.0 ? 0.5 + dot(position - (bounds.xy + bounds.zw * 0.5), direction) / extent : 0.0;
+        }
+        return dithered(stop_table_color(stops.x, stops.y, progress), color_space, position);
+    }
     if (tag == BG_LINEAR_GRADIENT) {
         float radians = (fmod_t(params.x, 360.0) - 90.0) * (PI / 180.0);
         vec2 direction = vec2(cos(radians), sin(radians));

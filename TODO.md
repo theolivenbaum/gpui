@@ -176,6 +176,15 @@ default output stays Rust GPUI's.
   Sides meet on the line from the outer corner to the inner corner (Chromium's split), antialiased over a pixel,
   rounded and dashed borders included. Software `Shaders.SideBorderColor`, Vulkan `side_border_color` (`GpuQuad`
   grew three side colors and an `Extra` word) (`BorderSideColorTests`, Vulkan `PerSideBorderColors`).
+- ✅ CSS gradients: `Background.LinearGradient(angle, ReadOnlySpan<LinearColorStop>)` (any number of stops, up to
+  `GradientStops.MaxStops`; NaN positions are CSS "auto"; CSS's monotonic fix-up) and `Background.RadialGradient(shape,
+  extent, stops, centerX, centerY)` (`RadialGradientShape` circle/ellipse, `RadialGradientExtent` CSS size keywords;
+  new `BackgroundTag.RadialGradient`). Stop tables interpolate premultiplied like CSS (hard stops at equal positions)
+  and keep GPUI's dithering and Oklab option; GPUI's two-stop gradient is untouched (`Background.Gradient` null).
+  `Opacity` fades a stop table without allocating (`GradientOpacity`). Software renders from pooled stop colors;
+  Vulkan adds storage binding 8 (`gradient_stops`, two vec4 per stop) and `extra.yz` on quads and paths
+  (`GradientStopTests`, Vulkan `StopTableGradients`). Not done: repeating gradients, conic gradients, explicit radial sizes.
+- ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA

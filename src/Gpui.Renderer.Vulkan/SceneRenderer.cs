@@ -43,6 +43,7 @@ internal sealed unsafe class FrameResources : IDisposable
             new GrowableBuffer(device, storage, 16 * GpuPath.Size),
             new GrowableBuffer(device, storage, 256 * 16),
             new GrowableBuffer(device, storage, 64 * GpuPathBand.Size),
+            new GrowableBuffer(device, storage, 16 * 2 * 16),
         ];
         Staging = new GrowableBuffer(device, VkBufferUsageFlags.TransferSrc, 64 * 1024);
         DescriptorsStale = true;
@@ -102,6 +103,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
     private int _frameIndex;
     private readonly PathBinning _binning = new();
     private readonly Gpui.Util.Pooling.PooledList<UInt4> _pathBands = new();
+    private readonly Gpui.Util.Pooling.PooledList<Vector4> _gradientStops = new();
 
     public SceneRenderer(VulkanDevice device, VulkanAtlas atlas, VkFormat format, VkImageLayout finalLayout)
     {
@@ -373,6 +375,19 @@ internal sealed unsafe class SceneRenderer : IDisposable
         replaced |= buffers[(int)InstanceBinding.Paths].Ensure((ulong)scene.Paths.Count * GpuPath.Size);
         replaced |= buffers[(int)InstanceBinding.PathEdges].Ensure((ulong)_binning.Edges.Count * 16);
         replaced |= buffers[(int)InstanceBinding.PathBands].Ensure((ulong)_binning.Bands.Count * GpuPathBand.Size);
+        // Port-only gradient stop tables: two vectors per stop, collected while the quads and paths convert.
+        int stopCount = 0;
+        foreach (ref readonly Quad q in scene.Quads.AsReadOnlySpan())
+        {
+            stopCount += GpuConvert.GradientStopCount(q.Background);
+        }
+        foreach (ref readonly PaintedPath p in scenePaths)
+        {
+            stopCount += GpuConvert.GradientStopCount(p.Color);
+        }
+        _gradientStops.Clear();
+        _gradientStops.EnsureCapacity(stopCount * 2);
+        replaced |= buffers[(int)InstanceBinding.GradientStops].Ensure((ulong)stopCount * 2 * 16);
         if (replaced || frame.DescriptorsStale)
         {
             frame.DescriptorsStale = false;
@@ -386,7 +401,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
         {
             // Converted on the stack: the instance buffer may be write-combined, too slow to read back.
             GpuQuad quad = default;
-            GpuConvert.Write(sceneQuads[i], ref quad);
+            GpuConvert.Write(sceneQuads[i], ref quad, _gradientStops);
             if (IsOpaqueRectangle(quad, viewportWidth, viewportHeight))
             {
                 opaque++;
@@ -433,8 +448,9 @@ internal sealed unsafe class SceneRenderer : IDisposable
         Span<GpuPath> paths = buffers[(int)InstanceBinding.Paths].Current.AsSpan<GpuPath>(scene.Paths.Count);
         for (int p = 0; p < paths.Length; p++)
         {
-            GpuConvert.Write(scenePaths[p], _pathBands[p], ref paths[p]);
+            GpuConvert.Write(scenePaths[p], _pathBands[p], ref paths[p], _gradientStops);
         }
+        _gradientStops.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.GradientStops].Current.AsSpan<Vector4>(_gradientStops.Count));
         _binning.Edges.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.PathEdges].Current.AsSpan<Vector4>(_binning.Edges.Count));
         _binning.Bands.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.PathBands].Current.AsSpan<GpuPathBand>(_binning.Bands.Count));
     }

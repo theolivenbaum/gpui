@@ -538,7 +538,7 @@ public sealed class SoftwareRenderer
             }
             return;
         }
-        Shaders.PreparedBackground prepared = Shaders.Prepare(quad.Background);
+        Shaders.PreparedBackground prepared = Shaders.Prepare(quad.Background, quad.Bounds);
         ColorF borderColor = ColorF.From(quad.BorderColor);
         Shaders.SideColors? sides = Shaders.SideColors.From(quad.BorderColors);
         for (int y = y0; y < y1; y++)
@@ -554,6 +554,7 @@ public sealed class SoftwareRenderer
                 }
             }
         }
+        Shaders.Release(prepared);
     }
 
     private static void DrawShadow(in Shadow shadow, Framebuffer target, RowSpan rows)
@@ -1034,7 +1035,7 @@ public sealed class SoftwareRenderer
             coverageList.Add(0);
         }
         Span<byte> coverage = coverageList.AsSpan();
-        Shaders.PreparedBackground prepared = Shaders.Prepare(path.Color);
+        Shaders.PreparedBackground prepared = Shaders.Prepare(path.Color, path.Bounds);
         bool solid = path.Color.Tag == BackgroundTag.Solid;
         ColorF solidColor = prepared.Color0;
         bool evenOdd = path.FillRule == FillRule.EvenOdd;
@@ -1063,6 +1064,7 @@ public sealed class SoftwareRenderer
                 row[px] = Blend.Over(color.ToPremultiplied(alpha), row[px]);
             }
         }
+        Shaders.Release(prepared);
     }
 
     /// <summary>

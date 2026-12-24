@@ -111,6 +111,25 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         s.Insert(new Quad { Bounds = Rect(10, 64, 180, 50), ContentMask = mask, Background = Rgb(0xeeeeee), BorderColors = sides, BorderStyle = BorderStyle.Dashed, BorderWidths = Edges<ScaledPixels>.All(new(4)), CornerRadii = Corners<ScaledPixels>.All(new(12)) });
     });
 
+    // Port-only: CSS gradients with stop tables (linear, hard stops, Oklab, faded) and radial gradients, on quads and paths.
+    [Fact]
+    public void StopTableGradients() => _compare.AssertMatches(nameof(StopTableGradients), 220, 140, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(220, 140);
+        LinearColorStop[] rainbow = [new(Rgb(0xff0000), 0), new(Rgb(0xffff00), 0.25f), new(Rgb(0x00ff00), 0.5f), new(Rgb(0x00ffff), 0.75f), new(Rgb(0x0000ff), 1)];
+        s.Insert(new Quad { Bounds = Rect(4, 4, 100, 30), ContentMask = mask, Background = Background.LinearGradient(90, rainbow) });
+        s.Insert(new Quad { Bounds = Rect(110, 4, 100, 30), ContentMask = mask, Background = Background.LinearGradient(135, rainbow).WithColorSpace(ColorSpace.Oklab), CornerRadii = Corners<ScaledPixels>.All(new(8)) });
+        s.Insert(new Quad { Bounds = Rect(4, 40, 100, 30), ContentMask = mask, Background = Background.LinearGradient(0, [new(Rgb(0x112233), 0), new(Rgb(0x112233), 0.5f), new(Rgba(0xff880080), 0.5f), new(Hsla.TransparentBlack, 1)]), BorderColor = Rgb(0), BorderWidths = Edges<ScaledPixels>.All(new(2)) });
+        s.Insert(new Quad { Bounds = Rect(110, 40, 100, 60), ContentMask = mask, Background = Background.RadialGradient(RadialGradientShape.Ellipse, RadialGradientExtent.FarthestCorner, rainbow, 0.3f, 0.4f) });
+        s.Insert(new Quad { Bounds = Rect(4, 76, 60, 60), ContentMask = mask, Background = Background.RadialGradient(RadialGradientShape.Circle, RadialGradientExtent.ClosestSide, [new(Rgb(0xffffff), 0), new(Rgb(0x0000ff), 0.6f), new(Hsla.TransparentBlack, 1)]).Opacity(0.7f), CornerRadii = Corners<ScaledPixels>.All(new(30)) });
+        using var path = new PathBuilder();
+        path.MoveTo(new Point<Pixels>(70, 136));
+        path.LineTo(new Point<Pixels>(100, 80));
+        path.LineTo(new Point<Pixels>(130, 136));
+        path.Close();
+        s.InsertPath(path.Vertices.AsReadOnlySpan(), path.ContourEnds.AsReadOnlySpan(), Background.LinearGradient(180, rainbow), FillRule.NonZero, mask);
+    });
+
     [Fact]
     public void DashedBorders() => _compare.AssertMatches(nameof(DashedBorders), 200, 120, (s, _) =>
     {
