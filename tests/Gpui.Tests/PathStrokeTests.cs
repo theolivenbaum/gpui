@@ -175,4 +175,103 @@ public sealed class PathStrokeTests
             w.PaintPath(rect, Hsla.Black);
         }).SizeFull();
     }
+
+    // A check mark (Tesserae's checkbox: an L rotated 45°, and a sharper variant): the outline covers exactly the
+    // stroke, the two segment bands plus the miter wedge on the outer side of the join, with no spur anywhere else.
+    [Theory]
+    [InlineData(3f, 2f, 4.5f, 90f)]
+    [InlineData(2f, 1.5f, 4f, 90f)]
+    [InlineData(2f, 0.4f, 4f, 90f)]
+    [InlineData(2f, 2f, 5f, 60f)]
+    [InlineData(1.5f, 3f, 6f, 40f)]
+    public void PolylineJoinsCoverOnlyTheStrokeAndItsMiter(float width, float shortArm, float longArm, float angleDegrees)
+    {
+        float hw = width / 2;
+        Vector2 b = new(20.3f, 24.7f);
+        (float s0, float c0) = MathF.SinCos(MathF.PI * 3 / 4);
+        Vector2 d0 = new(c0, s0); // from the corner towards the short arm's end (down-left rotated)
+        (float s1, float c1) = MathF.SinCos((MathF.PI * 3 / 4) - (angleDegrees * MathF.PI / 180));
+        Vector2 d1 = new(c1, s1);
+        Vector2 a = b + (d0 * shortArm), t = b + (d1 * longArm);
+        using var path = PathBuilder.Stroke(new Pixels(width));
+        path.MoveTo(P(a.X, a.Y)).LineTo(P(b.X, b.Y)).LineTo(P(t.X, t.Y));
+        using PathBuilder outline = path.StrokeOutline();
+
+        // The outer side of the join, its miter tip, and the default miter limit of 4.
+        Vector2 inA = Vector2.Normalize(b - a), inT = Vector2.Normalize(t - b);
+        float sinHalf = MathF.Sqrt(MathF.Max(0, (1 + Vector2.Dot(inA, inT)) / 2));
+        Vector2 bisector = Vector2.Normalize(inA - inT);
+        Vector2 miter = b + (bisector * (hw / sinHalf));
+        bool hasMiter = 1 / sinHalf <= 4;
+        Vector2 n0 = new Vector2(-inA.Y, inA.X) * hw, n1 = new Vector2(-inT.Y, inT.X) * hw;
+        if (Vector2.Dot(n0, bisector) < 0)
+        {
+            n0 = -n0;
+            n1 = -n1;
+        }
+
+        static float SegmentDistance(Vector2 p, Vector2 s, Vector2 e, out bool withinEnds)
+        {
+            Vector2 d = e - s;
+            float t = Vector2.Dot(p - s, d) / d.LengthSquared();
+            withinEnds = t is >= 0 and <= 1;
+            return withinEnds ? MathF.Abs(((p.X - s.X) * d.Y) - ((p.Y - s.Y) * d.X)) / d.Length() : float.MaxValue;
+        }
+        static float EdgeDistance(Vector2 p, Vector2 s, Vector2 e)
+        {
+            Vector2 d = e - s;
+            return d.LengthSquared() < 1e-12f ? Vector2.Distance(p, s) : MathF.Abs(((p.X - s.X) * d.Y) - ((p.Y - s.Y) * d.X)) / d.Length();
+        }
+        static bool InTriangle(Vector2 p, Vector2 x, Vector2 y, Vector2 z)
+        {
+            float Cross(Vector2 o, Vector2 u, Vector2 v) => ((u.X - o.X) * (v.Y - o.Y)) - ((u.Y - o.Y) * (v.X - o.X));
+            float d1 = Cross(p, x, y), d2 = Cross(p, y, z), d3 = Cross(p, z, x);
+            return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+        }
+        float Margin(Vector2 p)
+        {
+            // Positive inside the expected stroke region, by how far (approximately); negative outside.
+            float da = SegmentDistance(p, a, b, out bool inA2), dt = SegmentDistance(p, b, t, out bool inT2);
+            float inside = MathF.Max(inA2 ? hw - da : -1, inT2 ? hw - dt : -1);
+            Vector2 tip = hasMiter ? miter : (b + n0 + b + n1) / 2;
+            if (InTriangle(p, b, b + n0, tip) || InTriangle(p, b, tip, b + n1))
+            {
+                // How far inside the wedge's outer edges.
+                inside = MathF.Max(inside, MathF.Min(EdgeDistance(p, b + n0, tip), EdgeDistance(p, tip, b + n1)));
+            }
+            return inside;
+        }
+
+        for (float y = 5; y < 45; y += 0.137f)
+        {
+            for (float x = 5; x < 45; x += 0.137f)
+            {
+                var p = new Vector2(x, y);
+                bool covered = Covers(outline, x, y);
+                float margin = Margin(p);
+                if (covered)
+                {
+                    // Covered points lie in the stroke (within float slop of its edges).
+                    Assert.True(margin > -0.02f || NearRegion(p), $"spur at ({x}, {y})");
+                }
+                else if (margin > 0.02f)
+                {
+                    Assert.Fail($"hole at ({x}, {y})");
+                }
+            }
+        }
+
+        bool NearRegion(Vector2 p)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                (float s, float c) = MathF.SinCos(i * MathF.PI / 4);
+                if (Margin(p + (new Vector2(c, s) * 0.03f)) > 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
 }

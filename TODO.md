@@ -193,6 +193,11 @@ default output stays Rust GPUI's.
   each shadow layer over the whole line (last first) with `Window.PaintGlyphShadow`: grayscale glyph masks keyed by
   `RenderGlyphParams.BlurRadius` (device px), rasterized sharp then blurred by `TextSystem.RasterizeGlyph` (separable
   Gaussian, σ = radius / 2, padded 3σ). Emoji and decorations cast no shadow (`TextShadowTests`).
+- 🟡 Polyline stroke "spur" (reported by Tesserae for its check mark): not reproducible here. Stroked 3-point polylines
+  (90°, 60° and 40° joins, arms shorter than the width) cover exactly the two segment bands and the outer miter wedge,
+  in the outline (`PathStrokeTests.PolylineJoinsCoverOnlyTheStrokeAndItsMiter`, which fails when the wedge flips to the
+  inner side) and rendered at 1x/1.5x/2x in both renderers. Tesserae's own geometry inset the free ends by half the
+  stroke, which differs from CSS's rotated border box; revisit with a captured failing case.
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)
