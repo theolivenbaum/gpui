@@ -198,6 +198,10 @@ default output stays Rust GPUI's.
   in the outline (`PathStrokeTests.PolylineJoinsCoverOnlyTheStrokeAndItsMiter`, which fails when the wedge flips to the
   inner side) and rendered at 1x/1.5x/2x in both renderers. Tesserae's own geometry inset the free ends by half the
   stroke, which differs from CSS's rotated border box; revisit with a captured failing case.
+- ✅ Off-screen snapshots: `Gpui.Renderer.Software.SnapshotRenderer` (deterministic test dispatcher, any
+  `IPlatformTextSystem`, `Update(app => ...)` for globals, `Render(build | (window, app) => element, size,
+  new SnapshotOptions(ScaleFactor, Frames))` → `Framebuffer`, `AdvanceClock`), `Framebuffer.SavePng`
+  (`SnapshotRendererTests`). Wraps the core test platform so apps don't touch `Gpui.Testing` types.
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)

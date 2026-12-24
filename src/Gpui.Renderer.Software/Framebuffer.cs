@@ -40,6 +40,9 @@ public sealed class Framebuffer
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint GetPixel(int x, int y) => _pixels[(y * Width) + x];
 
+    /// <summary>Writes the framebuffer as a PNG file (<see cref="PngWriter"/>).</summary>
+    public void SavePng(string path) => PngWriter.Write(path, this);
+
     /// <summary>Converts to straight-alpha RGBA bytes, for encoding images.</summary>
     public byte[] ToRgbaBytes()
     {
