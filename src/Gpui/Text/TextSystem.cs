@@ -65,10 +65,120 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     {
         if (!_rasterBounds.TryGetValue(glyph, out Bounds<DevicePixels> bounds))
         {
-            bounds = Platform.GlyphRasterBounds(glyph);
+            if (glyph.BlurRadius > 0)
+            {
+                Bounds<DevicePixels> sharp = GlyphRasterBounds(glyph with { BlurRadius = 0 });
+                int pad = BlurPadding(glyph.BlurRadius);
+                bounds = sharp.Size.Width.Value <= 0 || sharp.Size.Height.Value <= 0 ? sharp
+                    : new Bounds<DevicePixels>(new(sharp.Origin.X.Value - pad, sharp.Origin.Y.Value - pad), new(sharp.Size.Width.Value + (2 * pad), sharp.Size.Height.Value + (2 * pad)));
+            }
+            else
+            {
+                bounds = Platform.GlyphRasterBounds(glyph);
+            }
             _rasterBounds.Add(glyph, bounds);
         }
         return bounds;
+    }
+
+    /// <summary>The margin a blurred glyph mask needs: three standard deviations (σ = radius / 2), rounded up.</summary>
+    private static int BlurPadding(byte blurRadius) => (int)MathF.Ceiling(blurRadius * 1.5f);
+
+    /// <summary>
+    /// Rasterizes a glyph into its <see cref="GlyphRasterBounds"/>. Port-only: a glyph with a
+    /// <see cref="RenderGlyphParams.BlurRadius"/> (text shadows) is rasterized sharp, then blurred with a separable
+    /// Gaussian of σ = radius / 2 (CSS's shadow blur).
+    /// </summary>
+    public RasterizedTile? RasterizeGlyph(in RenderGlyphParams glyph)
+    {
+        if (glyph.BlurRadius == 0 || glyph.IsEmoji || glyph.SubpixelRendering)
+        {
+            return Platform.RasterizeGlyph(glyph, GlyphRasterBounds(glyph));
+        }
+        RenderGlyphParams sharpGlyph = glyph with { BlurRadius = 0 };
+        Bounds<DevicePixels> sharpBounds = GlyphRasterBounds(sharpGlyph);
+        if (Platform.RasterizeGlyph(sharpGlyph, sharpBounds) is not { } sharp)
+        {
+            return null;
+        }
+        int pad = BlurPadding(glyph.BlurRadius);
+        int sw = sharpBounds.Size.Width.Value, sh = sharpBounds.Size.Height.Value;
+        int w = sw + (2 * pad), h = sh + (2 * pad);
+        float[] plane = new float[w * h];
+        for (int y = 0; y < sh; y++)
+        {
+            for (int x = 0; x < sw; x++)
+            {
+                plane[((y + pad) * w) + x + pad] = sharp.Bytes[(y * sw) + x] / 255f;
+            }
+        }
+        GaussianBlur(plane, w, h, glyph.BlurRadius / 2f);
+        byte[] bytes = new byte[w * h];
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            bytes[i] = (byte)Math.Clamp((int)((plane[i] * 255f) + 0.5f), 0, 255);
+        }
+        return new RasterizedTile(new Size<DevicePixels>(w, h), bytes);
+    }
+
+    /// <summary>A separable Gaussian blur of a coverage plane in place (rasterization time only, not per frame).</summary>
+    internal static void GaussianBlur(float[] plane, int width, int height, float sigma)
+    {
+        int radius = (int)MathF.Ceiling(sigma * 3f);
+        if (radius <= 0)
+        {
+            return;
+        }
+        float[] kernel = new float[(2 * radius) + 1];
+        float sum = 0;
+        for (int i = -radius; i <= radius; i++)
+        {
+            kernel[i + radius] = MathF.Exp(-(i * i) / (2f * sigma * sigma));
+            sum += kernel[i + radius];
+        }
+        for (int i = 0; i < kernel.Length; i++)
+        {
+            kernel[i] /= sum;
+        }
+        float[] line = new float[Math.Max(width, height)];
+        for (int y = 0; y < height; y++)
+        {
+            Span<float> row = plane.AsSpan(y * width, width);
+            row.CopyTo(line);
+            for (int x = 0; x < width; x++)
+            {
+                float acc = 0;
+                for (int k = -radius; k <= radius; k++)
+                {
+                    int sx = x + k;
+                    if ((uint)sx < (uint)width)
+                    {
+                        acc += line[sx] * kernel[k + radius];
+                    }
+                }
+                row[x] = acc;
+            }
+        }
+        for (int x = 0; x < width; x++)
+        {
+            for (int y = 0; y < height; y++)
+            {
+                line[y] = plane[(y * width) + x];
+            }
+            for (int y = 0; y < height; y++)
+            {
+                float acc = 0;
+                for (int k = -radius; k <= radius; k++)
+                {
+                    int sy = y + k;
+                    if ((uint)sy < (uint)height)
+                    {
+                        acc += line[sy] * kernel[k + radius];
+                    }
+                }
+                plane[(y * width) + x] = acc;
+            }
+        }
     }
 
     public Pixels Ascent(FontId fontId, Pixels fontSize) => Metrics(fontId).AscentFor(fontSize);
@@ -111,6 +221,10 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             return layout;
         }
         layout = text.Contains('\t') ? LayoutLineWithTabs(text, fontSize, runs) : Platform.LayoutLine(text, fontSize, runs);
+        if (HasLetterSpacing(runs))
+        {
+            layout = ApplyLetterSpacing(layout, runs);
+        }
         cache.CurrentFrame.Add(key, layout);
         cache.CurrentLineKeys.Add(key);
         return layout;
@@ -161,6 +275,70 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             Start = spaced.Start,
             ParagraphDirection = spaced.ParagraphDirection,
         };
+    }
+
+    private static bool HasLetterSpacing(ReadOnlySpan<FontRun> runs)
+    {
+        foreach (FontRun run in runs)
+        {
+            if (run.LetterSpacing != Pixels.Zero)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Port-only CSS <c>letter-spacing</c>: every cluster is followed by its run's spacing (the last one too, as
+    /// Chromium does), so glyphs after it move right in visual order and the line widens.
+    /// </summary>
+    private static LineLayout ApplyLetterSpacing(LineLayout layout, ReadOnlySpan<FontRun> runs)
+    {
+        int lineStart = layout.Start;
+        var runsOut = new ShapedRun[layout.Runs.Length];
+        float shift = 0;
+        for (int r = 0; r < layout.Runs.Length; r++)
+        {
+            ShapedRun run = layout.Runs[r];
+            var glyphs = new ShapedGlyph[run.Glyphs.Length];
+            for (int g = 0; g < glyphs.Length; g++)
+            {
+                ShapedGlyph glyph = run.Glyphs[g];
+                glyphs[g] = glyph with { Position = glyph.Position with { X = new Pixels(glyph.Position.X.Value + shift) } };
+                bool clusterEnds = g + 1 >= run.Glyphs.Length || run.Glyphs[g + 1].Index != glyph.Index;
+                if (clusterEnds)
+                {
+                    shift += SpacingAt(runs, glyph.Index - lineStart).Value;
+                }
+            }
+            runsOut[r] = new ShapedRun(run.FontId, glyphs, run.Direction, run.BidiLevel);
+        }
+        return new LineLayout
+        {
+            FontSize = layout.FontSize,
+            Width = new Pixels(layout.Width.Value + shift),
+            Ascent = layout.Ascent,
+            Descent = layout.Descent,
+            Runs = runsOut,
+            Length = layout.Length,
+            Start = layout.Start,
+            ParagraphDirection = layout.ParagraphDirection,
+        };
+    }
+
+    private static Pixels SpacingAt(ReadOnlySpan<FontRun> runs, int index)
+    {
+        int offset = 0;
+        foreach (FontRun run in runs)
+        {
+            offset += run.Length;
+            if (index < offset)
+            {
+                return run.LetterSpacing;
+            }
+        }
+        return runs.IsEmpty ? Pixels.Zero : runs[^1].LetterSpacing;
     }
 
     private static float NextGlyphX(LineLayout layout, int run, int glyph)
@@ -277,6 +455,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         {
             hasher.Add(run.Length);
             hasher.Add(run.FontId.Value);
+            hasher.Add(run.LetterSpacing.Value);
         }
         return hasher.Finish();
     }
@@ -394,15 +573,15 @@ public sealed class TextSystem(IPlatformTextSystem platform)
                 continue;
             }
             FontId fontId = ResolveFont(run.Font);
-            if (fontRuns.Count > 0 && fontRuns[^1].FontId == fontId)
+            if (fontRuns.Count > 0 && fontRuns[^1].FontId == fontId && fontRuns[^1].LetterSpacing == run.LetterSpacing)
             {
                 fontRuns[^1] = fontRuns[^1] with { Length = fontRuns[^1].Length + (e - s) };
             }
             else
             {
-                fontRuns.Add(new FontRun(e - s, fontId));
+                fontRuns.Add(new FontRun(e - s, fontId, run.LetterSpacing));
             }
-            decorationRuns.Add(new DecorationRun(e - s, run.Color, run.BackgroundColor, run.Underline, run.Strikethrough));
+            decorationRuns.Add(new DecorationRun(e - s, run.Color, run.BackgroundColor, run.Underline, run.Strikethrough, run.Shadows is { Length: > 0 } ? run.Shadows : null));
         }
         if (fontRuns.Count == 0)
         {
@@ -496,4 +675,5 @@ public sealed class TextSystem(IPlatformTextSystem platform)
 }
 
 /// <summary>Decoration (color, background, underline) for a span of a shaped line.</summary>
-public readonly record struct DecorationRun(int Length, Hsla Color, Hsla? BackgroundColor, UnderlineStyle? Underline, StrikethroughStyle? Strikethrough);
+/// <param name="Shadows">Port-only: the run's CSS text shadows, or null.</param>
+public readonly record struct DecorationRun(int Length, Hsla Color, Hsla? BackgroundColor, UnderlineStyle? Underline, StrikethroughStyle? Strikethrough, TextShadow[]? Shadows = null);

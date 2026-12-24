@@ -209,6 +209,10 @@ public static partial class StyledExtensions
     public static T Italic<T>(this T s) where T : IStyled { s.Style.TextMut.FontStyle = FontStyle.Italic; return s; }
     public static T NotItalic<T>(this T s) where T : IStyled { s.Style.TextMut.FontStyle = FontStyle.Normal; return s; }
     public static T LineHeight<T>(this T s, DefiniteLength height) where T : IStyled { s.Style.TextMut.LineHeight = height; return s; }
+    /// <summary>Port-only: CSS <c>text-shadow</c>s for this subtree's text (the first on top; none clears inherited ones).</summary>
+    public static T TextShadow<T>(this T s, params TextShadow[] shadows) where T : IStyled { s.Style.TextMut.TextShadows = shadows; return s; }
+    /// <summary>Port-only: CSS <c>letter-spacing</c> for this subtree's text.</summary>
+    public static T LetterSpacing<T>(this T s, Pixels spacing) where T : IStyled { s.Style.TextMut.LetterSpacing = spacing; return s; }
     /// <summary>Port-only: how line heights become pixels (<see cref="Gpui.LineHeightRounding"/>), inherited like other text styles.</summary>
     public static T LineHeightRounding<T>(this T s, LineHeightRounding rounding) where T : IStyled { s.Style.TextMut.LineHeightRounding = rounding; return s; }
     /// <summary>Port-only: CSS-like fractional line heights for this subtree (<see cref="Gpui.LineHeightRounding.Fractional"/>).</summary>

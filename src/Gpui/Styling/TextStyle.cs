@@ -47,6 +47,10 @@ public sealed record TextStyle
     public LineHeightRounding LineHeightRounding { get; init; } = LineHeightRounding.Snapped;
     public FontWeight FontWeight { get; init; } = FontWeight.Normal;
     public FontStyle FontStyle { get; init; } = FontStyle.Normal;
+    /// <summary>Port-only: extra space after every cluster (CSS <c>letter-spacing</c>); measurement and carets include it.</summary>
+    public Pixels LetterSpacing { get; init; }
+    /// <summary>Port-only: CSS <c>text-shadow</c>s (the first on top), painted under the glyphs.</summary>
+    public TextShadow[]? TextShadows { get; init; }
     public Hsla? BackgroundColor { get; init; }
     public UnderlineStyle? Underline { get; init; }
     public StrikethroughStyle? Strikethrough { get; init; }
@@ -65,7 +69,7 @@ public sealed record TextStyle
         LineHeightRounding.Fractional => LineHeight.ToPixels(FontSize, remSize),
     };
 
-    public TextRun ToRun(int length) => new(length, Font, Color, BackgroundColor, Underline, Strikethrough);
+    public TextRun ToRun(int length) => new(length, Font, Color, BackgroundColor, Underline, Strikethrough, LetterSpacing, TextShadows);
 
     public TextStyle Refined(TextStyleRefinement? refinement)
     {
@@ -84,6 +88,8 @@ public sealed record TextStyle
             LineHeightRounding = refinement.LineHeightRounding ?? LineHeightRounding,
             FontWeight = refinement.FontWeight ?? FontWeight,
             FontStyle = refinement.FontStyle ?? FontStyle,
+            LetterSpacing = refinement.LetterSpacing ?? LetterSpacing,
+            TextShadows = refinement.TextShadows ?? TextShadows,
             BackgroundColor = refinement.BackgroundColor ?? BackgroundColor,
             Underline = refinement.Underline ?? Underline,
             Strikethrough = refinement.Strikethrough ?? Strikethrough,
@@ -107,6 +113,10 @@ public sealed class TextStyleRefinement
     public LineHeightRounding? LineHeightRounding;
     public FontWeight? FontWeight;
     public FontStyle? FontStyle;
+    /// <summary>Port-only: CSS <c>letter-spacing</c>.</summary>
+    public Pixels? LetterSpacing;
+    /// <summary>Port-only: CSS <c>text-shadow</c>s (an empty array clears inherited ones).</summary>
+    public TextShadow[]? TextShadows;
     public Hsla? BackgroundColor;
     public UnderlineStyle? Underline;
     public StrikethroughStyle? Strikethrough;
@@ -117,7 +127,7 @@ public sealed class TextStyleRefinement
 
     public bool IsEmpty =>
         Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontSize is null
-        && LineHeight is null && LineHeightRounding is null && FontWeight is null && FontStyle is null && BackgroundColor is null && Underline is null
+        && LineHeight is null && LineHeightRounding is null && FontWeight is null && FontStyle is null && LetterSpacing is null && TextShadows is null && BackgroundColor is null && Underline is null
         && Strikethrough is null && WhiteSpace is null && TextOverflow is null && TextAlign is null && LineClamp is null;
 
     /// <summary>Applies <paramref name="other"/>'s set fields on top of this one.</summary>
@@ -132,6 +142,8 @@ public sealed class TextStyleRefinement
         LineHeightRounding = other.LineHeightRounding ?? LineHeightRounding;
         FontWeight = other.FontWeight ?? FontWeight;
         FontStyle = other.FontStyle ?? FontStyle;
+        LetterSpacing = other.LetterSpacing ?? LetterSpacing;
+        TextShadows = other.TextShadows ?? TextShadows;
         BackgroundColor = other.BackgroundColor ?? BackgroundColor;
         Underline = other.Underline ?? Underline;
         Strikethrough = other.Strikethrough ?? Strikethrough;
@@ -145,7 +157,12 @@ public sealed class TextStyleRefinement
 }
 
 /// <summary>A run of text sharing one font and decoration; <see cref="Length"/> is in UTF-16 code units.</summary>
-public readonly record struct TextRun(int Length, Font Font, Hsla Color, Hsla? BackgroundColor, UnderlineStyle? Underline, StrikethroughStyle? Strikethrough);
+/// <param name="LetterSpacing">Port-only: extra space after every cluster (CSS <c>letter-spacing</c>); zero in Rust GPUI.</param>
+/// <param name="Shadows">Port-only: CSS <c>text-shadow</c>s, the first painted on top; null in Rust GPUI.</param>
+public readonly record struct TextRun(int Length, Font Font, Hsla Color, Hsla? BackgroundColor, UnderlineStyle? Underline, StrikethroughStyle? Strikethrough, Pixels LetterSpacing = default, TextShadow[]? Shadows = null);
+
+/// <summary>Port-only: a CSS <c>text-shadow</c>: the glyphs again, offset, in one color, blurred by a Gaussian of σ = blur / 2.</summary>
+public readonly record struct TextShadow(Hsla Color, Point<Pixels> Offset, Pixels BlurRadius = default);
 
 /// <summary>A highlight overlay for a text range (syntax highlighting, search results).</summary>
 public readonly record struct HighlightStyle(Hsla? Color = null, FontWeight? FontWeight = null, FontStyle? FontStyle = null, Hsla? BackgroundColor = null, UnderlineStyle? Underline = null, StrikethroughStyle? Strikethrough = null, float? FadeOut = null)

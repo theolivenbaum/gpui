@@ -184,6 +184,15 @@ default output stays Rust GPUI's.
   `Opacity` fades a stop table without allocating (`GradientOpacity`). Software renders from pooled stop colors;
   Vulkan adds storage binding 8 (`gradient_stops`, two vec4 per stop) and `extra.yz` on quads and paths
   (`GradientStopTests`, Vulkan `StopTableGradients`). Not done: repeating gradients, conic gradients, explicit radial sizes.
+- ✅ Letter-spacing: `TextStyle.LetterSpacing` (`.LetterSpacing(Px(n))`), carried by `TextRun.LetterSpacing` and
+  `FontRun.LetterSpacing` (runs with different spacing don't merge; part of the line cache key). `TextSystem.LayoutLine`
+  adds it after every cluster, the last included (Chromium), so widths, wrapping, `XForIndex` and `ClosestIndexForX`
+  include it (`LetterSpacingTests`). Platform shapers are untouched.
+- ✅ Text shadows: `TextShadow(Color, Offset, BlurRadius)`, `TextStyle.TextShadows` (`.TextShadow(...)`), carried by
+  `TextRun.Shadows`/`DecorationRun.Shadows`. A `TextPaintPass.Shadow` layer between run backgrounds and glyphs paints
+  each shadow layer over the whole line (last first) with `Window.PaintGlyphShadow`: grayscale glyph masks keyed by
+  `RenderGlyphParams.BlurRadius` (device px), rasterized sharp then blurred by `TextSystem.RasterizeGlyph` (separable
+  Gaussian, σ = radius / 2, padded 3σ). Emoji and decorations cast no shadow (`TextShadowTests`).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)

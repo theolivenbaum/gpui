@@ -992,6 +992,35 @@ public sealed partial class Window : IDisposable
         Scene.Insert(sprite);
     }
 
+    /// <summary>
+    /// Port-only: paints a glyph's CSS text shadow: the grayscale glyph at <paramref name="origin"/> (already offset),
+    /// in <paramref name="color"/>, blurred by <paramref name="blurRadius"/> (σ = radius / 2).
+    /// </summary>
+    public void PaintGlyphShadow(Point<Pixels> origin, FontId fontId, GlyphId glyphId, Pixels fontSize, Hsla color, Pixels blurRadius)
+    {
+        float s = ScaleFactor;
+        float qx = RoundHalfTowardZero(origin.X.Value * s * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
+        float qy = RoundHalfTowardZero(origin.Y.Value * s * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
+        byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
+        byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
+        byte blur = (byte)Math.Clamp((int)MathF.Round(MathF.Max(blurRadius.Value, 0) * s), 0, 255);
+        var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: false, BlurRadius: blur);
+        ref readonly GlyphCacheEntry entry = ref ResolveGlyph(glyph);
+        if (!entry.HasTile)
+        {
+            return;
+        }
+        MonochromeSprite sprite = default;
+        sprite.Tile = entry.Tile;
+        sprite.Bounds = new Bounds<ScaledPixels>(
+            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
+        sprite.ContentMask = ScaledContentMask();
+        sprite.Color = color.Opacity(ElementOpacity);
+        sprite.Transformation = TransformationMatrix.Unit;
+        Scene.Insert(sprite);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void PaintSubpixelGlyph(in GlyphCacheEntry entry, float qx, float qy, Hsla color)
     {
@@ -1139,7 +1168,7 @@ public sealed partial class Window : IDisposable
     private Func<AtlasKey, RasterizedTile?> CreateGlyphRasterizer()
     {
         TextSystem textSystem = _app.TextSystemCore;
-        return key => textSystem.Platform.RasterizeGlyph(key.Glyph, textSystem.GlyphRasterBounds(key.Glyph));
+        return key => textSystem.RasterizeGlyph(key.Glyph);
     }
 
     private static float RoundHalfTowardZero(float value) => value >= 0 ? MathF.Ceiling(value - 0.5f) : MathF.Floor(value + 0.5f);

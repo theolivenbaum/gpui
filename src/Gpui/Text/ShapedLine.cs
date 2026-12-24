@@ -348,6 +348,9 @@ internal enum TextPaintPass : byte
     /// <summary>Run backgrounds.</summary>
     Background,
 
+    /// <summary>Port-only: CSS text shadows (glyphs only), between backgrounds and glyphs.</summary>
+    Shadow,
+
     /// <summary>Glyphs, underlines and strikethroughs.</summary>
     Foreground,
 }
@@ -356,6 +359,8 @@ internal static class TextPainter
 {
     private static readonly TextPaintPass[] s_foregroundOnly = [TextPaintPass.Foreground];
     private static readonly TextPaintPass[] s_bothPasses = [TextPaintPass.Background, TextPaintPass.Foreground];
+    private static readonly TextPaintPass[] s_shadowPasses = [TextPaintPass.Shadow, TextPaintPass.Foreground];
+    private static readonly TextPaintPass[] s_allPasses = [TextPaintPass.Background, TextPaintPass.Shadow, TextPaintPass.Foreground];
 
     /// <summary>
     /// The passes a line needs: Rust skips the background pass (and its layer) without run
@@ -363,14 +368,19 @@ internal static class TextPainter
     /// </summary>
     internal static TextPaintPass[] Passes(DecorationRun[] decorations)
     {
+        bool background = false, shadow = false;
         foreach (DecorationRun run in decorations)
         {
-            if (run.BackgroundColor is not null)
-            {
-                return s_bothPasses;
-            }
+            background |= run.BackgroundColor is not null;
+            shadow |= run.Shadows is not null;
         }
-        return s_foregroundOnly;
+        return (background, shadow) switch
+        {
+            (false, false) => s_foregroundOnly,
+            (true, false) => s_bothPasses,
+            (false, true) => s_shadowPasses,
+            (true, true) => s_allPasses,
+        };
     }
 
     /// <summary>Finds the decoration run of a UTF-16 offset; glyphs may come in any order.</summary>
@@ -570,6 +580,12 @@ internal static class TextPainter
         Pixels padding = (lineHeight - layout.Ascent - layout.Descent) / 2f;
         Pixels baseline = origin.Y + padding + layout.Ascent;
 
+        if (pass == TextPaintPass.Shadow)
+        {
+            PaintShadows(window, layout, decorations, origin, baseline, start, end);
+            return;
+        }
+
         // Backgrounds, or underlines and strikethroughs, per visual span of a decoration run.
         var painter = new DecorationPainter(window, decorations, origin, lineHeight, baseline, layout, pass);
         ForEachDecorationSpan(layout, decorations, start, end, ref painter);
@@ -597,6 +613,41 @@ internal static class TextPainter
                 {
                     int d = cursor.IndexFor(glyph.Index);
                     window.PaintGlyph(glyphOrigin, run.FontId, glyph.Id, layout.FontSize, d >= 0 ? decorations[d].Color : Hsla.Black);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Port-only: CSS text shadows, one layer at a time over the whole range, the last shadow first so the first ends
+    /// up on top.
+    /// </summary>
+    private static void PaintShadows(Window window, LineLayout layout, DecorationRun[] decorations, Point<Pixels> origin, Pixels baseline, int start, int end)
+    {
+        int layers = 0;
+        foreach (DecorationRun run in decorations)
+        {
+            layers = Math.Max(layers, run.Shadows?.Length ?? 0);
+        }
+        for (int layer = layers - 1; layer >= 0; layer--)
+        {
+            var cursor = new DecorationCursor(decorations);
+            foreach (ShapedRun run in layout.Runs)
+            {
+                foreach (ShapedGlyph glyph in run.Glyphs)
+                {
+                    if (glyph.Index < start || glyph.Index >= end || glyph.IsEmoji)
+                    {
+                        continue;
+                    }
+                    int d = cursor.IndexFor(glyph.Index);
+                    if (d < 0 || decorations[d].Shadows is not { } shadows || layer >= shadows.Length)
+                    {
+                        continue;
+                    }
+                    TextShadow shadow = shadows[layer];
+                    var glyphOrigin = new Point<Pixels>(origin.X + glyph.Position.X + shadow.Offset.X, baseline + glyph.Position.Y + shadow.Offset.Y);
+                    window.PaintGlyphShadow(glyphOrigin, run.FontId, glyph.Id, layout.FontSize, shadow.Color, shadow.BlurRadius);
                 }
             }
         }

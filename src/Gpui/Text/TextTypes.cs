@@ -37,10 +37,13 @@ public readonly record struct RenderGlyphParams(
     float ScaleFactor,
     bool IsEmoji,
     bool SubpixelRendering = false,
-    byte Dilation = 0)
+    byte Dilation = 0,
+    byte BlurRadius = 0)
 {
+    // BlurRadius (port-only, text shadows): the CSS blur radius in device pixels; the mask is blurred with σ = radius / 2.
     private ulong PackedFlags =>
-        SubpixelVariantX | ((ulong)SubpixelVariantY << 8) | ((ulong)Dilation << 16) | (IsEmoji ? 1UL << 24 : 0) | (SubpixelRendering ? 1UL << 25 : 0);
+        SubpixelVariantX | ((ulong)SubpixelVariantY << 8) | ((ulong)Dilation << 16) | (IsEmoji ? 1UL << 24 : 0) | (SubpixelRendering ? 1UL << 25 : 0)
+        | ((ulong)BlurRadius << 26);
 
     public bool Equals(RenderGlyphParams other) =>
         FontId.Value == other.FontId.Value
@@ -59,7 +62,8 @@ public readonly record struct RenderGlyphParams(
 }
 
 /// <summary>A run of text in one font; <see cref="Length"/> is in UTF-16 code units.</summary>
-public readonly record struct FontRun(int Length, FontId FontId);
+/// <param name="LetterSpacing">Port-only: extra space after each cluster, applied by <see cref="TextSystem"/> after shaping (platform shapers ignore it).</param>
+public readonly record struct FontRun(int Length, FontId FontId, Pixels LetterSpacing = default);
 
 /// <summary>A positioned glyph. <see cref="Index"/> is the UTF-16 offset of its cluster.</summary>
 public readonly record struct ShapedGlyph(GlyphId Id, Point<Pixels> Position, int Index, bool IsEmoji);
