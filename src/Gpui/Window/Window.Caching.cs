@@ -50,7 +50,8 @@ internal readonly record struct ViewCacheKey(
     ContentMask<Pixels> ContentMask,
     TextStyle TextStyle,
     Pixels RemSize,
-    float ScaleFactor);
+    float ScaleFactor,
+    TransformationMatrix PaintTransform = default);
 
 /// <summary>A cached view's recorded output: the ranges it wrote last frame and the key they were drawn with.</summary>
 internal sealed class CachedViewState

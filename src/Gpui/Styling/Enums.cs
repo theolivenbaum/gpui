@@ -158,3 +158,36 @@ public readonly record struct UnderlineStyle(Pixels Thickness, Hsla? Color, bool
 public readonly record struct StrikethroughStyle(Pixels Thickness, Hsla? Color);
 
 public readonly record struct BoxShadow(Hsla Color, Point<Pixels> Offset, Pixels BlurRadius, Pixels SpreadRadius, bool Inset = false);
+
+/// <summary>
+/// Port-only: a CSS-like paint transform of an element and its subtree: <c>translate(Translation) rotate(Rotation)
+/// scale(ScaleX, ScaleY)</c> about the transform origin (fractions of the element's bounds; the center by default).
+/// Layout and hit testing are unaffected; see <see cref="Window.PushPaintTransform"/> for the limits.
+/// </summary>
+public readonly record struct ElementTransform(Radians Rotation, float ScaleX, float ScaleY, Point<Pixels> Translation, float OriginX, float OriginY)
+{
+    /// <summary>No transform, about the center.</summary>
+    public static ElementTransform Identity => new(default, 1, 1, default, 0.5f, 0.5f);
+
+    public ElementTransform()
+        : this(default, 1, 1, default, 0.5f, 0.5f)
+    {
+    }
+
+    public bool IsIdentity => Rotation.Value == 0 && ScaleX == 1 && ScaleY == 1 && Translation == default;
+
+    /// <summary>The logical-pixel matrix this transform applies to an element painted in <paramref name="bounds"/>.</summary>
+    public TransformationMatrix ToMatrix(Bounds<Pixels> bounds)
+    {
+        if (IsIdentity)
+        {
+            return TransformationMatrix.Unit;
+        }
+        float ox = bounds.Origin.X.Value + (bounds.Size.Width.Value * OriginX);
+        float oy = bounds.Origin.Y.Value + (bounds.Size.Height.Value * OriginY);
+        return TransformationMatrix.Translation(ox + Translation.X.Value, oy + Translation.Y.Value)
+            .Compose(TransformationMatrix.Rotation(Rotation))
+            .Compose(TransformationMatrix.Scaling(ScaleX, ScaleY))
+            .Compose(TransformationMatrix.Translation(-ox, -oy));
+    }
+}

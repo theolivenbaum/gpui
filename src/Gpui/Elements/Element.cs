@@ -478,7 +478,7 @@ internal sealed class ViewElement : Element
                 return;
             }
             GlobalElementId globalId = id!.Value;
-            var key = new ViewCacheKey(bounds, window.ContentMask, window.TextStyle(), window.RemSize, window.ScaleFactor);
+            var key = new ViewCacheKey(bounds, window.ContentMask, window.TextStyle(), window.RemSize, window.ScaleFactor, window.PaintTransform);
             CachedViewState? state = window.GetElementState<CachedViewState>(globalId);
             ulong previousDraw = window.DrawGeneration - 1;
             if (state is not null

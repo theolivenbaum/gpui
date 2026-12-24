@@ -117,7 +117,7 @@ public sealed partial class Window
             int h = Math.Clamp((int)MathF.Round(hRatio * th), 1, maxY - y);
             subTile = tile with { Bounds = new Bounds<DevicePixels>(new Point<DevicePixels>(x, y), new Size<DevicePixels>(w, h)) };
         }
-        Scene.Insert(new PolychromeSprite
+        InsertPolychromeSprite(new PolychromeSprite
         {
             Tile = subTile,
             Grayscale = grayscale,
@@ -255,7 +255,7 @@ public sealed partial class Window
         var final = new Bounds<ScaledPixels>(
             new(new(RoundHalfTowardZero(centered.Origin.X.Value)), new(RoundHalfTowardZero(centered.Origin.Y.Value))),
             new(new(MathF.Ceiling(centered.Size.Width.Value)), new(MathF.Ceiling(centered.Size.Height.Value))));
-        Scene.Insert(new MonochromeSprite
+        InsertMonochromeSprite(new MonochromeSprite
         {
             Tile = t,
             Bounds = final,

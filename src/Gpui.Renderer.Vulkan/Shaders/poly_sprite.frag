@@ -9,8 +9,9 @@ layout(location = 0) out vec4 out_color;
 
 void main() {
     PolySprite sprite = poly_sprites[v_instance];
-    vec2 p = gl_FragCoord.xy;
-    vec2 pixel = floor(p);
+    bool transformed = sprite.params.w != 0.0;
+    vec2 p = transformed ? rigid_inverse(sprite.transform, gl_FragCoord.xy) : gl_FragCoord.xy;
+    vec2 pixel = floor(gl_FragCoord.xy);
     // Bilinear sampling at the pixel center, clamped to the tile's outermost texel centers (the
     // original's linear sampler in `fs_poly_sprite`), with the software renderer's math.
     ivec2 tile_size = ivec2(sprite.tile.zw);
@@ -28,7 +29,7 @@ void main() {
     vec4 bottom = c01 + (c11 - c01) * w.x;
     uvec4 src = uvec4(clamp(round(top + (bottom - top) * w.y), 0.0, 255.0));
     float factor = sprite.params.x * mask_coverage(sprite.clip, pixel);
-    if (sprite.params.z != 0.0) {
+    if (sprite.params.z != 0.0 || transformed) {
         factor *= saturate(0.5 - quad_sdf(p, sprite.bounds, sprite.radii));
     }
     if (sprite.params.y != 0.0) {

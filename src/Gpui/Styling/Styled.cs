@@ -168,6 +168,18 @@ public static partial class StyledExtensions
     public static T BorderDashed<T>(this T s) where T : IStyled { s.Style.BorderStyle = Gpui.BorderStyle.Dashed; return s; }
     public static T BorderSolid<T>(this T s) where T : IStyled { s.Style.BorderStyle = Gpui.BorderStyle.Solid; return s; }
     public static T Opacity<T>(this T s, float opacity) where T : IStyled { s.Style.Opacity = opacity; return s; }
+    /// <summary>Port-only: paints this element and its subtree transformed (CSS <c>transform</c>); layout and hit testing are unaffected.</summary>
+    public static T Transform<T>(this T s, ElementTransform transform) where T : IStyled { s.Style.Transform = transform; return s; }
+    /// <summary>Port-only: rotates the painted element about its transform origin (CSS <c>rotate</c>), clockwise on screen.</summary>
+    public static T Rotate<T>(this T s, Radians angle) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { Rotation = angle }; return s; }
+    /// <summary>Port-only: scales the painted element about its transform origin (CSS <c>scale</c>).</summary>
+    public static T Scale<T>(this T s, float scale) where T : IStyled => s.Scale(scale, scale);
+    /// <summary>Port-only: scales the painted element about its transform origin per axis (CSS <c>scale(x, y)</c>).</summary>
+    public static T Scale<T>(this T s, float scaleX, float scaleY) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { ScaleX = scaleX, ScaleY = scaleY }; return s; }
+    /// <summary>Port-only: moves the painted element (CSS <c>translate</c>) without moving its layout box.</summary>
+    public static T Translate<T>(this T s, Point<Pixels> offset) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { Translation = offset }; return s; }
+    /// <summary>Port-only: the transform origin, as fractions of the element's bounds (CSS <c>transform-origin</c>; the center by default).</summary>
+    public static T TransformOrigin<T>(this T s, float x, float y) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { OriginX = x, OriginY = y }; return s; }
     public static T Cursor<T>(this T s, CursorStyle cursor) where T : IStyled { s.Style.MouseCursor = cursor; return s; }
     public static T CursorDefault<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.Arrow);
     public static T CursorPointer<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.PointingHand);

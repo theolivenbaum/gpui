@@ -178,7 +178,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
     /// </summary>
     internal static bool IsOpaqueRectangle(in GpuQuad quad, uint width, uint height)
     {
-        if (quad.Flags.X != 0 || quad.Color0.W < 1 || quad.CornerRadii != Vector4.Zero || quad.BorderWidths != Vector4.Zero)
+        if (quad.Flags.X != 0 || quad.Extra.W != 0 || quad.Color0.W < 1 || quad.CornerRadii != Vector4.Zero || quad.BorderWidths != Vector4.Zero)
         {
             return false;
         }

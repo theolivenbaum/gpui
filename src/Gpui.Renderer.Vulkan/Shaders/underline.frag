@@ -7,7 +7,8 @@ layout(location = 0) out vec4 out_color;
 
 void main() {
     Underline underline = underlines[v_instance];
-    vec2 p = gl_FragCoord.xy;
+    bool transformed = underline.params.w != 0.0;
+    vec2 p = transformed ? rigid_inverse(underline.transform, gl_FragCoord.xy) : gl_FragCoord.xy;
     float thickness = underline.params.x;
     float alpha = 1.0;
     if (underline.params.y != 0.0) {
@@ -25,6 +26,9 @@ void main() {
         float half_thickness = thickness * 0.5;
         alpha = saturate(0.5 - max(-(distance + half_thickness), distance - half_thickness));
     }
-    alpha *= mask_coverage(underline.clip, floor(p));
+    if (transformed) {
+        alpha *= saturate(0.5 - quad_sdf(p, underline.bounds, vec4(0.0)));
+    }
+    alpha *= mask_coverage(underline.clip, floor(gl_FragCoord.xy));
     out_color = premultiplied(underline.color, alpha);
 }

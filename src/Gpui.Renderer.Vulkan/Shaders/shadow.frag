@@ -22,7 +22,7 @@ float pick_corner(vec2 center_to_point, vec4 v) {
 
 void main() {
     Shadow shadow = shadows[v_instance];
-    vec2 p = gl_FragCoord.xy;
+    vec2 p = shadow.params.z != 0.0 ? rigid_inverse(shadow.transform, gl_FragCoord.xy) : gl_FragCoord.xy;
     float blur = shadow.params.x;
     vec2 shape_size = shadow.shape_bounds.zw;
     vec2 center = shadow.shape_bounds.xy + shape_size / 2.0;
@@ -63,6 +63,6 @@ void main() {
     if (shadow.params.y != 0.0) {
         alpha = (1.0 - alpha) * saturate(0.5 - quad_sdf(p, shadow.bounds, shadow.radii));
     }
-    alpha *= mask_coverage(shadow.clip, floor(p));
+    alpha *= mask_coverage(shadow.clip, floor(gl_FragCoord.xy));
     out_color = premultiplied(shadow.color, alpha);
 }

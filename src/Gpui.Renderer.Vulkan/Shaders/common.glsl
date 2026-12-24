@@ -34,7 +34,8 @@ struct Quad {
     vec4 border_color_right;  // with extra.x == 1, border_color is the top side's
     vec4 border_color_bottom;
     vec4 border_color_left;
-    uvec4 extra;        // per-side border colors (0/1), first gradient stop, gradient stop count, unused
+    uvec4 extra;        // per-side border colors (0/1), first gradient stop, gradient stop count, transformed (0/1)
+    vec4 transform;     // rigid transform: cos, sin, tx, ty (when extra.w == 1)
 };
 
 struct Shadow {
@@ -44,14 +45,16 @@ struct Shadow {
     vec4 shape_bounds;
     vec4 shape_radii;
     vec4 radii;
-    vec4 params;        // blur radius, inset (0/1), unused, unused
+    vec4 params;        // blur radius, inset (0/1), transformed (0/1), unused
+    vec4 transform;     // port-only rigid transform: cos, sin, tx, ty
 };
 
 struct Underline {
     vec4 bounds;
     vec4 clip;
     vec4 color;
-    vec4 params;        // thickness, wavy (0/1), wave thickness, unused
+    vec4 params;        // thickness, wavy (0/1), wave thickness, transformed (0/1)
+    vec4 transform;     // port-only rigid transform: cos, sin, tx, ty
 };
 
 struct MonoSprite {
@@ -68,7 +71,8 @@ struct PolySprite {
     vec4 clip;
     vec4 tile;
     vec4 radii;
-    vec4 params;        // opacity, grayscale (0/1), rounded (0/1), unused
+    vec4 params;        // opacity, grayscale (0/1), rounded (0/1), transformed (0/1)
+    vec4 transform;     // port-only rigid transform: cos, sin, tx, ty
 };
 
 struct Path {
@@ -113,7 +117,7 @@ float quad_depth(uint index) {
 // An opaque rectangle (Rust's is_opaque_rectangle): solid, fully opaque, no corners, no border. Where it covers a
 // pixel fully, quad.frag would write exactly its color, replacing what's below.
 bool is_opaque_rectangle(Quad quad) {
-    return quad.flags.x == 0u && quad.color0.a >= 1.0
+    return quad.flags.x == 0u && quad.extra.w == 0u && quad.color0.a >= 1.0
         && quad.corner_radii == vec4(0.0) && quad.border_widths == vec4(0.0);
 }
 
@@ -133,6 +137,27 @@ vec4 rect_vertex(vec4 rect) {
     return to_device(mix(rect.xy, rect.zw, unit_vertex()));
 }
 #endif
+
+// Port-only rigid transforms (cos, sin, tx, ty): a window point in the primitive's own space, and the window's
+// bounding box of the primitive's bounds.
+vec2 rigid_inverse(vec4 t, vec2 p) {
+    vec2 d = p - t.zw;
+    return vec2(t.x * d.x + t.y * d.y, -t.y * d.x + t.x * d.y);
+}
+
+vec2 rigid_apply(vec4 t, vec2 p) {
+    return vec2(t.x * p.x - t.y * p.y, t.y * p.x + t.x * p.y) + t.zw;
+}
+
+vec4 rigid_bounds(vec4 t, vec4 bounds) {
+    vec2 a = rigid_apply(t, bounds.xy);
+    vec2 b = rigid_apply(t, bounds.xy + vec2(bounds.z, 0.0));
+    vec2 c = rigid_apply(t, bounds.xy + vec2(0.0, bounds.w));
+    vec2 d = rigid_apply(t, bounds.xy + bounds.zw);
+    vec2 lo = min(min(a, b), min(c, d));
+    vec2 hi = max(max(a, b), max(c, d));
+    return vec4(lo, hi - lo);
+}
 
 float saturate(float v) {
     return clamp(v, 0.0, 1.0);

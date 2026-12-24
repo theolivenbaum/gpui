@@ -313,6 +313,7 @@ public sealed partial class Window : IDisposable
         _contentMaskStack.Clear();
         _textStyleStack.Clear();
         _opacityStack.Clear();
+        _paintTransformStack.Clear();
         _groupHitboxes.Clear();
         _prepaintGroups.Clear();
         _imageCacheStack.Clear();
@@ -459,6 +460,8 @@ public sealed partial class Window : IDisposable
         GlobalElementId[] savedIds = [.. _elementIdStack];
         TextStyle[] savedText = [.. _textStyleStack];
         ContentMask<Pixels>[] savedMasks = [.. _contentMaskStack];
+        PaintTransformState[] savedTransforms = [.. _paintTransformStack];
+        _paintTransformStack.Clear();
         _elementIdStack.Clear();
         _elementIdStack.AddRange(idStack);
         _textStyleStack.Clear();
@@ -476,6 +479,8 @@ public sealed partial class Window : IDisposable
             _textStyleStack.AddRange(savedText);
             _contentMaskStack.Clear();
             _contentMaskStack.AddRange(savedMasks);
+            _paintTransformStack.Clear();
+            _paintTransformStack.AddRange(savedTransforms);
         }
     }
 
@@ -792,6 +797,10 @@ public sealed partial class Window : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ContentMask<ScaledPixels> ScaledContentMask()
     {
+        if (_paintTransformStack.Count > 0)
+        {
+            return TransformedContentMask(new ContentMask<ScaledPixels>(SnapBounds(ContentMask.Bounds)));
+        }
         ContentMask<Pixels> mask = ContentMask;
         if (mask != _scaledMaskSource || ScaleFactor != _scaledMaskScale || _scaledMask == default)
         {
@@ -843,7 +852,7 @@ public sealed partial class Window : IDisposable
         bool hasBorder = scaled.HasVisibleBorderColor && scaled.BorderWidths != default;
         if (hasBackground || hasBorder)
         {
-            Scene.Insert(scaled);
+            InsertQuad(scaled);
         }
     }
 
@@ -864,7 +873,7 @@ public sealed partial class Window : IDisposable
                 continue;
             }
             ScaledPixels blur = shadow.BlurRadius.Scale(s);
-            Scene.Insert(new Shadow
+            InsertShadow(new Shadow
             {
                 BlurRadius = blur,
                 Bounds = shape.Dilate(blur * 3f),
@@ -894,7 +903,7 @@ public sealed partial class Window : IDisposable
             var holeRadii = new Corners<Pixels>(
                 Pixels.Max(cornerRadii.TopLeft - spread, 0), Pixels.Max(cornerRadii.TopRight - spread, 0),
                 Pixels.Max(cornerRadii.BottomRight - spread, 0), Pixels.Max(cornerRadii.BottomLeft - spread, 0));
-            Scene.Insert(new Shadow
+            InsertShadow(new Shadow
             {
                 BlurRadius = shadow.BlurRadius.Scale(s),
                 Bounds = element,
@@ -917,7 +926,7 @@ public sealed partial class Window : IDisposable
         float waveThickness = MathF.Max(style.Thickness.Value, 0) * s;
         float stroke = SnapStroke(style.Thickness.Value * s);
         float height = style.Wavy ? waveThickness * 3f : stroke;
-        Scene.Insert(new Underline
+        InsertUnderline(new Underline
         {
             Bounds = new Bounds<ScaledPixels>(
                 new Point<ScaledPixels>(new(RoundHalfTowardZero(origin.X.Value * s)), new(RoundHalfTowardZero(origin.Y.Value * s))),
@@ -935,7 +944,7 @@ public sealed partial class Window : IDisposable
     {
         float s = ScaleFactor;
         float stroke = SnapStroke(style.Thickness.Value * s);
-        Scene.Insert(new Underline
+        InsertUnderline(new Underline
         {
             Bounds = new Bounds<ScaledPixels>(
                 new Point<ScaledPixels>(new(RoundHalfTowardZero(origin.X.Value * s)), new(RoundHalfTowardZero(origin.Y.Value * s))),
@@ -957,6 +966,11 @@ public sealed partial class Window : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void PaintGlyph(Point<Pixels> origin, FontId fontId, GlyphId glyphId, Pixels fontSize, Hsla color)
     {
+        if (_paintTransformStack.Count != 0)
+        {
+            PaintTransformedGlyph(origin, fontId, glyphId, fontSize, color, Pixels.Zero);
+            return;
+        }
         float s = ScaleFactor;
         float gx = origin.X.Value * s;
         float gy = origin.Y.Value * s;
@@ -998,6 +1012,11 @@ public sealed partial class Window : IDisposable
     /// </summary>
     public void PaintGlyphShadow(Point<Pixels> origin, FontId fontId, GlyphId glyphId, Pixels fontSize, Hsla color, Pixels blurRadius)
     {
+        if (_paintTransformStack.Count != 0)
+        {
+            PaintTransformedGlyph(origin, fontId, glyphId, fontSize, color, blurRadius);
+            return;
+        }
         float s = ScaleFactor;
         float qx = RoundHalfTowardZero(origin.X.Value * s * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
         float qy = RoundHalfTowardZero(origin.Y.Value * s * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
@@ -1018,6 +1037,38 @@ public sealed partial class Window : IDisposable
         sprite.ContentMask = ScaledContentMask();
         sprite.Color = color.Opacity(ElementOpacity);
         sprite.Transformation = TransformationMatrix.Unit;
+        Scene.Insert(sprite);
+    }
+
+    /// <summary>
+    /// Port-only: a grayscale glyph (or its shadow) under a paint transform, rasterized at the transform's scale and
+    /// placed through the rest of it.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void PaintTransformedGlyph(Point<Pixels> origin, FontId fontId, GlyphId glyphId, Pixels fontSize, Hsla color, Pixels blurRadius)
+    {
+        float g = GlyphTransformScale;
+        float s = ScaleFactor * g;
+        float qx = RoundHalfTowardZero(origin.X.Value * s * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
+        float qy = RoundHalfTowardZero(origin.Y.Value * s * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
+        byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
+        byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
+        byte blur = (byte)Math.Clamp((int)MathF.Round(MathF.Max(blurRadius.Value, 0) * s), 0, 255);
+        var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: false, BlurRadius: blur);
+        ref readonly GlyphCacheEntry entry = ref ResolveGlyph(glyph);
+        if (!entry.HasTile)
+        {
+            return;
+        }
+        MonochromeSprite sprite = default;
+        sprite.Tile = entry.Tile;
+        sprite.Bounds = new Bounds<ScaledPixels>(
+            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
+        sprite.ContentMask = ScaledContentMask();
+        sprite.Color = color.Opacity(ElementOpacity);
+        // The sprite is in device pixels scaled by g: undo that, then apply the transform.
+        sprite.Transformation = PaintTransform.Compose(TransformationMatrix.Scaling(1 / g, 1 / g));
         Scene.Insert(sprite);
     }
 
@@ -1048,7 +1099,7 @@ public sealed partial class Window : IDisposable
         {
             return;
         }
-        Scene.Insert(new PolychromeSprite
+        InsertPolychromeSprite(new PolychromeSprite
         {
             Tile = t,
             Opacity = ElementOpacity,
@@ -1080,7 +1131,7 @@ public sealed partial class Window : IDisposable
         {
             scaled[i] = System.Numerics.Vector2.Transform(source[i], transform);
         }
-        Scene.InsertPath(scaled, path.ContourEnds.AsReadOnlySpan(), color.Opacity(ElementOpacity), path.FillRule, ScaledContentMask());
+        InsertPath(scaled, path.ContourEnds.AsReadOnlySpan(), color.Opacity(ElementOpacity), path.FillRule, ScaledContentMask());
     }
 
     // Subpixel text (Rust's `can_use_subpixel_rendering`, read once per frame, and the mode resolved per font and size).

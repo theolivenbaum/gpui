@@ -332,9 +332,20 @@ public sealed class Scene
         return !(width <= 0f || height <= 0f);
     }
 
+    /// <summary>Port-only: the bounds of a rigidly transformed primitive, clipped to its mask.</summary>
+    private static bool TryClip(in Bounds<ScaledPixels> bounds, in RigidTransform transform, in ContentMask<ScaledPixels> mask, out Bounds<ScaledPixels> clipped)
+    {
+        if (transform.IsIdentity)
+        {
+            return TryClipUntransformed(bounds, mask, out clipped);
+        }
+        clipped = transform.TransformBounds(bounds).Intersect(mask.Bounds);
+        return !clipped.IsEmpty;
+    }
+
     public void Insert(in Shadow shadow)
     {
-        if (TryClipUntransformed(shadow.Bounds, shadow.ContentMask, out Bounds<ScaledPixels> clipped))
+        if (TryClip(shadow.Bounds, shadow.Transform, shadow.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opShadows, shadow, PaintOperationKind.Shadow);
             InsertPrimitive(shadow, PrimitiveKind.Shadow, clipped, Shadows, _layerShadows);
@@ -343,7 +354,7 @@ public sealed class Scene
 
     public void Insert(in Quad quad)
     {
-        if (TryClipUntransformed(quad.Bounds, quad.ContentMask, out Bounds<ScaledPixels> clipped))
+        if (TryClip(quad.Bounds, quad.Transform, quad.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opQuads, quad, PaintOperationKind.Quad);
             InsertPrimitive(quad, PrimitiveKind.Quad, clipped, Quads, _layerQuads);
@@ -352,7 +363,7 @@ public sealed class Scene
 
     public void Insert(in Underline underline)
     {
-        if (TryClipUntransformed(underline.Bounds, underline.ContentMask, out Bounds<ScaledPixels> clipped))
+        if (TryClip(underline.Bounds, underline.Transform, underline.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opUnderlines, underline, PaintOperationKind.Underline);
             InsertPrimitive(underline, PrimitiveKind.Underline, clipped, Underlines, _layerUnderlines);
@@ -379,7 +390,7 @@ public sealed class Scene
 
     public void Insert(in PolychromeSprite sprite)
     {
-        if (TryClipUntransformed(sprite.Bounds, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
+        if (TryClip(sprite.Bounds, sprite.Transform, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opPolychromeSprites, sprite, PaintOperationKind.PolychromeSprite);
             InsertPrimitive(sprite, PrimitiveKind.PolychromeSprite, clipped, PolychromeSprites, _layerPolychromeSprites);

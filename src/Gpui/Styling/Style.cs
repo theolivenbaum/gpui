@@ -43,6 +43,8 @@ public struct Style
     public TextStyleRefinement? Text;
     public CursorStyle? MouseCursor;
     public float? Opacity;
+    /// <summary>Port-only: the element's paint transform (rotate/scale/translate of it and its subtree).</summary>
+    public ElementTransform? Transform;
     /// <summary>The grid columns of this element, roughly Tailwind's <c>grid-cols-&lt;n&gt;</c>.</summary>
     public GridTemplate? GridCols;
     /// <summary>The grid rows of this element, roughly Tailwind's <c>grid-rows-&lt;n&gt;</c>.</summary>
@@ -182,6 +184,7 @@ public struct Style
         }
         MouseCursor = refinement.MouseCursor ?? MouseCursor;
         Opacity = refinement.Opacity ?? Opacity;
+        Transform = refinement.Transform ?? Transform;
         GridCols = refinement.GridCols ?? GridCols;
         GridRows = refinement.GridRows ?? GridRows;
         GridLocation = refinement.GridLocation ?? GridLocation;
@@ -254,6 +257,8 @@ public sealed class StyleRefinement : IStyled
     public BoxShadow[]? BoxShadow;
     public CursorStyle? MouseCursor;
     public float? Opacity;
+    /// <summary>Port-only: the element's paint transform.</summary>
+    public ElementTransform? Transform;
     public GridTemplate? GridCols;
     public GridTemplate? GridRows;
     public GridLocation? GridLocation;
@@ -326,6 +331,7 @@ public sealed class StyleRefinement : IStyled
         BoxShadow = null;
         MouseCursor = null;
         Opacity = null;
+        Transform = null;
         GridCols = null;
         GridRows = null;
         GridLocation = null;
@@ -393,6 +399,7 @@ public sealed class StyleRefinement : IStyled
         BoxShadow = other.BoxShadow ?? BoxShadow;
         MouseCursor = other.MouseCursor ?? MouseCursor;
         Opacity = other.Opacity ?? Opacity;
+        Transform = other.Transform ?? Transform;
         GridCols = other.GridCols ?? GridCols;
         GridRows = other.GridRows ?? GridRows;
         GridLocation = other.GridLocation ?? GridLocation;

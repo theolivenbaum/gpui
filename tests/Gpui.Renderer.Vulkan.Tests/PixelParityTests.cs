@@ -130,6 +130,25 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         s.InsertPath(path.Vertices.AsReadOnlySpan(), path.ContourEnds.AsReadOnlySpan(), Background.LinearGradient(180, rainbow), FillRule.NonZero, mask);
     });
 
+    // Port-only: primitives inside rotated elements (rigid transforms) shade in their own space.
+    [Fact]
+    public void RigidlyTransformedPrimitives() => _compare.AssertMatches(nameof(RigidlyTransformedPrimitives), 200, 160, (s, atlas) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(200, 160);
+        AtlasTile tile = atlas.GetOrInsertWith(AtlasKey.ForImage(7, 0), _ => Checker(16, 12))!.Value;
+        static RigidTransform About(float angle, float cx, float cy)
+        {
+            // Rotation about (cx, cy) for geometry given around the origin.
+            return new RigidTransform(angle, cx, cy);
+        }
+        s.Insert(new Shadow { Bounds = Rect(-40, -30, 80, 60), ContentMask = mask, Color = Rgba(0x00000088), BlurRadius = new(4), ShapeBounds = Rect(-30, -20, 60, 40), ShapeCornerRadii = Corners<ScaledPixels>.All(new(6)), Transform = About(0.5f, 50, 45) });
+        s.Insert(new Quad { Bounds = Rect(-30, -20, 60, 40), ContentMask = mask, Background = Rgb(0x3366cc), BorderColor = Rgb(0xffcc00), BorderWidths = Edges<ScaledPixels>.All(new(3)), CornerRadii = Corners<ScaledPixels>.All(new(6)), Transform = About(0.5f, 50, 45) });
+        s.Insert(new Quad { Bounds = Rect(-20, -20, 40, 40), ContentMask = mask, Background = Background.LinearGradient(90, [new(Rgb(0xff0000), 0), new(Rgb(0x00ff00), 0.5f), new(Rgb(0x0000ff), 1)]), Transform = About(MathF.PI / 4, 140, 45) });
+        s.Insert(new Underline { Bounds = Rect(-50, -3, 100, 6), ContentMask = mask, Color = Rgb(0xaa0000), Thickness = new(2), WaveThickness = new(2), Wavy = true, Transform = About(-0.3f, 60, 120) });
+        s.Insert(new Underline { Bounds = Rect(-40, -1, 80, 2), ContentMask = mask, Color = Rgb(0x006600), Thickness = new(2), Transform = About(0.2f, 60, 140) });
+        s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(-24, -18, 48, 36), ContentMask = Mask(70, 50, 120, 100), Opacity = 1, CornerRadii = Corners<ScaledPixels>.All(new(5)), Transform = About(1.1f, 150, 125) });
+    }, maxDifferingFraction: 0.01);
+
     [Fact]
     public void DashedBorders() => _compare.AssertMatches(nameof(DashedBorders), 200, 120, (s, _) =>
     {

@@ -401,7 +401,9 @@ internal static class Shaders
         Vector2 straightInner = cornerToPoint + reducedBorder;
         bool beyondInnerStraight = straightInner.X > 0 || straightInner.Y > 0;
         bool withinInnerStraight = straightInner.X < -AntialiasThreshold && straightInner.Y < -AntialiasThreshold;
-        if (withinInnerStraight && !nearRoundedCorner)
+        // GPUI's fast path covers pixels whose centers are inside fully, so edges antialias outward only; a rotated quad
+        // (port-only) antialiases both ways instead.
+        if (withinInnerStraight && !nearRoundedCorner && quad.Transform.IsIdentity)
         {
             return (background, 1f);
         }

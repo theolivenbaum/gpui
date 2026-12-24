@@ -119,16 +119,16 @@ public sealed class SoftwareRenderer
                 switch (batch.Kind)
                 {
                     case PrimitiveKind.Shadow:
-                        visible = Rows(scene.Shadows[i].Bounds, scene.Shadows[i].ContentMask, target, out y0, out y1);
+                        visible = Rows(scene.Shadows[i].Transform.TransformBounds(scene.Shadows[i].Bounds), scene.Shadows[i].ContentMask, target, out y0, out y1);
                         break;
                     case PrimitiveKind.Quad:
-                        visible = Rows(scene.Quads[i].Bounds, scene.Quads[i].ContentMask, target, out y0, out y1);
+                        visible = Rows(scene.Quads[i].Transform.TransformBounds(scene.Quads[i].Bounds), scene.Quads[i].ContentMask, target, out y0, out y1);
                         break;
                     case PrimitiveKind.Path:
                         visible = Rows(scene.Paths[i].Bounds, scene.Paths[i].ContentMask, target, out y0, out y1);
                         break;
                     case PrimitiveKind.Underline:
-                        visible = Rows(scene.Underlines[i].Bounds, scene.Underlines[i].ContentMask, target, out y0, out y1);
+                        visible = Rows(scene.Underlines[i].Transform.TransformBounds(scene.Underlines[i].Bounds), scene.Underlines[i].ContentMask, target, out y0, out y1);
                         break;
                     case PrimitiveKind.MonochromeSprite:
                     {
@@ -143,7 +143,7 @@ public sealed class SoftwareRenderer
                         break;
                     }
                     case PrimitiveKind.PolychromeSprite:
-                        visible = Rows(scene.PolychromeSprites[i].Bounds, scene.PolychromeSprites[i].ContentMask, target, out y0, out y1);
+                        visible = Rows(scene.PolychromeSprites[i].Transform.TransformBounds(scene.PolychromeSprites[i].Bounds), scene.PolychromeSprites[i].ContentMask, target, out y0, out y1);
                         break;
                     default:
                         visible = false;
@@ -518,8 +518,32 @@ public sealed class SoftwareRenderer
         b.Left.Value == MathF.Floor(b.Left.Value) && b.Top.Value == MathF.Floor(b.Top.Value)
         && b.Right.Value == MathF.Floor(b.Right.Value) && b.Bottom.Value == MathF.Floor(b.Bottom.Value);
 
+    /// <summary>Port-only: maps window pixel centers into a rigidly transformed primitive's own space.</summary>
+    private readonly struct InverseRigid
+    {
+        private readonly float _cos, _sin, _tx, _ty;
+
+        public InverseRigid(in RigidTransform t)
+        {
+            (_sin, _cos) = MathF.SinCos(t.Angle);
+            _tx = t.Tx;
+            _ty = t.Ty;
+        }
+
+        public Vector2 Map(float x, float y)
+        {
+            float dx = x - _tx, dy = y - _ty;
+            return new Vector2((_cos * dx) + (_sin * dy), (-_sin * dx) + (_cos * dy));
+        }
+    }
+
     private static void DrawQuad(in Quad quad, Framebuffer target, RowSpan rows)
     {
+        if (!quad.Transform.IsIdentity)
+        {
+            DrawTransformedQuad(quad, target, rows);
+            return;
+        }
         if (!PixelRect(quad.Bounds, quad.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
@@ -557,12 +581,41 @@ public sealed class SoftwareRenderer
         Shaders.Release(prepared);
     }
 
-    private static void DrawShadow(in Shadow shadow, Framebuffer target, RowSpan rows)
+    /// <summary>Port-only: a quad inside a rotated element, shaded in its own space at each pixel center.</summary>
+    private static void DrawTransformedQuad(in Quad quad, Framebuffer target, RowSpan rows)
     {
-        if (!PixelRect(shadow.Bounds, shadow.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
+        if (!PixelRect(quad.Transform.TransformBounds(quad.Bounds), quad.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
+        var inverse = new InverseRigid(quad.Transform);
+        Shaders.PreparedBackground prepared = Shaders.Prepare(quad.Background, quad.Bounds);
+        ColorF borderColor = ColorF.From(quad.BorderColor);
+        Shaders.SideColors? sides = Shaders.SideColors.From(quad.BorderColors);
+        for (int y = y0; y < y1; y++)
+        {
+            Span<uint> row = target.Row(y);
+            for (int x = x0; x < x1; x++)
+            {
+                (ColorF color, float coverage) = Shaders.Quad(quad, prepared, borderColor, sides, inverse.Map(x + 0.5f, y + 0.5f));
+                coverage *= MaskCoverage(quad.ContentMask, x, y);
+                if (coverage > 0f && color.A > 0f)
+                {
+                    row[x] = Blend.Over(color.ToPremultiplied(coverage), row[x]);
+                }
+            }
+        }
+        Shaders.Release(prepared);
+    }
+
+    private static void DrawShadow(in Shadow shadow, Framebuffer target, RowSpan rows)
+    {
+        bool transformed = !shadow.Transform.IsIdentity;
+        if (!PixelRect(transformed ? shadow.Transform.TransformBounds(shadow.Bounds) : shadow.Bounds, shadow.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
+        {
+            return;
+        }
+        var inverse = new InverseRigid(shadow.Transform);
         ColorF color = ColorF.From(shadow.Color);
         var shapeSize = new Vector2(shadow.ShapeBounds.Size.Width.Value, shadow.ShapeBounds.Size.Height.Value);
         Vector2 center = new Vector2(shadow.ShapeBounds.Origin.X.Value, shadow.ShapeBounds.Origin.Y.Value) + (shapeSize / 2f);
@@ -572,7 +625,7 @@ public sealed class SoftwareRenderer
             Span<uint> row = target.Row(y);
             for (int x = x0; x < x1; x++)
             {
-                var p = new Vector2(x + 0.5f, y + 0.5f);
+                Vector2 p = transformed ? inverse.Map(x + 0.5f, y + 0.5f) : new Vector2(x + 0.5f, y + 0.5f);
                 float alpha = shadow.BlurRadius.Value == 0f
                     ? Shaders.Saturate(0.5f - Shaders.QuadSdf(p, shadow.ShapeBounds, shadow.ShapeCornerRadii))
                     : Shaders.BlurredRoundedRect(p - center, prepared);
@@ -591,10 +644,12 @@ public sealed class SoftwareRenderer
 
     private static void DrawUnderline(in Underline underline, Framebuffer target, RowSpan rows)
     {
-        if (!PixelRect(underline.Bounds, underline.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
+        bool transformed = !underline.Transform.IsIdentity;
+        if (!PixelRect(transformed ? underline.Transform.TransformBounds(underline.Bounds) : underline.Bounds, underline.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
         }
+        var inverse = new InverseRigid(underline.Transform);
         ColorF color = ColorF.From(underline.Color);
         float thickness = underline.Thickness.Value;
         for (int y = y0; y < y1; y++)
@@ -609,8 +664,9 @@ public sealed class SoftwareRenderer
                     const float WaveFrequency = 2f, WaveHeightRatio = 0.8f;
                     float waveThickness = underline.WaveThickness.Value;
                     float height = underline.Bounds.Size.Height.Value;
-                    float stx = (x + 0.5f - underline.Bounds.Origin.X.Value) / height;
-                    float sty = ((y + 0.5f - underline.Bounds.Origin.Y.Value) / height) - 0.5f;
+                    Vector2 local = transformed ? inverse.Map(x + 0.5f, y + 0.5f) : new Vector2(x + 0.5f, y + 0.5f);
+                    float stx = (local.X - underline.Bounds.Origin.X.Value) / height;
+                    float sty = ((local.Y - underline.Bounds.Origin.Y.Value) / height) - 0.5f;
                     float frequency = MathF.PI * WaveFrequency * waveThickness / height;
                     float amplitude = waveThickness * WaveHeightRatio / height;
                     float sine = MathF.Sin(stx * frequency) * amplitude;
@@ -622,6 +678,11 @@ public sealed class SoftwareRenderer
                 else
                 {
                     alpha = 1f;
+                }
+                if (transformed)
+                {
+                    // Port-only: a rotated underline's edges are antialiased in its own space.
+                    alpha *= Shaders.Saturate(0.5f - Shaders.QuadSdf(inverse.Map(x + 0.5f, y + 0.5f), underline.Bounds, default));
                 }
                 alpha *= MaskCoverage(underline.ContentMask, x, y);
                 if (alpha > 0)
@@ -904,6 +965,11 @@ public sealed class SoftwareRenderer
         {
             return;
         }
+        if (!sprite.Transform.IsIdentity)
+        {
+            DrawTransformedPolychrome(sprite, texture, pixels, target, rows);
+            return;
+        }
         if (!PixelRect(sprite.Bounds, sprite.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
         {
             return;
@@ -945,6 +1011,53 @@ public sealed class SoftwareRenderer
                     uint l = (((src >> 16) & 0xFF) * 54 + ((src >> 8) & 0xFF) * 183 + (src & 0xFF) * 19) >> 8;
                     src = (a << 24) | (l << 16) | (l << 8) | l;
                 }
+                if (factor < 1f)
+                {
+                    src = Scale(src, factor);
+                }
+                row[x] = Blend.Over(src, row[x]);
+            }
+        }
+    }
+
+    /// <summary>Port-only: an image inside a rotated element, sampled in its own space, its edges antialiased.</summary>
+    private static void DrawTransformedPolychrome(in PolychromeSprite sprite, AtlasTexture texture, uint[] pixels, Framebuffer target, RowSpan rows)
+    {
+        if (!PixelRect(sprite.Transform.TransformBounds(sprite.Bounds), sprite.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
+        {
+            return;
+        }
+        var inverse = new InverseRigid(sprite.Transform);
+        float bw = sprite.Bounds.Size.Width.Value, bh = sprite.Bounds.Size.Height.Value;
+        int tw = sprite.Tile.Bounds.Size.Width.Value, th = sprite.Tile.Bounds.Size.Height.Value;
+        int tx = sprite.Tile.Bounds.Origin.X.Value, ty = sprite.Tile.Bounds.Origin.Y.Value;
+        int stride = texture.Size;
+        float bx = sprite.Bounds.Origin.X.Value, by = sprite.Bounds.Origin.Y.Value;
+        float sx = tw / bw, sy = th / bh;
+        for (int y = y0; y < y1; y++)
+        {
+            Span<uint> row = target.Row(y);
+            for (int x = x0; x < x1; x++)
+            {
+                Vector2 local = inverse.Map(x + 0.5f, y + 0.5f);
+                float edge = Shaders.Saturate(0.5f - Shaders.QuadSdf(local, sprite.Bounds, sprite.CornerRadii));
+                if (edge <= 0f)
+                {
+                    continue;
+                }
+                float fu = Math.Clamp(((local.X - bx) * sx) - 0.5f, 0, tw - 1);
+                float fv = Math.Clamp(((local.Y - by) * sy) - 0.5f, 0, th - 1);
+                int u0 = (int)fu, v0 = (int)fv;
+                int u1 = Math.Min(u0 + 1, tw - 1), v1 = Math.Min(v0 + 1, th - 1);
+                int r0 = ((ty + v0) * stride) + tx, r1 = ((ty + v1) * stride) + tx;
+                uint src = Bilinear(pixels[r0 + u0], pixels[r0 + u1], pixels[r1 + u0], pixels[r1 + u1], fu - u0, fv - v0);
+                if (sprite.Grayscale)
+                {
+                    uint a = src >> 24;
+                    uint l = (((src >> 16) & 0xFF) * 54 + ((src >> 8) & 0xFF) * 183 + (src & 0xFF) * 19) >> 8;
+                    src = (a << 24) | (l << 16) | (l << 8) | l;
+                }
+                float factor = sprite.Opacity * MaskCoverage(sprite.ContentMask, x, y) * edge;
                 if (factor < 1f)
                 {
                     src = Scale(src, factor);

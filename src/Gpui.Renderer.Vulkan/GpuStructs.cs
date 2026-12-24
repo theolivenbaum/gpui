@@ -12,7 +12,7 @@ namespace Gpui.Renderer.Vulkan;
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuQuad
 {
-    public const int Size = 13 * 16;
+    public const int Size = 14 * 16;
     public Vector4 Bounds;
     public Vector4 Clip;
     public Vector4 Color0;
@@ -26,14 +26,16 @@ internal struct GpuQuad
     public Vector4 BorderColorRight;
     public Vector4 BorderColorBottom;
     public Vector4 BorderColorLeft;
-    /// <summary>Per-side border colors (0/1), first gradient stop, gradient stop count (0: two-stop GPUI gradient), unused.</summary>
+    /// <summary>Per-side border colors (0/1), first gradient stop, gradient stop count (0: two-stop GPUI gradient), transformed (0/1).</summary>
     public UInt4 Extra;
+    /// <summary>Port-only rigid transform: cos, sin, tx, ty.</summary>
+    public Vector4 Transform;
 }
 
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuShadow
 {
-    public const int Size = 7 * 16;
+    public const int Size = 8 * 16;
     public Vector4 Bounds;
     public Vector4 Clip;
     public Vector4 Color;
@@ -41,16 +43,18 @@ internal struct GpuShadow
     public Vector4 ShapeRadii;
     public Vector4 Radii;
     public Vector4 Params;
+    public Vector4 Transform;
 }
 
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuUnderline
 {
-    public const int Size = 4 * 16;
+    public const int Size = 5 * 16;
     public Vector4 Bounds;
     public Vector4 Clip;
     public Vector4 Color;
     public Vector4 Params;
+    public Vector4 Transform;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -68,12 +72,13 @@ internal struct GpuMonoSprite
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuPolySprite
 {
-    public const int Size = 5 * 16;
+    public const int Size = 6 * 16;
     public Vector4 Bounds;
     public Vector4 Clip;
     public Vector4 Tile;
     public Vector4 Radii;
     public Vector4 Params;
+    public Vector4 Transform;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -107,6 +112,13 @@ internal static class GpuConvert
     public static Vector4 Radii(in Corners<ScaledPixels> c) => new(c.TopLeft.Value, c.TopRight.Value, c.BottomRight.Value, c.BottomLeft.Value);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <summary>A port-only rigid transform as the shaders read it: cos, sin, tx, ty.</summary>
+    public static Vector4 Rigid(in RigidTransform t)
+    {
+        (float sin, float cos) = MathF.SinCos(t.Angle);
+        return new(cos, sin, t.Tx, t.Ty);
+    }
+
     public static Vector4 Color(Hsla color)
     {
         Rgba rgba = color.ToRgba();
@@ -224,7 +236,8 @@ internal static class GpuConvert
         gpu.BackgroundParams = BackgroundParams(quad.Background, quad.Bounds);
         gpu.Flags = new((uint)quad.Background.Tag, (uint)quad.Background.ColorSpace, (uint)quad.BorderStyle, 0);
         (uint firstStop, uint stopCount) = AppendGradientStops(quad.Background, gradientStops);
-        gpu.Extra = new(0, firstStop, stopCount, 0);
+        gpu.Extra = new(0, firstStop, stopCount, quad.Transform.IsIdentity ? 0u : 1u);
+        gpu.Transform = Rigid(quad.Transform);
         if (quad.BorderColors is { } sides)
         {
             gpu.BorderColor = Color(sides.Top);
@@ -243,7 +256,8 @@ internal static class GpuConvert
         gpu.ShapeBounds = Rect(shadow.ShapeBounds);
         gpu.ShapeRadii = Radii(shadow.ShapeCornerRadii);
         gpu.Radii = Radii(shadow.CornerRadii);
-        gpu.Params = new(shadow.BlurRadius.Value, shadow.Inset ? 1 : 0, 0, 0);
+        gpu.Params = new(shadow.BlurRadius.Value, shadow.Inset ? 1 : 0, shadow.Transform.IsIdentity ? 0 : 1, 0);
+        gpu.Transform = Rigid(shadow.Transform);
     }
 
     public static void Write(in Underline underline, ref GpuUnderline gpu)
@@ -251,7 +265,8 @@ internal static class GpuConvert
         gpu.Bounds = Rect(underline.Bounds);
         gpu.Clip = Rect(underline.ContentMask.Bounds);
         gpu.Color = Color(underline.Color);
-        gpu.Params = new(underline.Thickness.Value, underline.Wavy ? 1 : 0, underline.WaveThickness.Value, 0);
+        gpu.Params = new(underline.Thickness.Value, underline.Wavy ? 1 : 0, underline.WaveThickness.Value, underline.Transform.IsIdentity ? 0 : 1);
+        gpu.Transform = Rigid(underline.Transform);
     }
 
     public static void Write(in Bounds<ScaledPixels> bounds, in ContentMask<ScaledPixels> mask, Hsla color, in AtlasTile tile, in TransformationMatrix t, ref GpuMonoSprite gpu)
@@ -275,7 +290,8 @@ internal static class GpuConvert
         gpu.Clip = Rect(sprite.ContentMask.Bounds);
         gpu.Tile = Rect(sprite.Tile.Bounds);
         gpu.Radii = Radii(sprite.CornerRadii);
-        gpu.Params = new(sprite.Opacity, sprite.Grayscale ? 1 : 0, sprite.CornerRadii != default ? 1 : 0, 0);
+        gpu.Params = new(sprite.Opacity, sprite.Grayscale ? 1 : 0, sprite.CornerRadii != default ? 1 : 0, sprite.Transform.IsIdentity ? 0 : 1);
+        gpu.Transform = Rigid(sprite.Transform);
     }
 
     /// <summary>Writes a path whose row bands are (first band, band count, first pixel row, rows per band).</summary>

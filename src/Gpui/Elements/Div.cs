@@ -696,6 +696,7 @@ public partial class Div : Element, IStyled
             RegisterGroupHoverListener(groupState, groupHitbox, window);
         }
         bool pushedOpacity = window.PushElementOpacity(_style.Opacity);
+        bool pushedTransform = false;
         try
         {
             if (_hitbox is { } hitbox)
@@ -715,6 +716,8 @@ public partial class Div : Element, IStyled
                     window.SetCursorStyle(cursor, hitbox);
                 }
             }
+            // Port-only: CSS-like transforms paint the element and its subtree transformed (hitboxes stay put).
+            pushedTransform = _style.Transform is { IsIdentity: false } transform && window.PushPaintTransform(transform.ToMatrix(bounds));
             PaintBackground(bounds, window, out Corners<Pixels> radii);
             ContentMask<Pixels>? mask = _style.OverflowMask(bounds, window.RemSize);
             bool pushedMask = window.PushContentMask(mask);
@@ -747,6 +750,10 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            if (pushedTransform)
+            {
+                window.PopPaintTransform();
+            }
             if (pushedOpacity)
             {
                 window.PopElementOpacity();

@@ -119,9 +119,10 @@ vec4 side_border_color(Quad quad, vec2 center_to_point, vec2 half_size) {
 
 void main() {
     Quad quad = quads[v_instance];
-    vec2 position = gl_FragCoord.xy;
+    // Port-only: a quad inside a rotated element is shaded in its own space; the mask stays in window space.
+    vec2 position = quad.extra.w == 1u ? rigid_inverse(quad.transform, gl_FragCoord.xy) : gl_FragCoord.xy;
     vec4 background = background_color(quad.color0, quad.color1, quad.bg_params, quad.flags.x, quad.flags.y, quad.bounds, position, quad.extra.yz);
-    float mask = mask_coverage(quad.clip, floor(position));
+    float mask = mask_coverage(quad.clip, floor(gl_FragCoord.xy));
     vec4 radii = quad.corner_radii;
     vec4 widths = quad.border_widths;
     bool unrounded = radii.x == 0.0 && radii.y == 0.0 && radii.z == 0.0 && radii.w == 0.0;
@@ -140,7 +141,8 @@ void main() {
     vec2 straight_inner = corner_to_point + reduced_border;
     bool beyond_inner_straight = straight_inner.x > 0.0 || straight_inner.y > 0.0;
     bool within_inner_straight = straight_inner.x < -AA && straight_inner.y < -AA;
-    if (within_inner_straight && !near_rounded_corner) {
+    // A rotated quad (port-only) antialiases its edges both ways (Shaders.Quad).
+    if (within_inner_straight && !near_rounded_corner && quad.extra.w == 0u) {
         out_color = premultiplied(background, mask);
         return;
     }

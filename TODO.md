@@ -202,6 +202,18 @@ default output stays Rust GPUI's.
   `IPlatformTextSystem`, `Update(app => ...)` for globals, `Render(build | (window, app) => element, size,
   new SnapshotOptions(ScaleFactor, Frames))` → `Framebuffer`, `AdvanceClock`), `Framebuffer.SavePng`
   (`SnapshotRendererTests`). Wraps the core test platform so apps don't touch `Gpui.Testing` types.
+- ✅ Div transforms: `ElementTransform(Rotation, ScaleX, ScaleY, Translation, OriginX, OriginY)` on `Style.Transform`
+  (`.Rotate(Radians)`, `.Scale(s)`, `.Scale(sx, sy)`, `.Translate(Point)`, `.TransformOrigin(x, y)`, `.Transform(t)`);
+  `Window.PushPaintTransform(TransformationMatrix)`/`PopPaintTransform`/`WithPaintTransform` for custom elements.
+  The device matrix is decomposed into scale (baked into quads, shadows, underlines and images: bounds, radii, border
+  widths, blur, thickness) and a `RigidTransform` (rotation + translation) stored on `Quad`/`Shadow`/`Underline`/
+  `PolychromeSprite`; renderers shade those in their own space (exact AA; rotated quads antialias both ways, rotated
+  images and underlines get SDF edges). Glyphs are rasterized at the transform's scale and placed through the rest
+  (grayscale, no subpixel), SVG sprites and paths take the full matrix. Cached views key on the transform
+  (`ViewCacheKey.PaintTransform`). Limits (documented on `PushPaintTransform`): layout and hit testing untransformed;
+  skew/mirroring approximated for quads/shadows/underlines/images; content masks inside a rotated element clip to their
+  rotated bounding box; deferred draws untransformed; only `Div` reads `Style.Transform` (`PaintTransformTests`, Vulkan
+  `RigidlyTransformedPrimitives`; `GpuQuad` 14, `GpuShadow` 8, `GpuUnderline` 5, `GpuPolySprite` 6 vec4s).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)

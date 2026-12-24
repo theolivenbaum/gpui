@@ -41,6 +41,36 @@ public enum BorderStyle : uint
     Dashed = 1,
 }
 
+/// <summary>
+/// Port-only: a rotation about the origin followed by a translation, mapping a primitive's own (axis-aligned) device
+/// coordinates to the window's. The default is the identity. Painting inside a transformed element
+/// (<see cref="Window.PushPaintTransform"/>) bakes the transform's scale into the primitive's geometry and keeps the
+/// rest here, so renderers shade in the primitive's own space with exact antialiasing.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly record struct RigidTransform(float Angle, float Tx, float Ty)
+{
+    public bool IsIdentity => Angle == 0f && Tx == 0f && Ty == 0f;
+
+    /// <summary>Maps a point of the primitive's space to the window's.</summary>
+    public System.Numerics.Vector2 Apply(System.Numerics.Vector2 p)
+    {
+        (float sin, float cos) = MathF.SinCos(Angle);
+        return new((cos * p.X) - (sin * p.Y) + Tx, (sin * p.X) + (cos * p.Y) + Ty);
+    }
+
+    /// <summary>The window's bounding box of <paramref name="bounds"/> mapped by this transform.</summary>
+    public Bounds<ScaledPixels> TransformBounds(in Bounds<ScaledPixels> bounds)
+    {
+        if (IsIdentity)
+        {
+            return bounds;
+        }
+        (float sin, float cos) = MathF.SinCos(Angle);
+        return new TransformationMatrix(cos, -sin, sin, cos, Tx, Ty).TransformBounds(bounds);
+    }
+}
+
 [StructLayout(LayoutKind.Sequential)]
 public struct Quad : IOrderedPrimitive
 {
@@ -60,6 +90,8 @@ public struct Quad : IOrderedPrimitive
     /// Adjacent sides split along the line from the outer corner to the inner corner, as Chromium paints them.
     /// </summary>
     public Edges<Hsla>? BorderColors;
+    /// <summary>Port-only: where the quad is placed when painted inside a rotated element (identity otherwise).</summary>
+    public RigidTransform Transform;
 
     /// <summary>True when some side's border has a visible color.</summary>
     public readonly bool HasVisibleBorderColor => BorderColors is { } sides
@@ -84,6 +116,8 @@ public struct Shadow : IOrderedPrimitive
     public Corners<ScaledPixels> ShapeCornerRadii;
     public PaddedBool32 Inset;
     private readonly uint _pad;
+    /// <summary>Port-only: where the shadow is placed when painted inside a rotated element (identity otherwise).</summary>
+    public RigidTransform Transform;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -99,6 +133,8 @@ public struct Underline : IOrderedPrimitive
     public Hsla Color;
     public ScaledPixels Thickness;
     public PaddedBool32 Wavy;
+    /// <summary>Port-only: where the underline is placed when painted inside a rotated element (identity otherwise).</summary>
+    public RigidTransform Transform;
 }
 
 /// <summary>A 2D affine transform: row-major 2×2 rotation/scale plus translation.</summary>
@@ -213,6 +249,8 @@ public struct PolychromeSprite : IOrderedPrimitive
     public Bounds<ScaledPixels> Bounds;
     public ContentMask<ScaledPixels> ContentMask;
     public Corners<ScaledPixels> CornerRadii;
+    /// <summary>Port-only: where the image is placed when painted inside a rotated element (identity otherwise).</summary>
+    public RigidTransform Transform;
 }
 
 /// <summary>Fill rule for paths.</summary>
