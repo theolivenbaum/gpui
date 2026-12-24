@@ -99,6 +99,18 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         });
     });
 
+    // Port-only: per-side border colors, square and rounded, solid and dashed, with uneven widths.
+    [Fact]
+    public void PerSideBorderColors() => _compare.AssertMatches(nameof(PerSideBorderColors), 200, 120, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(200, 120);
+        var sides = new Edges<Hsla>(Rgb(0xff0000), Rgba(0x00aa00cc), Rgb(0x0000ff), Rgb(0x000000));
+        s.Insert(new Quad { Bounds = Rect(4, 4, 60, 50), ContentMask = mask, Background = Rgb(0xffffff), BorderColors = sides, BorderWidths = new Edges<ScaledPixels>(new(4), new(8), new(4), new(8)) });
+        s.Insert(new Quad { Bounds = Rect(70.5f, 4.25f, 60, 50), ContentMask = mask, Background = Rgba(0xffcc0080), BorderColors = sides, BorderWidths = new Edges<ScaledPixels>(new(2), new(6), new(10), new(3)), CornerRadii = new Corners<ScaledPixels>(new(0), new(12), new(20), new(6)) });
+        s.Insert(new Quad { Bounds = Rect(136, 4, 60, 50), ContentMask = mask, Background = Hsla.TransparentBlack, BorderColors = sides with { Left = Hsla.TransparentBlack }, BorderWidths = Edges<ScaledPixels>.All(new(5)), CornerRadii = Corners<ScaledPixels>.All(new(16)) });
+        s.Insert(new Quad { Bounds = Rect(10, 64, 180, 50), ContentMask = mask, Background = Rgb(0xeeeeee), BorderColors = sides, BorderStyle = BorderStyle.Dashed, BorderWidths = Edges<ScaledPixels>.All(new(4)), CornerRadii = Corners<ScaledPixels>.All(new(12)) });
+    });
+
     [Fact]
     public void DashedBorders() => _compare.AssertMatches(nameof(DashedBorders), 200, 120, (s, _) =>
     {

@@ -35,6 +35,8 @@ public struct Style
     public float FlexShrink;
     public Background? Background;
     public Hsla? BorderColor;
+    /// <summary>Port-only: per-side border colors (CSS <c>border-top-color</c>, ...); a null side uses <see cref="BorderColor"/>.</summary>
+    public Hsla? BorderColorTop, BorderColorRight, BorderColorBottom, BorderColorLeft;
     public BorderStyle BorderStyle;
     public Corners<AbsoluteLength> CornerRadii;
     public BoxShadow[]? BoxShadow;
@@ -76,8 +78,25 @@ public struct Style
     };
 
     public readonly bool IsBorderVisible =>
-        BorderColor is { IsTransparent: false }
+        HasVisibleBorderColor
         && !(BorderWidths.Top.IsZero && BorderWidths.Right.IsZero && BorderWidths.Bottom.IsZero && BorderWidths.Left.IsZero);
+
+    /// <summary>True when some side's border color is visible (<see cref="BorderColor"/> or a port-only side color).</summary>
+    public readonly bool HasVisibleBorderColor =>
+        !HasSideBorderColors ? BorderColor is { IsTransparent: false }
+        : !(SideColor(BorderColorTop).IsTransparent && SideColor(BorderColorRight).IsTransparent
+            && SideColor(BorderColorBottom).IsTransparent && SideColor(BorderColorLeft).IsTransparent);
+
+    /// <summary>Port-only: true when a side color is set, so the border paints with <see cref="BorderSideColors"/>.</summary>
+    public readonly bool HasSideBorderColors =>
+        BorderColorTop is not null || BorderColorRight is not null || BorderColorBottom is not null || BorderColorLeft is not null;
+
+    /// <summary>Port-only: each side's border color (a side without one takes <see cref="BorderColor"/>), or null when no side has its own.</summary>
+    public readonly Edges<Hsla>? BorderSideColors => HasSideBorderColors
+        ? new Edges<Hsla>(SideColor(BorderColorTop), SideColor(BorderColorRight), SideColor(BorderColorBottom), SideColor(BorderColorLeft))
+        : null;
+
+    private readonly Hsla SideColor(Hsla? side) => side ?? BorderColor ?? default;
 
     /// <summary>True when the element clips its content on either axis.</summary>
     public readonly bool ClipsContent => Overflow.X != Gpui.Overflow.Visible || Overflow.Y != Gpui.Overflow.Visible;
@@ -97,7 +116,7 @@ public struct Style
         }
         Point<Pixels> min = bounds.Origin;
         Point<Pixels> max = bounds.BottomRight;
-        if (BorderColor is { IsTransparent: false })
+        if (HasVisibleBorderColor)
         {
             min = new Point<Pixels>(min.X + BorderWidths.Left.ToPixels(remSize), min.Y + BorderWidths.Top.ToPixels(remSize));
             max = new Point<Pixels>(max.X - BorderWidths.Right.ToPixels(remSize), max.Y - BorderWidths.Bottom.ToPixels(remSize));
@@ -142,6 +161,10 @@ public struct Style
         FlexShrink = refinement.FlexShrink ?? FlexShrink;
         Background = refinement.Background ?? Background;
         BorderColor = refinement.BorderColor ?? BorderColor;
+        BorderColorTop = refinement.BorderColorTop ?? BorderColorTop;
+        BorderColorRight = refinement.BorderColorRight ?? BorderColorRight;
+        BorderColorBottom = refinement.BorderColorBottom ?? BorderColorBottom;
+        BorderColorLeft = refinement.BorderColorLeft ?? BorderColorLeft;
         BorderStyle = refinement.BorderStyle ?? BorderStyle;
         CornerRadii = new(refinement.RadiusTopLeft ?? CornerRadii.TopLeft, refinement.RadiusTopRight ?? CornerRadii.TopRight, refinement.RadiusBottomRight ?? CornerRadii.BottomRight, refinement.RadiusBottomLeft ?? CornerRadii.BottomLeft);
         BoxShadow = refinement.BoxShadow ?? BoxShadow;
@@ -224,6 +247,8 @@ public sealed class StyleRefinement : IStyled
     public float? FlexShrink;
     public Background? Background;
     public Hsla? BorderColor;
+    /// <summary>Port-only: per-side border colors.</summary>
+    public Hsla? BorderColorTop, BorderColorRight, BorderColorBottom, BorderColorLeft;
     public BorderStyle? BorderStyle;
     public AbsoluteLength? RadiusTopLeft, RadiusTopRight, RadiusBottomRight, RadiusBottomLeft;
     public BoxShadow[]? BoxShadow;
@@ -289,6 +314,10 @@ public sealed class StyleRefinement : IStyled
         FlexShrink = null;
         Background = null;
         BorderColor = null;
+        BorderColorTop = null;
+        BorderColorRight = null;
+        BorderColorBottom = null;
+        BorderColorLeft = null;
         BorderStyle = null;
         RadiusTopLeft = null;
         RadiusTopRight = null;
@@ -352,6 +381,10 @@ public sealed class StyleRefinement : IStyled
         FlexShrink = other.FlexShrink ?? FlexShrink;
         Background = other.Background ?? Background;
         BorderColor = other.BorderColor ?? BorderColor;
+        BorderColorTop = other.BorderColorTop ?? BorderColorTop;
+        BorderColorRight = other.BorderColorRight ?? BorderColorRight;
+        BorderColorBottom = other.BorderColorBottom ?? BorderColorBottom;
+        BorderColorLeft = other.BorderColorLeft ?? BorderColorLeft;
         BorderStyle = other.BorderStyle ?? BorderStyle;
         RadiusTopLeft = other.RadiusTopLeft ?? RadiusTopLeft;
         RadiusTopRight = other.RadiusTopRight ?? RadiusTopRight;

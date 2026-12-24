@@ -55,6 +55,16 @@ public struct Quad : IOrderedPrimitive
     public Hsla BorderColor;
     public Corners<ScaledPixels> CornerRadii;
     public Edges<ScaledPixels> BorderWidths;
+    /// <summary>
+    /// Port-only: per-side border colors (top, right, bottom, left) replacing <see cref="BorderColor"/> when set.
+    /// Adjacent sides split along the line from the outer corner to the inner corner, as Chromium paints them.
+    /// </summary>
+    public Edges<Hsla>? BorderColors;
+
+    /// <summary>True when some side's border has a visible color.</summary>
+    public readonly bool HasVisibleBorderColor => BorderColors is { } sides
+        ? !(sides.Top.IsTransparent && sides.Right.IsTransparent && sides.Bottom.IsTransparent && sides.Left.IsTransparent)
+        : !BorderColor.IsTransparent;
 }
 
 [StructLayout(LayoutKind.Sequential)]

@@ -526,7 +526,7 @@ public sealed class SoftwareRenderer
         }
         bool plain = quad.Background.Tag == BackgroundTag.Solid
             && quad.CornerRadii == default
-            && (quad.BorderWidths == default || quad.BorderColor.IsTransparent)
+            && (quad.BorderWidths == default || !quad.HasVisibleBorderColor)
             && IsPixelAligned(quad.Bounds.Intersect(quad.ContentMask.Bounds));
         if (plain)
         {
@@ -540,12 +540,13 @@ public sealed class SoftwareRenderer
         }
         Shaders.PreparedBackground prepared = Shaders.Prepare(quad.Background);
         ColorF borderColor = ColorF.From(quad.BorderColor);
+        Shaders.SideColors? sides = Shaders.SideColors.From(quad.BorderColors);
         for (int y = y0; y < y1; y++)
         {
             Span<uint> row = target.Row(y);
             for (int x = x0; x < x1; x++)
             {
-                (ColorF color, float coverage) = Shaders.Quad(quad, prepared, borderColor, new Vector2(x + 0.5f, y + 0.5f));
+                (ColorF color, float coverage) = Shaders.Quad(quad, prepared, borderColor, sides, new Vector2(x + 0.5f, y + 0.5f));
                 coverage *= MaskCoverage(quad.ContentMask, x, y);
                 if (coverage > 0f && color.A > 0f)
                 {

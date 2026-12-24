@@ -807,7 +807,7 @@ public partial class Div : Element, IStyled
             Edges<AbsoluteLength> w = style.BorderWidths;
             var widths = new Edges<Pixels>(w.Top.ToPixels(rem), w.Right.ToPixels(rem), w.Bottom.ToPixels(rem), w.Left.ToPixels(rem));
             Hsla color = style.BorderColor ?? default;
-            window.PaintQuad(new PaintQuad(bounds, radii, color with { A = 0 }, widths, color, style.BorderStyle));
+            window.PaintQuad(new PaintQuad(bounds, radii, color with { A = 0 }, widths, color, style.BorderStyle) { BorderColors = style.BorderSideColors });
         }
         if (style.DebugBelow)
         {

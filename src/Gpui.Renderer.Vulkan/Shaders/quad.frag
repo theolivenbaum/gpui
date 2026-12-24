@@ -102,6 +102,21 @@ float dashed_alpha(Quad quad, bool unrounded, vec2 point, vec2 size, vec2 center
     return 1.0;
 }
 
+// Port-only: per-side border colors meet on the line from the outer corner to the inner corner (Chromium's split),
+// antialiased across one pixel (Shaders.SideBorderColor).
+vec4 side_border_color(Quad quad, vec2 center_to_point, vec2 half_size) {
+    bool left = center_to_point.x < 0.0;
+    bool top = center_to_point.y < 0.0;
+    vec4 horizontal = top ? quad.border_color : quad.border_color_bottom;
+    vec4 vertical = left ? quad.border_color_left : quad.border_color_right;
+    float bx = left ? quad.border_widths.w : quad.border_widths.y;
+    float by = top ? quad.border_widths.x : quad.border_widths.z;
+    vec2 from_edges = half_size - abs(center_to_point);
+    float len = sqrt(bx * bx + by * by);
+    float t = len == 0.0 ? 0.5 : saturate(0.5 + (from_edges.x * by - from_edges.y * bx) / len);
+    return mix_premultiplied(vertical, horizontal, t);
+}
+
 void main() {
     Quad quad = quads[v_instance];
     vec2 position = gl_FragCoord.xy;
@@ -146,7 +161,7 @@ void main() {
     float border_sdf = max(inner_sdf, outer_sdf);
     vec4 color = background;
     if (border_sdf < AA) {
-        vec4 border_color = quad.border_color;
+        vec4 border_color = quad.extra.x == 1u ? side_border_color(quad, center_to_point, half_size) : quad.border_color;
         if (quad.flags.z == 1u) {
             border_color.a *= dashed_alpha(quad, unrounded, point, size, center_to_point, corner_center_to_point, corner_radius, near_rounded_corner);
         }

@@ -30,6 +30,11 @@ struct Quad {
     vec4 border_widths; // top, right, bottom, left
     vec4 bg_params;     // angle or cell size, stop 0 percentage, stop 1 percentage; slash: period, threshold, stripe.xy
     uvec4 flags;        // background tag, color space, border style, unused
+    // Port-only extensions.
+    vec4 border_color_right;  // with extra.x == 1, border_color is the top side's
+    vec4 border_color_bottom;
+    vec4 border_color_left;
+    uvec4 extra;        // per-side border colors (0/1), first gradient stop, gradient stop count, unused
 };
 
 struct Shadow {
@@ -162,6 +167,17 @@ float mask_coverage(vec4 clip, vec2 pixel) {
 vec4 premultiplied(vec4 color, float coverage) {
     float a = saturate(color.a * coverage);
     return vec4(clamp(color.rgb, 0.0, 1.0) * a, a);
+}
+
+// Interpolates premultiplied (CSS gradients, border side seams); returns straight alpha.
+vec4 mix_premultiplied(vec4 a, vec4 b, float t) {
+    float aa = a.a * (1.0 - t);
+    float ba = b.a * t;
+    float alpha = aa + ba;
+    if (alpha <= 0.0) {
+        return vec4(0.0);
+    }
+    return vec4((a.rgb * aa + b.rgb * ba) / alpha, alpha);
 }
 
 vec4 over(vec4 below, vec4 above) {

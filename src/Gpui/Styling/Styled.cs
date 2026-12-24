@@ -148,6 +148,23 @@ public static partial class StyledExtensions
     public static T Bg<T>(this T s, Rgba color) where T : IStyled { s.Style.Background = color; return s; }
     public static T BorderColor<T>(this T s, Hsla color) where T : IStyled { s.Style.BorderColor = color; return s; }
     public static T BorderColor<T>(this T s, Rgba color) where T : IStyled { s.Style.BorderColor = color; return s; }
+    /// <summary>Port-only: the top border's color (CSS <c>border-top-color</c>); other sides keep <see cref="BorderColor{T}(T, Hsla)"/>.</summary>
+    public static T BorderTopColor<T>(this T s, Hsla color) where T : IStyled { s.Style.BorderColorTop = color; return s; }
+    /// <summary>Port-only: the right border's color (CSS <c>border-right-color</c>).</summary>
+    public static T BorderRightColor<T>(this T s, Hsla color) where T : IStyled { s.Style.BorderColorRight = color; return s; }
+    /// <summary>Port-only: the bottom border's color (CSS <c>border-bottom-color</c>).</summary>
+    public static T BorderBottomColor<T>(this T s, Hsla color) where T : IStyled { s.Style.BorderColorBottom = color; return s; }
+    /// <summary>Port-only: the left border's color (CSS <c>border-left-color</c>).</summary>
+    public static T BorderLeftColor<T>(this T s, Hsla color) where T : IStyled { s.Style.BorderColorLeft = color; return s; }
+    /// <summary>Port-only: all four border colors (CSS <c>border-color: top right bottom left</c>).</summary>
+    public static T BorderColors<T>(this T s, Edges<Hsla> colors) where T : IStyled
+    {
+        s.Style.BorderColorTop = colors.Top;
+        s.Style.BorderColorRight = colors.Right;
+        s.Style.BorderColorBottom = colors.Bottom;
+        s.Style.BorderColorLeft = colors.Left;
+        return s;
+    }
     public static T BorderDashed<T>(this T s) where T : IStyled { s.Style.BorderStyle = Gpui.BorderStyle.Dashed; return s; }
     public static T BorderSolid<T>(this T s) where T : IStyled { s.Style.BorderStyle = Gpui.BorderStyle.Solid; return s; }
     public static T Opacity<T>(this T s, float opacity) where T : IStyled { s.Style.Opacity = opacity; return s; }

@@ -12,7 +12,7 @@ namespace Gpui.Renderer.Vulkan;
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuQuad
 {
-    public const int Size = 9 * 16;
+    public const int Size = 13 * 16;
     public Vector4 Bounds;
     public Vector4 Clip;
     public Vector4 Color0;
@@ -22,6 +22,12 @@ internal struct GpuQuad
     public Vector4 BorderWidths;
     public Vector4 BackgroundParams;
     public UInt4 Flags;
+    // Port-only: per-side border colors (BorderColor is the top side's when Extra.X is 1).
+    public Vector4 BorderColorRight;
+    public Vector4 BorderColorBottom;
+    public Vector4 BorderColorLeft;
+    /// <summary>Per-side border colors (0/1), first gradient stop, gradient stop count (0: two-stop GPUI gradient), unused.</summary>
+    public UInt4 Extra;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -175,6 +181,14 @@ internal static class GpuConvert
         gpu.BorderWidths = new(w.Top.Value, w.Right.Value, w.Bottom.Value, w.Left.Value);
         gpu.BackgroundParams = BackgroundParams(quad.Background);
         gpu.Flags = new((uint)quad.Background.Tag, (uint)quad.Background.ColorSpace, (uint)quad.BorderStyle, 0);
+        if (quad.BorderColors is { } sides)
+        {
+            gpu.BorderColor = Color(sides.Top);
+            gpu.BorderColorRight = Color(sides.Right);
+            gpu.BorderColorBottom = Color(sides.Bottom);
+            gpu.BorderColorLeft = Color(sides.Left);
+            gpu.Extra = gpu.Extra with { X = 1 };
+        }
     }
 
     public static void Write(in Shadow shadow, ref GpuShadow gpu)

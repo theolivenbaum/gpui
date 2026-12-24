@@ -835,9 +835,12 @@ public sealed partial class Window : IDisposable
             BorderColor = quad.BorderColor.Opacity(opacity),
             CornerRadii = SnapCornerRadii(quad.CornerRadii, quad.Bounds.Size, bounds.Size),
             BorderWidths = SnapBorderWidths(quad.BorderWidths),
+            BorderColors = quad.BorderColors is { } sides
+                ? new Edges<Hsla>(sides.Top.Opacity(opacity), sides.Right.Opacity(opacity), sides.Bottom.Opacity(opacity), sides.Left.Opacity(opacity))
+                : null,
         };
         bool hasBackground = !scaled.Background.IsTransparent;
-        bool hasBorder = !scaled.BorderColor.IsTransparent && scaled.BorderWidths != default;
+        bool hasBorder = scaled.HasVisibleBorderColor && scaled.BorderWidths != default;
         if (hasBackground || hasBorder)
         {
             Scene.Insert(scaled);

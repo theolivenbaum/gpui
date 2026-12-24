@@ -15,6 +15,19 @@ internal readonly record struct ColorF(float R, float G, float B, float A)
     public static ColorF Lerp(ColorF a, ColorF b, float t) =>
         new(a.R + ((b.R - a.R) * t), a.G + ((b.G - a.G) * t), a.B + ((b.B - a.B) * t), a.A + ((b.A - a.A) * t));
 
+    /// <summary>Interpolates premultiplied (CSS gradients, border side seams) and returns straight alpha.</summary>
+    public static ColorF LerpPremultiplied(ColorF a, ColorF b, float t)
+    {
+        float aa = a.A * (1f - t), ba = b.A * t;
+        float alpha = aa + ba;
+        if (alpha <= 0f)
+        {
+            return default;
+        }
+        float inv = 1f / alpha;
+        return new(((a.R * aa) + (b.R * ba)) * inv, ((a.G * aa) + (b.G * ba)) * inv, ((a.B * aa) + (b.B * ba)) * inv, alpha);
+    }
+
     /// <summary>Premultiplied BGRA with the alpha scaled by <paramref name="coverage"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public uint ToPremultiplied(float coverage)

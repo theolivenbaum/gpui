@@ -253,8 +253,37 @@ internal static class Shaders
 
     // ---- Quads -----------------------------------------------------------------------------
 
-    /// <summary>Shades a quad at <paramref name="position"/>: returns the color and its coverage.</summary>
-    public static (ColorF Color, float Coverage) Quad(in Quad quad, in PreparedBackground prepared, ColorF borderColorIn, Vector2 position)
+    /// <summary>Port-only: a quad's per-side border colors, converted once per quad.</summary>
+    internal readonly record struct SideColors(ColorF Top, ColorF Right, ColorF Bottom, ColorF Left)
+    {
+        public static SideColors? From(Edges<Hsla>? colors) => colors is { } c
+            ? new SideColors(ColorF.From(c.Top), ColorF.From(c.Right), ColorF.From(c.Bottom), ColorF.From(c.Left))
+            : null;
+    }
+
+    /// <summary>
+    /// Port-only: the border color at a point of a quad with per-side colors. In each quadrant the horizontal side
+    /// (top/bottom) and the vertical side (left/right) meet on the line from the outer corner to the inner corner
+    /// (Chromium's border side split), antialiased across one pixel.
+    /// </summary>
+    public static ColorF SideBorderColor(in SideColors sides, in Edges<ScaledPixels> widths, Vector2 centerToPoint, Vector2 halfSize)
+    {
+        bool left = centerToPoint.X < 0, top = centerToPoint.Y < 0;
+        ColorF horizontal = top ? sides.Top : sides.Bottom;
+        ColorF vertical = left ? sides.Left : sides.Right;
+        float bx = left ? widths.Left.Value : widths.Right.Value;
+        float by = top ? widths.Top.Value : widths.Bottom.Value;
+        Vector2 fromEdges = halfSize - Vector2.Abs(centerToPoint);
+        float length = MathF.Sqrt((bx * bx) + (by * by));
+        float t = length == 0f ? 0.5f : Saturate(0.5f + (((fromEdges.X * by) - (fromEdges.Y * bx)) / length));
+        return ColorF.LerpPremultiplied(vertical, horizontal, t);
+    }
+
+    /// <summary>
+    /// Shades a quad at <paramref name="position"/>: returns the color and its coverage. <paramref name="sides"/>, when
+    /// set, holds the port-only per-side border colors.
+    /// </summary>
+    public static (ColorF Color, float Coverage) Quad(in Quad quad, in PreparedBackground prepared, ColorF borderColorIn, in SideColors? sides, Vector2 position)
     {
         ColorF background = BackgroundColor(prepared, quad.Background, quad.Bounds, position);
         Corners<ScaledPixels> radii = quad.CornerRadii;
@@ -305,7 +334,7 @@ internal static class Shaders
         ColorF color = background;
         if (borderSdf < AntialiasThreshold)
         {
-            ColorF borderColor = borderColorIn;
+            ColorF borderColor = sides is { } sideColors ? SideBorderColor(sideColors, widths, centerToPoint, halfSize) : borderColorIn;
             if (quad.BorderStyle == BorderStyle.Dashed)
             {
                 borderColor = borderColor with { A = borderColor.A * DashedAlpha(quad, unrounded, point, size, centerToPoint, cornerCenterToPoint, cornerRadius, nearRoundedCorner) };

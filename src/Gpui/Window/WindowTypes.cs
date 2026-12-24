@@ -47,6 +47,15 @@ public readonly record struct PaintQuad(
         new(bounds, default, Hsla.TransparentBlack, Edges<Pixels>.All(1), color, style);
 
     public PaintQuad WithCornerRadii(Corners<Pixels> radii) => this with { CornerRadii = radii };
+
+    /// <summary>
+    /// Port-only: per-side border colors (top, right, bottom, left), overriding <see cref="BorderColor"/>. Adjacent
+    /// sides meet on the line from the outer corner to the inner one, as in Chromium.
+    /// </summary>
+    public Edges<Hsla>? BorderColors { get; init; }
+
+    /// <summary>Port-only: this quad with per-side border colors (<see cref="BorderColors"/>).</summary>
+    public PaintQuad WithBorderColors(Edges<Hsla> colors) => this with { BorderColors = colors };
 }
 
 /// <summary>A focusable target. Create with <see cref="AppContextBase.FocusHandle"/> and keep it in your view.</summary>

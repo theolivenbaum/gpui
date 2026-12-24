@@ -171,6 +171,11 @@ default output stays Rust GPUI's.
   pixel-snap the line height, and the text leaf reports `MeasuredSizeSnapping.FractionalHeight` (new
   `IMeasurable.MeasuredSizeSnapping`, default `DevicePixels` = Rust) so 13 px × 1.4 = 18.2 px lines accumulate like
   Chromium and only bounds snap (`FractionalLineHeightTests`).
+- ✅ Per-side border colors: `Style.BorderColorTop/Right/Bottom/Left` (`.BorderTopColor(c)`, ..., `.BorderColors(Edges<Hsla>)`;
+  a side without one takes `BorderColor`), `PaintQuad.BorderColors`, `Quad.BorderColors` (null = Rust's single color).
+  Sides meet on the line from the outer corner to the inner corner (Chromium's split), antialiased over a pixel,
+  rounded and dashed borders included. Software `Shaders.SideBorderColor`, Vulkan `side_border_color` (`GpuQuad`
+  grew three side colors and an `Extra` word) (`BorderSideColorTests`, Vulkan `PerSideBorderColors`).
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA
