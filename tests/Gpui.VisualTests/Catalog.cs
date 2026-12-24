@@ -37,6 +37,8 @@ public static class Catalog
         CompositeScenes.ListsScrolled().WithVariants(Variants.LightInterface),
         CompositeScenes.States().WithVariants(Variants.LightInterface),
         CompositeScenes.AnimationFrames().WithVariants(Variants.Animation),
+        // Port-only (no Rust original): features added for CSS-parity consumers.
+        PortExtensionScenes.PortExtensions(),
     ];
 
     /// <summary>The scale factors the committed references cover.</summary>

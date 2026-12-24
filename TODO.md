@@ -220,6 +220,7 @@ default output stays Rust GPUI's.
   directly. Not supported: WOFF2 font collections (`ttcf`). The head checksum adjustment isn't recomputed
   (`WebFontTests`: untransformed tables byte for byte, renders identical to the TTF; fixtures in `tests/Gpui.Tests/Fonts/
   plex-subset.*`). Belongs in HarfBuzz.Net eventually.
+- ✅ Visual test `port_extensions` (port-only scene, references at 1x/1.5x, software and Vulkan) shows each of the above.
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)
