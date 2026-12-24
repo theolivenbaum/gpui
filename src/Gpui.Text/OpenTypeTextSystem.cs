@@ -72,6 +72,15 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             foreach (ReadOnlyMemory<byte> font in fonts)
             {
+                // Port-only: WOFF and WOFF2 fonts are decoded to OpenType first.
+                if (WebFontDecoder.IsWebFont(font.Span))
+                {
+                    if (WebFontDecoder.TryDecode(font.Span, out byte[] sfnt))
+                    {
+                        _collection.AddFontData(sfnt);
+                    }
+                    continue;
+                }
                 _collection.AddFontData(font);
             }
         }

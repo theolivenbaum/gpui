@@ -214,6 +214,12 @@ default output stays Rust GPUI's.
   skew/mirroring approximated for quads/shadows/underlines/images; content masks inside a rotated element clip to their
   rotated bounding box; deferred draws untransformed; only `Div` reads `Style.Transform` (`PaintTransformTests`, Vulkan
   `RigidlyTransformedPrimitives`; `GpuQuad` 14, `GpuShadow` 8, `GpuUnderline` 5, `GpuPolySprite` 6 vec4s).
+- ✅ Web fonts: `Gpui.Text.WebFontDecoder.TryDecode/IsWebFont` decodes WOFF (zlib) and WOFF2 (Brotli via
+  `System.IO.Compression.BrotliDecoder`; transformed glyf/loca rebuilt per spec §5.1-5.3 incl. composites, bbox and
+  overlap bitmaps, instructions; hmtx transform version 1) into sfnt; `OpenTypeTextSystem.AddFonts` accepts them
+  directly. Not supported: WOFF2 font collections (`ttcf`). The head checksum adjustment isn't recomputed
+  (`WebFontTests`: untransformed tables byte for byte, renders identical to the TTF; fixtures in `tests/Gpui.Tests/Fonts/
+  plex-subset.*`). Belongs in HarfBuzz.Net eventually.
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)
