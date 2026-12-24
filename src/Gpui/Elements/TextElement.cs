@@ -240,6 +240,13 @@ public sealed class TextElement : Element, IKeyedMeasurable
         return new Size<Pixels>(width, _lineHeight * lineCount);
     }
 
+    /// <summary>Port-only: fractional line heights enter layout unsnapped, like CSS line boxes.</summary>
+    public MeasuredSizeSnapping MeasuredSizeSnapping => _style?.LineHeightRounding switch
+    {
+        LineHeightRounding.Fractional => MeasuredSizeSnapping.FractionalHeight,
+        LineHeightRounding.Snapped or null => MeasuredSizeSnapping.DevicePixels,
+    };
+
     /// <summary>The first line's baseline (Rust's <c>first_baseline</c>: the unwrapped layout's baseline offset).</summary>
     public Pixels? FirstBaseline => _lines is [{ } first, ..]
         ? ((_lineHeight - first.Layout.Ascent - first.Layout.Descent) / 2f) + first.Layout.Ascent
@@ -264,7 +271,13 @@ public sealed class TextElement : Element, IKeyedMeasurable
         Pixels fontSize = style.FontSize.ToPixels(window.RemSize);
         // Rust's text measure snaps the line height to device pixels (`pixel_snap`), unlike
         // `line_height_in_pixels`, which rounds it to logical pixels.
-        _lineHeight = window.PixelSnap(style.LineHeight.ToPixels(style.FontSize, window.RemSize));
+        // Port-only: Fractional keeps the CSS line height as is.
+        Pixels exact = style.LineHeight.ToPixels(style.FontSize, window.RemSize);
+        _lineHeight = style.LineHeightRounding switch
+        {
+            LineHeightRounding.Snapped => window.PixelSnap(exact),
+            LineHeightRounding.Fractional => exact,
+        };
         ReadOnlySpan<TextRun> runs;
         if (_highlights is null)
         {

@@ -51,6 +51,26 @@ public interface IMeasurable
     /// Null when the content has none.
     /// </summary>
     Pixels? FirstBaseline => null;
+
+    /// <summary>
+    /// How the measured size is fitted to the device-pixel layout tree. GPUI rounds it up to whole device pixels
+    /// (<see cref="MeasuredSizeSnapping.DevicePixels"/>); port-only <see cref="MeasuredSizeSnapping.FractionalHeight"/> keeps
+    /// the height fractional (CSS-like line boxes), and the element's bounds snap at their corners instead.
+    /// </summary>
+    MeasuredSizeSnapping MeasuredSizeSnapping => MeasuredSizeSnapping.DevicePixels;
+}
+
+/// <summary>How a measured leaf size enters layout (see <see cref="IMeasurable.MeasuredSizeSnapping"/>).</summary>
+public enum MeasuredSizeSnapping : byte
+{
+    /// <summary>GPUI: rounded up to whole device pixels (<c>snap_measured_size_to_device_pixels</c>).</summary>
+    DevicePixels,
+
+    /// <summary>
+    /// Port-only: the height is kept as measured, so fractional line boxes accumulate like CSS layout. The width
+    /// still rounds up, so text laid out in its own snapped bounds never wraps its last word.
+    /// </summary>
+    FractionalHeight,
 }
 
 /// <summary>
@@ -544,7 +564,11 @@ public sealed class LayoutEngine
                 new SizeOf<AvailableSpace>(ToLogical(availableSpace.Width, scale), ToLogical(availableSpace.Height, scale)),
                 engine._window,
                 engine._app);
-            return new L.Size<float>(knownDimensions.Width ?? SnapMeasured(size.Width.Value, scale), knownDimensions.Height ?? SnapMeasured(size.Height.Value, scale));
+            return Target.MeasuredSizeSnapping switch
+            {
+                MeasuredSizeSnapping.DevicePixels => new L.Size<float>(knownDimensions.Width ?? SnapMeasured(size.Width.Value, scale), knownDimensions.Height ?? SnapMeasured(size.Height.Value, scale)),
+                MeasuredSizeSnapping.FractionalHeight => new L.Size<float>(knownDimensions.Width ?? SnapMeasured(size.Width.Value, scale), knownDimensions.Height ?? (MathF.Max(size.Height.Value, 0) * scale)),
+            };
         }
 
         private static AvailableSpace ToLogical(L.AvailableSpace space, float scale) => space.Kind switch

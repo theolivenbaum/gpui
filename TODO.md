@@ -163,6 +163,15 @@ Last updated: 2026-12-19 (Linux container session).
     `SetPromptBuilder`: an app's own `IPrompt` view replaces the fallback (focus, Enter/Escape, occluding, wins over
     native dialogs; `PromptTests`); `TestWindow.NativePrompts`/`SimulatePromptAnswer` as Rust's test window.
 
+### Port-only extensions (not in Rust GPUI; opt-in, defaults unchanged)
+Added for CSS-parity consumers such as Tesserae (`curiosity-ai/tesserae-gpui`). Each is off by default, so the
+default output stays Rust GPUI's.
+- ✅ Fractional line heights: `LineHeightRounding.Fractional` on `TextStyle`/`TextStyleRefinement`
+  (`.FractionalLineHeight()`, `.LineHeightRounding(...)`): `LineHeightInPixels` doesn't round, text layout doesn't
+  pixel-snap the line height, and the text leaf reports `MeasuredSizeSnapping.FractionalHeight` (new
+  `IMeasurable.MeasuredSizeSnapping`, default `DevicePixels` = Rust) so 13 px × 1.4 = 18.2 px lines accumulate like
+  Chromium and only bounds snap (`FractionalLineHeightTests`).
+
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA
   lanes (Vector256/Vector128 scans, scalar fallback), three size tiers, max-key pruning, dropping/overwriting of

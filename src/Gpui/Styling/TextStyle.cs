@@ -16,6 +16,21 @@ public readonly record struct Font(string Family, FontFeatures Features, FontWei
     public Font Italic() => this with { Style = FontStyle.Italic };
 }
 
+/// <summary>
+/// How a text style's line height becomes pixels. Port-only: Rust GPUI always rounds
+/// (<see cref="Snapped"/>), which differs from CSS's fractional line boxes.
+/// </summary>
+public enum LineHeightRounding : byte
+{
+    /// <summary>GPUI's behavior: <see cref="TextStyle.LineHeightInPixels"/> rounds to whole pixels and text layout
+    /// snaps line heights to device pixels.</summary>
+    Snapped,
+
+    /// <summary>Port-only, CSS-like: line heights stay fractional (13 px × 1.4 = 18.2 px), so stacked lines
+    /// accumulate exactly as in a browser; only painted primitives snap to device pixels.</summary>
+    Fractional,
+}
+
 /// <summary>The fully resolved text style of an element.</summary>
 public sealed record TextStyle
 {
@@ -28,6 +43,8 @@ public sealed record TextStyle
     public IReadOnlyList<string>? FontFallbacks { get; init; }
     public AbsoluteLength FontSize { get; init; } = new Rems(1f);
     public DefiniteLength LineHeight { get; init; } = DefiniteLength.Fraction(1.618034f);
+    /// <summary>Port-only: whether line heights are snapped (GPUI, the default) or kept fractional (CSS).</summary>
+    public LineHeightRounding LineHeightRounding { get; init; } = LineHeightRounding.Snapped;
     public FontWeight FontWeight { get; init; } = FontWeight.Normal;
     public FontStyle FontStyle { get; init; } = FontStyle.Normal;
     public Hsla? BackgroundColor { get; init; }
@@ -42,7 +59,11 @@ public sealed record TextStyle
 
     public Font Font => new(FontFamily, FontFeatures, FontWeight, FontStyle, FontFallbacks);
 
-    public Pixels LineHeightInPixels(Pixels remSize) => LineHeight.ToPixels(FontSize, remSize).Round();
+    public Pixels LineHeightInPixels(Pixels remSize) => LineHeightRounding switch
+    {
+        LineHeightRounding.Snapped => LineHeight.ToPixels(FontSize, remSize).Round(),
+        LineHeightRounding.Fractional => LineHeight.ToPixels(FontSize, remSize),
+    };
 
     public TextRun ToRun(int length) => new(length, Font, Color, BackgroundColor, Underline, Strikethrough);
 
@@ -60,6 +81,7 @@ public sealed record TextStyle
             FontFallbacks = refinement.FontFallbacks ?? FontFallbacks,
             FontSize = refinement.FontSize ?? FontSize,
             LineHeight = refinement.LineHeight ?? LineHeight,
+            LineHeightRounding = refinement.LineHeightRounding ?? LineHeightRounding,
             FontWeight = refinement.FontWeight ?? FontWeight,
             FontStyle = refinement.FontStyle ?? FontStyle,
             BackgroundColor = refinement.BackgroundColor ?? BackgroundColor,
@@ -82,6 +104,7 @@ public sealed class TextStyleRefinement
     public IReadOnlyList<string>? FontFallbacks;
     public AbsoluteLength? FontSize;
     public DefiniteLength? LineHeight;
+    public LineHeightRounding? LineHeightRounding;
     public FontWeight? FontWeight;
     public FontStyle? FontStyle;
     public Hsla? BackgroundColor;
@@ -94,7 +117,7 @@ public sealed class TextStyleRefinement
 
     public bool IsEmpty =>
         Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontSize is null
-        && LineHeight is null && FontWeight is null && FontStyle is null && BackgroundColor is null && Underline is null
+        && LineHeight is null && LineHeightRounding is null && FontWeight is null && FontStyle is null && BackgroundColor is null && Underline is null
         && Strikethrough is null && WhiteSpace is null && TextOverflow is null && TextAlign is null && LineClamp is null;
 
     /// <summary>Applies <paramref name="other"/>'s set fields on top of this one.</summary>
@@ -106,6 +129,7 @@ public sealed class TextStyleRefinement
         FontFallbacks = other.FontFallbacks ?? FontFallbacks;
         FontSize = other.FontSize ?? FontSize;
         LineHeight = other.LineHeight ?? LineHeight;
+        LineHeightRounding = other.LineHeightRounding ?? LineHeightRounding;
         FontWeight = other.FontWeight ?? FontWeight;
         FontStyle = other.FontStyle ?? FontStyle;
         BackgroundColor = other.BackgroundColor ?? BackgroundColor;
