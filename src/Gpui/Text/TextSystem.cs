@@ -465,7 +465,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
 
     internal readonly record struct LineKey(string Text, Pixels FontSize, ulong RunsHash);
 
-    internal readonly record struct TextKey(string Text, Pixels FontSize, int RunsHash, Pixels? WrapWidth, int? LineClamp, OverflowWrap OverflowWrap);
+    internal readonly record struct TextKey(string Text, Pixels FontSize, int RunsHash, Pixels? WrapWidth, int? LineClamp, OverflowWrap OverflowWrap, SoftHyphens SoftHyphens);
 
     private static int HashTextRuns(ReadOnlySpan<TextRun> runs)
     {
@@ -480,14 +480,15 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     /// <summary>
     /// Shapes <paramref name="text"/> into lines split at newlines and, when
     /// <paramref name="wrapWidth"/> is set, wrapped at UAX #14 line break opportunities (see <see cref="ComputeWraps"/>).
-    /// Port-only <paramref name="overflowWrap"/>: whether a word wider than the line breaks (GPUI) or overflows (CSS's default).
+    /// Port-only <paramref name="overflowWrap"/>: whether a word wider than the line breaks (GPUI) or overflows (CSS's default);
+    /// <paramref name="softHyphens"/>: whether rows broken at a soft hyphen show a hyphen (CSS) or not (GPUI).
     /// </summary>
     public WrappedLine[] ShapeText(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp = null,
-        OverflowWrap overflowWrap = OverflowWrap.Anywhere)
+        OverflowWrap overflowWrap = OverflowWrap.Anywhere, SoftHyphens softHyphens = SoftHyphens.Invisible)
     {
         // Layout measures text at several widths per frame and every frame rebuilds its elements,
         // so shaped paragraphs are cached for this and the previous frame.
-        var key = new TextKey(text, fontSize, HashTextRuns(runs), wrapWidth, lineClamp, overflowWrap);
+        var key = new TextKey(text, fontSize, HashTextRuns(runs), wrapWidth, lineClamp, overflowWrap, softHyphens);
         LayoutCache cache = Cache;
         if (cache.CurrentText.TryGetValue(key, out var hit) && runs.SequenceEqual(hit.Runs))
         {
@@ -499,7 +500,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             cache.CurrentTextKeys.Add(key);
             return hit.Lines;
         }
-        WrappedLine[] lines = ShapeTextUncached(text, fontSize, runs, wrapWidth, lineClamp, overflowWrap);
+        WrappedLine[] lines = ShapeTextUncached(text, fontSize, runs, wrapWidth, lineClamp, overflowWrap, softHyphens);
         if (!cache.CurrentText.ContainsKey(key))
         {
             cache.CurrentTextKeys.Add(key);
@@ -508,7 +509,21 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         return lines;
     }
 
-    private WrappedLine[] ShapeTextUncached(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp, OverflowWrap overflowWrap)
+    private const char SoftHyphen = '\u00AD';
+
+    private static bool BreaksAtSoftHyphen(string text, int[] wraps)
+    {
+        foreach (int wrap in wraps)
+        {
+            if (wrap > 0 && text[wrap - 1] == SoftHyphen)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private WrappedLine[] ShapeTextUncached(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp, OverflowWrap overflowWrap, SoftHyphens softHyphens)
     {
         var lines = new List<WrappedLine>();
         if (lineClamp == 0)
@@ -532,6 +547,20 @@ public sealed class TextSystem(IPlatformTextSystem platform)
                 // Like Rust's `layout_wrapped_line` with a row limit: the last allowed row keeps the
                 // rest of the line and overflows horizontally.
                 wraps = wraps[..(rows - 1)];
+            }
+            if (softHyphens == SoftHyphens.ShownAtBreaks && BreaksAtSoftHyphen(lineText, wraps))
+            {
+                // Port-only: rows broken at a soft hyphen end with a hyphen (CSS `hyphens: manual`). The line is
+                // reshaped with those soft hyphens as hyphen-minus (same length, so indices and runs still match).
+                char[] shown = lineText.ToCharArray();
+                foreach (int wrap in wraps)
+                {
+                    if (shown[wrap - 1] == SoftHyphen)
+                    {
+                        shown[wrap - 1] = '-';
+                    }
+                }
+                layout = LayoutLine(new string(shown), fontSize, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(fontRuns));
             }
             lines.Add(new WrappedLine(lineText, layout, wraps, [.. decorationRuns]));
             remaining -= wraps.Length + 1;

@@ -300,7 +300,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
             (text, TextRun[] truncatedRuns) = Truncate(style, overflow, key.Wrap, truncateWidth, fontSize, runs.ToArray(), window);
             runs = truncatedRuns;
         }
-        _lines = window.App.TextSystem.ShapeText(text, fontSize, runs, key.Wrap, style.LineClamp, style.OverflowWrap);
+        _lines = window.App.TextSystem.ShapeText(text, fontSize, runs, key.Wrap, style.LineClamp, style.OverflowWrap, style.SoftHyphens);
         switch (_nextProbe++ % 3)
         {
             case 0: _probe0 = (key, _lines); break;
@@ -321,7 +321,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
         if (style.LineClamp is { } maxLines && wrapWidth is { } wrap)
         {
             return truncation.TruncateWrappedLine(Text, wrap.Value, maxLines, overflow.Ellipsis, runs, overflow.Side,
-                text => system.ShapeText(text, fontSize, runs, wrap, overflowWrap: style.OverflowWrap));
+                text => system.ShapeText(text, fontSize, runs, wrap, overflowWrap: style.OverflowWrap, softHyphens: style.SoftHyphens));
         }
         // Rust skips truncation when the honestly shaped text fits (per-character widths ignore kerning).
         WrappedLine[] unclipped = system.ShapeText(Text, fontSize, runs, null);

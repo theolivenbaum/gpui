@@ -64,6 +64,19 @@ public enum OverflowWrap : byte
     Normal,
 }
 
+/// <summary>Port-only: how soft hyphens (U+00AD), which are line break opportunities, are drawn.</summary>
+public enum SoftHyphens : byte
+{
+    /// <summary>GPUI's behavior: never drawn, also where a row breaks at one.</summary>
+    Invisible,
+
+    /// <summary>
+    /// CSS <c>hyphens: manual</c>: a hyphen is drawn at the end of a row that breaks at a soft hyphen (and counts in
+    /// the row's width); elsewhere soft hyphens stay invisible. Wraps are chosen without the hyphen's width.
+    /// </summary>
+    ShownAtBreaks,
+}
+
 /// <summary>The fully resolved text style of an element.</summary>
 public sealed record TextStyle
 {
@@ -97,6 +110,8 @@ public sealed record TextStyle
     public WhiteSpace WhiteSpace { get; init; } = WhiteSpace.Normal;
     /// <summary>Port-only: whether a word wider than the line breaks (GPUI, the default) or overflows (CSS's default).</summary>
     public OverflowWrap OverflowWrap { get; init; } = OverflowWrap.Anywhere;
+    /// <summary>Port-only: whether a row broken at a soft hyphen shows a hyphen (CSS) or not (GPUI, the default).</summary>
+    public SoftHyphens SoftHyphens { get; init; } = SoftHyphens.Invisible;
     public TextOverflow? TextOverflow { get; init; }
     public TextAlign TextAlign { get; init; } = TextAlign.Left;
     public int? LineClamp { get; init; }
@@ -139,6 +154,7 @@ public sealed record TextStyle
             Strikethrough = refinement.Strikethrough ?? Strikethrough,
             WhiteSpace = refinement.WhiteSpace ?? WhiteSpace,
             OverflowWrap = refinement.OverflowWrap ?? OverflowWrap,
+            SoftHyphens = refinement.SoftHyphens ?? SoftHyphens,
             TextOverflow = refinement.TextOverflow ?? TextOverflow,
             TextAlign = refinement.TextAlign ?? TextAlign,
             LineClamp = refinement.LineClamp ?? LineClamp,
@@ -172,6 +188,8 @@ public sealed class TextStyleRefinement
     public WhiteSpace? WhiteSpace;
     /// <summary>Port-only: see <see cref="TextStyle.OverflowWrap"/>.</summary>
     public OverflowWrap? OverflowWrap;
+    /// <summary>Port-only: see <see cref="TextStyle.SoftHyphens"/>.</summary>
+    public SoftHyphens? SoftHyphens;
     public TextOverflow? TextOverflow;
     public TextAlign? TextAlign;
     public int? LineClamp;
@@ -179,7 +197,7 @@ public sealed class TextStyleRefinement
     public bool IsEmpty =>
         Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontSize is null
         && LineHeight is null && LineHeightRounding is null && WidthRounding is null && FontWeight is null && FontStyle is null && LetterSpacing is null && TextShadows is null && TextFill is null && BackgroundColor is null && Underline is null
-        && Strikethrough is null && WhiteSpace is null && OverflowWrap is null && TextOverflow is null && TextAlign is null && LineClamp is null;
+        && Strikethrough is null && WhiteSpace is null && OverflowWrap is null && SoftHyphens is null && TextOverflow is null && TextAlign is null && LineClamp is null;
 
     /// <summary>Applies <paramref name="other"/>'s set fields on top of this one.</summary>
     public void Refine(TextStyleRefinement other)
@@ -202,6 +220,7 @@ public sealed class TextStyleRefinement
         Strikethrough = other.Strikethrough ?? Strikethrough;
         WhiteSpace = other.WhiteSpace ?? WhiteSpace;
         OverflowWrap = other.OverflowWrap ?? OverflowWrap;
+        SoftHyphens = other.SoftHyphens ?? SoftHyphens;
         TextOverflow = other.TextOverflow ?? TextOverflow;
         TextAlign = other.TextAlign ?? TextAlign;
         LineClamp = other.LineClamp ?? LineClamp;

@@ -266,6 +266,11 @@ public static partial class StyledExtensions
     /// <see cref="Gpui.OverflowWrap.Normal"/> lets it overflow), inherited like other text styles.
     /// </summary>
     public static T OverflowWrap<T>(this T s, OverflowWrap wrap) where T : IStyled { s.Style.TextMut.OverflowWrap = wrap; return s; }
+    /// <summary>
+    /// Port-only: whether rows broken at a soft hyphen show a hyphen (<see cref="Gpui.SoftHyphens.ShownAtBreaks"/>, CSS
+    /// <c>hyphens: manual</c>), inherited like other text styles.
+    /// </summary>
+    public static T SoftHyphens<T>(this T s, SoftHyphens hyphens) where T : IStyled { s.Style.TextMut.SoftHyphens = hyphens; return s; }
     /// <summary>Port-only: how text widths and glyph origins round (<see cref="Gpui.TextWidthRounding"/>), inherited like other text styles.</summary>
     public static T TextWidthRounding<T>(this T s, TextWidthRounding rounding) where T : IStyled { s.Style.TextMut.WidthRounding = rounding; return s; }
     /// <summary>Port-only: CSS-like fractional text widths and glyph positions for this subtree (<see cref="Gpui.TextWidthRounding.Fractional"/>).</summary>

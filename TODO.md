@@ -302,6 +302,11 @@ default output stays Rust GPUI's.
   OverflowWrap.Normal` (`.OverflowWrap(OverflowWrap.Normal)`; `TextSystem.ShapeText(..., overflowWrap)`, part of the
   shaped-text cache key) lets it overflow and wraps at the next break opportunity, as CSS's default. Break
   opportunities inside the word (hyphens, ideographs) are still taken (`LineBreakingTests`).
+- ✅ Soft hyphens shown at breaks: Rust GPUI breaks at U+00AD (UAX #14 BA) but never draws it. Port-only
+  `TextStyle.SoftHyphens = SoftHyphens.ShownAtBreaks` (`.SoftHyphens(SoftHyphens.ShownAtBreaks)`, CSS `hyphens: manual`):
+  a line whose rows break after a soft hyphen is reshaped (once, when shaped; cached) with those as hyphen-minus, so
+  the row ends with a hyphen and is that much wider; `WrappedLine.Text` keeps the soft hyphens. Wraps are chosen
+  without the hyphen's width, so it can overhang by its width (`SoftHyphenTests`).
 - ⬜ Mask images (CSS `mask-image`, e.g. a gradient fading a scroll area's edge): not done. The scene has no
   offscreen layers to composite a subtree through a mask, so it would have to be a per-primitive alpha factor carried
   with the content mask (e.g. feathered content-mask edges: `ContentMask` + 4 fade widths, one more vec4 in every GPU
@@ -745,7 +750,7 @@ default output stays Rust GPUI's.
   (`5-10`, LB25). `ComputeWraps` walks `Gpui.Text.LineBreaks` (the `unicode-linebreak` pair table, moved from
   `Gpui.Text` to core, which `Gpui.Text` now sees through `InternalsVisibleTo`) without allocating. Kept from the port:
   white space (not no-break spaces) hangs past the edge instead of starting rows; logical-order wrapping. Soft hyphens
-  stay invisible when broken, as in Rust (`LineBreakingTests`, Rust's `test_wrap_line_break_opportunities` cases).
+  stay invisible when broken, as in Rust (port-only `SoftHyphens.ShownAtBreaks` draws them) (`LineBreakingTests`, Rust's `test_wrap_line_break_opportunities` cases).
 - ✅ Font fallback as in Rust's text systems: a font's `Fallbacks` families are tried in order before the
   collection-wide fallback (they were ignored), and fallback faces don't change the line's ascent/descent.
   The chain is remembered per primary face (the last chain requested for a face wins). Tests: `TextRenderingTests`.
