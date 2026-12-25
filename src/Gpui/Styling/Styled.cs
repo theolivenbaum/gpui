@@ -200,6 +200,11 @@ public static partial class StyledExtensions
     public static T Scale<T>(this T s, float scaleX, float scaleY) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { ScaleX = scaleX, ScaleY = scaleY }; return s; }
     /// <summary>Port-only: moves the painted element (CSS <c>translate</c>) without moving its layout box.</summary>
     public static T Translate<T>(this T s, Point<Pixels> offset) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { Translation = offset }; return s; }
+    /// <summary>
+    /// Port-only: translates by fractions of the element's own size (CSS <c>translate(x%, y%)</c>; <c>-0.5f</c> is
+    /// <c>-50%</c>), on top of any pixel <see cref="Translate{T}(T, Point{Pixels})"/>. Paint only, like every transform.
+    /// </summary>
+    public static T TranslatePercent<T>(this T s, float x, float y) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { TranslationFractionX = x, TranslationFractionY = y }; return s; }
     /// <summary>Port-only: the transform origin, as fractions of the element's bounds (CSS <c>transform-origin</c>; the center by default).</summary>
     public static T TransformOrigin<T>(this T s, float x, float y) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { OriginX = x, OriginY = y }; return s; }
     public static T Cursor<T>(this T s, CursorStyle cursor) where T : IStyled { s.Style.MouseCursor = cursor; return s; }

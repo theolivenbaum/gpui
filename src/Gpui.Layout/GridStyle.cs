@@ -109,6 +109,7 @@ public readonly record struct MinTrackSizingFunction
     {
         DimensionKind.Length => Length(value.Value),
         DimensionKind.Percent => Percent(value.Value),
+        DimensionKind.Calc => throw new NotSupportedException("calc() track sizes aren't supported"),
         DimensionKind.Auto => Auto,
         _ => throw new InvalidOperationException("invalid LengthPercentage"),
     };
@@ -203,6 +204,7 @@ public readonly record struct MaxTrackSizingFunction
     {
         DimensionKind.Length => new(MaxTrackSizingKind.FitContentLength, limit.Value),
         DimensionKind.Percent => new(MaxTrackSizingKind.FitContentPercent, limit.Value),
+        DimensionKind.Calc => throw new NotSupportedException("calc() track sizes aren't supported"),
         DimensionKind.Auto => throw new ArgumentException("fit-content() needs a length or a percentage", nameof(limit)),
         _ => throw new InvalidOperationException("invalid LengthPercentage"),
     };
@@ -211,6 +213,7 @@ public readonly record struct MaxTrackSizingFunction
     {
         DimensionKind.Length => Length(value.Value),
         DimensionKind.Percent => Percent(value.Value),
+        DimensionKind.Calc => throw new NotSupportedException("calc() track sizes aren't supported"),
         DimensionKind.Auto => Auto,
         _ => throw new InvalidOperationException("invalid LengthPercentage"),
     };

@@ -277,6 +277,17 @@ default output stays Rust GPUI's.
   `r < s`, so square corners stay square; a negative spread shrinks to no less than 0; `BoxShadow.SpreadCornerRadius`).
   Only the shadow's `ShapeCornerRadii` change, so both renderers draw it as is; inset shadows already shrink their
   hole's radii by the spread in Rust (`ShadowSpreadRadiiTests`).
+- ✅ `calc()` lengths: Rust GPUI's `Length`/`DefiniteLength` have no sum of a percentage and pixels and its Taffy build
+  leaves out Taffy's `calc` feature. Port-only `DefiniteLengthKind.Calc` (`Length.Calc(1f, Px(-12))`,
+  `DefiniteLength.Calc(0.5f, Rems(1))` = `calc(100% - 12px)`, `calc(50% + 1rem)`) for sizes, min/max sizes, insets,
+  margins, padding, gaps, flex basis and line heights; the layout engine's `LengthPercentage`/`LengthPercentageAuto`/
+  `Dimension` gained `DimensionKind.Calc` (`Value × basis + Offset`, `Calc(fraction, offset)`), resolved wherever a
+  percentage is and, like one, unresolved (auto) against an indefinite basis. The offset snaps to device pixels like any
+  authored length. Not in grid track sizes (throws). Gradient tiles take calc sizes/positions too (`CalcLengthTests`,
+  `LayoutTreeTests.CalcLengths*`).
+- ✅ Percentage translations: `ElementTransform.TranslationFractionX/Y` (`.TranslatePercent(-0.5f, 0.1f)` = CSS
+  `translate(-50%, 10%)`), fractions of the element's own bounds added to the pixel `Translation` in `ToMatrix`; paint
+  only, like the other transforms (`CalcLengthTests.PercentTranslation*`).
 - ⬜ Mask images (CSS `mask-image`, e.g. a gradient fading a scroll area's edge): not done. The scene has no
   offscreen layers to composite a subtree through a mask, so it would have to be a per-primitive alpha factor carried
   with the content mask (e.g. feathered content-mask edges: `ContentMask` + 4 fade widths, one more vec4 in every GPU

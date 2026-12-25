@@ -11,16 +11,29 @@ public enum DimensionKind : byte
     Percent,
     /// <summary>Decided by the layout algorithm.</summary>
     Auto,
+    /// <summary>
+    /// Port-only: a CSS <c>calc()</c> sum of a fraction of the containing block's size and a length
+    /// (<c>Value × basis + Offset</c>). Like a percentage, it doesn't resolve against an indefinite basis. Rust GPUI
+    /// doesn't enable Taffy's <c>calc</c> feature; this is the subset CSS lengths such as <c>calc(100% - 12px)</c> need.
+    /// </summary>
+    Calc,
 }
 
 /// <summary>A length or a percentage. Port of <c>taffy::style::LengthPercentage</c>.</summary>
 public readonly record struct LengthPercentage
 {
-    private LengthPercentage(DimensionKind kind, float value)
+    private LengthPercentage(DimensionKind kind, float value, float offset = 0f)
     {
         Kind = kind;
         Value = value;
+        Offset = offset;
     }
+
+    /// <summary>Port-only: the length added to the fraction of a <see cref="DimensionKind.Calc"/> value (zero otherwise).</summary>
+    public float Offset { get; }
+
+    /// <summary>Port-only: <c>calc(fraction × 100% + offset)</c>.</summary>
+    public static LengthPercentage Calc(float fraction, float offset) => new(DimensionKind.Calc, fraction, offset);
 
     /// <summary>Whether this is a length or a percentage. Never <see cref="DimensionKind.Auto"/>.</summary>
     public DimensionKind Kind { get; }
@@ -43,6 +56,7 @@ public readonly record struct LengthPercentage
     {
         DimensionKind.Length => Value,
         DimensionKind.Percent => basis * Value,
+        DimensionKind.Calc => (basis * Value) + Offset,
         DimensionKind.Auto => null,
         _ => throw new InvalidOperationException("invalid LengthPercentage"),
     };
@@ -55,6 +69,7 @@ public readonly record struct LengthPercentage
     {
         DimensionKind.Length => LengthPercentageAuto.Length(value.Value),
         DimensionKind.Percent => LengthPercentageAuto.Percent(value.Value),
+        DimensionKind.Calc => LengthPercentageAuto.Calc(value.Value, value.Offset),
         DimensionKind.Auto => LengthPercentageAuto.Auto,
         _ => throw new InvalidOperationException("invalid LengthPercentage"),
     };
@@ -63,21 +78,34 @@ public readonly record struct LengthPercentage
     {
         DimensionKind.Length => Dimension.Length(value.Value),
         DimensionKind.Percent => Dimension.Percent(value.Value),
+        DimensionKind.Calc => Dimension.Calc(value.Value, value.Offset),
         DimensionKind.Auto => Dimension.Auto,
         _ => throw new InvalidOperationException("invalid LengthPercentage"),
     };
 
-    public override string ToString() => Kind == DimensionKind.Percent ? $"{Value * 100}%" : $"{Value}";
+    public override string ToString() => Kind switch
+    {
+        DimensionKind.Percent => $"{Value * 100}%",
+        DimensionKind.Calc => $"calc({Value * 100}% + {Offset})",
+        _ => $"{Value}",
+    };
 }
 
 /// <summary>A length, a percentage or <c>auto</c>. Port of <c>taffy::style::LengthPercentageAuto</c>.</summary>
 public readonly record struct LengthPercentageAuto
 {
-    private LengthPercentageAuto(DimensionKind kind, float value)
+    private LengthPercentageAuto(DimensionKind kind, float value, float offset = 0f)
     {
         Kind = kind;
         Value = value;
+        Offset = offset;
     }
+
+    /// <summary>Port-only: the length added to the fraction of a <see cref="DimensionKind.Calc"/> value (zero otherwise).</summary>
+    public float Offset { get; }
+
+    /// <summary>Port-only: <c>calc(fraction × 100% + offset)</c>.</summary>
+    public static LengthPercentageAuto Calc(float fraction, float offset) => new(DimensionKind.Calc, fraction, offset);
 
     /// <summary>The variant.</summary>
     public DimensionKind Kind { get; }
@@ -106,6 +134,7 @@ public readonly record struct LengthPercentageAuto
     {
         DimensionKind.Length => Value,
         DimensionKind.Percent => basis * Value,
+        DimensionKind.Calc => (basis * Value) + Offset,
         DimensionKind.Auto => null,
         _ => throw new InvalidOperationException("invalid LengthPercentageAuto"),
     };
@@ -123,6 +152,7 @@ public readonly record struct LengthPercentageAuto
     {
         DimensionKind.Length => Value,
         DimensionKind.Percent => basis * Value,
+        DimensionKind.Calc => (basis * Value) + Offset,
         DimensionKind.Auto => null,
         _ => throw new InvalidOperationException("invalid LengthPercentageAuto"),
     };
@@ -131,6 +161,7 @@ public readonly record struct LengthPercentageAuto
     {
         DimensionKind.Length => Dimension.Length(value.Value),
         DimensionKind.Percent => Dimension.Percent(value.Value),
+        DimensionKind.Calc => Dimension.Calc(value.Value, value.Offset),
         DimensionKind.Auto => Dimension.Auto,
         _ => throw new InvalidOperationException("invalid LengthPercentageAuto"),
     };
@@ -139,6 +170,7 @@ public readonly record struct LengthPercentageAuto
     {
         DimensionKind.Length => $"{Value}",
         DimensionKind.Percent => $"{Value * 100}%",
+        DimensionKind.Calc => $"calc({Value * 100}% + {Offset})",
         DimensionKind.Auto => "auto",
         _ => "?",
     };
@@ -147,11 +179,18 @@ public readonly record struct LengthPercentageAuto
 /// <summary>A size: a length, a percentage or <c>auto</c>. Port of <c>taffy::style::Dimension</c>.</summary>
 public readonly record struct Dimension
 {
-    private Dimension(DimensionKind kind, float value)
+    private Dimension(DimensionKind kind, float value, float offset = 0f)
     {
         Kind = kind;
         Value = value;
+        Offset = offset;
     }
+
+    /// <summary>Port-only: the length added to the fraction of a <see cref="DimensionKind.Calc"/> value (zero otherwise).</summary>
+    public float Offset { get; }
+
+    /// <summary>Port-only: <c>calc(fraction × 100% + offset)</c>.</summary>
+    public static Dimension Calc(float fraction, float offset) => new(DimensionKind.Calc, fraction, offset);
 
     /// <summary>The variant.</summary>
     public DimensionKind Kind { get; }
@@ -180,6 +219,7 @@ public readonly record struct Dimension
     {
         DimensionKind.Length => Value,
         DimensionKind.Percent => basis * Value,
+        DimensionKind.Calc => (basis * Value) + Offset,
         DimensionKind.Auto => null,
         _ => throw new InvalidOperationException("invalid Dimension"),
     };
@@ -188,6 +228,7 @@ public readonly record struct Dimension
     {
         DimensionKind.Length => $"{Value}",
         DimensionKind.Percent => $"{Value * 100}%",
+        DimensionKind.Calc => $"calc({Value * 100}% + {Offset})",
         DimensionKind.Auto => "auto",
         _ => "?",
     };

@@ -39,6 +39,7 @@ public sealed record Specimen(ElementId Id, float Scale = 1, TextStyle? TextStyl
             {
                 DefiniteLengthKind.Absolute => styleOverride.LineHeight.Absolute.ToPixels(remSize).Value,
                 DefiniteLengthKind.Fraction => styleOverride.LineHeight.FractionValue,
+                DefiniteLengthKind.Calc => styleOverride.LineHeight.ToPixels(styleOverride.FontSize, remSize).Value / fontSize,
             };
         }
         SpecimenTheme theme = Inverted ? SpecimenTheme.Default.Invert() : SpecimenTheme.Default;

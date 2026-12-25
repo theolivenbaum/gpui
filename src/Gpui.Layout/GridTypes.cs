@@ -341,7 +341,7 @@ internal struct GridItem
     public readonly bool HasAutoBlockMargin => Margin.Top.IsAuto || Margin.Bottom.IsAuto;
 
     public readonly bool HasCyclicBlockSizeDependency =>
-        Size.Height.Kind == DimensionKind.Percent && (CrossesIntrinsicRow || CrossesFlexibleRow);
+        Size.Height.Kind is DimensionKind.Percent or DimensionKind.Calc && (CrossesIntrinsicRow || CrossesFlexibleRow);
 
     public readonly bool ParticipatesInBaselineAlignment =>
         AlignSelf == AlignItemsKeyword.Baseline && !HasAutoBlockMargin && !HasCyclicBlockSizeDependency;

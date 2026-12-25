@@ -34,14 +34,26 @@ public enum DefiniteLengthKind : byte
 {
     Absolute,
     Fraction,
+    /// <summary>
+    /// Port-only: CSS <c>calc(p% + length)</c>, a fraction of the parent's size plus an absolute length (both
+    /// <see cref="DefiniteLength.FractionValue"/> and <see cref="DefiniteLength.Absolute"/>). Like a fraction, it
+    /// doesn't resolve against an indefinite size.
+    /// </summary>
+    Calc,
 }
 
-/// <summary>An absolute length or a fraction of the parent's size.</summary>
+/// <summary>An absolute length or a fraction of the parent's size (or, port-only, their sum).</summary>
 public readonly record struct DefiniteLength(DefiniteLengthKind Kind, AbsoluteLength Absolute, float FractionValue)
 {
     public static DefiniteLength Zero => default;
 
     public static DefiniteLength Fraction(float fraction) => new(DefiniteLengthKind.Fraction, default, fraction);
+
+    /// <summary>
+    /// Port-only: CSS <c>calc()</c> of a fraction of the parent's size and an absolute length, e.g.
+    /// <c>DefiniteLength.Calc(1f, Px(-12))</c> for <c>calc(100% - 12px)</c>.
+    /// </summary>
+    public static DefiniteLength Calc(float fraction, AbsoluteLength offset) => new(DefiniteLengthKind.Calc, offset, fraction);
 
     public static implicit operator DefiniteLength(Pixels px) => new(DefiniteLengthKind.Absolute, px, 0);
 
@@ -53,18 +65,21 @@ public readonly record struct DefiniteLength(DefiniteLengthKind Kind, AbsoluteLe
     {
         DefiniteLengthKind.Absolute => Absolute.IsZero,
         DefiniteLengthKind.Fraction => FractionValue == 0,
+        DefiniteLengthKind.Calc => FractionValue == 0 && Absolute.IsZero,
     };
 
     public Pixels ToPixels(AbsoluteLength baseSize, Pixels remSize) => Kind switch
     {
         DefiniteLengthKind.Absolute => Absolute.ToPixels(remSize),
         DefiniteLengthKind.Fraction => baseSize.ToPixels(remSize) * FractionValue,
+        DefiniteLengthKind.Calc => (baseSize.ToPixels(remSize) * FractionValue) + Absolute.ToPixels(remSize),
     };
 
     public override string ToString() => Kind switch
     {
         DefiniteLengthKind.Absolute => Absolute.ToString(),
         DefiniteLengthKind.Fraction => $"{FractionValue * 100}%",
+        DefiniteLengthKind.Calc => $"calc({FractionValue * 100}% + {Absolute})",
     };
 }
 
@@ -92,6 +107,9 @@ public readonly record struct Length(LengthKind Kind, DefiniteLength Definite)
     public static Length Relative(float fraction) => DefiniteLength.Fraction(fraction);
 
     public static Length Full => DefiniteLength.Fraction(1f);
+
+    /// <summary>Port-only: CSS <c>calc(fraction × 100% + offset)</c>, e.g. <c>Length.Calc(1f, Px(-12))</c> for <c>calc(100% - 12px)</c>.</summary>
+    public static Length Calc(float fraction, AbsoluteLength offset) => DefiniteLength.Calc(fraction, offset);
 
     public override string ToString() => Kind switch
     {

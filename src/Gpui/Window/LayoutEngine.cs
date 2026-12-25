@@ -866,6 +866,7 @@ public sealed class LayoutEngine
         {
             DefiniteLengthKind.Absolute => L.Dimension.Length(units.Device(length.Definite.Absolute)),
             DefiniteLengthKind.Fraction => L.Dimension.Percent(length.Definite.FractionValue),
+            DefiniteLengthKind.Calc => L.Dimension.Calc(length.Definite.FractionValue, units.Device(length.Definite.Absolute)),
         },
     };
 
@@ -876,6 +877,7 @@ public sealed class LayoutEngine
         {
             DefiniteLengthKind.Absolute => L.LengthPercentageAuto.Length(units.Device(length.Definite.Absolute)),
             DefiniteLengthKind.Fraction => L.LengthPercentageAuto.Percent(length.Definite.FractionValue),
+            DefiniteLengthKind.Calc => L.LengthPercentageAuto.Calc(length.Definite.FractionValue, units.Device(length.Definite.Absolute)),
         },
     };
 
@@ -883,6 +885,7 @@ public sealed class LayoutEngine
     {
         DefiniteLengthKind.Absolute => L.LengthPercentage.Length(units.Device(length.Absolute)),
         DefiniteLengthKind.Fraction => L.LengthPercentage.Percent(length.FractionValue),
+        DefiniteLengthKind.Calc => L.LengthPercentage.Calc(length.FractionValue, units.Device(length.Absolute)),
     };
 
     /// <summary>

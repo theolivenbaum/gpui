@@ -310,12 +310,14 @@ public readonly record struct GradientTile(DefiniteLength Width, DefiniteLength 
     {
         DefiniteLengthKind.Absolute => Pixels(length.Absolute) * scale,
         DefiniteLengthKind.Fraction => length.FractionValue * box,
+        DefiniteLengthKind.Calc => (length.FractionValue * box) + (Pixels(length.Absolute) * scale),
     };
 
     private static float Position(DefiniteLength length, float free, float scale) => length.Kind switch
     {
         DefiniteLengthKind.Absolute => Pixels(length.Absolute) * scale,
         DefiniteLengthKind.Fraction => length.FractionValue * free,
+        DefiniteLengthKind.Calc => (length.FractionValue * free) + (Pixels(length.Absolute) * scale),
     };
 
     private static float Pixels(AbsoluteLength length) => length.Kind switch

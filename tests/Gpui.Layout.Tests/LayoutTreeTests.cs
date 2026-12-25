@@ -478,4 +478,46 @@ public sealed class LayoutTreeTests
         tree.ComputeLayout(root, LayoutSize.MaxContent);
         Assert.Equal(new Point<float>(20, 20), tree.GetLayout(leaf).Location);
     }
+    // Port-only: calc() lengths resolve as fraction × basis + offset wherever a percentage would, and stay
+    // unresolved (auto) against an indefinite basis.
+    [Fact]
+    public void CalcLengthsResolveLikePercentagesPlusAnOffset()
+    {
+        var tree = new LayoutTree();
+        var sized = tree.NewLeaf(new LayoutStyle
+        {
+            Size = new Size<Dimension>(Dimension.Calc(1f, -12f), Dimension.Calc(0.5f, 5f)),
+            Margin = new Rect<LengthPercentageAuto>(LengthPercentageAuto.Calc(0.1f, 2f), LengthPercentageAuto.Zero, LengthPercentageAuto.Zero, LengthPercentageAuto.Zero),
+            FlexShrink = 0,
+        });
+        var abs = tree.NewLeaf(new LayoutStyle
+        {
+            Position = Position.Absolute,
+            Size = new Size<Dimension>(Dimension.Length(10), Dimension.Length(10)),
+            Inset = new Rect<LengthPercentageAuto>(LengthPercentageAuto.Calc(0.5f, -5f), LengthPercentageAuto.Auto, LengthPercentageAuto.Calc(1f, -10f), LengthPercentageAuto.Auto),
+        });
+        var root = tree.NewWithChildren(new LayoutStyle
+        {
+            Size = new Size<Dimension>(Dimension.Length(200), Dimension.Length(100)),
+            // The root's own padding resolves against its indefinite parent: unresolved, so zero.
+            Padding = new Rect<LengthPercentage>(LengthPercentage.Calc(0.05f, 1f), LengthPercentage.Zero, LengthPercentage.Zero, LengthPercentage.Zero),
+        }, [sized, abs]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+
+        // 200 - 12 by 0.5 × 100 + 5, after a margin of 0.1 × 200 + 2.
+        Assert.Equal(new Size<float>(188, 55), tree.GetLayout(sized).Size);
+        Assert.Equal(22f, tree.GetLayout(sized).Location.X, 3);
+        // Absolute insets resolve against the containing block's padding box (200 × 100).
+        Assert.Equal(new Point<float>(95, 90), tree.GetLayout(abs).Location);
+    }
+
+    [Fact]
+    public void CalcOfAnIndefiniteBasisIsUnresolved()
+    {
+        Assert.Null(Dimension.Calc(1f, -12f).MaybeResolve(null));
+        Assert.Equal(0f, LengthPercentage.Calc(1f, -12f).ResolveOrZero(null));
+        Assert.Equal(88f, LengthPercentageAuto.Calc(1f, -12f).ResolveToOption(100f));
+        Dimension converted = LengthPercentage.Calc(0.5f, 3f);
+        Assert.Equal(Dimension.Calc(0.5f, 3f), converted);
+    }
 }

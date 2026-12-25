@@ -222,7 +222,16 @@ public readonly record struct ElementTransform(Radians Rotation, float ScaleX, f
     {
     }
 
-    public bool IsIdentity => Rotation.Value == 0 && ScaleX == 1 && ScaleY == 1 && Translation == default;
+    /// <summary>
+    /// Port-only: a translation by fractions of the element's own bounds, added to <see cref="Translation"/>
+    /// (CSS <c>translate(-50%, 10%)</c> is <c>TranslationFractionX = -0.5f, TranslationFractionY = 0.1f</c>).
+    /// </summary>
+    public float TranslationFractionX { get; init; }
+
+    /// <inheritdoc cref="TranslationFractionX"/>
+    public float TranslationFractionY { get; init; }
+
+    public bool IsIdentity => Rotation.Value == 0 && ScaleX == 1 && ScaleY == 1 && Translation == default && TranslationFractionX == 0 && TranslationFractionY == 0;
 
     /// <summary>The logical-pixel matrix this transform applies to an element painted in <paramref name="bounds"/>.</summary>
     public TransformationMatrix ToMatrix(Bounds<Pixels> bounds)
@@ -233,7 +242,9 @@ public readonly record struct ElementTransform(Radians Rotation, float ScaleX, f
         }
         float ox = bounds.Origin.X.Value + (bounds.Size.Width.Value * OriginX);
         float oy = bounds.Origin.Y.Value + (bounds.Size.Height.Value * OriginY);
-        return TransformationMatrix.Translation(ox + Translation.X.Value, oy + Translation.Y.Value)
+        float tx = Translation.X.Value + (bounds.Size.Width.Value * TranslationFractionX);
+        float ty = Translation.Y.Value + (bounds.Size.Height.Value * TranslationFractionY);
+        return TransformationMatrix.Translation(ox + tx, oy + ty)
             .Compose(TransformationMatrix.Rotation(Rotation))
             .Compose(TransformationMatrix.Scaling(ScaleX, ScaleY))
             .Compose(TransformationMatrix.Translation(-ox, -oy));
