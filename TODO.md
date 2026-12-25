@@ -1485,3 +1485,7 @@ default output stays Rust GPUI's.
   (`PredicatesFormatAsTextThatParsesBack`, Rust's `test_context_display` cases).
 - ✅ f7f7955 (#981) already effectively in the port: `Keystroke.TryParse` fails when a non-final component isn't a
   modifier, so `ctrl-k-` never became `ctrl--`; added the upstream tests (`ParsesDashAsAKey`, `RejectsADashAfterTheKey`).
+- ✅ 83375ca (#942) already effectively in the port: `FontMetrics.DescentFor`/`TextSystem.Descent` return the positive
+  distance (Rust's `descent` stays negative, so the sign of that accessor differs from Rust as before) and
+  `BaselineOffset` matches where text is painted; the test platform's layout descent is positive. Added both upstream
+  tests (`BaselineOffsetTests`).
