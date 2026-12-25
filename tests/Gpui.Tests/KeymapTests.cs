@@ -16,6 +16,23 @@ public class KeymapTests
         Assert.Equal("baz foo=bar", context.ToString());
     }
 
+    // Upstream f144392 (#950): a character that can't start a key is an error (Rust overflowed its stack).
+    [Theory]
+    [InlineData("Editor.main")]
+    [InlineData("Editor > Pane")]
+    [InlineData("extension=c++")]
+    [InlineData("!Editor")]
+    [InlineData("= visible")]
+    public void ParseContextRejectsUnexpectedCharacters(string source) =>
+        Assert.Throws<FormatException>(() => KeyContext.Parse(source));
+
+    [Fact]
+    public void ParseContextKeepsAKeyWithoutAValue()
+    {
+        KeyContext context = KeyContext.Parse("mode =");
+        Assert.True(context.TryGet("mode", out string? value) && value == "");
+    }
+
     [Fact]
     public void ParsesPredicates()
     {

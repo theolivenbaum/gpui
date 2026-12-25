@@ -1476,3 +1476,7 @@ default output stays Rust GPUI's.
 - ➖ 6ef1bd8 (#753) touch pan slop: the port has no `TouchGestureRecognizer` (no touch input yet, see Gestures above).
 - ✅ 3c84fe6 (#799) already effectively in the port: `NotifyCore` keeps no per-entity invalidator map (windows are
   asked directly) and the pending-notify set drains on flush; added the upstream test (`AssetNotifyTests`).
+- ➖ 129e703 (#845) uniform list height hint: the port's `ListState` has no `with_uniform_item_height` (#756 isn't
+  ported; it estimates unmeasured rows from the measured ones), so there's no hint to preserve bounds against.
+- ✅ f144392 (#950) already effectively in the port: `KeyContext.Parse` throws `FormatException` on a key that
+  doesn't start with an identifier character; added the upstream cases (`ParseContextRejectsUnexpectedCharacters`).
