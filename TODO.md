@@ -1497,3 +1497,6 @@ default output stays Rust GPUI's.
   keyboard modality on key up as well (`HoverAfterKeyPressTests`, Rust's 4 cases).
 - ✅ 098bfb0 (#759) a held (`IsHeld`) Enter/Space repeat no longer arms keyboard activation on the newly focused
   element (`KeyboardActivationIgnoresRepeatsAfterFocusChange` and the two companion tests).
+- ➖ 53c61a4 (#986) `is_window_hovered` on the web only (cfg wasm); the port has no web backend.
+- ✅ d83d473 (#982) the port had no `combine_highlights`; added `HighlightStyle.Combine(a, b)` with the fix
+  (overlapping highlights apply in the order given, `b` over `a`) (`CombineHighlightsTests`, both Rust tests).

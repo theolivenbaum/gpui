@@ -248,4 +248,52 @@ public readonly record struct HighlightStyle(Hsla? Color = null, FontWeight? Fon
         other.Underline ?? Underline,
         other.Strikethrough ?? Strikethrough,
         other.FadeOut is { } f ? (FadeOut is { } d ? Math.Clamp(d * (1 + f), 0, 1) : f) : FadeOut);
+
+    /// <summary>
+    /// Combines and merges the highlights and ranges in <paramref name="a"/> and <paramref name="b"/> (GPUI's
+    /// <c>combine_highlights</c>). Where ranges overlap, later highlights are applied on top of earlier ones, and
+    /// those in <paramref name="b"/> on top of those in <paramref name="a"/>. Ranges are from the start.
+    /// </summary>
+    public static IEnumerable<(Range Range, HighlightStyle Style)> Combine(
+        IEnumerable<(Range Range, HighlightStyle Style)> a, IEnumerable<(Range Range, HighlightStyle Style)> b)
+    {
+        var endpoints = new List<(int Position, int Id, bool IsStart)>();
+        var highlights = new List<HighlightStyle>();
+        foreach ((Range range, HighlightStyle highlight) in a.Concat(b))
+        {
+            int start = range.Start.Value, end = range.End.Value;
+            if (end > start)
+            {
+                endpoints.Add((start, highlights.Count, true));
+                endpoints.Add((end, highlights.Count, false));
+                highlights.Add(highlight);
+            }
+        }
+        endpoints.Sort((x, y) => x.Position.CompareTo(y.Position));
+        // Ordered by id, so overlapping highlights apply in the order they were given (upstream #982).
+        var active = new SortedSet<int>();
+        int index = 0;
+        foreach ((int position, int id, bool isStart) in endpoints)
+        {
+            int previous = index;
+            index = position;
+            if (index > previous && active.Count > 0)
+            {
+                HighlightStyle current = default;
+                foreach (int activeId in active)
+                {
+                    current = current.Highlight(highlights[activeId]);
+                }
+                yield return (previous..index, current);
+            }
+            if (isStart)
+            {
+                active.Add(id);
+            }
+            else
+            {
+                active.Remove(id);
+            }
+        }
+    }
 }
