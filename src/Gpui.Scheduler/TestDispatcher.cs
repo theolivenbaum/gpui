@@ -35,7 +35,9 @@ public sealed class TestDispatcher : IDispatcher
     private readonly Random _random;
     private readonly ManualResetEventSlim _wake = new(false);
     private long _sequence;
-    private TimeSpan _now;
+    // The simulated time, in ticks. Written only under _lock; Now reads it without the lock (the window profiler reads the
+    // clock twice per view phase, and taking the lock there was a visible share of a frame of cached views).
+    private long _nowTicks;
     private readonly int _runningThread;
     private bool _allowParking;
     private bool _parkingAllowedOnce;
@@ -87,15 +89,13 @@ public sealed class TestDispatcher : IDispatcher
 
     public bool IsTest => true;
 
-    public TimeSpan Now
+    public TimeSpan Now => new(Volatile.Read(ref _nowTicks));
+
+    /// <summary>The simulated time; set only under <c>_lock</c>.</summary>
+    private TimeSpan CurrentTime
     {
-        get
-        {
-            lock (_lock)
-            {
-                return _now;
-            }
-        }
+        get => new(_nowTicks);
+        set => Volatile.Write(ref _nowTicks, value.Ticks);
     }
 
     /// <summary>When true (the default), the next runnable is chosen at random rather than in queue order (Rust's <c>randomize_order</c>).</summary>
@@ -184,7 +184,7 @@ public sealed class TestDispatcher : IDispatcher
         }
         lock (_lock)
         {
-            _delayed.Enqueue(runnable, (_now + delay, _sequence++));
+            _delayed.Enqueue(runnable, (CurrentTime + delay, _sequence++));
         }
         Unpark();
     }
@@ -522,7 +522,7 @@ public sealed class TestDispatcher : IDispatcher
             Runnable timer;
             lock (_lock)
             {
-                if (!_delayed.TryPeek(out timer, out var key) || key.Due > _now)
+                if (!_delayed.TryPeek(out timer, out var key) || key.Due > CurrentTime)
                 {
                     return fired;
                 }
@@ -558,9 +558,9 @@ public sealed class TestDispatcher : IDispatcher
             {
                 return false;
             }
-            if (key.Due > _now)
+            if (key.Due > CurrentTime)
             {
-                _now = key.Due;
+                CurrentTime = key.Due;
             }
             return true;
         }
@@ -572,7 +572,7 @@ public sealed class TestDispatcher : IDispatcher
         TimeSpan target;
         lock (_lock)
         {
-            target = _now + duration;
+            target = CurrentTime + duration;
         }
         while (true)
         {
@@ -581,12 +581,12 @@ public sealed class TestDispatcher : IDispatcher
             {
                 if (!_delayed.TryPeek(out _, out var key) || key.Due > target)
                 {
-                    _now = target;
+                    CurrentTime = target;
                     break;
                 }
-                if (key.Due > _now)
+                if (key.Due > CurrentTime)
                 {
-                    _now = key.Due;
+                    CurrentTime = key.Due;
                 }
             }
         }
@@ -746,8 +746,8 @@ public sealed class TestDispatcher : IDispatcher
                 TimeSpan elapsed = Stopwatch.GetElapsedTime(now);
                 lock (_lock)
                 {
-                    _now += elapsed;
-                    if (_delayed.TryPeek(out _, out var key) && key.Due <= _now)
+                    CurrentTime += elapsed;
+                    if (_delayed.TryPeek(out _, out var key) && key.Due <= CurrentTime)
                     {
                         return true;
                     }
