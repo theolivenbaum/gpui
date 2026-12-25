@@ -63,6 +63,27 @@ near Rust or faster.
 | `port_only/vulkan_render_paths_1280x800` | C# only: the same path frame on the Vulkan renderer (lavapipe here), including readback |
 | `port_only/vulkan_render_panels_1280x800` | C# only: three nested full-window panels and 1,500 opaque 60×18 rows on the Vulkan renderer (lavapipe here), including readback: overdraw of opaque rectangles |
 
+## calc() lengths and aspect-ratio transfer (0.1.0-local.4)
+
+The layout engine's `Dimension`/`LengthPercentage`/`LengthPercentageAuto` gained a port-only calc variant, and flex
+and grid nodes check a port-only aspect-ratio option. C# side only, the commit before (65635a5) against after,
+interleaved per benchmark (6-8 processes each) on a loaded container (load average ~9 on 4 vCPU, so absolute numbers
+are above the table's), best batch median:
+
+| Benchmark | Before | After | |
+|---|---:|---:|---|
+| `layout/flex_grid_100x10` | 415.9 µs | 426.1 µs | 1.02× |
+| `layout/nested_wrap_d5_b4` | 5.51 ms | 5.58 ms | 1.01× |
+| `frame/boxes_1000` | 839.3 µs | 859.8 µs | 1.02× |
+| `frame/labels_200` | 762.7 µs | 773.3 µs | 1.01× |
+
+Medians of medians were within noise both ways (e.g. `flex_grid` 610 → 607 µs, `boxes_1000` 1.23 → 1.13 ms). The
+first version stored the calc offset as a third field (12-byte values): ~10% slower on `flex_grid`'s best batch;
+packing the fraction into the padding bytes (five fields, no struct promotion) was worse still. The kept layout has two
+fields: the kind in the low byte of an int whose upper 24 bits hold the offset, and the fraction in the float a
+percentage uses, so percentages and calc values share one switch arm. The aspect-ratio check alone measured no
+difference. Text shaping benchmarks don't touch the changed code (wrapping is cached per paragraph).
+
 ## Text frames: glyph painting inlined deterministically
 
 `frame/labels_200` had moved to ~1.3 ms after subpixel text was merged. Profiles of fast and slow processes
