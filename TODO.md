@@ -1467,3 +1467,6 @@ default output stays Rust GPUI's.
 ## Upstream sync (edf25d5 → 9b5c8f9)
 
 - 🟡 Porting the 72 upstream commits; per-commit status is recorded here as each lands.
+- ➖ 0ca3173 (#840) release notes only (linear gradient stops listed under breaking changes); nothing to port.
+- ✅ 660c7d3 (#846) `Units.Degrees/Gradians/Turns` (+ `Radians` arithmetic); `Percentage`/`Units.Percentage` are
+  `[Obsolete]` (use `Turns`) (`AngleTests`).

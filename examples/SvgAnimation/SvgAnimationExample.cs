@@ -70,7 +70,7 @@ public sealed class SvgAnimationExample(SvgAnimationMode mode, float? maxFps) : 
             SvgAnimationMode.Rerender => spinner.WithAnimation(
                 $"spinner-{index}",
                 new Animation(s_spinPeriod).RepeatSynced(),
-                (svg, delta) => svg.WithTransformation(Transformation.Rotation(Percentage(delta)))),
+                (svg, delta) => svg.WithTransformation(Transformation.Rotation(Turns(delta)))),
         };
     }
 

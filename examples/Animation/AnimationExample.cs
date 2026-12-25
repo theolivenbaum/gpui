@@ -139,7 +139,7 @@ public sealed class AnimationExample : IRender<AnimationExample>
                         .WithAnimation(
                             "image_circle",
                             new Gpui.Animation(TimeSpan.FromSeconds(2)).Repeat().WithEasing(Easing.Bounce(Easing.EaseInOut)),
-                            (svg, delta) => svg.WithTransformation(Transformation.Rotation(Percentage(delta))))))
+                            (svg, delta) => svg.WithTransformation(Transformation.Rotation(Turns(delta))))))
                 .Child(Div()
                     .Flex()
                     .H(Px(64))
