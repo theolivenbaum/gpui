@@ -180,6 +180,20 @@ public sealed partial class Window
         p.Bounds = ScaleForTransform(t, p.Bounds);
         p.CornerRadii = ScaleRadii(t, p.CornerRadii);
         p.Transform = t.Rotated ? t.Rigid : default;
+        if (!p.Tiling.IsNone)
+        {
+            SpriteTiling g = p.Tiling;
+            (float ox, float oy) = t.Rotated ? (g.OriginX * t.ScaleX, g.OriginY * t.ScaleY) : t.Matrix.Apply(g.OriginX, g.OriginY);
+            p.Tiling = g with
+            {
+                OriginX = ox,
+                OriginY = oy,
+                TileWidth = g.TileWidth * t.ScaleX,
+                TileHeight = g.TileHeight * t.ScaleY,
+                StepX = g.StepX * t.ScaleX,
+                StepY = g.StepY * t.ScaleY,
+            };
+        }
         Scene.Insert(p);
     }
 

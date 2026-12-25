@@ -75,13 +75,17 @@ internal struct GpuMonoSprite
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuPolySprite
 {
-    public const int Size = 6 * 16;
+    public const int Size = 8 * 16;
     public Vector4 Bounds;
     public Vector4 Clip;
     public Vector4 Tile;
     public Vector4 Radii;
     public Vector4 Params;
     public Vector4 Transform;
+    /// <summary>Port-only background tiling: origin.xy, tile size.zw (tile width 0: none).</summary>
+    public Vector4 Tiling;
+    /// <summary>Port-only background tiling: step.xy, repeat x (0/1), repeat y (0/1).</summary>
+    public Vector4 TilingStep;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -333,6 +337,17 @@ internal static class GpuConvert
         gpu.Radii = Radii(sprite.CornerRadii);
         gpu.Params = new(sprite.Opacity, sprite.Grayscale ? 1 : 0, sprite.CornerRadii != default ? 1 : 0, sprite.Transform.IsIdentity ? 0 : 1);
         gpu.Transform = Rigid(sprite.Transform);
+        SpriteTiling t = sprite.Tiling;
+        if (t.IsNone)
+        {
+            gpu.Tiling = default;
+            gpu.TilingStep = default;
+        }
+        else
+        {
+            gpu.Tiling = new(t.OriginX, t.OriginY, t.TileWidth, t.TileHeight);
+            gpu.TilingStep = new(t.StepX, t.StepY, (t.Flags & SpriteTilingFlags.RepeatX) != 0 ? 1 : 0, (t.Flags & SpriteTilingFlags.RepeatY) != 0 ? 1 : 0);
+        }
     }
 
     /// <summary>Writes a path whose row bands are (first band, band count, first pixel row, rows per band).</summary>

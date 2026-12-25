@@ -347,6 +347,24 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(60, 56, 64, 36), ContentMask = Mask(40.5f, 30, 70, 60), Opacity = 1 });
     });
 
+    // Port-only: CSS background tiling of images (repeat, space gaps, no-repeat, rounded clip, rotated).
+    [Fact]
+    public void TiledPolychromeSprites() => _compare.AssertMatches(nameof(TiledPolychromeSprites), 200, 140, (s, atlas) =>
+    {
+        AtlasTile tile = atlas.GetOrInsertWith(AtlasKey.ForImage(1, 0), _ => Checker(16, 12))!.Value;
+        ContentMask<ScaledPixels> mask = Mask(200, 140);
+        const SpriteTilingFlags both = SpriteTilingFlags.RepeatX | SpriteTilingFlags.RepeatY;
+        s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(4, 4, 60, 50), ContentMask = mask, Opacity = 1, Tiling = new(7.5f, 3, 13.3f, 10, 13.3f, 10, both) });
+        s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(70, 4, 60, 50), ContentMask = mask, Opacity = 0.8f, CornerRadii = Corners<ScaledPixels>.All(new(14)),
+            Tiling = new(70, 4, 12, 9, 15.6f, 13.7f, both) });
+        s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(136, 4, 60, 50), ContentMask = Mask(50, 40, 140, 10), Opacity = 1, Grayscale = true,
+            Tiling = new(150.3f, 12.7f, 30, 22.5f, 30, 22.5f, SpriteTilingFlags.None) });
+        s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(20, 70, 70, 50), ContentMask = mask, Opacity = 1, Transform = new RigidTransform(0.3f, 30, -5),
+            Tiling = new(20, 70, 16, 12, 20, 12, SpriteTilingFlags.RepeatX) });
+        s.Insert(new PolychromeSprite { Tile = tile with { Bounds = new(new(tile.Bounds.Origin.X.Value + 4, tile.Bounds.Origin.Y.Value + 2), new(new(8), new(6))) },
+            Bounds = Rect(110, 70, 80, 60), ContentMask = mask, Opacity = 1, Tiling = new(110, 70, 8, 6, 8, 6, SpriteTilingFlags.RepeatY) });
+    });
+
     [Fact]
     public void MonochromeSpritesFromAtlas() => _compare.AssertMatches(nameof(MonochromeSpritesFromAtlas), 96, 64, (s, atlas) =>
     {

@@ -74,6 +74,8 @@ struct PolySprite {
     vec4 radii;
     vec4 params;        // opacity, grayscale (0/1), rounded (0/1), transformed (0/1)
     vec4 transform;     // port-only rigid transform: cos, sin, tx, ty
+    vec4 tiling;        // port-only background tiling: origin.xy, tile size.zw (z == 0: none)
+    vec4 tiling_step;   // port-only background tiling: step.xy, repeat x (0/1), repeat y (0/1)
 };
 
 struct Path {

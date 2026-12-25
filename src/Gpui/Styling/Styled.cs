@@ -212,6 +212,12 @@ public static partial class StyledExtensions
     public static T TranslatePercent<T>(this T s, float x, float y) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { TranslationFractionX = x, TranslationFractionY = y }; return s; }
     /// <summary>Port-only: the transform origin, as fractions of the element's bounds (CSS <c>transform-origin</c>; the center by default).</summary>
     public static T TransformOrigin<T>(this T s, float x, float y) where T : IStyled { s.Style.Transform = (s.Style.Transform ?? ElementTransform.Identity) with { OriginX = x, OriginY = y }; return s; }
+    /// <summary>Port-only: CSS background layers (images or fills) above the background color, the top layer first.</summary>
+    public static T BackgroundLayers<T>(this T s, params BackgroundLayer[] layers) where T : IStyled { s.Style.BackgroundLayers = layers; return s; }
+    /// <summary>Port-only: one CSS background image (<c>background-image: url()</c> with the other background properties' defaults).</summary>
+    public static T BackgroundImage<T>(this T s, ImageSource image) where T : IStyled { s.Style.BackgroundLayers = [BackgroundLayer.FromImage(image)]; return s; }
+    /// <summary>Port-only: CSS <c>border-image</c>, drawn instead of the border once its image has loaded.</summary>
+    public static T BorderImage<T>(this T s, BorderImage borderImage) where T : IStyled { s.Style.BorderImage = borderImage; return s; }
     public static T Cursor<T>(this T s, CursorStyle cursor) where T : IStyled { s.Style.MouseCursor = cursor; return s; }
     public static T CursorDefault<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.Arrow);
     public static T CursorPointer<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.PointingHand);

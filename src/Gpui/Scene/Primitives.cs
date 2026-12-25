@@ -273,6 +273,68 @@ public struct PolychromeSprite : IOrderedPrimitive
     public Corners<ScaledPixels> CornerRadii;
     /// <summary>Port-only: where the image is placed when painted inside a rotated element (identity otherwise).</summary>
     public RigidTransform Transform;
+    /// <summary>
+    /// Port-only: repeats the tile over <see cref="Bounds"/> as CSS backgrounds do (default: none, the tile stretched over
+    /// the bounds as in Rust).
+    /// </summary>
+    public SpriteTiling Tiling;
+}
+
+/// <summary>Port-only: which axes a <see cref="SpriteTiling"/> repeats along.</summary>
+[Flags]
+public enum SpriteTilingFlags : uint
+{
+    None = 0,
+    RepeatX = 1,
+    RepeatY = 2,
+}
+
+/// <summary>
+/// Port-only: CSS background tiling for a <see cref="PolychromeSprite"/> (device pixels, in the sprite's own space). The
+/// atlas tile is drawn as a copy of <see cref="TileWidth"/> × <see cref="TileHeight"/> whose top left corner is at
+/// (<see cref="OriginX"/>, <see cref="OriginY"/>); along a repeated axis copies follow every <see cref="StepX"/> /
+/// <see cref="StepY"/> (more than the tile size for <c>background-repeat: space</c>, leaving gaps). Only the parts
+/// inside the sprite's (rounded) bounds show. <see cref="TileWidth"/> 0 (the default) means no tiling.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly record struct SpriteTiling(float OriginX, float OriginY, float TileWidth, float TileHeight, float StepX, float StepY, SpriteTilingFlags Flags)
+{
+    public bool IsNone => !(TileWidth > 0f && TileHeight > 0f);
+
+    /// <summary>
+    /// How much of the pixel spanning <paramref name="p"/> ± 0.5 copies cover along one axis (0-1; copies are
+    /// antialiased at their ends, as Chromium draws each copy), and where to sample: the pixel center in the copy it
+    /// falls in, or the nearest copy edge in a gap. The shaders compute the same.
+    /// </summary>
+    public static float Cover(float p, float origin, float tile, float step, bool repeat, out float local)
+    {
+        local = p - origin;
+        if (repeat)
+        {
+            local -= MathF.Floor(local / step) * step;
+            if (step == tile)
+            {
+                return 1f;
+            }
+        }
+        float coverage = Math.Clamp(MathF.Min(local + 0.5f, tile) - MathF.Max(local - 0.5f, 0f), 0f, 1f);
+        if (repeat)
+        {
+            // The neighbouring copies, a step before and after.
+            coverage += Math.Clamp(MathF.Min(local + 0.5f, tile - step) - (local - 0.5f), 0f, 1f);
+            coverage += Math.Clamp((local + 0.5f) - MathF.Max(local - 0.5f, step), 0f, 1f);
+            if (local >= tile)
+            {
+                // In a gap: sample the nearer copy's edge.
+                local = local - tile < step - local ? tile - 1e-3f : 0f;
+            }
+        }
+        else
+        {
+            local = Math.Clamp(local, 0f, tile - 1e-3f);
+        }
+        return MathF.Min(coverage, 1f);
+    }
 }
 
 /// <summary>Fill rule for paths.</summary>

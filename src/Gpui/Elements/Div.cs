@@ -919,17 +919,32 @@ public partial class Div : Element, IStyled
         {
             window.PaintQuad(new PaintQuad(bounds, radii, background, default, default, style.BorderStyle));
         }
+        if (style.BackgroundLayers is { Length: > 0 } layers)
+        {
+            // Port-only CSS background layers, between the color and inset shadows as CSS paints them.
+            window.PaintBackgroundLayers(layers, bounds, BorderWidthsInPixels(rem), window.LayoutPadding(LayoutId), radii, window.App);
+        }
         if (style.BoxShadow is { Length: > 0 } inset)
         {
             window.PaintInsetShadows(bounds, radii, inset);
         }
     }
 
+    private Edges<Pixels> BorderWidthsInPixels(Pixels rem)
+    {
+        Edges<AbsoluteLength> w = _style.BorderWidths;
+        return new Edges<Pixels>(w.Top.ToPixels(rem), w.Right.ToPixels(rem), w.Bottom.ToPixels(rem), w.Left.ToPixels(rem));
+    }
+
     /// <summary>The border: the part of Rust's <c>Style::paint</c> after the children.</summary>
     private void PaintBorder(Bounds<Pixels> bounds, Corners<Pixels> radii, Window window)
     {
         ref Style style = ref _style;
-        if (style.IsBorderVisible)
+        if (style.BorderImage is { } borderImage && window.PaintBorderImage(borderImage, bounds, BorderWidthsInPixels(window.RemSize), window.App))
+        {
+            // Port-only: a loaded border image replaces the border.
+        }
+        else if (style.IsBorderVisible)
         {
             Pixels rem = window.RemSize;
             Edges<AbsoluteLength> w = style.BorderWidths;

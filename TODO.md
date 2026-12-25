@@ -339,6 +339,34 @@ default output stays Rust GPUI's.
   primitive struct and a per-pixel factor in every software draw path, including the glyph fast paths). Consumers can
   fade over a solid backdrop with a gradient overlay meanwhile.
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
+- ✅ Background images: `Style.BackgroundLayers` (`.BackgroundLayers(params BackgroundLayer[])`, top layer first as CSS lists
+  them; `.BackgroundImage(ImageSource)` for one) painted between the background color and inset shadows. `BackgroundLayer`
+  (immutable record): `Image` (any `ImageSource`, raster or SVG) or `Fill` (a `Background`, painted over the clip box with its
+  own `WithTile` geometry), `Size` (`BackgroundSize.Auto/Cover/Contain/Of(Length, Length)`), `PositionX/Y` (`DefiniteLength`:
+  px, `Fraction` = CSS `(area - tile) × p`, `Calc(1, Px(-8))` = `right 8px`), `RepeatX/Y` (`BackgroundRepeatStyle.Repeat/Space/
+  Round/NoRepeat`), `Origin`/`Clip` (`BackgroundBox.BorderBox/PaddingBox/ContentBox`; defaults padding/border box). Geometry is
+  CSS Backgrounds 3 §3.6-3.9 (`BackgroundTileGeometry.Resolve`; `round` rescales an auto other side; `space` ignores the
+  position), clipped to the box's rounded corners (inner radii shrink by border/padding, `Window.BoxOf`). Drawn by
+  `Window.PaintTiledImage` as one `PolychromeSprite` with port-only `SpriteTiling` (origin, copy size, step, repeat flags; device
+  px): the renderers wrap the sample point into its copy, filter bilinearly across copies along gap-free repeated axes and
+  antialias copy ends (`SpriteTiling.Cover`; software `DrawTiledPolychrome`, Vulkan `poly_sprite.frag`, `GpuPolySprite` 8
+  vec4s). SVGs are rasterized at a copy's device size without supersampling (Chromium rasterizes CSS images and their
+  `feTurbulence` filters at device resolution). Chromium parity (`ChromiumParityTests`, `Chromium/bg-images.html`): 0.90% of
+  pixels beyond ±24 (antialiased copy and corner edges), mean 0.40 levels; `feTurbulence` noise textures match Chromium's
+  mean within 0.02 levels and deviation within 0.3% (not pixel for pixel: Skia samples its lattice differently) (`bg-noise`).
+  Paint transforms scale the tiling too. Vulkan `TiledPolychromeSprites` (`BackgroundImageTests`).
+- ✅ Border images: `Style.BorderImage` (`.BorderImage(BorderImage)`), `BorderImage` (immutable record): `Image`, `Slice`
+  (`Edges<float>`, image px or fractions with `SliceInFractions`), `Fill`, `Width` (`Edges<BorderImageLength>`: `Number` ×
+  border width, `Px`, `Fraction` of the area, `Auto` = slice), `Outset` (numbers or px), `RepeatX/Y` (`BorderImageRepeat.Stretch/
+  Repeat/Round/Space`); `BorderImage.FromImage(image, slice, repeat)`. Graustufe's edge is `BorderImage.FromImage(edge, 4,
+  BorderImageRepeat.Repeat) with { Width = 4px all, Outset = new(Px(0), Px(3), Px(3), Px(0)) }`. Layout per CSS Backgrounds 3
+  §6 (`BorderImageLayout.Resolve`: clamped slices, widths scaled down together, edges keep their slice ratio, `repeat` centred,
+  `round`, `space` with whole tiles, middle scaled like the top/left edges); each part is a sub-tile sprite with `SpriteTiling`
+  (`Window.PaintBorderImage`). Drawn instead of the border once loaded (the border paints while loading); not clipped by corner
+  radii (CSS). Vector images are rasterized at the most magnified part's scale (≤ 8×). Chromium parity (`Chromium/border-image.html`):
+  3.9% of pixels beyond ±24, all but ~0.6% in the `space` box: with sub-pixel gaps Chromium places spaced tiles differently
+  (it draws the middle without gaps); Graustufe's edge and stretch/round/repeat/auto widths/outsets match. Not supported:
+  gradient sources (only images) (`BorderImageTests`).
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA

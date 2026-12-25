@@ -1009,6 +1009,11 @@ public sealed class SoftwareRenderer
         {
             return;
         }
+        if (!sprite.Tiling.IsNone)
+        {
+            DrawTiledPolychrome(sprite, texture, pixels, target, rows);
+            return;
+        }
         if (!sprite.Transform.IsIdentity)
         {
             DrawTransformedPolychrome(sprite, texture, pixels, target, rows);
@@ -1109,6 +1114,86 @@ public sealed class SoftwareRenderer
                 row[x] = Blend.Over(src, row[x]);
             }
         }
+    }
+
+    /// <summary>
+    /// Port-only: an image repeated over the sprite's bounds (CSS background tiling, <see cref="SpriteTiling"/>), each copy
+    /// sampled bilinearly within its own texels, rotated like <see cref="DrawTransformedPolychrome"/> when transformed.
+    /// </summary>
+    private static void DrawTiledPolychrome(in PolychromeSprite sprite, AtlasTexture texture, uint[] pixels, Framebuffer target, RowSpan rows)
+    {
+        bool transformed = !sprite.Transform.IsIdentity;
+        if (!PixelRect(transformed ? sprite.Transform.TransformBounds(sprite.Bounds) : sprite.Bounds, sprite.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
+        {
+            return;
+        }
+        var inverse = new InverseRigid(sprite.Transform);
+        SpriteTiling tiling = sprite.Tiling;
+        bool repeatX = (tiling.Flags & SpriteTilingFlags.RepeatX) != 0, repeatY = (tiling.Flags & SpriteTilingFlags.RepeatY) != 0;
+        int tw = sprite.Tile.Bounds.Size.Width.Value, th = sprite.Tile.Bounds.Size.Height.Value;
+        int tx = sprite.Tile.Bounds.Origin.X.Value, ty = sprite.Tile.Bounds.Origin.Y.Value;
+        int stride = texture.Size;
+        float sx = tw / tiling.TileWidth, sy = th / tiling.TileHeight;
+        bool rounded = sprite.CornerRadii != default || transformed;
+        for (int y = y0; y < y1; y++)
+        {
+            Span<uint> row = target.Row(y);
+            for (int x = x0; x < x1; x++)
+            {
+                Vector2 local = transformed ? inverse.Map(x + 0.5f, y + 0.5f) : new Vector2(x + 0.5f, y + 0.5f);
+                float cover = SpriteTiling.Cover(local.X, tiling.OriginX, tiling.TileWidth, tiling.StepX, repeatX, out float lx)
+                    * SpriteTiling.Cover(local.Y, tiling.OriginY, tiling.TileHeight, tiling.StepY, repeatY, out float ly);
+                if (cover <= 0f)
+                {
+                    continue;
+                }
+                float factor = sprite.Opacity * MaskCoverage(sprite.ContentMask, x, y) * cover;
+                if (rounded)
+                {
+                    factor *= Shaders.Saturate(0.5f - Shaders.QuadSdf(local, sprite.Bounds, sprite.CornerRadii));
+                }
+                if (factor <= 0f)
+                {
+                    continue;
+                }
+                // Along a repeated axis the filter wraps into the neighbouring copy (CSS images repeat as a shader does).
+                (int u0, int u1, float au) = TileTexels((lx * sx) - 0.5f, tw, repeatX && tiling.StepX == tiling.TileWidth);
+                (int v0, int v1, float av) = TileTexels((ly * sy) - 0.5f, th, repeatY && tiling.StepY == tiling.TileHeight);
+                int r0 = ((ty + v0) * stride) + tx, r1 = ((ty + v1) * stride) + tx;
+                uint src = Bilinear(pixels[r0 + u0], pixels[r0 + u1], pixels[r1 + u0], pixels[r1 + u1], au, av);
+                if (sprite.Grayscale)
+                {
+                    uint a = src >> 24;
+                    uint l = (((src >> 16) & 0xFF) * 54 + ((src >> 8) & 0xFF) * 183 + (src & 0xFF) * 19) >> 8;
+                    src = (a << 24) | (l << 16) | (l << 8) | l;
+                }
+                if (factor < 1f)
+                {
+                    src = Scale(src, factor);
+                }
+                row[x] = Blend.Over(src, row[x]);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The two texels a bilinear sample at texel coordinate <paramref name="f"/> blends and the weight of the second:
+    /// clamped to the outermost texel centers, or wrapping around the tile when <paramref name="wrap"/>.
+    /// </summary>
+    private static (int T0, int T1, float Weight) TileTexels(float f, int size, bool wrap)
+    {
+        if (!wrap)
+        {
+            float c = Math.Clamp(f, 0, size - 1);
+            int t = (int)c;
+            return (t, Math.Min(t + 1, size - 1), c - t);
+        }
+        float floor = MathF.Floor(f);
+        int t0 = (int)floor;
+        float weight = f - floor;
+        t0 = t0 < 0 ? t0 + size : t0 >= size ? t0 - size : t0;
+        int t1 = t0 + 1 >= size ? 0 : t0 + 1;
+        return (t0, t1, weight);
     }
 
     /// <summary>Interpolates four premultiplied BGRA texels, rounding each channel to the nearest level.</summary>
