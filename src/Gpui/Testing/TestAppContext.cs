@@ -17,7 +17,6 @@ namespace Gpui.Testing;
 public sealed class TestAppContext : AppContextBase
 {
     private readonly IPlatformTextSystem? _textSystem;
-    private readonly List<Action> _onQuit = [];
 
     public TestAppContext(ulong? seed = null, IPlatformTextSystem? textSystem = null)
         : this(seed is { } s ? new TestDispatcher(s) : TestDispatcher.FromEnvironment(), textSystem)
@@ -25,14 +24,32 @@ public sealed class TestAppContext : AppContextBase
     }
 
     /// <summary>Builds an app on <paramref name="dispatcher"/>, which other apps may share (Rust's <c>TestAppContext::build</c>).</summary>
+    /// <remarks>
+    /// The app is launched through the embedded lifecycle (<see cref="ApplicationHandle.Launch"/>, Rust's
+    /// <c>run_embedded</c>) with <see cref="QuitMode.Explicit"/>, as Rust's test apps are: closing the last window
+    /// doesn't quit it.
+    /// </remarks>
     public TestAppContext(TestDispatcher dispatcher, IPlatformTextSystem? textSystem = null, string? testFunctionName = null)
     {
         _textSystem = textSystem;
         Dispatcher = dispatcher;
         Platform = new TestPlatform(Dispatcher, textSystem);
-        App = new App(Platform);
+        ApplicationHandle = ApplicationHandle.Launch(Platform, app => app.QuitMode = QuitMode.Explicit, static _ => { });
+        App = ApplicationHandle.Core;
+        // The platform hands a quit request to the app on the foreground executor (Rust's TestPlatform quit callback).
+        Platform.QuitRequestHandler = () => App.ForegroundExecutorCore.Spawn(() =>
+        {
+            if (!App.IsQuitting)
+            {
+                App.Updating(App.Quit);
+            }
+            return Task.CompletedTask;
+        });
         TestFunctionName = testFunctionName;
     }
+
+    /// <summary>The embedded application this context drives (Rust's <c>application_handle</c>).</summary>
+    public ApplicationHandle ApplicationHandle { get; }
 
     internal override App Core => App;
 
@@ -145,19 +162,16 @@ public sealed class TestAppContext : AppContextBase
 
     public void RunUntil(Task task) => Dispatcher.RunUntil(task);
 
-    /// <summary>Registers cleanup to run when the test ends (Rust's <c>on_quit</c>).</summary>
-    public void OnQuit(Action callback) => _onQuit.Add(callback);
+    /// <summary>Registers cleanup to run when the app quits.</summary>
+    [Obsolete("TestAppContext.OnQuit was removed upstream (gpui e1e207f): register app shutdown work with cx.App.OnQuit, and release test resources with using/finally.")]
+    public void OnQuit(Action callback) => App.OnQuit(_ => callback());
 
-    /// <summary>Runs the <see cref="OnQuit"/> callbacks, then quits the app (Rust's <c>quit</c>, called by test teardown).</summary>
-    public void Quit()
-    {
-        foreach (Action callback in _onQuit)
-        {
-            callback();
-        }
-        _onQuit.Clear();
-        App.Updating(App.Quit);
-    }
+    /// <summary>
+    /// Requests shutdown through the platform, as a user quitting would (Rust's <c>quit</c>): the app runs its quit
+    /// handlers on the foreground executor, so call <see cref="RunUntilParked"/> outside an update to process the request.
+    /// <see cref="GpuiTest"/> does both at teardown.
+    /// </summary>
+    public void Quit() => Platform.Quit();
 
     /// <summary>Opens a window and draws its first frame.</summary>
     public TestWindowHandle<TView> OpenWindow<TView>(Func<Window, App, Entity<TView>> build, Size<Pixels>? size = null)

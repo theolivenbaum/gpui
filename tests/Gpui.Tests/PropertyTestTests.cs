@@ -120,7 +120,7 @@ public class PropertyTestTests
         GpuiTest.Property(cx =>
         {
             bool cleanupRan = false;
-            cx.OnQuit(() => cleanupRan = true);
+            cx.App.OnQuit(_ => cleanupRan = true);
             cx.App.OnQuit(_ =>
             {
                 Assert.True(cleanupRan, "test cleanup must run before app shutdown");

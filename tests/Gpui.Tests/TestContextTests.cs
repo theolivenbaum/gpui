@@ -110,6 +110,7 @@ public class TestContextTests
         if (quit)
         {
             cx.Quit();
+            cx.RunUntilParked();
         }
         return (notifications, events);
     }
@@ -259,6 +260,47 @@ public class TestContextTests
 
         public IIntoElement Render(Window window, Context<CounterView> cx) => Div();
     }
+
+    // ---- Embedded test lifecycle (upstream e1e207f, #921) ------------------------------------------------------------
+
+    [Fact]
+    public void QuitIsAPlatformRequest() => GpuiTest.Run(cx =>
+    {
+        for (int pass = 0; pass < 2; pass++)
+        {
+            bool viaPlatform = pass == 1;
+            TestAppContext other = cx.NewApp();
+            bool completed = false;
+            other.App.OnQuit(_ => completed = true);
+            if (viaPlatform)
+            {
+                other.Platform.Quit();
+            }
+            else
+            {
+                other.Quit();
+            }
+            Assert.False(completed);
+            other.RunUntilParked();
+            Assert.True(completed);
+            Assert.True(other.App.IsQuitting);
+        }
+    });
+
+    [Fact]
+    public void TestContextSharesTheApplicationTextSystem() => GpuiTest.Run(cx =>
+        Assert.Same(cx.TextSystem, cx.ApplicationHandle.Read(app => app.TextSystem)));
+
+    [Fact]
+    public void TestAppsQuitOnlyWhenAsked() => GpuiTest.Run(cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        visual.Update((window, _) => window.Close());
+        cx.RunUntilParked();
+        Assert.Empty(cx.App.Windows);
+        Assert.False(cx.App.IsQuitting);
+        Assert.False(cx.Platform.QuitRequested);
+    });
 
     private sealed class Counter
     {

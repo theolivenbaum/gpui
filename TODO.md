@@ -1494,3 +1494,11 @@ default output stays Rust GPUI's.
   launch (Rust's `displays_changed` in `run`) and flushes the launch callback's effects. ➖ `GlobalContext`
   (`BorrowAppContext`): globals stay on `AppContextBase`; `Entity::as_mut`/`BorrowMut<App>`, derive macros: no
   counterpart; display-change and subscription flushing already happened in the port (tests added).
+- ✅ e1e207f (#921) test and benchmark apps run the embedded lifecycle: `TestAppContext` launches its app through
+  `ApplicationHandle.Launch` (exposed as `cx.ApplicationHandle`) with `QuitMode.Explicit`, as Rust's
+  `start_test_app` does (closing the last window no longer quits a test app); `cx.Quit()` is a platform request the app
+  processes on the foreground executor (call `RunUntilParked` after it; `GpuiTest` teardown does); `cx.OnQuit` is
+  `[Obsolete]` (forwards to `App.OnQuit`). The benchmark harness uses `TestAppContext`, so it follows. ➖ owned visual
+  contexts (`into_mut`) and raw `AppCell` borrows: C# contexts were always owned handles. Gap: `App.Quit()` itself still
+  runs the quit handlers synchronously before telling the platform (Rust routes it through the platform's quit
+  callback too); that needs an `IPlatform` quit hook (platform interface work).

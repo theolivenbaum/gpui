@@ -60,7 +60,14 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
 
     public void Run(Action onFinishLaunching) => onFinishLaunching();
 
-    public void Quit() => QuitRequested = true;
+    /// <summary>Hands a quit request to the app, which processes it on the foreground executor (set by <see cref="TestAppContext"/>).</summary>
+    internal Action? QuitRequestHandler { get; set; }
+
+    public void Quit()
+    {
+        QuitRequested = true;
+        QuitRequestHandler?.Invoke();
+    }
 
     public void Activate(bool ignoringOtherApps)
     {
