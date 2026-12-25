@@ -1500,3 +1500,6 @@ default output stays Rust GPUI's.
 - ➖ 53c61a4 (#986) `is_window_hovered` on the web only (cfg wasm); the port has no web backend.
 - ✅ d83d473 (#982) the port had no `combine_highlights`; added `HighlightStyle.Combine(a, b)` with the fix
   (overlapping highlights apply in the order given, `b` over `a`) (`CombineHighlightsTests`, both Rust tests).
+- ✅ 32502e5 (#933) the port had no `group_drag_over`; added `Div.GroupDragOver<T>(group, style)` with the fix (it
+  counts as interactivity, so the element gets a hitbox). Types match with `IsAssignableFrom` like the port's
+  `DragOver` (Rust: exact `TypeId`) (`GroupDragOverAppliesToElementsWithoutOtherInteractivity`).
