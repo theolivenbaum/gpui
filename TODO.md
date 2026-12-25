@@ -1534,3 +1534,6 @@ default output stays Rust GPUI's.
   reads and observes entities after its window closed. ➖ deprecating `App::clear_globals`/`Window::set_modifiers`: the
   port never had them (use `RemoveGlobal`, `NewApp()` or `SimulateModifiersChange`).
 - ➖ 4eed2f9 (#937) release notes only (their content is folded into the lines above).
+- ➖ b07581d (#936) `open_window_sync` private: the port's synchronous path (`App.OpenWindowCore`) was already
+  internal; tests open windows through `App.OpenWindow`, `ApplicationHandle.OpenWindow` or the test helpers; the nested
+  draw arena regression has no counterpart (the port has no frame arena).
