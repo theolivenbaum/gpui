@@ -1543,3 +1543,6 @@ default output stays Rust GPUI's.
   `tests/Gpui.Platform.MacOS.Tests`); the AppKit calls are unrun.
 - ➖ 5aede63 leak in `attributedSubstringForProposedRange` (#959): the AppKit backend has no `NSTextInputClient`;
   recorded under macOS.
+- ✅ 9b5c8f9 position combining marks above the baseline (#1002): CoreText-only in Rust; the port shapes with HarfBuzz.Net
+  on every OS and already negated the y offset. Rust's test (`X\u0301` in IBM Plex Sans has a negative accent y) is
+  ported to `BidiTextTests` and passes here.
