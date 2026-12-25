@@ -35,6 +35,9 @@ Last updated: 2026-12-19 (Linux container session).
    the three buttons, hover, snap layouts on the maximize button, top-edge resize, maximized insets; whether
    `WM_NCACTIVATE` needs handling; that `Segoe UI Variable` is picked up as the Windows 11 style font.
 
+7. Upstream sync (edf25d5 → 9b5c8f9), written blind: copying an image (e.g. Paint, Snipping Tool) and pasting reads the
+   `CF_DIB` as a BMP `Image` when there is no text.
+
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
@@ -1494,3 +1497,8 @@ default output stays Rust GPUI's.
 - ✅ 80d8fa0 fractional X11 scroll deltas at large positions (#836): already right in the port (libXi hands valuators
   over as doubles and the delta was taken in double); the subtraction is now `X11XInput2.AxisDelta`, with Rust's
   regression test ported.
+- 🧪 e78bede check bitmap offsets when reading clipboard images (#844): the Win32 backend read text only; it now reads a
+  `CF_DIB` bitmap as a BMP image when there's no text (the minimal feature), through the pure
+  `Win32Clipboard.DibToBmp` with Rust's checked header/palette/size arithmetic. The conversion is unit-tested here (new
+  `tests/Gpui.Platform.Windows.Tests`, runs on every OS); the clipboard read is unrun. PNG/GIF formats and image
+  preferences are still Linux-only.

@@ -77,6 +77,7 @@ internal static unsafe partial class User32
     [LibraryImport(Lib)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool ScreenToClient(nint hwnd, POINT* point);
     [LibraryImport(Lib)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsZoomed(nint hwnd);
     [LibraryImport(Lib)] public static partial int GetSystemMetricsForDpi(int index, uint dpi);
+    public const uint CF_DIB = 8;
     public const uint CF_UNICODETEXT = 13;
     public static readonly nint DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4;
 }
@@ -95,6 +96,7 @@ internal static unsafe partial class Kernel32
     [LibraryImport("kernel32.dll")] public static partial uint GetCurrentThreadId();
     [LibraryImport("kernel32.dll")] public static partial nint GlobalAlloc(uint flags, nuint bytes);
     [LibraryImport("kernel32.dll")] public static partial void* GlobalLock(nint mem);
+    [LibraryImport("kernel32.dll")] public static partial nuint GlobalSize(nint mem);
     [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool GlobalUnlock(nint mem);
     public const uint GMEM_MOVEABLE = 2;
 }

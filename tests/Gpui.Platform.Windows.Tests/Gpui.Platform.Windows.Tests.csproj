@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Win32 backend's pure logic (format conversions, command lines); runs on every OS. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
+    <ProjectReference Include="../../src/Gpui.Imaging/Gpui.Imaging.csproj" />
+  </ItemGroup>
+</Project>
