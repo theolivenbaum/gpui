@@ -66,7 +66,11 @@ public sealed class TextElement : Element, IKeyedMeasurable
     private ShapeKey _key;
 
     /// <summary>What a shaping depends on besides the text and style: the wrap width and the truncation width.</summary>
-    private readonly record struct ShapeKey(Pixels? Wrap, Pixels? Truncate);
+    /// <summary>
+    /// <paramref name="MinContent"/>: port-only <see cref="TextMinContent.Css"/> probe, wrapped at every break
+    /// opportunity (at width 0, words kept whole).
+    /// </summary>
+    private readonly record struct ShapeKey(Pixels? Wrap, Pixels? Truncate, bool MinContent = false);
 
     public string Text { get; private set; }
 
@@ -217,7 +221,18 @@ public sealed class TextElement : Element, IKeyedMeasurable
         Pixels? truncateWidth = style.TextOverflow is null ? null
             : knownDimensions.Width is null && style.LineClamp is { } rows ? available * rows
             : constraint;
-        Shape(style, new ShapeKey(wrapWidth, truncateWidth), window);
+        // Port-only: CSS's min-content width, the widest piece between break opportunities.
+        bool cssMinContent = style.MinContent switch
+        {
+            TextMinContent.Unwrapped => false,
+            TextMinContent.Css => style.WhiteSpace == WhiteSpace.Normal && knownDimensions.Width is null
+                && availableSpace.Width.Kind == AvailableSpaceKind.MinContent,
+        };
+        if (cssMinContent)
+        {
+            wrapWidth = Pixels.Zero;
+        }
+        Shape(style, new ShapeKey(wrapWidth, truncateWidth, cssMinContent), window);
         if (window.LayoutEngine.IsFinalMeasure)
         {
             _final = (_key, _lines);
@@ -233,7 +248,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
         int lineCount = 0;
         foreach (WrappedLine line in _lines!)
         {
-            width = Pixels.Max(width, line.Width);
+            width = Pixels.Max(width, cssMinContent ? line.WidthWithoutTrailingSpaces() : line.Width);
             lineCount += line.WrapCount + 1;
         }
         if (style.LineClamp is { } clamp)
@@ -315,7 +330,8 @@ public sealed class TextElement : Element, IKeyedMeasurable
             (text, TextRun[] truncatedRuns) = Truncate(style, overflow, key.Wrap, truncateWidth, fontSize, runs.ToArray(), window);
             runs = truncatedRuns;
         }
-        _lines = window.App.TextSystem.ShapeText(text, fontSize, runs, key.Wrap, style.LineClamp, style.OverflowWrap, style.SoftHyphens, style.LineBreakRules, style.WidthRounding);
+        _lines = window.App.TextSystem.ShapeText(text, fontSize, runs, key.Wrap, style.LineClamp,
+            key.MinContent ? OverflowWrap.Normal : style.OverflowWrap, style.SoftHyphens, style.LineBreakRules, style.WidthRounding);
         switch (_nextProbe++ % 3)
         {
             case 0: _probe0 = (key, _lines); break;

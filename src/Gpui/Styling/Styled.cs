@@ -303,6 +303,11 @@ public static partial class StyledExtensions
     /// </summary>
     public static T LineBreakRules<T>(this T s, LineBreakRules rules) where T : IStyled { s.Style.TextMut.LineBreakRules = rules; return s; }
     /// <summary>
+    /// Port-only: the min-content width this subtree's wrapping text reports (<see cref="Gpui.TextMinContent.Css"/>: its
+    /// widest word, so flex items holding it shrink as in CSS), inherited like other text styles.
+    /// </summary>
+    public static T TextMinContent<T>(this T s, TextMinContent minContent) where T : IStyled { s.Style.TextMut.MinContent = minContent; return s; }
+    /// <summary>
     /// Port-only: where this subtree's baselines sit in their line boxes (<see cref="Gpui.BaselineMetrics.Css"/> rounds
     /// as Chromium does), inherited like other text styles.
     /// </summary>

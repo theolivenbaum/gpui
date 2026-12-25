@@ -88,6 +88,64 @@ public sealed class WrappedLine(string text, LineLayout layout, int[] wrapIndice
         return max;
     }
 
+    /// <summary>
+    /// Port-only: the widest visual row without its trailing white space, which hangs in CSS and so doesn't count in a
+    /// min-content width (<see cref="TextMinContent.Css"/>).
+    /// </summary>
+    internal Pixels WidthWithoutTrailingSpaces()
+    {
+        Pixels max = Pixels.Zero;
+        int start = 0;
+        LineLayout[] rows = Rows;
+        for (int i = 0; i < rows.Length; i++)
+        {
+            int end = i < WrapIndices.Length ? WrapIndices[i] : Layout.Length;
+            int trailing = end;
+            while (trailing > start && trailing <= Text.Length && char.IsWhiteSpace(Text[trailing - 1])
+                && Text[trailing - 1] is not ('\u00A0' or '\u2007' or '\u202F'))
+            {
+                trailing--;
+            }
+            LineLayout row = rows[i];
+            float hanging = 0;
+            if (trailing < end)
+            {
+                ShapedRun[] runs = row.Runs;
+                for (int r = 0; r < runs.Length; r++)
+                {
+                    ShapedGlyph[] glyphs = runs[r].Glyphs;
+                    for (int g = 0; g < glyphs.Length; g++)
+                    {
+                        if (glyphs[g].Index < trailing || glyphs[g].Index >= end)
+                        {
+                            continue;
+                        }
+                        float next = row.Width.Value;
+                        if (g + 1 < glyphs.Length)
+                        {
+                            next = glyphs[g + 1].Position.X.Value;
+                        }
+                        else
+                        {
+                            for (int n = r + 1; n < runs.Length; n++)
+                            {
+                                if (runs[n].Glyphs.Length > 0)
+                                {
+                                    next = runs[n].Glyphs[0].Position.X.Value;
+                                    break;
+                                }
+                            }
+                        }
+                        hanging += next - glyphs[g].Position.X.Value;
+                    }
+                }
+            }
+            max = Pixels.Max(max, row.Width - new Pixels(hanging));
+            start = end;
+        }
+        return max;
+    }
+
     private LineLayout[] BuildRows()
     {
         if (WrapIndices.Length == 0)

@@ -167,6 +167,28 @@ public enum LineBreakRules : byte
     Css,
 }
 
+/// <summary>
+/// Port-only: the min-content width that wrapping text reports to layout, which decides how far a flex item holding it
+/// (CSS <c>min-width: auto</c>), a min-content grid track or a shrink-to-fit box can shrink.
+/// </summary>
+public enum TextMinContent : byte
+{
+    /// <summary>
+    /// GPUI's behavior: intrinsic size probes don't wrap (Rust's text measure ignores min-content and max-content
+    /// available widths), so wrapping text is never narrower than its unwrapped width unless a width is given.
+    /// </summary>
+    Unwrapped,
+
+    /// <summary>
+    /// CSS's: the widest piece between two line break opportunities (<see cref="TextStyle.LineBreakRules"/>), trailing
+    /// spaces hanging, so a flex item whose text can wrap shrinks to its longest word and the text wraps. A word is not
+    /// broken for this, whatever <see cref="TextStyle.OverflowWrap"/> says (CSS <c>normal</c> and <c>break-word</c>;
+    /// <c>anywhere</c>'s narrower min-content isn't modeled). Text that doesn't wrap (<see cref="WhiteSpace.Nowrap"/>)
+    /// keeps its unwrapped width.
+    /// </summary>
+    Css,
+}
+
 /// <summary>Port-only: where a line's baseline sits in its line box.</summary>
 public enum BaselineMetrics : byte
 {
@@ -253,6 +275,8 @@ public sealed record TextStyle
     public LineBreakRules LineBreakRules { get; init; } = LineBreakRules.Unicode;
     /// <summary>Port-only: where baselines sit in line boxes: GPUI's centred metrics (the default) or Chromium's rounded ones.</summary>
     public BaselineMetrics BaselineMetrics { get; init; } = BaselineMetrics.Exact;
+    /// <summary>Port-only: wrapping text's min-content width: unwrapped (GPUI, the default) or its widest word (CSS).</summary>
+    public TextMinContent MinContent { get; init; } = TextMinContent.Unwrapped;
     public TextOverflow? TextOverflow { get; init; }
     public TextAlign TextAlign { get; init; } = TextAlign.Left;
     public int? LineClamp { get; init; }
@@ -300,6 +324,7 @@ public sealed record TextStyle
             SoftHyphens = refinement.SoftHyphens ?? SoftHyphens,
             LineBreakRules = refinement.LineBreakRules ?? LineBreakRules,
             BaselineMetrics = refinement.BaselineMetrics ?? BaselineMetrics,
+            MinContent = refinement.MinContent ?? MinContent,
             TextOverflow = refinement.TextOverflow ?? TextOverflow,
             TextAlign = refinement.TextAlign ?? TextAlign,
             LineClamp = refinement.LineClamp ?? LineClamp,
@@ -343,6 +368,8 @@ public sealed class TextStyleRefinement
     public LineBreakRules? LineBreakRules;
     /// <summary>Port-only: see <see cref="TextStyle.BaselineMetrics"/>.</summary>
     public BaselineMetrics? BaselineMetrics;
+    /// <summary>Port-only: see <see cref="TextStyle.MinContent"/>.</summary>
+    public TextMinContent? MinContent;
     public TextOverflow? TextOverflow;
     public TextAlign? TextAlign;
     public int? LineClamp;
@@ -350,7 +377,7 @@ public sealed class TextStyleRefinement
     public bool IsEmpty =>
         Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontVariations is null && FontOpticalSizing is null && FontSize is null
         && LineHeight is null && LineHeightRounding is null && WidthRounding is null && FontWeight is null && FontStyle is null && LetterSpacing is null && TextShadows is null && TextFill is null && BackgroundColor is null && Underline is null
-        && Strikethrough is null && WhiteSpace is null && OverflowWrap is null && SoftHyphens is null && LineBreakRules is null && BaselineMetrics is null && TextOverflow is null && TextAlign is null && LineClamp is null;
+        && Strikethrough is null && WhiteSpace is null && OverflowWrap is null && SoftHyphens is null && LineBreakRules is null && BaselineMetrics is null && MinContent is null && TextOverflow is null && TextAlign is null && LineClamp is null;
 
     /// <summary>Applies <paramref name="other"/>'s set fields on top of this one.</summary>
     public void Refine(TextStyleRefinement other)
@@ -378,6 +405,7 @@ public sealed class TextStyleRefinement
         SoftHyphens = other.SoftHyphens ?? SoftHyphens;
         LineBreakRules = other.LineBreakRules ?? LineBreakRules;
         BaselineMetrics = other.BaselineMetrics ?? BaselineMetrics;
+        MinContent = other.MinContent ?? MinContent;
         TextOverflow = other.TextOverflow ?? TextOverflow;
         TextAlign = other.TextAlign ?? TextAlign;
         LineClamp = other.LineClamp ?? LineClamp;

@@ -2,7 +2,7 @@
 
 Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but untested (needs the target OS)
 
-Last updated: 2026-12-19 (Linux container session).
+Last updated: 2026-12-25 (Linux container session).
 
 
 **Reference revision:** `.references/gpui` is zed-industries/gpui `9b5c8f9` (2026-12-25). It was `edf25d5` before; the
@@ -496,6 +496,21 @@ default output stays Rust GPUI's.
   `background_color` with the center and angle in the quad's background params); quads and paths. Chromium parity
   (`Chromium/conic-gradients.html`: wheel, from/at, pie with hard stops, angle stops, tiled checkerboard, repeating sweep):
   0.22% of pixels beyond ±24, mean 0.35 levels (`GradientStopTests.ConicProgressSweepsClockwiseFromUp`, Vulkan `ConicGradients`).
+- ✅ CSS min-content width for wrapping text (reported by Tesserae as "a block-level flex item gets min-width 0 instead of
+  its min-content width, so toolbar groups shrank into each other"). Checked first: for that repro (a 120 px row flex
+  container, three block children holding unbreakable words, IBM Plex Sans 14 px) Rust GPUI 9b5c8f9 + Taffy 0.16.1 (a
+  scratch crate on the reference), Chromium and the port all keep each item at its min-content width and overflow the
+  row (Rust x 0 / 71.5 / 148, Chromium 0 / 71.1 / 147.2, the port the same as Rust); nothing overlaps, also with
+  `white-space: nowrap`, a nested flex row or padding and borders, and `overflow: hidden` items shrink in all three. Taffy's
+  automatic minimum (`resolved_minimum_main_size`) is ported as is. What differs from CSS is the text's min-content width:
+  Rust's text measure doesn't wrap intrinsic probes, so text that can wrap ("Zoom in") is never narrower than unwrapped
+  (Rust and the port: widths 51 / 60 / 50.5, overflowing; Chromium shrinks them to 37.8 / 44.8 / 37.4 and wraps). Tesserae's
+  mapper then gave such items `min-width: 0`, which let unbreakable ones shrink into each other. Port-only
+  `TextStyle.MinContent = TextMinContent.Css` (`.TextMinContent(TextMinContent.Css)`, inherited) reports the widest piece
+  between line break opportunities (`LineBreakRules`), trailing spaces hanging, words kept whole (CSS `normal`/`break-word`;
+  `anywhere`'s per-grapheme min-content isn't modeled), for `WhiteSpace.Normal` text measured at a min-content width
+  (`TextMinContentTests`, within a pixel of Chromium, mutation-checked). Defaults unchanged; not in the `port_extensions`
+  visual scene.
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA
