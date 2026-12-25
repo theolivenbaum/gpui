@@ -1708,3 +1708,10 @@ default output stays Rust GPUI's.
   when the test throws); `TestDispatcher.EndTest`/`DrainTasks` are `[Obsolete]` (Rust removed them).
   ➖ the dedicated-session half: .NET tasks can't be cancelled from outside, `SpawnDedicated` already returns its task
   without waiting for the thread, and exceptions already reach the awaiter.
+- ➖ 0f8c8a7 (#972) test scheduler behind `test-support`: no cargo features in .NET. `TestDispatcher`/`TestRuntime`
+  stay public in `Gpui.Scheduler` (as `Gpui.Testing` stays in `Gpui`): nothing in a shipped app references them, so the
+  trimmer/AOT compiler removes them, which is what the Rust gate buys (no test code or test-only dependencies in apps).
+- ➖ b734f0a (#991) `async-task` re-exports: the port schedules .NET `Task`s, it has no `async-task` dependency.
+- ✅ 818683e (#993) thread spawning is no longer a dispatcher method: `IDispatcher.SpawnDedicatedThread` is gone
+  (the test dispatcher implemented it by throwing); a dedicated session gets its thread spawner when it starts
+  (`DedicatedSession.SpawnThread`). ➖ `spawn_realtime`, `test_scheduler_created`: the port never had them.

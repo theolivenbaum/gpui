@@ -189,10 +189,6 @@ public sealed class TestDispatcher : IDispatcher
         Unpark();
     }
 
-    /// <summary>Dedicated sessions run on the test loop (<see cref="ForegroundExecutor.Dedicated"/>), never on OS threads.</summary>
-    public void SpawnDedicatedThread(string name, ThreadPriority priority, Action body) =>
-        throw new InvalidOperationException("The test dispatcher runs dedicated sessions as sessions on its loop, not on OS threads.");
-
     /// <summary>
     /// Runs blocking work (Rust's <c>schedule_blocking</c>): as a background task on the test thread by default,
     /// or on a real worker thread after <see cref="AllowBlockingThreads"/>, in which case the dispatcher may park

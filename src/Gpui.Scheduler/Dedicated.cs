@@ -140,17 +140,39 @@ internal static class DedicatedSession
         }
         long session = Interlocked.Increment(ref s_nextThreadSession);
         string name = options.Name ?? $"spawn_dedicated session {session}";
-        return new ForegroundExecutor(dispatcher, new DedicatedThread(dispatcher, name, options.Priority));
+        return new ForegroundExecutor(dispatcher, new DedicatedThread(name, options.Priority, SpawnThread));
+    }
+
+    /// <summary>
+    /// Starts a dedicated session's run loop <paramref name="body"/> on a fresh thread without waiting for it, the spawner
+    /// the session is started with (upstream 818683e: thread spawning is no longer a dispatcher method, so the test
+    /// dispatcher doesn't implement it by throwing). <see cref="ThreadPriority.High"/> maps to the highest .NET thread
+    /// priority (Rust's Linux dispatcher asks for SCHED_FIFO, which needs privileges either way); the others keep the
+    /// default, as on Linux in Rust.
+    /// </summary>
+    internal static void SpawnThread(string name, ThreadPriority priority, Action body)
+    {
+        var thread = new Thread(() => body())
+        {
+            Name = name,
+            IsBackground = true,
+            Priority = priority switch
+            {
+                ThreadPriority.High => System.Threading.ThreadPriority.Highest,
+                ThreadPriority.Normal or ThreadPriority.UserInteractive or ThreadPriority.Utility => System.Threading.ThreadPriority.Normal,
+            },
+        };
+        thread.Start();
     }
 }
 
 /// <summary>
 /// The run loop of a dedicated session on real dispatchers: a queue drained by one thread
-/// (<see cref="IDispatcher.SpawnDedicatedThread"/>). The thread starts with the first queued work and exits when the
+/// (started through the spawner it's given, <see cref="DedicatedSession.SpawnThread"/>). The thread starts with the first queued work and exits when the
 /// queue is empty and no task spawned on the session's executor is still running (Rust's loop ends once the last
 /// runnable sender is dropped); work queued after that starts a new thread.
 /// </summary>
-internal sealed class DedicatedThread(IDispatcher dispatcher, string name, ThreadPriority priority)
+internal sealed class DedicatedThread(string name, ThreadPriority priority, Action<string, ThreadPriority, Action> spawnThread)
 {
     private readonly Queue<Runnable> _queue = new();
     private readonly object _lock = new();
@@ -187,7 +209,7 @@ internal sealed class DedicatedThread(IDispatcher dispatcher, string name, Threa
         }
         if (start)
         {
-            dispatcher.SpawnDedicatedThread(name, priority, Run);
+            spawnThread(name, priority, Run);
         }
     }
 

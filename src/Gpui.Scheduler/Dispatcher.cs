@@ -74,25 +74,4 @@ public interface IDispatcher
     /// </summary>
     void DispatchBlocking(Runnable runnable) =>
         Task.Factory.StartNew(static state => ((Runnable)state!).Run(), runnable, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-
-    /// <summary>
-    /// Starts a dedicated session's run loop <paramref name="body"/> on a fresh thread without waiting for it
-    /// (gpui_scheduler's <c>spawn_dedicated_thread</c>). The default names the thread and maps
-    /// <see cref="ThreadPriority.High"/> to the highest .NET thread priority (Rust's Linux dispatcher asks for SCHED_FIFO,
-    /// which needs privileges either way); the other priorities keep the default, as on Linux in Rust.
-    /// </summary>
-    void SpawnDedicatedThread(string name, ThreadPriority priority, Action body)
-    {
-        var thread = new Thread(() => body())
-        {
-            Name = name,
-            IsBackground = true,
-            Priority = priority switch
-            {
-                ThreadPriority.High => System.Threading.ThreadPriority.Highest,
-                ThreadPriority.Normal or ThreadPriority.UserInteractive or ThreadPriority.Utility => System.Threading.ThreadPriority.Normal,
-            },
-        };
-        thread.Start();
-    }
 }
