@@ -626,6 +626,25 @@ public class TestContextTests
         Assert.Null(await cx.Platform.ReadCredentials("https://a"));
     });
 
+    // ---- The test context drives the scheduler (upstream 2769a90, #995) ----------------------------------------
+
+    [Fact]
+    public void TickRunsOneTaskAndAdvanceClockFiresTimers() => GpuiTest.Run(cx =>
+    {
+        var log = new List<int>();
+        _ = cx.ForegroundExecutor.Spawn(async () =>
+        {
+            log.Add(1);
+            await cx.ForegroundExecutor.Timer(TimeSpan.FromSeconds(1));
+            log.Add(2);
+        });
+        Assert.True(cx.Tick());
+        Assert.Equal([1], log);
+        Assert.False(cx.Tick());
+        cx.AdvanceClock(TimeSpan.FromSeconds(1));
+        Assert.Equal([1, 2], log);
+    });
+
     private sealed class Counter
     {
         public int Value;

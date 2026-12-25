@@ -358,9 +358,11 @@ public sealed class BackgroundExecutor
     public void ForbidParking() => TestDispatcher.ForbidParking();
 
     /// <summary>Test executors only: runs queued work until none is runnable (GPUI's <c>run_until_parked</c>).</summary>
+    [Obsolete("Deprecated upstream (gpui 2769a90): an executor can reach any thread, but this only works on the test's own; use cx.RunUntilParked() on the test context.")]
     public void RunUntilParked() => TestDispatcher.RunUntilParked();
 
     /// <summary>Test executors only: advances the virtual clock, firing due timers (GPUI's <c>advance_clock</c>).</summary>
+    [Obsolete("Deprecated upstream (gpui 2769a90): use cx.AdvanceClock(duration) on the test context.")]
     public void AdvanceClock(TimeSpan duration) => TestDispatcher.AdvanceClock(duration);
 }
 

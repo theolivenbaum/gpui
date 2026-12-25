@@ -1715,3 +1715,6 @@ default output stays Rust GPUI's.
 - ✅ 818683e (#993) thread spawning is no longer a dispatcher method: `IDispatcher.SpawnDedicatedThread` is gone
   (the test dispatcher implemented it by throwing); a dedicated session gets its thread spawner when it starts
   (`DedicatedSession.SpawnThread`). ➖ `spawn_realtime`, `test_scheduler_created`: the port never had them.
+- ✅ 2769a90 (#995) drive the test scheduler through the context: `TestAppContext.Tick()` added (with `AdvanceClock`,
+  `RunUntilParked`); `BackgroundExecutor.RunUntilParked`/`AdvanceClock` are `[Obsolete]` (an executor can reach any
+  thread, these only work on the test's). No repo callers used them. `AllowParking` & co. stay on the executor.

@@ -211,7 +211,11 @@ public sealed class TestAppContext : AppContextBase
         };
     }
 
+    /// <summary>Advances virtual time, running tasks as their timers expire (Rust's <c>advance_clock</c>).</summary>
     public void AdvanceClock(TimeSpan duration) => Scheduler.AdvanceClock(duration);
+
+    /// <summary>Runs one task; returns whether there was work to do (Rust's <c>tick</c>).</summary>
+    public bool Tick() => Scheduler.Tick();
 
     public T RunUntil<T>(Task<T> task) => Scheduler.RunUntil(task);
 
