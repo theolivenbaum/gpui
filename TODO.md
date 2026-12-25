@@ -1530,3 +1530,7 @@ default output stays Rust GPUI's.
   keystroke helpers redraw a dirty window first; `CaptureScreenshot` delivers the pending frame. Port-only, opt-in:
   `cx.FrameDelivery = TestFrameDelivery.AfterEveryUpdate` restores drawing after every update, and the port's
   `TestWindowHandle` input helpers end with a frame (`RunFrame()` there too). ~30 repo tests now drive frames explicitly.
+- ✅ 204a8c3 (#931) lifecycle coverage restored: teardown shutdown runs for seeds 0 and 3085; an `AsyncApp` inserts,
+  reads and observes entities after its window closed. ➖ deprecating `App::clear_globals`/`Window::set_modifiers`: the
+  port never had them (use `RemoveGlobal`, `NewApp()` or `SimulateModifiersChange`).
+- ➖ 4eed2f9 (#937) release notes only (their content is folded into the lines above).

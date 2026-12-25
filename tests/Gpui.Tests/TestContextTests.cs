@@ -447,6 +447,34 @@ public class TestContextTests
         Assert.Equal(2, cx.Platform.ExpectWindow(window.Id).DrawCount);
     });
 
+    // ---- Lifecycle coverage (upstream 204a8c3, #931) -----------------------------------------------------------------
+
+    private static readonly ulong[] s_shutdownSeeds = [0, 3085];
+
+    [Fact]
+    public void TestTeardownRunsShutdownForEverySeed()
+    {
+        int shutdowns = 0;
+        GpuiTest.Run(cx => cx.App.OnQuit(_ => shutdowns++), seeds: s_shutdownSeeds);
+        Assert.Equal(2, shutdowns);
+    }
+
+    [Fact]
+    public void AsyncContextInsertsEntitiesAfterItsWindowCloses() => GpuiTest.Run(async cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        AsyncApp async = cx.App.AsyncApp;
+        visual.Update((window, _) => window.Close());
+        cx.RunUntilParked();
+        Entity<Counter> counter = async.New<Counter>(_ => new Counter { Value = 5 });
+        int observed = 0;
+        using Subscription subscription = async.Update(app => app.Observe(counter, (_, _) => observed++));
+        async.Update(counter, (_, ccx) => ccx.Notify());
+        await Task.Yield();
+        Assert.Equal(5, async.Update(app => counter.Read(app).Value));
+        Assert.Equal(1, observed);
+    });
+
     private sealed class Counter
     {
         public int Value;
