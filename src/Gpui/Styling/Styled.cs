@@ -126,6 +126,26 @@ public static partial class StyledExtensions
     /// <summary>Spans every explicit row (lines 1 to -1).</summary>
     public static T RowSpanFull<T>(this T s) where T : IStyled => s.WithRow(new GridRange(GridPlacement.Line(1), GridPlacement.Line(-1)));
 
+    // Port-only: full CSS grid (track lists, auto tracks, auto flow, justify-items/self, line placement).
+    /// <summary>Port-only: <c>grid-template-columns</c> (takes precedence over <see cref="GridCols{T}"/>).</summary>
+    public static T GridTemplateColumns<T>(this T s, GridTrackList tracks) where T : IStyled { s.Style.GridTemplateColumns = tracks; return s; }
+    /// <summary>Port-only: <c>grid-template-rows</c> (takes precedence over <see cref="GridRows{T}"/>).</summary>
+    public static T GridTemplateRows<T>(this T s, GridTrackList tracks) where T : IStyled { s.Style.GridTemplateRows = tracks; return s; }
+    /// <summary>Port-only: <c>grid-auto-columns</c>.</summary>
+    public static T GridAutoColumns<T>(this T s, GridTrackList tracks) where T : IStyled { s.Style.GridAutoColumns = tracks; return s; }
+    /// <summary>Port-only: <c>grid-auto-rows</c>.</summary>
+    public static T GridAutoRows<T>(this T s, GridTrackList tracks) where T : IStyled { s.Style.GridAutoRows = tracks; return s; }
+    /// <summary>Port-only: <c>grid-auto-flow</c>.</summary>
+    public static T GridAutoFlow<T>(this T s, GridAutoFlow flow) where T : IStyled { s.Style.GridAutoFlow = flow; return s; }
+    /// <summary>Port-only: <c>justify-items</c> of a grid container.</summary>
+    public static T JustifyItems<T>(this T s, AlignItems align) where T : IStyled { s.Style.JustifyItems = align; return s; }
+    /// <summary>Port-only: <c>justify-self</c> of a grid item.</summary>
+    public static T JustifySelf<T>(this T s, AlignItems align) where T : IStyled { s.Style.JustifySelf = align; return s; }
+    /// <summary>Port-only: <c>grid-column: start / end</c> (lines, spans or auto).</summary>
+    public static T GridColumn<T>(this T s, GridPlacement start, GridPlacement end) where T : IStyled => s.WithColumn(new GridRange(start, end));
+    /// <summary>Port-only: <c>grid-row: start / end</c> (lines, spans or auto).</summary>
+    public static T GridRow<T>(this T s, GridPlacement start, GridPlacement end) where T : IStyled => s.WithRow(new GridRange(start, end));
+
     private static GridRange GridColumn<T>(this T s) where T : IStyled => (s.Style.GridLocation ?? default).Column;
 
     private static GridRange GridRow<T>(this T s) where T : IStyled => (s.Style.GridLocation ?? default).Row;

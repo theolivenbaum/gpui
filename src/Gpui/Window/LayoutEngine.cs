@@ -486,6 +486,13 @@ public sealed class LayoutEngine
         private readonly GridTemplate? _gridRows = style.GridRows;
         private readonly GridTemplate? _gridCols = style.GridCols;
         private readonly GridLocation? _gridLocation = style.GridLocation;
+        private readonly GridTrackList? _gridTemplateColumns = style.GridTemplateColumns;
+        private readonly GridTrackList? _gridTemplateRows = style.GridTemplateRows;
+        private readonly GridTrackList? _gridAutoColumns = style.GridAutoColumns;
+        private readonly GridTrackList? _gridAutoRows = style.GridAutoRows;
+        private readonly GridAutoFlow? _gridAutoFlow = style.GridAutoFlow;
+        private readonly AlignItems? _justifyItems = style.JustifyItems;
+        private readonly AlignItems? _justifySelf = style.JustifySelf;
         private readonly bool _valid = true;
 
         public bool Matches(in Style style, Pixels remSize, float scaleFactor) =>
@@ -516,7 +523,14 @@ public sealed class LayoutEngine
             && _flexShrink.Equals(style.FlexShrink)
             && _gridRows == style.GridRows
             && _gridCols == style.GridCols
-            && _gridLocation == style.GridLocation;
+            && _gridLocation == style.GridLocation
+            && Equals(_gridTemplateColumns, style.GridTemplateColumns)
+            && Equals(_gridTemplateRows, style.GridTemplateRows)
+            && Equals(_gridAutoColumns, style.GridAutoColumns)
+            && Equals(_gridAutoRows, style.GridAutoRows)
+            && _gridAutoFlow == style.GridAutoFlow
+            && _justifyItems == style.JustifyItems
+            && _justifySelf == style.JustifySelf;
     }
 
     /// <summary>Layout nodes requested under one element id path, in request order (Rust's <c>LayoutScope</c>).</summary>
@@ -648,8 +662,28 @@ public sealed class LayoutEngine
         s.FlexBasis = ToDimension(style.FlexBasis, units);
         s.FlexGrow = style.FlexGrow;
         s.FlexShrink = style.FlexShrink;
-        s.GridTemplateRows = ToGridTemplate(style.GridRows);
-        s.GridTemplateColumns = ToGridTemplate(style.GridCols);
+        s.GridTemplateRows = style.GridTemplateRows is { } rows ? ToTrackTemplate(rows, units) : ToGridTemplate(style.GridRows);
+        s.GridTemplateColumns = style.GridTemplateColumns is { } columns ? ToTrackTemplate(columns, units) : ToGridTemplate(style.GridCols);
+        if (style.GridAutoRows is { } autoRows)
+        {
+            s.GridAutoRows = ToAutoTracks(autoRows, units);
+        }
+        if (style.GridAutoColumns is { } autoColumns)
+        {
+            s.GridAutoColumns = ToAutoTracks(autoColumns, units);
+        }
+        if (style.GridAutoFlow is { } flow)
+        {
+            s.GridAutoFlow = flow switch
+            {
+                GridAutoFlow.Row => L.GridAutoFlow.Row,
+                GridAutoFlow.Column => L.GridAutoFlow.Column,
+                GridAutoFlow.RowDense => L.GridAutoFlow.RowDense,
+                GridAutoFlow.ColumnDense => L.GridAutoFlow.ColumnDense,
+            };
+        }
+        s.JustifyItems = style.JustifyItems is { } ji ? ToAlignItems(ji) : null;
+        s.JustifySelf = style.JustifySelf is { } js ? (L.AlignSelf)(byte)ToAlignItems(js) : null;
         if (style.GridLocation is { } location)
         {
             s.GridRow = new L.Line<L.GridPlacement>(ToGridPlacement(location.Row.Start), ToGridPlacement(location.Row.End));
@@ -678,6 +712,94 @@ public sealed class LayoutEngine
         };
         return L.GridTemplateComponent.Repeat(L.RepetitionCount.Count(template.Repeat), track);
     }
+
+    // Port-only track lists: converted once per list, rem size and scale factor (cached on the list).
+    private static ImmutableArray<L.GridTemplateComponent> ToTrackTemplate(GridTrackList list, Units units) =>
+        list.GetConverted(new GridTrackList.ConversionKey(units.RemSize.Value, units.ScaleFactor, AutoTracks: false), s_convertTemplate);
+
+    private static ImmutableArray<L.TrackSizingFunction> ToAutoTracks(GridTrackList list, Units units) =>
+        list.GetConverted(new GridTrackList.ConversionKey(units.RemSize.Value, units.ScaleFactor, AutoTracks: true), s_convertAutoTracks);
+
+    private static readonly Func<GridTrackList, GridTrackList.ConversionKey, ImmutableArray<L.GridTemplateComponent>> s_convertTemplate =
+        static (list, key) =>
+        {
+            var units = new Units(new Pixels(key.RemSize), key.ScaleFactor);
+            var builder = ImmutableArray.CreateBuilder<L.GridTemplateComponent>(list.Entries.Length);
+            foreach (GridTrackEntry entry in list.Entries.AsSpan())
+            {
+                if (entry.Repetition is { } repetition)
+                {
+                    var tracks = ImmutableArray.CreateBuilder<L.TrackSizingFunction>(entry.RepeatedTracks.Length);
+                    foreach (GridTrack track in entry.RepeatedTracks.AsSpan())
+                    {
+                        tracks.Add(ToTrack(track, units));
+                    }
+                    L.RepetitionCount count = repetition.Kind switch
+                    {
+                        GridRepetitionKind.Count => L.RepetitionCount.Count(repetition.Count),
+                        GridRepetitionKind.AutoFill => L.RepetitionCount.AutoFill,
+                        GridRepetitionKind.AutoFit => L.RepetitionCount.AutoFit,
+                    };
+                    builder.Add(L.GridTemplateComponent.Repeat(count, tracks.MoveToImmutable()));
+                }
+                else
+                {
+                    builder.Add(L.GridTemplateComponent.Track(ToTrack(entry.Track, units)));
+                }
+            }
+            return builder.MoveToImmutable();
+        };
+
+    private static readonly Func<GridTrackList, GridTrackList.ConversionKey, ImmutableArray<L.TrackSizingFunction>> s_convertAutoTracks =
+        static (list, key) =>
+        {
+            var units = new Units(new Pixels(key.RemSize), key.ScaleFactor);
+            var builder = ImmutableArray.CreateBuilder<L.TrackSizingFunction>();
+            foreach (GridTrackEntry entry in list.Entries.AsSpan())
+            {
+                if (entry.Repetition is { } repetition)
+                {
+                    if (repetition.Kind != GridRepetitionKind.Count)
+                    {
+                        throw new InvalidOperationException("grid-auto-rows/columns can't use auto-fill or auto-fit");
+                    }
+                    for (int i = 0; i < repetition.Count; i++)
+                    {
+                        foreach (GridTrack track in entry.RepeatedTracks.AsSpan())
+                        {
+                            builder.Add(ToTrack(track, units));
+                        }
+                    }
+                }
+                else
+                {
+                    builder.Add(ToTrack(entry.Track, units));
+                }
+            }
+            return builder.ToImmutable();
+        };
+
+    private static L.TrackSizingFunction ToTrack(GridTrack track, Units units) =>
+        L.TrackSizingFunction.MinMax(ToMinBreadth(track.Min, units), ToMaxBreadth(track.Max, units));
+
+    private static L.MinTrackSizingFunction ToMinBreadth(GridTrackBreadth breadth, Units units) => breadth.Kind switch
+    {
+        GridTrackBreadthKind.Auto => L.MinTrackSizingFunction.Auto,
+        GridTrackBreadthKind.Definite => ToLp(breadth.Length, units),
+        GridTrackBreadthKind.MinContent => L.MinTrackSizingFunction.MinContent,
+        GridTrackBreadthKind.MaxContent => L.MinTrackSizingFunction.MaxContent,
+        GridTrackBreadthKind.Fr or GridTrackBreadthKind.FitContent => throw new InvalidOperationException("invalid track minimum"),
+    };
+
+    private static L.MaxTrackSizingFunction ToMaxBreadth(GridTrackBreadth breadth, Units units) => breadth.Kind switch
+    {
+        GridTrackBreadthKind.Auto => L.MaxTrackSizingFunction.Auto,
+        GridTrackBreadthKind.Definite => ToLp(breadth.Length, units),
+        GridTrackBreadthKind.MinContent => L.MaxTrackSizingFunction.MinContent,
+        GridTrackBreadthKind.MaxContent => L.MaxTrackSizingFunction.MaxContent,
+        GridTrackBreadthKind.Fr => L.MaxTrackSizingFunction.Fr(breadth.Flex),
+        GridTrackBreadthKind.FitContent => L.MaxTrackSizingFunction.FitContent(ToLp(breadth.Length, units)),
+    };
 
     private static L.GridPlacement ToGridPlacement(GridPlacement placement) => placement.Kind switch
     {

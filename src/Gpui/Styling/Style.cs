@@ -51,6 +51,20 @@ public struct Style
     public GridTemplate? GridRows;
     /// <summary>Where this element sits in its parent grid.</summary>
     public GridLocation? GridLocation;
+    /// <summary>Port-only: CSS <c>grid-template-columns</c>; when set it replaces <see cref="GridCols"/>.</summary>
+    public GridTrackList? GridTemplateColumns;
+    /// <summary>Port-only: CSS <c>grid-template-rows</c>; when set it replaces <see cref="GridRows"/>.</summary>
+    public GridTrackList? GridTemplateRows;
+    /// <summary>Port-only: CSS <c>grid-auto-columns</c> (repeat counts are expanded; auto repetitions are invalid).</summary>
+    public GridTrackList? GridAutoColumns;
+    /// <summary>Port-only: CSS <c>grid-auto-rows</c>.</summary>
+    public GridTrackList? GridAutoRows;
+    /// <summary>Port-only: CSS <c>grid-auto-flow</c> (null = row, as Rust GPUI).</summary>
+    public GridAutoFlow? GridAutoFlow;
+    /// <summary>Port-only: CSS <c>justify-items</c> of a grid container (null = stretch).</summary>
+    public AlignItems? JustifyItems;
+    /// <summary>Port-only: CSS <c>justify-self</c> of a grid item (null = the container's justify-items).</summary>
+    public AlignItems? JustifySelf;
     public bool Debug;
     /// <summary>Draws a debug outline around this element and every element painted inside it (Rust's <c>debug_below</c>).</summary>
     public bool DebugBelow;
@@ -188,6 +202,13 @@ public struct Style
         GridCols = refinement.GridCols ?? GridCols;
         GridRows = refinement.GridRows ?? GridRows;
         GridLocation = refinement.GridLocation ?? GridLocation;
+        GridTemplateColumns = refinement.GridTemplateColumns ?? GridTemplateColumns;
+        GridTemplateRows = refinement.GridTemplateRows ?? GridTemplateRows;
+        GridAutoColumns = refinement.GridAutoColumns ?? GridAutoColumns;
+        GridAutoRows = refinement.GridAutoRows ?? GridAutoRows;
+        GridAutoFlow = refinement.GridAutoFlow ?? GridAutoFlow;
+        JustifyItems = refinement.JustifyItems ?? JustifyItems;
+        JustifySelf = refinement.JustifySelf ?? JustifySelf;
         Debug = refinement.Debug ?? Debug;
         DebugBelow = refinement.DebugBelow ?? DebugBelow;
     }
@@ -262,6 +283,10 @@ public sealed class StyleRefinement : IStyled
     public GridTemplate? GridCols;
     public GridTemplate? GridRows;
     public GridLocation? GridLocation;
+    /// <summary>Port-only grid fields (see <see cref="Style.GridTemplateColumns"/>).</summary>
+    public GridTrackList? GridTemplateColumns, GridTemplateRows, GridAutoColumns, GridAutoRows;
+    public GridAutoFlow? GridAutoFlow;
+    public AlignItems? JustifyItems, JustifySelf;
     public bool? Debug;
     public bool? DebugBelow;
 
@@ -335,6 +360,13 @@ public sealed class StyleRefinement : IStyled
         GridCols = null;
         GridRows = null;
         GridLocation = null;
+        GridTemplateColumns = null;
+        GridTemplateRows = null;
+        GridAutoColumns = null;
+        GridAutoRows = null;
+        GridAutoFlow = null;
+        JustifyItems = null;
+        JustifySelf = null;
         Debug = null;
         DebugBelow = null;
         _text = null;
@@ -403,6 +435,13 @@ public sealed class StyleRefinement : IStyled
         GridCols = other.GridCols ?? GridCols;
         GridRows = other.GridRows ?? GridRows;
         GridLocation = other.GridLocation ?? GridLocation;
+        GridTemplateColumns = other.GridTemplateColumns ?? GridTemplateColumns;
+        GridTemplateRows = other.GridTemplateRows ?? GridTemplateRows;
+        GridAutoColumns = other.GridAutoColumns ?? GridAutoColumns;
+        GridAutoRows = other.GridAutoRows ?? GridAutoRows;
+        GridAutoFlow = other.GridAutoFlow ?? GridAutoFlow;
+        JustifyItems = other.JustifyItems ?? JustifyItems;
+        JustifySelf = other.JustifySelf ?? JustifySelf;
         Debug = other.Debug ?? Debug;
         DebugBelow = other.DebugBelow ?? DebugBelow;
         if (other._text is { } text)

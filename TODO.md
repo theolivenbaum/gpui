@@ -221,6 +221,14 @@ default output stays Rust GPUI's.
   (`WebFontTests`: untransformed tables byte for byte, renders identical to the TTF; fixtures in `tests/Gpui.Tests/Fonts/
   plex-subset.*`). Belongs in HarfBuzz.Net eventually.
 - ✅ Visual test `port_extensions` (port-only scene, references at 1x/1.5x, software and Vulkan) shows each of the above.
+- ✅ Full CSS grid on `Style` (the Taffy port already had it): `GridTrackList` (`GridTrackList.Of(Px(200), GridTrack.Fr(1))`,
+  `GridTrackList.Repeat(GridRepetition.AutoFill, GridTrack.MinMax(Px(100), GridTrackBreadth.Fr(1)))`), tracks `GridTrack`
+  (px/rems, `Percent`, `Fr`, `Auto`, `MinContent`, `MaxContent`, `MinMax`, `FitContent`), `GridTrackEntry.Repeat(n | AutoFill |
+  AutoFit, ...)`; `Style.GridTemplateColumns/Rows` (win over Rust's `GridCols`/`GridRows`, which are unchanged),
+  `GridAutoColumns/Rows`, `GridAutoFlow` (row/column/dense), `JustifyItems`/`JustifySelf`, `.GridColumn(start, end)`/
+  `.GridRow(start, end)` with `GridPlacement` lines/spans. Lists are converted to device pixels once per rem size and scale
+  factor and cached on the (immutable) list, so steady-state frames don't allocate; layout keys compare them by value.
+  Not supported: line names and `grid-template-areas` (the layout engine has neither) (`GridTrackListTests`).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)
