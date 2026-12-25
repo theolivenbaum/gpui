@@ -477,13 +477,21 @@ public sealed partial class App : AppContextBase
             window.Dispose();
             NotifyWindowClosed(id);
         }
-        if (_windows.Count == 0 && QuitMode == QuitMode.LastWindowClosed)
+        if (_windows.Count == 0 && QuitsOnLastWindowClosed())
         {
             Quit();
         }
     }
 
-    public QuitMode QuitMode { get; set; } = QuitMode.LastWindowClosed;
+    private bool QuitsOnLastWindowClosed() => QuitMode switch
+    {
+        QuitMode.Default => PlatformCore.QuitsAfterLastWindowByDefault,
+        QuitMode.LastWindowClosed => true,
+        QuitMode.Explicit => false,
+    };
+
+    /// <summary>When the app quits on its own; Rust's default, <see cref="QuitMode.Default"/>, lets the platform decide.</summary>
+    public QuitMode QuitMode { get; set; } = QuitMode.Default;
 
     public void OnQuit(Action<App> handler) => _quitHandlers.Add(handler);
 
@@ -634,8 +642,18 @@ public sealed partial class App : AppContextBase
     }
 }
 
+/// <summary>When the application quits on its own (Rust's <c>QuitMode</c>).</summary>
 public enum QuitMode : byte
 {
+    /// <summary>
+    /// Follow the platform's convention (<see cref="IPlatform.QuitsAfterLastWindowByDefault"/>): quit when the last
+    /// window closes on Windows and Linux, and only when asked on macOS.
+    /// </summary>
+    Default,
+
+    /// <summary>Quit automatically when the last window is closed.</summary>
     LastWindowClosed,
+
+    /// <summary>Quit only when <see cref="App.Quit"/> is called.</summary>
     Explicit,
 }

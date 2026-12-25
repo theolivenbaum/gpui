@@ -10,7 +10,7 @@ public sealed class WaylandKeyboardTests : IDisposable
     private const uint Key1 = 2, KeyMinus = 12, KeyBackspace = 14, KeyTab = 15, KeyQ = 16, KeyA = 30, KeyC = 46,
         KeyComma = 51, KeySlash = 53, KeyLeftShift = 42, KeyLeftCtrl = 29, KeyLeftAlt = 56, KeyLeftMeta = 125,
         KeyF1 = 59, KeyF12 = 88, KeyKp1 = 79, KeyKpEnter = 96, KeyLeft = 105, KeyPageUp = 104, KeyDelete = 111, KeyEsc = 1,
-        KeySpace = 57, KeyEnter = 28;
+        KeySpace = 57, KeyEnter = 28, KeySemicolon = 39;
 
     private readonly WaylandKeyboard _keyboard = new();
 
@@ -86,6 +86,33 @@ public sealed class WaylandKeyboardTests : IDisposable
         Keystroke q = _keyboard.ToKeystroke(KeyQ);
         Assert.Equal("q", q.Key);
         Assert.Equal("й", q.KeyChar);
+    }
+
+    // Port of Rust's control_shortcuts_report_non_ascii_characters_unless_alt_is_held (53ff7df).
+    [Fact]
+    public void ControlShortcutsReportNonAsciiCharactersUnlessAltIsHeld()
+    {
+        Us("de");
+        foreach ((uint[] held, Modifiers modifiers, string? keyChar) in new (uint[], Modifiers, string?)[]
+        {
+            ([KeyLeftCtrl], Modifiers.Control, "ö"),
+            ([KeyLeftAlt], Modifiers.Alt, "ö"),
+            ([KeyLeftCtrl, KeyLeftAlt], Modifiers.Control | Modifiers.Alt, null),
+        })
+        {
+            foreach (uint key in held)
+            {
+                _keyboard.UpdateKey(key, pressed: true);
+            }
+            Keystroke keystroke = _keyboard.ToKeystroke(KeySemicolon);
+            foreach (uint key in held)
+            {
+                _keyboard.UpdateKey(key, pressed: false);
+            }
+            Assert.Equal(";", keystroke.Key);
+            Assert.Equal(modifiers, keystroke.Modifiers);
+            Assert.Equal(keyChar, keystroke.KeyChar);
+        }
     }
 
     [Fact]

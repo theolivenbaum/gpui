@@ -92,6 +92,9 @@ public sealed unsafe class MacPlatform : IPlatform
         ObjC.Send(pool, "drain");
     }
 
+    /// <summary>Mac apps keep running without windows until asked to quit.</summary>
+    public bool QuitsAfterLastWindowByDefault => false;
+
     public void Quit()
     {
         _quit = true;

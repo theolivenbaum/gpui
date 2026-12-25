@@ -325,8 +325,10 @@ internal sealed unsafe class WaylandKeyboard : IDisposable
             modifiers &= ~Modifiers.Shift;
         }
 
-        // Control characters (and DEL) don't type anything.
-        string? keyChar = utf32 >= 32 && utf32 != 127 && utf8.Length > 0 ? utf8 : null;
+        // Control characters (and DEL) don't type anything. AltGr is a separate modifier here, so ctrl-alt is always a
+        // shortcut and types nothing.
+        bool typesText = !modifiers.Has(Modifiers.Control | Modifiers.Alt);
+        string? keyChar = typesText && utf32 >= 32 && utf32 != 127 && utf8.Length > 0 ? utf8 : null;
         return new Keystroke(modifiers, key, keyChar);
     }
 

@@ -40,8 +40,10 @@ internal static class X11Keys
         {
             modifiers &= ~Modifiers.Shift;
         }
-        // Control characters (and DEL) don't type anything.
-        string? keyChar = text.Length > 0 && char.ConvertToUtf32(text, 0) is >= 32 and not 127 ? text : null;
+        // Control characters (and DEL) don't type anything. AltGr is a separate modifier here, so ctrl-alt is always a
+        // shortcut and types nothing.
+        bool typesText = !modifiers.Has(Modifiers.Control | Modifiers.Alt);
+        string? keyChar = typesText && text.Length > 0 && char.ConvertToUtf32(text, 0) is >= 32 and not 127 ? text : null;
         return new Keystroke(modifiers, key, keyChar);
     }
 

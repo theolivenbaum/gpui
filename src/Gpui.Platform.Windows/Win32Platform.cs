@@ -118,6 +118,9 @@ public sealed unsafe class Win32Platform : IPlatform
         }
     }
 
+    /// <summary>Windows apps quit when their last window closes.</summary>
+    public bool QuitsAfterLastWindowByDefault => true;
+
     public void Quit()
     {
         _quit = true;

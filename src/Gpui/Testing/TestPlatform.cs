@@ -32,6 +32,12 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
 
     public void Run(Action onFinishLaunching) => onFinishLaunching();
 
+    /// <summary>The OS and target the platform reports (Rust's <c>set_platform_info</c>); the host's by default.</summary>
+    public PlatformInfo PlatformInfo { get; set; } = PlatformInfo.Current;
+
+    /// <summary>As the reported OS's backend decides (Rust's TestPlatform: not on macOS).</summary>
+    public bool QuitsAfterLastWindowByDefault => !PlatformInfo.IsMac;
+
     public void Quit() => QuitRequested = true;
 
     public void Activate(bool ignoringOtherApps)

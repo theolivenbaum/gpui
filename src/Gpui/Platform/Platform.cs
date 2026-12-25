@@ -427,6 +427,12 @@ public partial interface IPlatform
 
     void Quit();
 
+    /// <summary>
+    /// Whether <see cref="QuitMode.Default"/> quits the application when its last window closes (Rust's
+    /// <c>quits_after_last_window_by_default</c>): the backend's convention, not the build target's.
+    /// </summary>
+    bool QuitsAfterLastWindowByDefault { get; }
+
     void Activate(bool ignoringOtherApps);
 
     IReadOnlyList<IPlatformDisplay> Displays { get; }

@@ -1471,3 +1471,11 @@ default output stays Rust GPUI's.
   per-clipboard methods; `App.ReadClipboard/ReadClipboardAsync/WriteClipboard`, with the old `App` methods `[Obsolete]`.
   Every kind exists on every OS (C# has no per-target variants); a backend without one reads null and ignores writes.
   macOS gains the find pasteboard (🧪).
+- ✅ 2bb35aa window-control hit testing as an optional callback (#935): already the port's shape
+  (`PlatformWindowCallbacks.HitTestWindowControl`, set for every window, used only by Win32); nothing to change.
+- ✅ 53ff7df backends decide hover, default quit and typed characters (#994): `QuitMode.Default` (now the default, as in
+  Rust) asks the new required `IPlatform.QuitsAfterLastWindowByDefault` (Linux/Windows true, macOS false, TestPlatform
+  `!PlatformInfo.IsMac`; `TestPlatform.PlatformInfo` is settable); `Keystroke.Matches` uses Rust's single rule (Control
+  is part of the shortcut unless Alt is held); X11 and Wayland report no `KeyChar` for ctrl-alt. Window hover already
+  came from the backend. `KeybindingKeystroke` display fields: n/a (the port has no `KeybindingKeystroke`).
+  Left: `Window.DispatchTextInput` still checks the OS for which modifiers block typing.

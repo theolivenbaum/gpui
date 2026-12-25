@@ -48,6 +48,9 @@ public sealed class HeadlessPlatform(IPlatformTextSystem textSystem, MainThreadD
         }
     }
 
+    /// <summary>Follows the convention of the OS backend this stands in for: macOS apps keep running without windows.</summary>
+    public bool QuitsAfterLastWindowByDefault => !OperatingSystem.IsMacOS();
+
     public void Quit()
     {
         _quit = true;

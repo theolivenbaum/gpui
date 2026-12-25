@@ -88,6 +88,22 @@ public class AppPlatformApiTests
         Assert.Equal("clipboard", cx.App.ReadClipboard(ClipboardKind.Standard)?.Text);
     }
 
+    // Port of Rust's platform_decides_whether_the_default_quit_mode_quits (53ff7df).
+    [Theory]
+    [InlineData(OperatingSystemKind.Mac, false)]
+    [InlineData(OperatingSystemKind.Windows, true)]
+    [InlineData(OperatingSystemKind.Linux, true)]
+    public void PlatformDecidesWhetherTheDefaultQuitModeQuits(OperatingSystemKind os, bool quits)
+    {
+        var cx = new TestAppContext(0);
+        cx.Platform.PlatformInfo = new PlatformInfo(os, PlatformTarget.Native);
+        Assert.Equal(QuitMode.Default, cx.App.QuitMode);
+        var window = cx.OpenWindow((_, app) => app.New(() => new Counter()));
+        window.Visual.Update((w, _) => w.Close());
+        cx.RunUntilParked();
+        Assert.Equal(quits, cx.Platform.QuitRequested);
+    }
+
     // Port of Rust's clipboard_kinds_are_independent (103068c).
     [Fact]
     public async Task ClipboardKindsAreIndependent()

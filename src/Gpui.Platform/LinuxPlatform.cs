@@ -292,6 +292,9 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
         }
     }
 
+    /// <summary>Linux apps quit when their last window closes.</summary>
+    public bool QuitsAfterLastWindowByDefault => true;
+
     public void Quit()
     {
         _quit = true;
