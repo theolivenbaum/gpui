@@ -739,7 +739,13 @@ public sealed partial class Window : IDisposable
     }
 
     // The hitbox that captured the pointer counts as hovered wherever the pointer is (Rust's HitboxId::is_hovered).
-    internal bool IsHitboxHovered(HitboxId id) => _capturedHitbox == id || CurrentFrameForQueries.HitTest.Hovered(id);
+    // GPUI's `HitboxId::is_hovered`: a captured hitbox is always hovered; otherwise nothing is while the last input
+    // was the keyboard.
+    internal bool IsHitboxHovered(HitboxId id) =>
+        _capturedHitbox == id || (!LastInputWasKeyboard && CurrentFrameForQueries.HitTest.Hovered(id));
+
+    /// <summary>Whether <paramref name="id"/> is hovered regardless of the input modality (GPUI's <c>is_hovered_ignoring_last_input</c>).</summary>
+    internal bool IsHitboxHoveredIgnoringLastInput(HitboxId id) => _capturedHitbox == id || CurrentFrameForQueries.HitTest.Hovered(id);
 
     internal bool IsHitboxHoveredForScroll(HitboxId id) => CurrentFrameForQueries.HitTest.HoveredForScroll(id);
 

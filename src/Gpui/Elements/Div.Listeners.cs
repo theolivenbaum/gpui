@@ -138,7 +138,7 @@ public partial class Div
     public Div OnFileDropExit(Action<FileDropEvent, Window, App> handler) =>
         AddMouseRegistration((hitbox, window) => window.OnMouseEvent<FileDropEvent>((e, phase, w, cx) =>
         {
-            if (phase == DispatchPhase.Bubble && e.Phase == FileDropPhase.Exited && hitbox.IsHovered(w))
+            if (phase == DispatchPhase.Bubble && e.Phase == FileDropPhase.Exited && hitbox.IsHoveredIgnoringLastInput(w))
             {
                 handler(e, w, cx);
             }

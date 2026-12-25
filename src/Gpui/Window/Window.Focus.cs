@@ -30,8 +30,20 @@ public sealed partial class Window
     private FocusId[] _dispatchedFocusPath = [];
     private bool _dispatchedWindowActive;
 
-    /// <summary>Whether the last input was from the keyboard, for <c>FocusVisible</c> styles.</summary>
-    public bool LastInputWasKeyboard { get; private set; }
+    /// <summary>
+    /// Whether the last input was from the keyboard (GPUI's <c>last_input_was_keyboard</c>): a key press switches
+    /// to keyboard modality, which shows <c>FocusVisible</c> styles and suppresses hover until the pointer moves,
+    /// presses or releases a button, or drags files in.
+    /// </summary>
+    public bool LastInputWasKeyboard => _lastInputModality == InputModality.Keyboard;
+
+    private InputModality _lastInputModality = InputModality.Mouse;
+
+    private enum InputModality : byte
+    {
+        Mouse,
+        Keyboard,
+    }
 
     /// <summary>Adds a focus listener; it is removed when it returns false.</summary>
     internal Subscription AddFocusListener(Func<WindowFocusEvent, Window, App, bool> listener)

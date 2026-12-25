@@ -1489,3 +1489,9 @@ default output stays Rust GPUI's.
   distance (Rust's `descent` stays negative, so the sign of that accessor differs from Rust as before) and
   `BaselineOffset` matches where text is painted; the test platform's layout descent is positive. Added both upstream
   tests (`BaselineOffsetTests`).
+- ✅ 3b15555 (#948) ported with the keyboard input modality it builds on, which the port lacked: a key down switches
+  `Window` to keyboard modality (mouse move/down/up and file drags in switch back; key up, scroll, modifiers keep it;
+  a change refreshes the window), `Hitbox.IsHovered` is false under keyboard modality unless captured (internal
+  `IsHoveredIgnoringLastInput` for file-drop exit), and `Div` hover/group-hover styles taken from element state
+  (layout: text color, sizes) are suppressed too. Before, the port kept hover styles after key presses and set
+  keyboard modality on key up as well (`HoverAfterKeyPressTests`, Rust's 4 cases).

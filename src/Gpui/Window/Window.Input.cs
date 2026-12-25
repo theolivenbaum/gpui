@@ -96,16 +96,24 @@ public sealed partial class Window
     {
         _propagateEvent = true;
         _defaultPrevented = false;
-        switch (input)
+        // Track input modality for focus-visible styling and hover suppression (GPUI's `last_input_modality`):
+        // hover is suppressed during keyboard modality so keyboard navigation doesn't show hover highlights on the
+        // item under a resting pointer.
+        InputModality oldModality = _lastInputModality;
+        _lastInputModality = input switch
         {
-            case MouseDownEvent or MouseUpEvent:
-                LastInputWasKeyboard = false;
-                break;
-            case KeyDownEvent or KeyUpEvent:
-                LastInputWasKeyboard = true;
-                break;
-            default:
-                break;
+            KeyDownEvent => InputModality.Keyboard,
+            // A key pressed or repeating while a mouse button is down must not make the release find nothing
+            // hovered, which would drop the click.
+            MouseMoveEvent or MouseDownEvent or MouseUpEvent => InputModality.Mouse,
+            // Files dragged in from another application arrive as these events instead of mouse events, so
+            // without this a drop after a key press would find nothing hovered.
+            FileDropEvent { Phase: FileDropPhase.Entered or FileDropPhase.Pending or FileDropPhase.Submit } => InputModality.Mouse,
+            _ => _lastInputModality,
+        };
+        if (_lastInputModality != oldModality)
+        {
+            Refresh();
         }
         switch (input)
         {
