@@ -1511,3 +1511,8 @@ default output stays Rust GPUI's.
   (callers such as Tesserae's `Corners: BoxShadowCorners.Spread` keep compiling with a warning; drop the argument).
   `port_extensions_3`'s shadow row now shows CSS rings and inset shadows (references regenerated); no other
   reference changed, `shadows` stays within its original-parity budget (`ShadowSpreadKeepsTheShapeOfCorners`).
+- ✅ 174d02e (#924) `Rgba.ToRgbaHex` already rounded; it now rounds half away from zero and saturates like Rust's
+  `as u8` (1.5 → 0xff, -0.5 → 0x00; before, out-of-range channels overflowed into their neighbours)
+  (`ColorChannelRoundingTests`). The unpremultiply half doesn't apply: the port keeps SVG and color-glyph pixels
+  premultiplied for the atlas and never unpremultiplies them. `ToRgbaHex` only feeds `ToString`, so no rendered pixel
+  changed (all visual references match unchanged).
