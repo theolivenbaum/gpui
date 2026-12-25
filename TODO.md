@@ -1546,3 +1546,7 @@ default output stays Rust GPUI's.
 - ✅ 9b5c8f9 position combining marks above the baseline (#1002): CoreText-only in Rust; the port shapes with HarfBuzz.Net
   on every OS and already negated the y offset. Rust's test (`X\u0301` in IBM Plex Sans has a negative accent y) is
   ported to `BidiTextTests` and passes here.
+- ✅ b145184 report why each GPU adapter was rejected (#919): Vulkan device selection now fails with one line per
+  rejected device and its reason (`VulkanDevice.NoDeviceMessage`; the port's only rejection is no graphics queue), and
+  an empty device list says the loader found no driver. Unit-tested; the Vulkan suite (lavapipe) still passes.
+- ➖ cdd4e3f (web backend): the port has no web backend.

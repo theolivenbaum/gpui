@@ -341,7 +341,7 @@ public sealed unsafe class VulkanDevice : IDisposable
         api.EnumeratePhysicalDevices(instance, &count, null).Check("vkEnumeratePhysicalDevices");
         if (count == 0)
         {
-            throw new VulkanException(VkResult.ErrorInitializationFailed, "no Vulkan physical devices");
+            throw new VulkanException(VkResult.ErrorInitializationFailed, "no Vulkan physical devices: the Vulkan loader found no driver (ICD) that lists a device");
         }
         var devices = new VkPhysicalDevice[count];
         fixed (VkPhysicalDevice* p = devices)
@@ -350,6 +350,7 @@ public sealed unsafe class VulkanDevice : IDisposable
         }
         int bestScore = -1;
         (VkPhysicalDevice, uint, VkPhysicalDeviceProperties) best = default;
+        var rejected = new List<(string Device, string Reason)>();
         for (int i = 0; i < count; i++)
         {
             VkPhysicalDeviceProperties props;
@@ -364,6 +365,7 @@ public sealed unsafe class VulkanDevice : IDisposable
             int family = Array.FindIndex(families, f => (f.QueueFlags & VkQueueFlags.Graphics) != 0 && f.QueueCount > 0);
             if (family < 0)
             {
+                rejected.Add(($"{Utf8(props.DeviceName, 256)} ({props.DeviceType})", "no queue family supports graphics"));
                 continue;
             }
             int score = props.DeviceType switch
@@ -385,7 +387,21 @@ public sealed unsafe class VulkanDevice : IDisposable
                 best = (devices[i], (uint)family, props);
             }
         }
-        return bestScore >= 0 ? best : throw new VulkanException(VkResult.ErrorInitializationFailed, "no Vulkan device with a graphics queue");
+        return bestScore >= 0 ? best : throw new VulkanException(VkResult.ErrorInitializationFailed, NoDeviceMessage(rejected));
+    }
+
+    /// <summary>
+    /// The error when every device was rejected, one line per device with the reason (Rust's b145184: the reasons were
+    /// only logged, so an app without a logger couldn't tell what went wrong).
+    /// </summary>
+    internal static string NoDeviceMessage(IReadOnlyList<(string Device, string Reason)> rejected)
+    {
+        var message = new System.Text.StringBuilder("no Vulkan device can render:");
+        foreach ((string device, string reason) in rejected)
+        {
+            message.Append("\n- ").Append(device).Append(": ").Append(reason);
+        }
+        return message.ToString();
     }
 
     private static HashSet<string> EnumerateInstanceExtensions(VkInstanceApi api)
