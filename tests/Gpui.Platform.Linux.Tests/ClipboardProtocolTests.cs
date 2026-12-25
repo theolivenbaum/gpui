@@ -43,7 +43,7 @@ public sealed unsafe class ClipboardProtocolTests(XvfbFixture fixture) : IClassF
     public void MultipleConvertsEachPairAndMarksFailures()
     {
         using X11TestApp app = X11TestApp.Start(Server);
-        app.Invoke(a => a.WriteToClipboard(new ClipboardItem("multi ✓")));
+        app.Invoke(a => a.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("multi ✓")));
         using var x = new XClient(Server.Display!);
         nuint window = x.CreateWindow(0, 0, 1, 1, 0, map: false);
         nuint[] pairs = [x.Atom("UTF8_STRING"), x.Atom("P_TEXT"), x.Atom("TARGETS"), x.Atom("P_TARGETS"), x.Atom("image/png"), x.Atom("P_IMAGE")];
@@ -66,7 +66,7 @@ public sealed unsafe class ClipboardProtocolTests(XvfbFixture fixture) : IClassF
     public void TargetsAdvertiseMultipleAndSaveTargets()
     {
         using X11TestApp app = X11TestApp.Start(Server);
-        app.Invoke(a => a.WriteToClipboard(new ClipboardItem("t")));
+        app.Invoke(a => a.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("t")));
         using var x = new XClient(Server.Display!);
         nuint window = x.CreateWindow(0, 0, 1, 1, 0, map: false);
         Xlib.XConvertSelection(x.Display, x.Atom("CLIPBOARD"), x.Atom("TARGETS"), x.Atom("P_T"), window, Xlib.CurrentTime);
@@ -166,7 +166,7 @@ public sealed unsafe class ClipboardProtocolTests(XvfbFixture fixture) : IClassF
         {
             using var manager = new FakeClipboardManager(Server);
             X11TestApp app = X11TestApp.Start(Server);
-            app.Invoke(a => a.WriteToClipboard(new ClipboardItem("keep me ✓")));
+            app.Invoke(a => a.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("keep me ✓")));
             app.Dispose();
             await manager.Done.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.Equal("keep me ✓", manager.Saved);
@@ -181,7 +181,7 @@ public sealed unsafe class ClipboardProtocolTests(XvfbFixture fixture) : IClassF
     public void ExitDoesNotWaitWithoutAManagerOrWithoutOwnership()
     {
         using X11TestApp app = X11TestApp.Start(Server);
-        app.Invoke(a => a.WriteToClipboard(new ClipboardItem("x")));
+        app.Invoke(a => a.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("x")));
         Assert.False(app.Invoke(_ => app.Platform.Clipboard.HandOverToClipboardManager()));
     }
 
@@ -279,20 +279,20 @@ public sealed unsafe class ClipboardProtocolTests(XvfbFixture fixture) : IClassF
         using X11TestApp app = X11TestApp.Start(Server);
         using (new FakeImageOwner(Server, ("image/png", png), ("image/jxl", jxl)))
         {
-            Image? image = app.Invoke(a => a.ReadFromClipboard())?.Image;
+            Image? image = app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard))?.Image;
             Assert.Equal(ImageFormat.Png, image?.Format);
             Assert.Equal(png, image?.Bytes);
 
             ImageFormat jxlFormat = ImageFormat.FromMimeType("image/jxl")!.Value;
             app.Invoke(a => a.SetClipboardImagePreferences(new ClipboardImagePreferences([jxlFormat])));
-            image = app.Invoke(a => a.ReadFromClipboard())?.Image;
+            image = app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard))?.Image;
             Assert.Equal(jxlFormat, image?.Format);
             Assert.Equal(jxl, image?.Bytes);
         }
         using (FakeImageOwner owner = new(Server, ("image/png", png), ("image/jxl", [])))
         {
             // The preferred representation arrives empty: the next one is read.
-            Image? image = app.Invoke(a => a.ReadFromClipboard())?.Image;
+            Image? image = app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard))?.Image;
             Assert.Equal(ImageFormat.Png, image?.Format);
             Assert.Equal(png, image?.Bytes);
             lock (owner.Requests)

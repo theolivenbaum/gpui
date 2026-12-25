@@ -103,10 +103,10 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         using WaylandPlatform platform = Connect(weston);
         FocusedWindow(platform);
         const string text = "héllo from GPUI on Wayland ✓";
-        platform.WriteToClipboard(new ClipboardItem(text));
+        platform.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(text));
         Assert.True(platform.Clipboard.OwnsSelection);
         // Our own selection reads back without a round trip.
-        Assert.Equal(text, platform.ReadFromClipboard()?.Text);
+        Assert.Equal(text, platform.ReadClipboard(ClipboardKind.Standard)?.Text);
 
         var (exit, output) = RunUntilCompleted(platform, () => weston.RunToolAsync("wl-paste", ["--no-newline"]));
         Assert.Equal(0, exit);
@@ -126,7 +126,7 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         // Another test's wl-copy may still offer something else until this one's selection arrives.
         RunUntil(platform, () => !platform.Clipboard.OwnsSelection && platform.Clipboard.SelectionMimeTypes.Contains("text/plain;charset=utf-8"));
         // wl-copy may replace its selection right after setting it; reading must use the newest offer.
-        Assert.Equal(text, platform.ReadFromClipboard()?.Text);
+        Assert.Equal(text, platform.ReadClipboard(ClipboardKind.Standard)?.Text);
     }
 
     /// <summary>PNG-signed bytes with NULs and high bytes: the clipboard moves them untouched.</summary>
@@ -147,7 +147,7 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         using WaylandPlatform platform = Connect(weston);
         FocusedWindow(platform);
         byte[] png = ImageBytes(200_000);
-        platform.WriteToClipboard(ClipboardItem.FromImage(new Image(ImageFormat.Png, png)));
+        platform.WriteClipboard(ClipboardKind.Standard, ClipboardItem.FromImage(new Image(ImageFormat.Png, png)));
         var (exit, types) = RunUntilCompleted(platform, () => weston.RunToolAsync("wl-paste", ["--list-types"]));
         Assert.Equal(0, exit);
         Assert.Equal(["image/png"], types.Split('\n', StringSplitOptions.RemoveEmptyEntries));
@@ -162,7 +162,7 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
         {
             File.Delete(file);
         }
-        Assert.Equal(png, platform.ReadFromClipboard()?.Image?.Bytes);
+        Assert.Equal(png, platform.ReadClipboard(ClipboardKind.Standard)?.Image?.Bytes);
     }
 
     // Rust's read_text().or_else(read_image): with no text offered, the best-ranked image is read.
@@ -180,7 +180,7 @@ public sealed class WaylandSeatTests(SeatWeston weston) : IClassFixture<SeatWest
             var (exit, _) = RunUntilCompleted(platform, () => weston.RunToolAsync("sh", ["-c", "wl-copy --type image/png < \"$0\" >/dev/null 2>&1", file]));
             Assert.Equal(0, exit);
             RunUntil(platform, () => !platform.Clipboard.OwnsSelection && platform.Clipboard.SelectionMimeTypes.Contains("image/png"));
-            ClipboardItem? item = platform.ReadFromClipboard();
+            ClipboardItem? item = platform.ReadClipboard(ClipboardKind.Standard);
             Assert.Equal(ImageFormat.Png, item?.Image?.Format);
             Assert.Equal(png, item?.Image?.Bytes);
         }

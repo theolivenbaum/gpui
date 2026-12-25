@@ -231,7 +231,7 @@ public sealed partial class ExplorerView
         {
             paths.Add(CurrentPath);
         }
-        cx.App.WriteToClipboard(new ClipboardItem(string.Join('\n', paths)));
+        cx.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(string.Join('\n', paths)));
         Flash(paths.Count == 1 ? "Copied path" : $"Copied {paths.Count} paths", cx);
     }
 
@@ -249,7 +249,7 @@ public sealed partial class ExplorerView
         }
         string text = string.Join('\n', paths);
         cx.App.SetGlobal(new FileClipboard { Paths = paths, Kind = kind, Text = text });
-        cx.App.WriteToClipboard(new ClipboardItem(text));
+        cx.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(text));
         string what = paths.Count == 1 ? $"“{Path.GetFileName(paths[0])}”" : $"{paths.Count} items";
         Flash(kind == TransferKind.Copy ? $"Copied {what}" : $"Cut {what}", cx);
     }
@@ -260,7 +260,7 @@ public sealed partial class ExplorerView
     /// </summary>
     public (IReadOnlyList<string> Paths, TransferKind Kind)? ClipboardContents(App cx)
     {
-        string? text = cx.ReadFromClipboard()?.Text;
+        string? text = cx.ReadClipboard(ClipboardKind.Standard)?.Text;
         if (cx.TryGlobal<FileClipboard>() is { Paths.Count: > 0 } files && (text is null || text == files.Text))
         {
             return (files.Paths, files.Kind);

@@ -69,11 +69,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
     private SelectionState _primary;
 
     // Incoming drag (Rust's DragState): the offer and window are set once the file list was read.
-    private nint _dragOffer;
-    private WaylandWindow? _dragWindow;
-    private Point<Pixels> _dragPosition;
-    private IReadOnlyList<string> _dragPaths = [];
-    private ulong _dragGeneration;
+    private readonly FileDragState<WaylandWindow> _drag = new();
 
     // Outgoing drag (Rust's ExternalDrag).
     private nint _dragSource;
@@ -117,7 +113,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
     internal bool OwnsPrimary => _primary.Source != 0;
 
     /// <summary>The offer of the drag over one of our windows, once its file list was read (tests).</summary>
-    internal nint DragOffer => _dragOffer;
+    internal nint DragOffer => _drag.Offer;
 
     /// <summary>True while an outgoing drag we started is in progress.</summary>
     internal bool IsDragging => _dragSource != 0;
@@ -172,7 +168,7 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
     /// </summary>
     internal void OnDragEnter(uint serial, nint surface, double x, double y, nint offer)
     {
-        ulong generation = ++_dragGeneration;
+        ulong generation = _drag.BeginUriRead(new Point<Pixels>((float)x, (float)y));
         if (offer == 0)
         {
             return;
@@ -203,23 +199,23 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         Proxy.SendString(offer, Op.DataOfferReceive, FileListMimeType, WlArgument.Int(fds[1]));
         Posix.close(fds[1]);
         _platform.Flush();
-        var position = new Point<Pixels>((float)x, (float)y);
         int readFd = fds[0];
-        // The source can take its time to write; read off the main thread, finish on it.
+        // The source can take its time to write; read off the main thread, finish on it. Motion meanwhile updates the
+        // drag's position, so the enter reports where the pointer is by then.
         _platform.Dispatcher.Dispatch(new Runnable(static state =>
         {
-            var (self, fd, generation, offer, window, position) = ((WaylandClipboard, int, ulong, nint, WaylandWindow, Point<Pixels>))state!;
+            var (self, fd, generation, offer, window) = ((WaylandClipboard, int, ulong, nint, WaylandWindow))state!;
             byte[]? bytes = ReadAll(fd, DragReadTimeout);
             Posix.close(fd);
             self._platform.Dispatcher.DispatchOnMainThread(new Runnable(static state =>
             {
-                var (self, generation, offer, window, position, bytes) = ((WaylandClipboard, ulong, nint, WaylandWindow, Point<Pixels>, byte[]?))state!;
-                self.CompleteDragRead(generation, offer, window, position, bytes);
-            }, (self, generation, offer, window, position, bytes)), Priority.High);
-        }, (this, readFd, generation, offer, window, position)), Priority.High);
+                var (self, generation, offer, window, bytes) = ((WaylandClipboard, ulong, nint, WaylandWindow, byte[]?))state!;
+                self.CompleteDragRead(generation, offer, window, bytes);
+            }, (self, generation, offer, window, bytes)), Priority.High);
+        }, (this, readFd, generation, offer, window)), Priority.High);
     }
 
-    private void CompleteDragRead(ulong generation, nint offer, WaylandWindow window, Point<Pixels> position, byte[]? bytes)
+    private void CompleteDragRead(ulong generation, nint offer, WaylandWindow window, byte[]? bytes)
     {
         if (_platform.IsDisposed)
         {
@@ -228,73 +224,55 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         IReadOnlyList<string> paths = bytes is null ? [] : ParseUriList(Encoding.UTF8.GetString(bytes));
         // A newer enter, a leave or a drop superseded this read; or nothing droppable (text from
         // another program) was offered.
-        if (generation != _dragGeneration || paths.Count == 0 || window.IsDisposed)
+        if (!_drag.IsUriReadCurrent(generation) || paths.Count == 0 || window.IsDisposed)
         {
             DestroyOffer(offer);
             return;
         }
-        _dragOffer = offer;
-        _dragWindow = window;
-        _dragPosition = position;
-        _dragPaths = paths;
-        _platform.Enqueue(new PendingEvent(window, PendingEventKind.Input, new FileDropEvent(position, paths, FileDropPhase.Entered)));
+        FileDropEvent entered = _drag.CompleteUriRead(offer, window, paths);
+        _platform.Enqueue(new PendingEvent(window, PendingEventKind.Input, entered));
     }
 
     internal void OnDragMotion(double x, double y)
     {
-        if (_dragWindow is not { } window)
+        if (_drag.HandleMotion(new Point<Pixels>((float)x, (float)y)) is ({ } window, { } pending))
         {
-            return;
+            _platform.Enqueue(new PendingEvent(window, PendingEventKind.Input, pending));
         }
-        _dragPosition = new Point<Pixels>((float)x, (float)y);
-        _platform.Enqueue(new PendingEvent(window, PendingEventKind.Input, new FileDropEvent(_dragPosition, _dragPaths, FileDropPhase.Pending)));
     }
 
     internal void OnDragLeave()
     {
-        _dragGeneration++;
-        if (_dragWindow is not { } window || _dragOffer == 0)
+        if (_drag.End(FileDropPhase.Exited) is ({ } window, nint offer, { } exited))
         {
-            return;
+            DestroyOffer(offer);
+            _platform.Enqueue(new PendingEvent(window, PendingEventKind.Input, exited));
         }
-        DestroyOffer(_dragOffer);
-        _platform.Enqueue(new PendingEvent(window, PendingEventKind.Input, new FileDropEvent(_dragPosition, _dragPaths, FileDropPhase.Exited)));
-        ResetDrag();
     }
 
     internal void OnDragDrop()
     {
-        _dragGeneration++;
-        if (_dragWindow is not { } window || _dragOffer == 0)
+        if (_drag.End(FileDropPhase.Submit) is ({ } window, nint offer, { } submit))
         {
-            return;
+            if (Wl.wl_proxy_get_version(offer) >= 3)
+            {
+                Proxy.Send(offer, Op.DataOfferFinish);
+            }
+            DestroyOffer(offer);
+            _platform.Enqueue(new PendingEvent(window, PendingEventKind.Input, submit));
         }
-        if (Wl.wl_proxy_get_version(_dragOffer) >= 3)
-        {
-            Proxy.Send(_dragOffer, Op.DataOfferFinish);
-        }
-        DestroyOffer(_dragOffer);
-        _platform.Enqueue(new PendingEvent(window, PendingEventKind.Input, new FileDropEvent(_dragPosition, _dragPaths, FileDropPhase.Submit)));
-        ResetDrag();
-    }
-
-    private void ResetDrag()
-    {
-        _dragOffer = 0;
-        _dragWindow = null;
-        _dragPaths = [];
     }
 
     internal void ForgetWindow(WaylandWindow window)
     {
-        if (_dragWindow == window)
+        if (_drag.Window == window)
         {
-            _dragGeneration++;
-            if (_dragOffer != 0)
+            _drag.InvalidateUriRead();
+            if (_drag.Offer != 0)
             {
-                DestroyOffer(_dragOffer);
+                DestroyOffer(_drag.Offer);
             }
-            ResetDrag();
+            _drag.Reset();
         }
     }
 
@@ -649,6 +627,6 @@ internal sealed unsafe class WaylandClipboard(WaylandPlatform platform)
         {
             DestroyOffer(offer);
         }
-        ResetDrag();
+        _drag.Reset();
     }
 }

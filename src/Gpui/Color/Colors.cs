@@ -17,8 +17,12 @@ public readonly record struct Rgba(float R, float G, float B, float A)
         ((hex >> 8) & 0xFF) / 255f,
         (hex & 0xFF) / 255f);
 
-    public uint ToRgbaHex() =>
-        ((uint)MathF.Round(R * 255f) << 24) | ((uint)MathF.Round(G * 255f) << 16) | ((uint)MathF.Round(B * 255f) << 8) | (uint)MathF.Round(A * 255f);
+    /// <summary>To <c>0xRRGGBBAA</c>, each channel rounded to the nearest byte and saturated (Rust's <c>From&lt;Rgba&gt; for u32</c>).</summary>
+    public uint ToRgbaHex() => ((uint)Byte(R) << 24) | ((uint)Byte(G) << 16) | ((uint)Byte(B) << 8) | Byte(A);
+
+    // Rust's `(channel * 255.0).round() as u8`: rounds half away from zero, saturates, NaN is 0.
+    private static byte Byte(float channel) =>
+        float.IsNaN(channel) ? (byte)0 : (byte)Math.Clamp(MathF.Round(channel * 255f, MidpointRounding.AwayFromZero), 0f, 255f);
 
     /// <summary>Blends <paramref name="other"/> over this color, keeping this color's alpha.</summary>
     public Rgba Blend(Rgba other)

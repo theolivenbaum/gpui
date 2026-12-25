@@ -202,7 +202,8 @@ public sealed class Img : Div
             return;
         }
         int frame = Math.Min(_frameIndex, data.FrameCount - 1);
-        Bounds<Pixels> imageBounds = _objectFit.GetBounds(bounds, data.Size(frame));
+        // The size the image is displayed at: SVGs are rasterized above it (upstream #929).
+        Bounds<Pixels> imageBounds = _objectFit.Fit(bounds, data.RenderSize(frame));
         Pixels rem = window.RemSize;
         Corners<AbsoluteLength> r = style.CornerRadii;
         var radii = new Corners<Pixels>(r.TopLeft.ToPixels(rem), r.TopRight.ToPixels(rem), r.BottomRight.ToPixels(rem), r.BottomLeft.ToPixels(rem));
@@ -213,7 +214,11 @@ public sealed class Img : Div
 public static class ObjectFitExtensions
 {
     /// <summary>Where an image of <paramref name="imageSize"/> pixels goes inside <paramref name="bounds"/>.</summary>
-    public static Bounds<Pixels> GetBounds(this ObjectFit fit, Bounds<Pixels> bounds, Size<DevicePixels> imageSize)
+    public static Bounds<Pixels> GetBounds(this ObjectFit fit, Bounds<Pixels> bounds, Size<DevicePixels> imageSize) =>
+        fit.Fit(bounds, new Size<Pixels>(imageSize.Width.Value, imageSize.Height.Value));
+
+    /// <summary>Like <see cref="GetBounds"/>, with the size the image is displayed at (Rust's <c>ObjectFit::fit</c>).</summary>
+    public static Bounds<Pixels> Fit(this ObjectFit fit, Bounds<Pixels> bounds, Size<Pixels> imageSize)
     {
         float iw = imageSize.Width.Value, ih = imageSize.Height.Value;
         float bw = bounds.Size.Width.Value, bh = bounds.Size.Height.Value;

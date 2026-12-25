@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The AppKit backend's pure logic; runs on every OS. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
+  </ItemGroup>
+</Project>

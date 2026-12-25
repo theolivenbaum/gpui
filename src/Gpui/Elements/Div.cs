@@ -420,7 +420,9 @@ public partial class Div : Element, IStyled
         {
             style.Refine(groupHover.Style);
         }
-        if (_hoverStyle is not null && _state is { Hovered: true })
+        // The hover state is what the last paint's hit test saw; a key press since suppresses it until the pointer
+        // moves, as `Hitbox.IsHovered` does (upstream #948: layout-time styles such as the text color too).
+        if (_hoverStyle is not null && _state is { Hovered: true } && !window.LastInputWasKeyboard)
         {
             style.Refine(_hoverStyle);
         }
@@ -438,7 +440,7 @@ public partial class Div : Element, IStyled
     private bool IsGroupHovered(string group, Window window, StylePhase phase) => phase switch
     {
         StylePhase.Paint when window.StyleFromGroup(group) is { } hitbox => hitbox.IsHovered(window),
-        StylePhase.Paint or StylePhase.Layout => _state is { GroupHovered: true },
+        StylePhase.Paint or StylePhase.Layout => _state is { GroupHovered: true } && !window.LastInputWasKeyboard,
     };
 
     private enum StylePhase

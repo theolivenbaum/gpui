@@ -11,7 +11,7 @@ public sealed class HeadlessPlatform(IPlatformTextSystem textSystem, MainThreadD
 {
     private readonly MainThreadDispatcher _dispatcher = dispatcher ?? new MainThreadDispatcher();
     private readonly List<HeadlessWindow> _windows = [];
-    private ClipboardItem? _clipboard;
+    private readonly Dictionary<ClipboardKind, ClipboardItem> _clipboards = [];
     private bool _quit;
 
     public IDispatcher Dispatcher => _dispatcher;
@@ -48,6 +48,9 @@ public sealed class HeadlessPlatform(IPlatformTextSystem textSystem, MainThreadD
         }
     }
 
+    /// <summary>Follows the convention of the OS backend this stands in for: macOS apps keep running without windows.</summary>
+    public bool QuitsAfterLastWindowByDefault => !OperatingSystem.IsMacOS();
+
     public void Quit()
     {
         _quit = true;
@@ -66,9 +69,10 @@ public sealed class HeadlessPlatform(IPlatformTextSystem textSystem, MainThreadD
         return window;
     }
 
-    public void WriteToClipboard(ClipboardItem item) => _clipboard = item;
+    /// <summary>Every clipboard is kept in memory, one entry per kind.</summary>
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item) => _clipboards[kind] = item;
 
-    public ClipboardItem? ReadFromClipboard() => _clipboard;
+    public ClipboardItem? ReadClipboard(ClipboardKind kind) => _clipboards.GetValueOrDefault(kind);
 
     public void OpenUrl(string url)
     {

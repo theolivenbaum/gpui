@@ -75,11 +75,13 @@ public sealed partial class App
     /// <summary>Sets the handler for the OS asking the app to open URLs (Rust's <c>on_open_urls</c>). Replaces the previous one.</summary>
     public void OnOpenUrls(Action<IReadOnlyList<string>> callback) => PlatformCore.OnOpenUrls(callback);
 
-    /// <summary>Reads the primary selection (Rust's <c>read_from_primary</c>; null except on Linux).</summary>
-    public ClipboardItem? ReadFromPrimary() => PlatformCore.ReadFromPrimary();
+    /// <summary>Reads the primary selection (null except on Linux).</summary>
+    [Obsolete("Use ReadClipboard(ClipboardKind.Primary).")]
+    public ClipboardItem? ReadFromPrimary() => ReadClipboard(ClipboardKind.Primary);
 
-    /// <summary>Writes the primary selection (Rust's <c>write_to_primary</c>; Linux only).</summary>
-    public void WriteToPrimary(ClipboardItem item) => PlatformCore.WriteToPrimary(item);
+    /// <summary>Writes the primary selection (Linux only).</summary>
+    [Obsolete("Use WriteClipboard(ClipboardKind.Primary, item).")]
+    public void WriteToPrimary(ClipboardItem item) => WriteClipboard(ClipboardKind.Primary, item);
 
     /// <summary>When keyboard input hides the cursor (Rust's <c>cursor_hide_mode</c>/<c>set_cursor_hide_mode</c>).</summary>
     public CursorHideMode CursorHideMode { get; set; } = CursorHideMode.OnTypingAndAction;

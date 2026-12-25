@@ -560,7 +560,7 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
             {
                 if (v.SelectedRowText() is { } text)
                 {
-                    c.App.WriteToClipboard(new ClipboardItem(text));
+                    c.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(text));
                 }
             }))
             .Child(new ViewportElement(
@@ -853,13 +853,13 @@ public sealed class ResultsGrid : IRender<ResultsGrid>
             new("copy-value", "Copy Value", (w, app) => Do(w, app, (v, _, c) =>
             {
                 CellValue value = v.ShownValue(cell.Row, cell.Column);
-                c.App.WriteToClipboard(new ClipboardItem(value.Text));
+                c.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(value.Text));
             })) { Icon = Symbol.Copy },
             new("copy-row", "Copy Row", (w, app) => Do(w, app, (v, _, c) =>
             {
                 if (v.SelectedRowText() is { } text)
                 {
-                    c.App.WriteToClipboard(new ClipboardItem(text));
+                    c.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(text));
                 }
             })) { Shortcut = Controls.Shortcut("Ctrl+C") },
         ];

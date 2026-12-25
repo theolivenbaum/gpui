@@ -292,7 +292,7 @@ public sealed class ExplorerViewTests : IDisposable
         window.SimulateClick(RowPoint(cx, window, 1));
         window.SimulateClick(RowPoint(cx, window, 2), ModifiersExtensions.Secondary);
         window.SimulateKeystrokes("secondary-alt-c");
-        Assert.Equal(Path.Combine(Root, "Documents", "budget.csv") + "\n" + Path.Combine(Root, "Documents", "notes.md"), cx.App.ReadFromClipboard()?.Text);
+        Assert.Equal(Path.Combine(Root, "Documents", "budget.csv") + "\n" + Path.Combine(Root, "Documents", "notes.md"), cx.App.ReadClipboard(ClipboardKind.Standard)?.Text);
         Assert.Equal("Copied 2 paths", View(cx, window).StatusMessage);
         cx.AdvanceClock(TimeSpan.FromSeconds(3));
         Assert.Null(View(cx, window).StatusMessage);
@@ -604,13 +604,13 @@ public sealed class ExplorerViewTests : IDisposable
     {
         string outside = _dir.File("elsewhere/report.txt", "r");
         (TestAppContext cx, TestWindowHandle<ExplorerView> window) = Open();
-        cx.App.WriteToClipboard(new ClipboardItem(outside));
+        cx.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(outside));
         window.SimulateKeystrokes("secondary-v");
         Settle(cx, window);
         Assert.True(File.Exists(Path.Combine(Root, "Documents", "report.txt")));
         Assert.True(File.Exists(outside));
         // Text that isn't paths isn't pasted.
-        cx.App.WriteToClipboard(new ClipboardItem("hello world"));
+        cx.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("hello world"));
         Assert.False(View(cx, window).CanPaste(cx.App));
     }
 

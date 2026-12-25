@@ -16,6 +16,78 @@ public class KeymapTests
         Assert.Equal("baz foo=bar", context.ToString());
     }
 
+    // Upstream f144392 (#950): a character that can't start a key is an error (Rust overflowed its stack).
+    [Theory]
+    [InlineData("Editor.main")]
+    [InlineData("Editor > Pane")]
+    [InlineData("extension=c++")]
+    [InlineData("!Editor")]
+    [InlineData("= visible")]
+    public void ParseContextRejectsUnexpectedCharacters(string source) =>
+        Assert.Throws<FormatException>(() => KeyContext.Parse(source));
+
+    [Fact]
+    public void ParseContextKeepsAKeyWithoutAValue()
+    {
+        KeyContext context = KeyContext.Parse("mode =");
+        Assert.True(context.TryGet("mode", out string? value) && value == "");
+    }
+
+    // Port of context.rs `test_context_display`, with upstream a7f939a's (#980) cases for `>`.
+    [Fact]
+    public void PredicatesFormatAsTextThatParsesBack()
+    {
+        static P I(string s) => new P.Identifier(s);
+        (P Predicate, string Expected)[] cases =
+        [
+            (I("a"), "a"),
+            (new P.Equal("a", "b"), "a == b"),
+            (new P.NotEqual("a", "b"), "a != b"),
+            (new P.Descendant(I("a"), I("b")), "a > b"),
+            (new P.Not(I("a")), "!a"),
+            (new P.Not(new P.And(I("a"), I("b"))), "!(a && b)"),
+            (new P.Not(new P.Or(I("a"), I("b"))), "!(a || b)"),
+            (new P.And(I("a"), I("b")), "a && b"),
+            (new P.And(new P.And(I("a"), I("b")), I("c")), "a && b && c"),
+            (new P.Or(I("a"), I("b")), "a || b"),
+            (new P.Or(new P.Or(I("a"), I("b")), I("c")), "a || b || c"),
+            (new P.Or(I("a"), new P.And(I("b"), I("c"))), "a || (b && c)"),
+            (new P.And(new P.And(new P.And(I("a"), new P.Equal("b", "c")), new P.Not(new P.Descendant(I("d"), I("e")))), new P.Equal("f", "g")),
+                "a && b == c && !(d > e) && f == g"),
+            (new P.And(new P.And(I("a"), new P.Or(I("b"), I("c"))), I("d")), "a && (b || c) && d"),
+            (new P.Or(new P.Or(I("a"), new P.And(I("b"), I("c"))), I("d")), "a || (b && c) || d"),
+            (new P.And(new P.Descendant(I("a"), I("b")), I("c")), "(a > b) && c"),
+            (new P.Or(I("a"), new P.Descendant(I("b"), I("c"))), "a || (b > c)"),
+            (new P.Descendant(new P.Descendant(I("a"), I("b")), I("c")), "a > b > c"),
+            (new P.Descendant(I("a"), new P.Descendant(I("b"), I("c"))), "a > (b > c)"),
+        ];
+        foreach ((P predicate, string expected) in cases)
+        {
+            string actual = predicate.ToString();
+            Assert.Equal(expected, actual);
+            Assert.Equal(predicate, P.Parse(actual));
+        }
+    }
+
+    // Upstream f7f7955 (#981): keystroke.rs `parses_dash_as_a_key` and `rejects_a_dash_after_the_key`.
+    [Theory]
+    [InlineData("-", Modifiers.None)]
+    [InlineData("ctrl--", Modifiers.Control)]
+    [InlineData("ctrl-shift--", Modifiers.Control | Modifiers.Shift)]
+    public void ParsesDashAsAKey(string source, Modifiers modifiers)
+    {
+        Keystroke keystroke = Keystroke.Parse(source);
+        Assert.Equal("-", keystroke.Key);
+        Assert.Equal(modifiers, keystroke.Modifiers);
+    }
+
+    [Theory]
+    [InlineData("a-")]
+    [InlineData("ctrl-k-")]
+    [InlineData("ctrl-k--")]
+    [InlineData("enter-")]
+    public void RejectsADashAfterTheKey(string source) => Assert.False(Keystroke.TryParse(source, out _));
+
     [Fact]
     public void ParsesPredicates()
     {
@@ -114,6 +186,25 @@ public class KeymapTests
         var typed = new Keystroke(Modifiers.Shift, "/", "?");
         Assert.True(typed.Matches(Keystroke.Parse("?")));
         Assert.False(new Keystroke(Modifiers.Control, "/", "?").Matches(Keystroke.Parse("?")));
+    }
+
+    // Port of Rust's typed_characters_match_bindings_without_the_modifiers_that_produced_them (53ff7df).
+    [Theory]
+    // Option or Alt types a character.
+    [InlineData(Modifiers.Alt, "s", "ß", "ß", true)]
+    // AltGr is reported as ctrl-alt.
+    [InlineData(Modifiers.Control | Modifiers.Alt, "q", "@", "@", true)]
+    [InlineData(Modifiers.Control | Modifiers.Alt, "q", "@", "ctrl-@", false)]
+    [InlineData(Modifiers.Control | Modifiers.Alt, "q", "@", "ctrl-alt-q", true)]
+    // Without Alt, Control is part of the shortcut.
+    [InlineData(Modifiers.Control, ";", "ö", "ctrl-ö", true)]
+    [InlineData(Modifiers.Control, ";", "ö", "ö", false)]
+    [InlineData(Modifiers.Control, ";", "ö", "ctrl-;", true)]
+    [InlineData(Modifiers.Platform, ";", "ö", "cmd-ö", true)]
+    [InlineData(Modifiers.Platform, ";", "ö", "ö", false)]
+    public void TypedCharactersMatchBindingsWithoutTheModifiersThatProducedThem(Modifiers modifiers, string key, string keyChar, string binding, bool matches)
+    {
+        Assert.Equal(matches, new Keystroke(modifiers, key, keyChar).Matches(Keystroke.Parse(binding)));
     }
 
     // ---- Window dispatch ----------------------------------------------------------------

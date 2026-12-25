@@ -739,7 +739,13 @@ public sealed partial class Window : IDisposable
     }
 
     // The hitbox that captured the pointer counts as hovered wherever the pointer is (Rust's HitboxId::is_hovered).
-    internal bool IsHitboxHovered(HitboxId id) => _capturedHitbox == id || CurrentFrameForQueries.HitTest.Hovered(id);
+    // GPUI's `HitboxId::is_hovered`: a captured hitbox is always hovered; otherwise nothing is while the last input
+    // was the keyboard.
+    internal bool IsHitboxHovered(HitboxId id) =>
+        _capturedHitbox == id || (!LastInputWasKeyboard && CurrentFrameForQueries.HitTest.Hovered(id));
+
+    /// <summary>Whether <paramref name="id"/> is hovered regardless of the input modality (GPUI's <c>is_hovered_ignoring_last_input</c>).</summary>
+    internal bool IsHitboxHoveredIgnoringLastInput(HitboxId id) => _capturedHitbox == id || CurrentFrameForQueries.HitTest.Hovered(id);
 
     internal bool IsHitboxHoveredForScroll(HitboxId id) => CurrentFrameForQueries.HitTest.HoveredForScroll(id);
 
@@ -892,12 +898,8 @@ public sealed partial class Window : IDisposable
                 ContentMask = mask,
                 Color = shadow.Color.Opacity(opacity),
                 ShapeBounds = shape,
-                ShapeCornerRadii = shadow.Corners switch
-                {
-                    BoxShadowCorners.BoxRadii => cornerRadii.Scale(s),
-                    // Port-only: CSS grows each radius with the spread.
-                    BoxShadowCorners.Spread => SpreadCornerRadii(cornerRadii, shadow.SpreadRadius).Scale(s),
-                },
+                // CSS grows (or shrinks) each radius with the spread (upstream #928).
+                ShapeCornerRadii = SpreadCornerRadii(cornerRadii, shadow.SpreadRadius).Scale(s),
                 Inset = false,
                 // Port-only: cut the casting box out of the shadow (CSS).
                 ExcludesBox = shadow.Clip == BoxShadowClip.OutsideBorderBox,
@@ -924,10 +926,9 @@ public sealed partial class Window : IDisposable
                 continue;
             }
             Bounds<Pixels> hole = bounds.Offset(shadow.Offset).Dilate(-shadow.SpreadRadius);
-            Pixels spread = shadow.SpreadRadius;
-            var holeRadii = new Corners<Pixels>(
-                Pixels.Max(cornerRadii.TopLeft - spread, 0), Pixels.Max(cornerRadii.TopRight - spread, 0),
-                Pixels.Max(cornerRadii.BottomRight - spread, 0), Pixels.Max(cornerRadii.BottomLeft - spread, 0));
+            // The hole's edges are the spread inside the element's (upstream #928: a negative spread grows its radii as
+            // CSS does, keeping square corners square).
+            Corners<Pixels> holeRadii = SpreadCornerRadii(cornerRadii, -shadow.SpreadRadius);
             InsertShadow(new Shadow
             {
                 BlurRadius = shadow.BlurRadius.Scale(s),
@@ -1001,8 +1002,9 @@ public sealed partial class Window : IDisposable
         float gy = origin.Y.Value * s;
         float qx = RoundHalfTowardZero(gx * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
         float qy = RoundHalfTowardZero(gy * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
-        byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
-        byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
+        // Variants only shift a glyph right and down, so negative origins round down too (upstream #930).
+        byte variantX = (byte)((qx - MathF.Floor(qx)) * TextSystem.SubpixelVariantsX);
+        byte variantY = (byte)((qy - MathF.Floor(qy)) * TextSystem.SubpixelVariantsY);
         // Port-only: filled text (background-clip: text) is grayscale.
         bool subpixel = _textFill is null && UsesSubpixelRendering(fontId, fontSize);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: subpixel);
@@ -1024,7 +1026,7 @@ public sealed partial class Window : IDisposable
         MonochromeSprite sprite = default;
         sprite.Tile = entry.Tile;
         sprite.Bounds = new Bounds<ScaledPixels>(
-            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(MathF.Floor(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Floor(qy) + entry.RasterBounds.Origin.Y.Value)),
             new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
         sprite.ContentMask = ScaledContentMask();
         sprite.Color = color.Opacity(ElementOpacity);
@@ -1093,8 +1095,8 @@ public sealed partial class Window : IDisposable
         float s = ScaleFactor;
         float qx = RoundHalfTowardZero(origin.X.Value * s * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
         float qy = RoundHalfTowardZero(origin.Y.Value * s * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
-        byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
-        byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
+        byte variantX = (byte)((qx - MathF.Floor(qx)) * TextSystem.SubpixelVariantsX);
+        byte variantY = (byte)((qy - MathF.Floor(qy)) * TextSystem.SubpixelVariantsY);
         byte blur = (byte)Math.Clamp((int)MathF.Round(MathF.Max(blurRadius.Value, 0) * s), 0, 255);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: false, BlurRadius: blur);
         ref readonly GlyphCacheEntry entry = ref ResolveGlyph(glyph);
@@ -1105,7 +1107,7 @@ public sealed partial class Window : IDisposable
         MonochromeSprite sprite = default;
         sprite.Tile = entry.Tile;
         sprite.Bounds = new Bounds<ScaledPixels>(
-            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(MathF.Floor(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Floor(qy) + entry.RasterBounds.Origin.Y.Value)),
             new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
         sprite.ContentMask = ScaledContentMask();
         sprite.Color = color.Opacity(ElementOpacity);
@@ -1124,8 +1126,8 @@ public sealed partial class Window : IDisposable
         float s = ScaleFactor * g;
         float qx = RoundHalfTowardZero(origin.X.Value * s * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
         float qy = RoundHalfTowardZero(origin.Y.Value * s * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
-        byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
-        byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
+        byte variantX = (byte)((qx - MathF.Floor(qx)) * TextSystem.SubpixelVariantsX);
+        byte variantY = (byte)((qy - MathF.Floor(qy)) * TextSystem.SubpixelVariantsY);
         byte blur = (byte)Math.Clamp((int)MathF.Round(MathF.Max(blurRadius.Value, 0) * s), 0, 255);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: false, BlurRadius: blur);
         ref readonly GlyphCacheEntry entry = ref ResolveGlyph(glyph);
@@ -1136,7 +1138,7 @@ public sealed partial class Window : IDisposable
         MonochromeSprite sprite = default;
         sprite.Tile = entry.Tile;
         sprite.Bounds = new Bounds<ScaledPixels>(
-            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(MathF.Floor(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Floor(qy) + entry.RasterBounds.Origin.Y.Value)),
             new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
         sprite.ContentMask = ScaledContentMask();
         sprite.Color = color.Opacity(ElementOpacity);
@@ -1151,7 +1153,7 @@ public sealed partial class Window : IDisposable
         SubpixelSprite lcd = default;
         lcd.Tile = entry.Tile;
         lcd.Bounds = new Bounds<ScaledPixels>(
-            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(MathF.Floor(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Floor(qy) + entry.RasterBounds.Origin.Y.Value)),
             new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
         lcd.ContentMask = ScaledContentMask();
         lcd.Color = color.Opacity(ElementOpacity);

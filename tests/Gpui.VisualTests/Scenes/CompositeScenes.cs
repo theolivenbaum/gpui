@@ -422,7 +422,7 @@ public static class CompositeScenes
                 .Child(Track("fade", Block().Left(Px(8)).W(Px(120)).WithAnimation("fade", new Animation(duration), (block, delta) => block.Opacity(delta))))
                 .Child(Track("grow", Block().Left(Px(8)).WithAnimation("grow", new Animation(duration), (block, delta) => block.W(Px(20 + (100 * delta))))))
                 .Child(Track("rotate", Div().Absolute().Left(Px(8)).Top(Px(4)).Child(Elements.Svg().Data(SceneImages.PointerSvg).Size(Px(32)).TextColor(palette.Accent)
-                    .WithAnimation("rotate", new Animation(duration), (icon, delta) => icon.WithTransformation(Transformation.Rotation(Percentage(delta)))))));
+                    .WithAnimation("rotate", new Animation(duration), (icon, delta) => icon.WithTransformation(Transformation.Rotation(Turns(delta)))))));
         })
         .WithFrames(
             new Frame("0ms", _ => { }),

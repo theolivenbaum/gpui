@@ -12,11 +12,11 @@ Last updated: 2026-12-19 (Linux container session).
 
 | Platform | Build | Unit tests | Runs a window | Notes |
 |---|---|---|---|---|
-| Linux (X11) | ✅ | ✅ all passing, incl. 154 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon, at-spi2-core) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
-| Linux (Wayland) | ✅ | ✅ 90 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
+| Linux (X11) | ✅ | ✅ all passing, incl. 203 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon, at-spi2-core) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
+| Linux (Wayland) | ✅ | ✅ 117 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
-| Windows | ✅ (cross-compiled) | ⬜ run them | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
-| macOS | ✅ (cross-compiled) | ⬜ run them | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
+| Windows | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.Windows.Tests`' pure logic passes on Linux) | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
+| macOS | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.MacOS.Tests`' pure logic passes on Linux) | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
 
 ### Next session on Windows
 1. `dotnet test --solution Gpui.slnx` (all suites should be platform-neutral; `Gpui.VisualTests` compares software
@@ -35,6 +35,15 @@ Last updated: 2026-12-19 (Linux container session).
    the three buttons, hover, snap layouts on the maximize button, top-edge resize, maximized insets; whether
    `WM_NCACTIVATE` needs handling; that `Segoe UI Variable` is picked up as the Windows 11 style font.
 
+7. Upstream sync (edf25d5 → 9b5c8f9), written blind: copying an image (e.g. Paint, Snipping Tool) and pasting reads the
+   `CF_DIB` as a BMP `Image` when there is no text; `WindowBounds.Maximized` opens maximized (also when launched from
+   Explorer: `SW_SHOWMAXIMIZED`); events recorded after a closing click aren't applied to the removed window.
+   Still to port from that sync (the backend lacks the feature): effective power mode reporting (b8b138d: "Best power
+   efficiency" is Balanced), maximized/fullscreen restore frames and `WindowBounds.Maximized` reporting (b3503fc,
+   34e7c1c: read `GetWindowPlacement` on demand), the jump list (9294268, use `Win32CommandLine.EncodeArguments`),
+   `SPI_GETWHEELSCROLLLINES` with `WHEEL_PAGESCROLL` as a page scroll (520ce4d, needs `ScrollDelta.Pages` in core),
+   and IME (7e1c85d: negative `ImmGetCompositionStringW` results are errors, not sizes).
+
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
@@ -46,6 +55,12 @@ Last updated: 2026-12-19 (Linux container session).
    credentials (Keychain, incl. `WriteCredentialsIfNotExists`), `Restart`, `RegisterUrlScheme`, `OnOpenUrls`,
    `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`, `SetEdited`,
    `ShowCharacterPalette`, `SetBackgroundAppearance` (vibrancy), `RenderToImage`.
+
+6. Upstream sync (edf25d5 → 9b5c8f9), written blind: `WindowAppearance` (app and window) now reads
+   `effectiveAppearance` (light/dark/vibrant, high-contrast names keep their side, unknown names via
+   `bestMatchFromAppearancesWithNames:`); `ClipboardKind.Find` uses `NSPasteboardNameFind`. Appearance-change
+   notifications are still not wired. Still to port (no `NSTextInputClient`): 5aede63, return an autoreleased
+   `NSAttributedString` from `attributedSubstringForProposedRange:actualRange:`.
 
 ## Rust crate → C# project map
 
@@ -275,12 +290,9 @@ default output stays Rust GPUI's.
 - ✅ Visual test `port_extensions_2` (references at 1x/1.5x, software and Vulkan): CSS grid with auto-fill and spans, a
   scrolled sticky header, repeating stripes, a tiled ruling, a repeating radial target, gradient-filled text, default vs
   CSS-clipped shadows on translucent boxes, snapped vs fractional text widths. Existing references are unchanged.
-- ✅ Shadow spread grows the corner radii: Rust's `paint_drop_shadows` dilates the box by the spread but keeps the
-  box's radii, so a ring around a circle becomes a rounded square. Port-only `new BoxShadow(..., Corners:
-  BoxShadowCorners.Spread)` grows each radius as CSS Backgrounds 3 §7.1.1 (`r + s`, or `r + s × (1 + (r/s − 1)³)` when
-  `r < s`, so square corners stay square; a negative spread shrinks to no less than 0; `BoxShadow.SpreadCornerRadius`).
-  Only the shadow's `ShapeCornerRadii` change, so both renderers draw it as is; inset shadows already shrink their
-  hole's radii by the spread in Rust (`ShadowSpreadRadiiTests`).
+- ✅ Shadow spread grows the corner radii: was port-only `BoxShadowCorners.Spread`; upstream d259dfb (#928) made it Rust's
+  only behavior, so it is now the default and `BoxShadowCorners`/`BoxShadow.Corners` are `[Obsolete]` and ignored
+  (see "Upstream sync").
 - ✅ `calc()` lengths: Rust GPUI's `Length`/`DefiniteLength` have no sum of a percentage and pixels and its Taffy build
   leaves out Taffy's `calc` feature. Port-only `DefiniteLengthKind.Calc` (`Length.Calc(1f, Px(-12))`,
   `DefiniteLength.Calc(0.5f, Rems(1))` = `calc(100% - 12px)`, `calc(50% + 1rem)`) for sizes, min/max sizes, insets,
@@ -1467,6 +1479,127 @@ default output stays Rust GPUI's.
 ## Upstream sync (edf25d5 → 9b5c8f9)
 
 - 🟡 Porting the 72 upstream commits; per-commit status is recorded here as each lands.
+- ➖ 0ca3173 (#840) release notes only (linear gradient stops listed under breaking changes); nothing to port.
+- ✅ 660c7d3 (#846) `Units.Degrees/Gradians/Turns` (+ `Radians` arithmetic); `Percentage`/`Units.Percentage` are
+  `[Obsolete]` (use `Turns`) (`AngleTests`).
+- ✅ 3b72814 (#890) the port has no `reserve_entity`/`insert_entity` (so no skipped creation effect); ported the other
+  half: a creation window that closed before `ObserveNew` delivery reaches observers as null and isn't seeded as the
+  entity's current window (`EntityCreationSurvivesWindowCloseBeforeDelivery`).
+- ➖ 6ef1bd8 (#753) touch pan slop: the port has no `TouchGestureRecognizer` (no touch input yet, see Gestures above).
+- ✅ 3c84fe6 (#799) already effectively in the port: `NotifyCore` keeps no per-entity invalidator map (windows are
+  asked directly) and the pending-notify set drains on flush; added the upstream test (`AssetNotifyTests`).
+- ➖ 129e703 (#845) uniform list height hint: the port's `ListState` has no `with_uniform_item_height` (#756 isn't
+  ported; it estimates unmeasured rows from the measured ones), so there's no hint to preserve bounds against.
+- ✅ f144392 (#950) already effectively in the port: `KeyContext.Parse` throws `FormatException` on a key that
+  doesn't start with an identifier character; added the upstream cases (`ParseContextRejectsUnexpectedCharacters`).
+- ✅ a7f939a (#980) `KeyBindingContextPredicate.ToString()` now formats keymap syntax like Rust's `Display` (it was
+  the record default), with parentheses around `>` inside `&&`/`||` and around a nested `>` child
+  (`PredicatesFormatAsTextThatParsesBack`, Rust's `test_context_display` cases).
+- ✅ f7f7955 (#981) already effectively in the port: `Keystroke.TryParse` fails when a non-final component isn't a
+  modifier, so `ctrl-k-` never became `ctrl--`; added the upstream tests (`ParsesDashAsAKey`, `RejectsADashAfterTheKey`).
+- ✅ 83375ca (#942) already effectively in the port: `FontMetrics.DescentFor`/`TextSystem.Descent` return the positive
+  distance (Rust's `descent` stays negative, so the sign of that accessor differs from Rust as before) and
+  `BaselineOffset` matches where text is painted; the test platform's layout descent is positive. Added both upstream
+  tests (`BaselineOffsetTests`).
+- ✅ 3b15555 (#948) ported with the keyboard input modality it builds on, which the port lacked: a key down switches
+  `Window` to keyboard modality (mouse move/down/up and file drags in switch back; key up, scroll, modifiers keep it;
+  a change refreshes the window), `Hitbox.IsHovered` is false under keyboard modality unless captured (internal
+  `IsHoveredIgnoringLastInput` for file-drop exit), and `Div` hover/group-hover styles taken from element state
+  (layout: text color, sizes) are suppressed too. Before, the port kept hover styles after key presses and set
+  keyboard modality on key up as well (`HoverAfterKeyPressTests`, Rust's 4 cases). The Paint sample's zoom test now moves the pointer before pinching, since a pinch
+  (which keeps the modality, as in Rust) after shortcuts finds nothing hovered.
+- ✅ 098bfb0 (#759) a held (`IsHeld`) Enter/Space repeat no longer arms keyboard activation on the newly focused
+  element (`KeyboardActivationIgnoresRepeatsAfterFocusChange` and the two companion tests).
+- ➖ 53c61a4 (#986) `is_window_hovered` on the web only (cfg wasm); the port has no web backend.
+- ✅ d83d473 (#982) the port had no `combine_highlights`; added `HighlightStyle.Combine(a, b)` with the fix
+  (overlapping highlights apply in the order given, `b` over `a`) (`CombineHighlightsTests`, both Rust tests).
+- ✅ 32502e5 (#933) the port had no `group_drag_over`; added `Div.GroupDragOver<T>(group, style)` with the fix (it
+  counts as interactivity, so the element gets a hitbox). Types match with `IsAssignableFrom` like the port's
+  `DragOver` (Rust: exact `TypeId`) (`GroupDragOverAppliesToElementsWithoutOtherInteractivity`).
+- ✅ cd1eb2e (#930) glyph sprites (grayscale, subpixel, shadow, transformed) floor the quantized origin instead of
+  truncating, so glyphs left of (or above) the window keep their subpixel variant (`GlyphSubpixelPositionTests`).
+- ✅ 16d3468 (#929) `Img` paints with `ObjectFit.Fit(bounds, RenderSize)` (the display size; an SVG's raster is
+  larger), as its layout already did; `GetBounds(Size<DevicePixels>)` stays (`SvgImageObjectFitUsesTheDisplaySize`).
+- ✅ d259dfb (#928) shadow spread changes corner radii as CSS does, by default (Rust has no opt-out): drop shadows use
+  `BoxShadow.SpreadCornerRadius(r, spread)` (same formula as Rust's `spread_corner_radius`, which matched the port's),
+  inset holes `SpreadCornerRadius(r, -spread)` (was `max(r - spread, 0)`: a negative inset spread no longer rounds
+  square corners). The port-only opt-in `BoxShadowCorners` and `BoxShadow.Corners` are `[Obsolete]` and ignored
+  (callers such as Tesserae's `Corners: BoxShadowCorners.Spread` keep compiling with a warning; drop the argument).
+  `port_extensions_3`'s shadow row now shows CSS rings and inset shadows (references regenerated); no other
+  reference changed, `shadows` stays within its original-parity budget (`ShadowSpreadKeepsTheShapeOfCorners`).
+- ✅ 174d02e (#924) `Rgba.ToRgbaHex` already rounded; it now rounds half away from zero and saturates like Rust's
+  `as u8` (1.5 → 0xff, -0.5 → 0x00; before, out-of-range channels overflowed into their neighbours)
+  (`ColorChannelRoundingTests`). The unpremultiply half doesn't apply: the port keeps SVG and color-glyph pixels
+  premultiplied for the atlas and never unpremultiplies them. `ToRgbaHex` only feeds `ToString`, so no rendered pixel
+  changed (all visual references match unchanged).
+- ✅ 103068c `ClipboardKind` (#965): `IPlatform.ReadClipboard/WriteClipboard/ReadClipboardAsync(ClipboardKind)` replace the
+  per-clipboard methods; `App.ReadClipboard/ReadClipboardAsync/WriteClipboard`, with the old `App` methods `[Obsolete]`.
+  Every kind exists on every OS (C# has no per-target variants); a backend without one reads null and ignores writes.
+  macOS gains the find pasteboard (🧪).
+- ✅ 2bb35aa window-control hit testing as an optional callback (#935): already the port's shape
+  (`PlatformWindowCallbacks.HitTestWindowControl`, set for every window, used only by Win32); nothing to change.
+- ✅ 53ff7df backends decide hover, default quit and typed characters (#994): `QuitMode.Default` (now the default, as in
+  Rust) asks the new required `IPlatform.QuitsAfterLastWindowByDefault` (Linux/Windows true, macOS false, TestPlatform
+  `!PlatformInfo.IsMac`; `TestPlatform.PlatformInfo` is settable); `Keystroke.Matches` uses Rust's single rule (Control
+  is part of the shortcut unless Alt is held); X11 and Wayland report no `KeyChar` for ctrl-alt. Window hover already
+  came from the backend. `KeybindingKeystroke` display fields: n/a (the port has no `KeybindingKeystroke`).
+  Left: `Window.DispatchTextInput` still checks the OS for which modifiers block typing.
+- ✅ 1c98be3 desktop-entry hint on notifications (#867): `SetAppIdentity`'s identifier is sent as the `desktop-entry` hint
+  (`FreedesktopNotifications.AppId`/`BuildHints`); an empty name falls back to the executable's, as notify-rust does.
+- ✅ 66dc689 latest pointer position for Wayland file drops (#914): the drag state moved into `FileDragState` (Rust's
+  `DragState`), which keeps the position from motion while the file list is still being read; `Entered` and the drop use
+  it. Unit-tested (`FileDragStateTests`), and the Weston drag-and-drop test still passes.
+- ✅ e73b3fa keep the selection when an empty XIM preedit arrives late (#944): `X11Window.ApplyPreedit` empties marked
+  text only when there is some; unit-tested with a fake field (`X11PreeditTests`); the uim-xim test still passes.
+- ✅ 8a482b4 reported position for X11 file drops (#947): already the port's behaviour (`HandleXdndPosition` translates
+  the root position packed in `XdndPosition`; `IntegrationTests` drops at positions the pointer never visits).
+- ✅ 19c545e swapped angle brackets on non-Latin layouts (#940): Wayland's copy of `guess_ascii` had them swapped (X11's
+  didn't); both backends now share `UsKeyboardLayout.GuessAscii`. Tests: shift+comma/period on `ru` (xkb and X11Keys),
+  and every guessed key against the `us` layout.
+- ✅ 80d8fa0 fractional X11 scroll deltas at large positions (#836): already right in the port (libXi hands valuators
+  over as doubles and the delta was taken in double); the subtraction is now `X11XInput2.AxisDelta`, with Rust's
+  regression test ported.
+- 🧪 e78bede check bitmap offsets when reading clipboard images (#844): the Win32 backend read text only; it now reads a
+  `CF_DIB` bitmap as a BMP image when there's no text (the minimal feature), through the pure
+  `Win32Clipboard.DibToBmp` with Rust's checked header/palette/size arithmetic. The conversion is unit-tested here (new
+  `tests/Gpui.Platform.Windows.Tests`, runs on every OS); the clipboard read is unrun. PNG/GIF formats and image
+  preferences are still Linux-only.
+- ➖ 9294268 keep the dock menu when recent items are off (#915): the Win32 backend has no jump list
+  (`ICustomDestinationList`); when it gets one, skip the "Recent Folders" category on `E_ACCESSDENIED` and still add the
+  tasks and commit.
+- ✅ 6a3233f quote recent folders in the jump list (#923): no jump list yet (above), but its argument quoting, Rust's
+  `encode_arguments`, is ported as `Win32CommandLine.EncodeArguments` and tested (Rust's cases, root-of-drive folders,
+  and a round trip through `CommandLineToArgvW`'s rules) for the jump list and `Restart` to use.
+- 🧪 dcda181 no mouse leave for a closed window (#858): Win32 events are recorded and applied after the message; applying
+  now stops once an earlier event closed the window (and `Dispose` drops the rest), so a mouse leave recorded behind the
+  closing click isn't reported for a removed window.
+- ✅ b0a2d07 skip window-control hit testing for closed windows (#969): nothing to change; the port unregisters the HWND
+  and destroys it together in `Dispose`, so no `WM_NCHITTEST` reaches a window GPUI removed.
+- 🧪 18a2ce5 keep maximized windows maximized when launched from Explorer (#582): the Win32 backend ignored
+  `WindowBounds.Maximized` at open; it now shows such windows with `SW_SHOWMAXIMIZED` (which the launcher's show command
+  doesn't replace) — the minimal feature with the fix. Unrun.
+- ➖ b8b138d "Best power efficiency" as balanced (#847): the Win32 backend doesn't report the effective power mode
+  (`PowerMode` stays the default); recorded under Windows.
+- ➖ b3503fc no logging of stale monitor handles when restoring bounds (#856): no restore frames or monitor-scale lookup
+  in the Win32 backend yet.
+- ➖ 34e7c1c settled restore position after drag-to-maximize (#955): the Win32 backend always reports
+  `WindowBounds.Windowed`; when it reports `Maximized`, take the restore frame from `GetWindowPlacement` on demand.
+- ➖ 520ce4d page-scroll wheel setting (#822): the Win32 backend doesn't read `SPI_GETWHEELSCROLLLINES` (one notch is
+  one line), so it doesn't have the bug; porting the setting needs `ScrollDelta.Pages` and its consumers in core.
+- ➖ 7e1c85d `ImmGetCompositionStringW` errors (#988): no IME in the Win32 backend.
+- 🧪 e173ff5 high-contrast appearances stay light or dark (#818): the AppKit backend always reported `Light`; it now
+  reads the app's and window's `effectiveAppearance` through `MacAppearance` (the minimal feature), mapping the
+  high-contrast names to their side and asking AppKit for unknown ones. The name mapping is unit-tested here (new
+  `tests/Gpui.Platform.MacOS.Tests`); the AppKit calls are unrun.
+- ➖ 5aede63 leak in `attributedSubstringForProposedRange` (#959): the AppKit backend has no `NSTextInputClient`;
+  recorded under macOS.
+- ✅ 9b5c8f9 position combining marks above the baseline (#1002): CoreText-only in Rust; the port shapes with HarfBuzz.Net
+  on every OS and already negated the y offset. Rust's test (`X\u0301` in IBM Plex Sans has a negative accent y) is
+  ported to `BidiTextTests` and passes here.
+- ✅ b145184 report why each GPU adapter was rejected (#919): Vulkan device selection now fails with one line per
+  rejected device and its reason (`VulkanDevice.NoDeviceMessage`; the port's only rejection is no graphics queue), and
+  an empty device list says the loader found no driver. Unit-tested; the Vulkan suite (lavapipe) still passes.
+- ➖ cdd4e3f (web backend): the port has no web backend.
 
 ### App lifecycle, test infrastructure and scheduler
 

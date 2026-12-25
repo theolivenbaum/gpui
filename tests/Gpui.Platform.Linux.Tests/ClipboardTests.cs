@@ -48,14 +48,14 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
     public void AppClipboardIsReadableByOtherClients()
     {
         using X11TestApp app = StartApp();
-        app.Invoke(a => a.WriteToClipboard(new ClipboardItem("héllo from GPUI ✓")));
+        app.Invoke(a => a.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("héllo from GPUI ✓")));
         Assert.Equal("héllo from GPUI ✓", Server.RunTool("xclip", "-selection", "clipboard", "-o"));
         // TARGETS lists what we offer.
         string targets = Server.RunTool("xclip", "-selection", "clipboard", "-o", "-t", "TARGETS");
         Assert.Contains("UTF8_STRING", targets, StringComparison.Ordinal);
         Assert.Contains("STRING", targets, StringComparison.Ordinal);
         // Our own reads don't go through the server.
-        Assert.Equal("héllo from GPUI ✓", app.Invoke(a => a.ReadFromClipboard())?.Text);
+        Assert.Equal("héllo from GPUI ✓", app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard))?.Text);
     }
 
     /// <summary>PNG-signed bytes with NULs and high bytes: the clipboard moves them untouched.</summary>
@@ -73,7 +73,7 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
     {
         using X11TestApp app = StartApp();
         byte[] png = ImageBytes(5000);
-        app.Invoke(a => a.WriteToClipboard(ClipboardItem.FromImage(new Image(ImageFormat.Png, png))));
+        app.Invoke(a => a.WriteClipboard(ClipboardKind.Standard, ClipboardItem.FromImage(new Image(ImageFormat.Png, png))));
         string targets = Server.RunTool("xclip", "-selection", "clipboard", "-o", "-t", "TARGETS");
         Assert.Contains("image/png", targets, StringComparison.Ordinal);
         // An image-only item offers no text.
@@ -88,7 +88,7 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
         {
             File.Delete(file);
         }
-        Assert.Equal(png, app.Invoke(a => a.ReadFromClipboard())?.Image?.Bytes);
+        Assert.Equal(png, app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard))?.Image?.Bytes);
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
         try
         {
             X11TestApp.Poll(() => x.SelectionOwner("CLIPBOARD") is var owner && owner != 0 && owner != before, "xclip owns the clipboard");
-            ClipboardItem? item = app.Invoke(a => a.ReadFromClipboard());
+            ClipboardItem? item = app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard));
             Assert.NotNull(item?.Image);
             Assert.Equal(ImageFormat.Png, item.Image.Format);
             Assert.Equal(png, item.Image.Bytes);
@@ -124,7 +124,7 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
         Process xclip = XclipOwn("clipboard", "from xclip — ünïcode");
         try
         {
-            Assert.Equal("from xclip — ünïcode", app.Invoke(a => a.ReadFromClipboard())?.Text);
+            Assert.Equal("from xclip — ünïcode", app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard))?.Text);
             Assert.False(app.Invoke(_ => app.Platform.Clipboard.LastReadUsedIncr));
         }
         finally
@@ -137,15 +137,15 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
     public void PrimarySelectionRoundTrips()
     {
         using X11TestApp app = StartApp();
-        app.Invoke(_ => app.Platform.WriteToPrimary(new ClipboardItem("primary text")));
+        app.Invoke(_ => app.Platform.WriteClipboard(ClipboardKind.Primary, new ClipboardItem("primary text")));
         Assert.Equal("primary text", Server.RunTool("xclip", "-selection", "primary", "-o"));
         // The clipboard is separate.
-        Assert.NotEqual("primary text", app.Invoke(a => a.ReadFromClipboard())?.Text);
+        Assert.NotEqual("primary text", app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard))?.Text);
 
         Process xclip = XclipOwn("primary", "selected elsewhere");
         try
         {
-            Assert.Equal("selected elsewhere", app.Invoke(_ => app.Platform.ReadFromPrimary())?.Text);
+            Assert.Equal("selected elsewhere", app.Invoke(_ => app.Platform.ReadClipboard(ClipboardKind.Primary))?.Text);
         }
         finally
         {
@@ -157,12 +157,12 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
     public void LosingOwnershipDropsOurData()
     {
         using X11TestApp app = StartApp();
-        app.Invoke(a => a.WriteToClipboard(new ClipboardItem("ours")));
+        app.Invoke(a => a.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("ours")));
         Process xclip = XclipOwn("clipboard", "theirs");
         try
         {
             app.WaitUntil(_ => !app.Platform.Clipboard.IsOwner(Gpui.Platform.Linux.X11.X11Selection.Clipboard), "SelectionClear dropped our data");
-            Assert.Equal("theirs", app.Invoke(a => a.ReadFromClipboard())?.Text);
+            Assert.Equal("theirs", app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard))?.Text);
         }
         finally
         {
@@ -175,7 +175,7 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
     {
         using X11TestApp app = StartApp();
         string text = BigText(1_000_000);
-        app.Invoke(a => a.WriteToClipboard(new ClipboardItem(text)));
+        app.Invoke(a => a.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(text)));
         string read = Server.RunTool("xclip", "-selection", "clipboard", "-o");
         Assert.Equal(text.Length, read.Length);
         Assert.Equal(text, read);
@@ -190,7 +190,7 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
         Process xclip = XclipOwn("clipboard", text);
         try
         {
-            string? read = app.Invoke(a => a.ReadFromClipboard(), TimeSpan.FromSeconds(30))?.Text;
+            string? read = app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard), TimeSpan.FromSeconds(30))?.Text;
             Assert.Equal(text.Length, read?.Length);
             Assert.Equal(text, read);
             Assert.True(app.Invoke(_ => app.Platform.Clipboard.LastReadUsedIncr), "xclip sends this much with INCR");
@@ -210,9 +210,9 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
         nuint window = squatter.CreateWindow(0, 0, 1, 1, 0, map: false);
         Gpui.Platform.Linux.X11.Xlib.XSetSelectionOwner(squatter.Display, squatter.Atom("CLIPBOARD"), window, 0);
         squatter.Sync();
-        Assert.Null(app.Invoke(a => a.ReadFromClipboard(), TimeSpan.FromSeconds(30)));
+        Assert.Null(app.Invoke(a => a.ReadClipboard(ClipboardKind.Standard), TimeSpan.FromSeconds(30)));
         // The app keeps working afterwards.
-        app.Invoke(a => a.WriteToClipboard(new ClipboardItem("after")));
+        app.Invoke(a => a.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("after")));
         Assert.Equal("after", Server.RunTool("xclip", "-selection", "clipboard", "-o"));
     }
 
@@ -231,7 +231,7 @@ public sealed class ClipboardTests(XvfbFixture fixture) : IClassFixture<XvfbFixt
             {
                 x.MoveTo(50, 40);
                 x.Click();
-                return a.ReadFromClipboard()?.Text;
+                return a.ReadClipboard(ClipboardKind.Standard)?.Text;
             });
             Assert.Equal("data", text);
             app.WaitUntil(a => window.Handle.RootView(a).Read(a).Clicks.Count == 1, "the click queued during the read was delivered");

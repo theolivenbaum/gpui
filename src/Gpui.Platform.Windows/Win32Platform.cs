@@ -118,6 +118,9 @@ public sealed unsafe class Win32Platform : IPlatform
         }
     }
 
+    /// <summary>Windows apps quit when their last window closes.</summary>
+    public bool QuitsAfterLastWindowByDefault => true;
+
     public void Quit()
     {
         _quit = true;
@@ -132,7 +135,27 @@ public sealed unsafe class Win32Platform : IPlatform
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options) =>
         options.Options.Kind == WindowKind.AnchoredPopup ? throw new Gpui.Popup.PopupNotSupportedException() : new Win32Window(this, options);
 
-    public void WriteToClipboard(ClipboardItem item)
+    /// <summary>Windows has only the standard clipboard: writes to the others are ignored.</summary>
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item)
+    {
+        switch (kind)
+        {
+            case ClipboardKind.Standard:
+                WriteStandardClipboard(item);
+                break;
+            case ClipboardKind.Primary:
+            case ClipboardKind.Find:
+                break;
+        }
+    }
+
+    public ClipboardItem? ReadClipboard(ClipboardKind kind) => kind switch
+    {
+        ClipboardKind.Standard => ReadStandardClipboard(),
+        ClipboardKind.Primary or ClipboardKind.Find => null,
+    };
+
+    private static void WriteStandardClipboard(ClipboardItem item)
     {
         if (!User32.OpenClipboard(0))
         {
@@ -164,7 +187,7 @@ public sealed unsafe class Win32Platform : IPlatform
         }
     }
 
-    public ClipboardItem? ReadFromClipboard()
+    private static ClipboardItem? ReadStandardClipboard()
     {
         if (!User32.OpenClipboard(0))
         {
@@ -175,7 +198,7 @@ public sealed unsafe class Win32Platform : IPlatform
             nint handle = User32.GetClipboardData(User32.CF_UNICODETEXT);
             if (handle == 0)
             {
-                return null;
+                return ReadClipboardBitmap();
             }
             char* text = (char*)Kernel32.GlobalLock(handle);
             if (text == null)
@@ -190,6 +213,35 @@ public sealed unsafe class Win32Platform : IPlatform
         finally
         {
             User32.CloseClipboard();
+        }
+    }
+
+    /// <summary>
+    /// The clipboard's <c>CF_DIB</c> bitmap as a BMP image, if it has one (the clipboard is open). A subset of Rust's
+    /// image reading, which also takes PNG, GIF and other registered formats and ranks them by preference.
+    /// </summary>
+    private static ClipboardItem? ReadClipboardBitmap()
+    {
+        nint handle = User32.GetClipboardData(User32.CF_DIB);
+        if (handle == 0)
+        {
+            return null;
+        }
+        byte* dib = (byte*)Kernel32.GlobalLock(handle);
+        if (dib == null)
+        {
+            return null;
+        }
+        try
+        {
+            // SAFETY: the locked block is GlobalSize bytes long and stays valid until GlobalUnlock.
+            nuint size = Kernel32.GlobalSize(handle);
+            byte[]? bmp = size is 0 or > int.MaxValue ? null : Win32Clipboard.DibToBmp(new ReadOnlySpan<byte>(dib, (int)size));
+            return bmp is null ? null : ClipboardItem.FromImage(new Image(ImageFormat.Bmp, bmp));
+        }
+        finally
+        {
+            Kernel32.GlobalUnlock(handle);
         }
     }
 

@@ -43,6 +43,15 @@ public sealed class NotificationTests(DBusDaemonFixture fixture) : IClassFixture
         Assert.Equal((false, (string?)null), FreedesktopNotifications.ResponseActionId("unknown", actionIds));
     }
 
+    // Port of Rust's desktop_entry_hint_is_set_from_app_id (1c98be3).
+    [Fact]
+    public void DesktopEntryHintIsSetFromAppId()
+    {
+        Assert.Equal(DBusVariant.String("dev.zed.Zed"), FreedesktopNotifications.BuildHints("dev.zed.Zed")["desktop-entry"]);
+        Assert.Empty(FreedesktopNotifications.BuildHints(null));
+        Assert.Empty(FreedesktopNotifications.BuildHints(""));
+    }
+
     [Fact]
     public async Task NotifySendsTheTitleBodyAndActions()
     {
@@ -74,6 +83,8 @@ public sealed class NotificationTests(DBusDaemonFixture fixture) : IClassFixture
         (DBusMessage call, uint id) = server.NextNotification();
         Assert.Equal("GPUI Linux", call.Body[0]);
         Assert.Equal("Example notification 1", call.Body[3]);
+        // 1c98be3: the identifier names the desktop entry.
+        Assert.Equal(DBusVariant.String("dev.gpui.test"), Assert.Single((Dictionary<object, object>)call.Body[6], h => (string)h.Key == "desktop-entry").Value);
         await server.CloseAsync(id);
     }
 

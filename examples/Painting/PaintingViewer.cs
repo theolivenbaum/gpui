@@ -321,7 +321,7 @@ public sealed class PaintingViewer : IRender<PaintingViewer>
     public static void Launch(App cx)
     {
         _ = cx.OpenWindow(new WindowOptions { Focus = true }, Build);
-        // TODO(port): Rust quits on cx.on_window_closed; the default QuitMode.LastWindowClosed does the same here.
+        // TODO(port): Rust quits on cx.on_window_closed; the default QuitMode (LastWindowClosed off macOS) does the same here.
         cx.Activate(true);
     }
 }

@@ -143,6 +143,23 @@ public enum WindowAppearance : byte
 }
 
 /// <summary>
+/// A clipboard provided by the operating system (Rust's <c>ClipboardKind</c>). Rust declares <see cref="Primary"/> and
+/// <see cref="Find"/> only on the targets that have them; here every variant exists everywhere, and a platform without
+/// one reads null from it and ignores writes to it.
+/// </summary>
+public enum ClipboardKind : byte
+{
+    /// <summary>The clipboard used by explicit cut, copy and paste commands.</summary>
+    Standard,
+
+    /// <summary>The primary selection (Linux): the most recently selected text, usually pasted with a middle click.</summary>
+    Primary,
+
+    /// <summary>macOS's find pasteboard, which shares the current search string between apps.</summary>
+    Find,
+}
+
+/// <summary>
 /// Clipboard contents: text, or an image (Rust's <c>ClipboardItem</c> with a <c>ClipboardEntry::Image</c>).
 /// An image-only item has empty <see cref="Text"/>.
 /// </summary>
@@ -419,6 +436,12 @@ public partial interface IPlatform
 
     void Quit();
 
+    /// <summary>
+    /// Whether <see cref="QuitMode.Default"/> quits the application when its last window closes (Rust's
+    /// <c>quits_after_last_window_by_default</c>): the backend's convention, not the build target's.
+    /// </summary>
+    bool QuitsAfterLastWindowByDefault { get; }
+
     void Activate(bool ignoringOtherApps);
 
     IReadOnlyList<IPlatformDisplay> Displays { get; }
@@ -429,9 +452,24 @@ public partial interface IPlatform
 
     WindowAppearance WindowAppearance { get; }
 
-    void WriteToClipboard(ClipboardItem item);
+    /// <summary>
+    /// Reads the current contents of the given clipboard (Rust's <c>read_clipboard</c>). A platform without that
+    /// clipboard (<see cref="ClipboardKind.Primary"/> off Linux, <see cref="ClipboardKind.Find"/> off macOS) returns null.
+    /// </summary>
+    ClipboardItem? ReadClipboard(ClipboardKind kind);
 
-    ClipboardItem? ReadFromClipboard();
+    /// <summary>
+    /// Replaces the contents of the given clipboard (Rust's <c>write_clipboard</c>). A platform without that clipboard
+    /// ignores the write.
+    /// </summary>
+    void WriteClipboard(ClipboardKind kind, ClipboardItem item);
+
+    /// <summary>
+    /// Reads the given clipboard, completing once its contents are available (Rust's <c>read_clipboard_async</c>). Most
+    /// platforms read synchronously and return a completed task; a platform whose clipboard access is asynchronous
+    /// overrides this.
+    /// </summary>
+    Task<ClipboardItem?> ReadClipboardAsync(ClipboardKind kind) => Task.FromResult(ReadClipboard(kind));
 
     /// <summary>
     /// How clipboard reads rank the image representations a source offers (Rust's

@@ -179,14 +179,17 @@ public readonly record struct UnderlineStyle(Pixels Thickness, Hsla? Color, bool
 public readonly record struct StrikethroughStyle(Pixels Thickness, Hsla? Color);
 
 /// <param name="Clip">Port-only: where an outer shadow is drawn (Rust GPUI: under the box too).</param>
-/// <param name="Corners">Port-only: an outer shadow's corner radii (Rust GPUI: the box's own radii).</param>
+/// <param name="Corners">Obsolete and ignored: the spread always changes the corner radii as CSS does.</param>
+#pragma warning disable CS0618 // the obsolete Corners parameter stays so existing callers keep compiling
 public readonly record struct BoxShadow(Hsla Color, Point<Pixels> Offset, Pixels BlurRadius, Pixels SpreadRadius, bool Inset = false,
     BoxShadowClip Clip = BoxShadowClip.None, BoxShadowCorners Corners = BoxShadowCorners.BoxRadii)
+#pragma warning restore CS0618
 {
     /// <summary>
-    /// Port-only: the corner radius of an outer shadow's shape for a box corner of <paramref name="radius"/>, as CSS
-    /// Backgrounds 3 §7.1.1: <c>r + s</c>, or <c>r + s × (1 + (r / s − 1)³)</c> when the radius is less than a positive
-    /// spread (square corners stay square); a negative spread shrinks the radius to no less than zero.
+    /// The corner radius of a shadow whose edges are <paramref name="spread"/> outside the box's, for a box corner of
+    /// <paramref name="radius"/>, as CSS Backgrounds 3 §7.1.1 and Rust's <c>spread_corner_radius</c>: <c>r + s</c>, or
+    /// <c>r + s × (1 + (r / s − 1)³)</c> when the radius is less than a positive spread (square corners stay square),
+    /// never below zero. Inset shadows pass the negated spread.
     /// </summary>
     public static Pixels SpreadCornerRadius(Pixels radius, Pixels spread)
     {
@@ -201,15 +204,13 @@ public readonly record struct BoxShadow(Hsla Color, Point<Pixels> Offset, Pixels
     }
 }
 
-/// <summary>Port-only: the corner radii of an outer <see cref="BoxShadow"/>'s shape.</summary>
+/// <summary>Formerly port-only: the corner radii of an outer <see cref="BoxShadow"/>'s shape.</summary>
+[Obsolete("Shadow spread now always changes the corner radii as CSS does, as in Rust GPUI (#928); remove the Corners argument.")]
 public enum BoxShadowCorners : byte
 {
-    /// <summary>The box's own radii, whatever the spread (Rust GPUI): a ring around a circle becomes a rounded square.</summary>
+    /// <summary>Formerly the default (the box's own radii); now ignored.</summary>
     BoxRadii,
-    /// <summary>
-    /// Each radius grown by the spread (CSS, see <see cref="BoxShadow.SpreadCornerRadius"/>): a ring around a circle
-    /// stays circular. Ignored for inset shadows, whose radii shrink by the spread either way.
-    /// </summary>
+    /// <summary>Formerly the opt-in CSS radii; now always the behavior, so this is ignored.</summary>
     Spread,
 }
 

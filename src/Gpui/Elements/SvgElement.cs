@@ -169,7 +169,7 @@ public readonly record struct TimedTransformation(TimeSpan Period)
 
     /// <summary>A full clockwise turn every <paramref name="period"/>, starting at <paramref name="from"/>.</summary>
     public static TimedTransformation Rotation(TimeSpan period, Transformation from) =>
-        new TimedTransformation(period) { From = from, To = from.WithRotation(new Radians(from.Rotate.Value + (2 * MathF.PI))) };
+        new TimedTransformation(period) { From = from, To = from.WithRotation(from.Rotate + Units.Turns(1)) };
 
     public static implicit operator TimedTransformation(Transformation transformation) =>
         new(TimeSpan.Zero) { From = transformation, To = transformation };

@@ -97,8 +97,10 @@ public sealed record Keystroke(Modifiers Modifiers, string Key, string? KeyChar 
     }
 
     /// <summary>
-    /// True if this keystroke (as typed) matches a binding's keystroke: same key and modifiers, or
-    /// the binding names the typed character (e.g. <c>"?"</c> matches shift-/).
+    /// True if this keystroke (as typed) matches a binding's keystroke (Rust's <c>should_match</c>): same key and
+    /// modifiers, or the binding names the typed character (e.g. <c>"?"</c> matches shift-/) with the modifiers that
+    /// didn't go into typing it. Alt and Shift produce characters, and so does Control while Alt is held, because
+    /// AltGr is reported as ctrl-alt; Control alone and Platform stay part of the shortcut (<c>ctrl-ö</c>).
     /// </summary>
     public bool Matches(Keystroke binding)
     {
@@ -106,9 +108,16 @@ public sealed record Keystroke(Modifiers Modifiers, string Key, string? KeyChar 
         {
             return true;
         }
-        return KeyChar is { Length: > 0 } typed
-            && typed == binding.Key
-            && (Modifiers & ~Modifiers.Shift) == (binding.Modifiers & ~Modifiers.Shift);
+        if (KeyChar is not { Length: > 0 } typed || typed == Key)
+        {
+            return false;
+        }
+        Modifiers remaining = Modifiers & Modifiers.Platform;
+        if (Modifiers.Has(Modifiers.Control) && !Modifiers.Has(Modifiers.Alt))
+        {
+            remaining |= Modifiers.Control;
+        }
+        return typed == binding.Key && binding.Modifiers == remaining;
     }
 
     public override string ToString()

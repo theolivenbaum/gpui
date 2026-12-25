@@ -59,7 +59,10 @@ internal sealed unsafe class Win32Window : IPlatformWindow
         UpdateClientSize();
         if (options.Options.Show)
         {
-            User32.ShowWindow(Hwnd, User32.SW_SHOW);
+            // WindowBounds.Maximized opens maximized. For a process's first SW_SHOW, Windows uses the show command its
+            // launcher supplied instead, and Explorer passes SW_SHOWNORMAL, which would restore the window; the launcher's
+            // command doesn't replace SW_SHOWMAXIMIZED (Rust's 18a2ce5).
+            User32.ShowWindow(Hwnd, options.Options.WindowBounds?.Kind == WindowBoundsKind.Maximized ? User32.SW_SHOWMAXIMIZED : User32.SW_SHOW);
         }
     }
 
@@ -313,7 +316,9 @@ internal sealed unsafe class Win32Window : IPlatformWindow
 
     internal void ApplyPendingEvents()
     {
-        while (_pending.TryDequeue(out Action? action))
+        // An earlier event (a click on a close button) can close the window: GPUI has removed it by then, so the
+        // events recorded after it, such as the mouse leaving, aren't reported (Rust's dcda181).
+        while (!_disposed && _pending.TryDequeue(out Action? action))
         {
             action();
         }
@@ -526,6 +531,9 @@ internal sealed unsafe class Win32Window : IPlatformWindow
             return;
         }
         _disposed = true;
+        _pending.Clear();
+        // Unregistered before the HWND goes, so the messages DestroyWindow sends (and hit tests, Rust's b0a2d07) never
+        // reach a window GPUI has removed.
         Win32Platform.Unregister(Hwnd);
         User32.DestroyWindow(Hwnd);
     }

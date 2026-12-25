@@ -290,6 +290,43 @@ public class InteractionTests
         Assert.Empty(QuadsWithColor(window, 0xff0000));
     }
 
+    private sealed class DraggedItem;
+
+    private sealed class GroupDragOverView : IRender<GroupDragOverView>
+    {
+        public IIntoElement Render(Window window, Context<GroupDragOverView> cx) =>
+            Div().SizeFull()
+                .Child(Div().WithId("source").Size(Px(20)).OnDrag(new DraggedItem(), (_, _, _, _) => Div()))
+                .Child(Div().Size(Px(50)).Group("target").Child(
+                    Div().Size(Px(10)).Bg(Rgb(0xff0000)).GroupDragOver<DraggedItem>("target", s => s.Background = Rgb(0x0000ff))));
+    }
+
+    // Upstream 32502e5 (#933): a group drag-over style applies to an element without other interactivity.
+    [Fact]
+    public void GroupDragOverAppliesToElementsWithoutOtherInteractivity()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new GroupDragOverView()));
+        bool Paints(uint color)
+        {
+            window.Refresh();
+            return QuadsWithColor(window, color).Length > 0;
+        }
+
+        window.SimulateMouseMove(new Point<Pixels>(5, 5));
+        window.SimulateInput(new MouseDownEvent(MouseButton.Left, new Point<Pixels>(5, 5), Modifiers.None));
+        window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(15, 15), MouseButton.Left, Modifiers.None));
+        Assert.True(cx.App.HasActiveDrag);
+        Assert.True(Paints(0xff0000) && !Paints(0x0000ff));
+
+        // Over the group, but not over the styled child.
+        window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(40, 60), MouseButton.Left, Modifiers.None));
+        Assert.True(Paints(0x0000ff) && !Paints(0xff0000));
+
+        window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(200, 200), MouseButton.Left, Modifiers.None));
+        Assert.True(Paints(0xff0000) && !Paints(0x0000ff));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

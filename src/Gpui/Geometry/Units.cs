@@ -146,14 +146,26 @@ public readonly record struct Rems(float Value)
     public override string ToString() => Value.ToString("0.###", CultureInfo.InvariantCulture) + "rem";
 }
 
-/// <summary>An angle in radians.</summary>
+/// <summary>
+/// An angle in radians. See <see cref="Units.Radians"/>, <see cref="Units.Degrees"/>, <see cref="Units.Gradians"/> and
+/// <see cref="Units.Turns"/>.
+/// </summary>
 public readonly record struct Radians(float Value)
 {
+#pragma warning disable CS0618 // the deprecated Percentage keeps converting, as Rust's legacy_angles does
     /// <summary>A fraction of a full turn (Rust's <c>From&lt;Percentage&gt; for Radians</c>).</summary>
-    public static implicit operator Radians(Percentage turn) => new(turn.Value * 2 * MathF.PI);
+    public static implicit operator Radians(Percentage turn) => Units.Turns(turn.Value);
+#pragma warning restore CS0618
+
+    public static Radians operator +(Radians a, Radians b) => new(a.Value + b.Value);
+    public static Radians operator -(Radians a, Radians b) => new(a.Value - b.Value);
+    public static Radians operator -(Radians a) => new(-a.Value);
+    public static Radians operator *(Radians a, float b) => new(a.Value * b);
+    public static Radians operator /(Radians a, float b) => new(a.Value / b);
 }
 
-/// <summary>A fraction in [0, 1] expressed as a percentage helper.</summary>
+/// <summary>A fraction of a full turn.</summary>
+[Obsolete("Use Radians and Turns(value) instead.")]
 public readonly record struct Percentage(float Value);
 
 /// <summary>Short constructors mirroring GPUI's free functions. Use with <c>using static Gpui.Units;</c>.</summary>
@@ -164,9 +176,23 @@ public static class Units
 
     public static Rems Rems(float value) => new(value);
 
+    /// <summary>An angle in radians. One turn is 2π radians.</summary>
     public static Radians Radians(float value) => new(value);
 
+    /// <summary>An angle in degrees. One turn is 360 degrees.</summary>
+    public static Radians Degrees(float value) => new(value * (MathF.PI / 180f));
+
+    /// <summary>An angle in gradians. One turn is 400 gradians.</summary>
+    public static Radians Gradians(float value) => Turns(value / 400f);
+
+    /// <summary>An angle in turns, preserving negative and multiple revolutions.</summary>
+    public static Radians Turns(float value) => new(value * MathF.Tau);
+
+    /// <summary>A fraction of a full turn between zero and one.</summary>
+#pragma warning disable CS0618
+    [Obsolete("Use Turns(value) instead.")]
     public static Percentage Percentage(float value) => new(Math.Clamp(value, 0f, 1f));
+#pragma warning restore CS0618
 
     public static DefiniteLength Relative(float fraction) => DefiniteLength.Fraction(fraction);
 

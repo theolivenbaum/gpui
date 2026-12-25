@@ -136,7 +136,7 @@ public class WindowTests
         Drag(cx, window, new Vector2(0, 0), new Vector2(9.5f, 9.5f));
         Assert.Equal(new PixelRect(0, 0, 10, 10), state.Selection?.Rect);
         window.SimulateKeystrokes("secondary-c");
-        Assert.NotNull(cx.App.ReadFromClipboard()?.Image);
+        Assert.NotNull(cx.App.ReadClipboard(ClipboardKind.Standard)?.Image);
         window.SimulateKeystrokes("secondary-v");
         Assert.True(state.Selection!.IsFloating);
         Drag(cx, window, new Vector2(5, 5), new Vector2(105, 55));
@@ -203,6 +203,8 @@ public class WindowTests
         window.SimulateKeystrokes("secondary-1");
         Assert.Equal(1, state.Viewport.Zoom);
         Point<Pixels> over = View(cx, window).WindowPoint(new Vector2(150, 100));
+        // As in GPUI, the key presses above suppress hover until the pointer moves, and pinches need the canvas hovered.
+        window.SimulateMouseMove(over);
         window.SimulateInput(new ScrollWheelEvent(over, ScrollDelta.FromLines(0, 1), ModifiersExtensions.Secondary));
         Assert.Equal(1.5f, state.Viewport.Zoom);
         window.SimulateInput(new PinchEvent(over, 1f, Modifiers.None, TouchPhase.Moved));

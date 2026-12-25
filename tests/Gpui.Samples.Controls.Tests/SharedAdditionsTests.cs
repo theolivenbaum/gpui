@@ -180,7 +180,7 @@ public class SharedAdditionsTests
         Assert.Equal(["1", "12"], changes);
 
         // Pasting keeps the accepted characters that fit.
-        cx.Update(app => app.WriteToClipboard(new ClipboardItem("3-4-5-6")));
+        cx.Update(app => app.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("3-4-5-6")));
         window.SimulateKeystrokes("secondary-v");
         Assert.Equal("1234", f.Read(cx.App).Content);
         window.SimulateInput("7");

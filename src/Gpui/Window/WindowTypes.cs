@@ -27,6 +27,9 @@ public readonly record struct Hitbox(HitboxId Id, Bounds<Pixels> Bounds, Content
     /// <summary>True if the mouse is over this hitbox and nothing above blocks it.</summary>
     public bool IsHovered(Window window) => window.IsHitboxHovered(Id);
 
+    /// <summary>Whether the mouse is over this hitbox even if the last input was the keyboard (GPUI's <c>is_hovered_ignoring_last_input</c>).</summary>
+    internal bool IsHoveredIgnoringLastInput(Window window) => window.IsHitboxHoveredIgnoringLastInput(Id);
+
     /// <summary>True if scroll events at the mouse position should reach this hitbox.</summary>
     public bool ShouldHandleScroll(Window window) => window.IsHitboxHoveredForScroll(Id);
 }

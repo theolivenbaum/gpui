@@ -20,6 +20,7 @@ public partial class Div
     private DragListener? _dragListener;
     private List<(Type Type, Action<object, Window, App> Handler)>? _dropListeners;
     private List<(Type Type, StyleRefinement Style)>? _dragOverStyles;
+    private List<(Type Type, string Group, StyleRefinement Style)>? _groupDragOverStyles;
     private Func<object, Window, App, bool>? _canDrop;
     private int? _tabIndex;
     private bool _tabGroup;
@@ -44,6 +45,7 @@ public partial class Div
         _dragListener = null;
         _dropListeners = null;
         _dragOverStyles = null;
+        _groupDragOverStyles = null;
         _canDrop = null;
         _tabIndex = null;
         _tabGroup = false;
@@ -54,11 +56,12 @@ public partial class Div
 
     private bool HasExtendedInteractivity =>
         _group is not null || _tooltip is not null || _dragListener is not null || _dropListeners is not null
-        || _dragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null || _windowControlArea is not null
+        || _dragOverStyles is not null || _groupDragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null || _windowControlArea is not null
         || _pinchListeners is not null || _pressureListeners is not null;
 
     /// <summary>Whether this div's paint-time style depends on hit testing (and must be recomputed in paint).</summary>
-    private bool HasPaintTimeStyles => _groupHoverStyle is not null || _groupActiveStyle is not null || _dragOverStyles is not null;
+    private bool HasPaintTimeStyles =>
+        _groupHoverStyle is not null || _groupActiveStyle is not null || _dragOverStyles is not null || _groupDragOverStyles is not null;
 
     /// <summary>Names this div as a group, for descendants' <see cref="GroupHover"/> and <see cref="GroupActive"/>.</summary>
     public Div Group(string name)
@@ -150,6 +153,19 @@ public partial class Div
         return this;
     }
 
+    /// <summary>
+    /// Style applied while a drag carrying a <typeparamref name="T"/> is over the innermost painted <see cref="Group"/>
+    /// named <paramref name="group"/> around this element (GPUI's <c>group_drag_over</c>). Like a group hover style,
+    /// it gives the element a hitbox of its own, so it works without other interactivity (upstream #933).
+    /// </summary>
+    public Div GroupDragOver<T>(string group, Action<StyleRefinement> refine) where T : class
+    {
+        var style = new StyleRefinement();
+        refine(style);
+        (_groupDragOverStyles ??= []).Add((typeof(T), group, style));
+        return this;
+    }
+
     /// <summary>Filters which drags this element accepts (drag-over styles and drops).</summary>
     public Div CanDrop(Func<object, Window, App, bool> predicate)
     {
@@ -211,6 +227,18 @@ public partial class Div
             && window.PendingMouseDown is { Button: MouseButton.Left } down && activeHitbox.Bounds.Contains(down.Position))
         {
             style.Refine(groupActive.Style);
+        }
+        if (_groupDragOverStyles is { } groupDragOver && cx.ActiveDrag is { } groupDrag && _hitbox is not null
+            && AcceptsDrag(groupDrag, window, cx))
+        {
+            Type type = groupDrag.Value.GetType();
+            foreach ((Type styleType, string group, StyleRefinement refinement) in groupDragOver)
+            {
+                if (styleType.IsAssignableFrom(type) && window.StyleFromGroup(group) is { } groupHitbox && groupHitbox.IsHovered(window))
+                {
+                    style.Refine(refinement);
+                }
+            }
         }
         if (_dragOverStyles is { } dragOver && cx.ActiveDrag is { } drag && _hitbox is { } hitbox && hitbox.IsHovered(window)
             && AcceptsDrag(drag, window, cx))

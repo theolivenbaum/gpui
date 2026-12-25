@@ -4,6 +4,9 @@
     <RootNamespace>Gpui.Platform.MacOS</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.MacOS.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Gpui/Gpui.csproj" />
     <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
   </ItemGroup>

@@ -99,6 +99,20 @@ public class BidiTextTests
 
     private static ShapedGlyph[] AllGlyphs(LineLayout layout) => [.. layout.Runs.SelectMany(r => r.Glyphs)];
 
+    // Port of Rust's raised_marks_are_positioned_above_the_baseline (9b5c8f9): IBM Plex Sans moves the accent up over a
+    // capital letter; positions grow downwards, so its y is negative.
+    [Fact]
+    public void RaisedMarksArePositionedAboveTheBaseline()
+    {
+        OpenTypeTextSystem text = SystemWith()!;
+        FontId plex = text.FontId(Font.Create("IBM Plex Sans"));
+        const string line = "X\u0301";
+        ShapedGlyph[] glyphs = AllGlyphs(text.LayoutLine(line, new Pixels(20), [new FontRun(line.Length, plex)]));
+        Assert.Equal(2, glyphs.Length);
+        Assert.Equal(0f, glyphs[0].Position.Y.Value);
+        Assert.True(glyphs[1].Position.Y.Value < 0, $"accent at y {glyphs[1].Position.Y.Value}");
+    }
+
     [Fact]
     public void HebrewInLatinIsLaidOutRightToLeftWithFallback()
     {
