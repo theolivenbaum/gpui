@@ -143,10 +143,25 @@ public sealed unsafe class MacPlatform : IPlatform
         return text is null ? null : new ClipboardItem(text);
     }
 
-    /// <summary>The general pasteboard, or the find pasteboard (<c>NSPasteboardNameFind</c>); macOS has no primary selection.</summary>
-    private static nint? Pasteboard(ClipboardKind kind) => kind switch
+    /// <summary>
+    /// For tests: the name of a private pasteboard used in place of the general one, so tests don't touch the user's
+    /// clipboard or each other's (Rust's <c>TestPasteboard</c>). Make names with <see cref="UniqueTestPasteboardName"/>.
+    /// </summary>
+    internal string? TestPasteboardName { get; set; }
+
+    /// <summary>
+    /// A pasteboard name no other process uses (upstream 9c2b72f). AppKit's <c>pasteboardWithUniqueName</c> derives its
+    /// name from <c>mach_absolute_time</c> alone, so test processes asking on the same clock tick shared a pasteboard; a
+    /// random UUID can't collide.
+    /// </summary>
+    internal static string UniqueTestPasteboardName() => $"dev.gpui.test-pasteboard.{Guid.NewGuid():N}";
+
+    /// <summary>The general pasteboard (or the test pasteboard), or the find pasteboard (<c>NSPasteboardNameFind</c>); macOS has no primary selection.</summary>
+    private nint? Pasteboard(ClipboardKind kind) => kind switch
     {
-        ClipboardKind.Standard => ObjC.Send(ObjC.Class("NSPasteboard"), "generalPasteboard"),
+        ClipboardKind.Standard => TestPasteboardName is { } testName
+            ? ObjC.Send(ObjC.Class("NSPasteboard"), "pasteboardWithName:", ObjC.NSString(testName))
+            : ObjC.Send(ObjC.Class("NSPasteboard"), "generalPasteboard"),
         ClipboardKind.Find => ObjC.AppKitString("NSPasteboardNameFind") is not 0 and var name
             ? ObjC.Send(ObjC.Class("NSPasteboard"), "pasteboardWithName:", name)
             : null,

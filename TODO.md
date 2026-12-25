@@ -62,6 +62,9 @@ Last updated: 2026-12-19 (Linux container session).
    notifications are still not wired. Still to port (no `NSTextInputClient`): 5aede63, return an autoreleased
    `NSAttributedString` from `attributedSubstringForProposedRange:actualRange:`.
 
+7. Test pasteboards (upstream 9c2b72f, written blind): `MacPlatform.TestPasteboardName` swaps the general pasteboard
+   for a named one, `UniqueTestPasteboardName()` makes UUID names; check `pasteboardWithName:` with such a name round-trips
+   text, and that no test uses `pasteboardWithUniqueName` (its names collide across processes).
 ## Rust crate → C# project map
 
 | Rust crate (`.references/gpui/crates`) | C# project | Status |
@@ -1718,3 +1721,9 @@ default output stays Rust GPUI's.
 - ✅ 2769a90 (#995) drive the test scheduler through the context: `TestAppContext.Tick()` added (with `AdvanceClock`,
   `RunUntilParked`); `BackgroundExecutor.RunUntilParked`/`AdvanceClock` are `[Obsolete]` (an executor can reach any
   thread, these only work on the test's). No repo callers used them. `AllowParking` & co. stay on the executor.
+- ✅ d2e8375 (#998) real text system in headless Linux apps: already so in the port (`Application.CreatePlatform` gives
+  `HeadlessPlatform` and `LinuxPlatform`'s headless mode the `OpenTypeTextSystem`; there are no cargo features to
+  forget); `HeadlessWindowsDrawResizeShapeTextAndQuit` checks proportional shaping.
+- 🧪 9c2b72f (#956) collision-free macOS test pasteboards: `MacPlatform.TestPasteboardName` (internal) and
+  `UniqueTestPasteboardName()` (UUID names instead of AppKit's clock-derived `pasteboardWithUniqueName`). Compiles only;
+  untested on macOS (see "Next session on macOS"), and the port has no macOS pasteboard tests yet to use it.
