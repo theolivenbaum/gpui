@@ -113,7 +113,7 @@ public sealed partial class Window
     {
         int maxDimension = PlatformWindow.SpriteAtlas.MaxTextureDimension;
         Size<DevicePixels> rasterSize = ImageLoading.SvgPaintRasterSize(size, maxDimension);
-        data.SvgRasterSizes.Add(rasterSize);
+        data.SvgBackgroundRasterSizes.Add(rasterSize);
         Svg.SvgDocument document = data.Svg!;
         return PlatformWindow.SpriteAtlas.GetOrInsertWith(AtlasKey.ForSvgImage(data.Id.Value, rasterSize) with { Frame = BackgroundRasterFrame },
             _ => new RasterizedTile(rasterSize, document.RenderBgra(Math.Max(1, rasterSize.Width.Value), Math.Max(1, rasterSize.Height.Value))));
@@ -153,8 +153,9 @@ public sealed partial class Window
         ContentMask<ScaledPixels> mask = ScaledContentMask();
         float texelsPerPixelX = t.Bounds.Size.Width.Value / intrinsic.Width.Value;
         float texelsPerPixelY = t.Bounds.Size.Height.Value / intrinsic.Height.Value;
-        foreach (BorderImagePart part in layout.Parts)
+        for (int p = 0; p < layout.Count; p++)
         {
+            BorderImagePart part = layout[p];
             if (part.Destination.Size.Width.Value <= 0 || part.Destination.Size.Height.Value <= 0 || part.Source.Size.Width.Value <= 0
                 || part.Source.Size.Height.Value <= 0)
             {
@@ -203,18 +204,38 @@ public sealed partial class Window
 public readonly record struct BorderImagePart(Bounds<Pixels> Source, Bounds<Pixels> Destination, bool Tiled, Point<Pixels> TileOrigin, Size<Pixels> Tile,
     Size<Pixels> Step, bool RepeatX, bool RepeatY);
 
-/// <summary>Port-only: where a <see cref="BorderImage"/>'s parts go (CSS Backgrounds 3 §6.2-6.6), in logical pixels.</summary>
-public readonly record struct BorderImageLayout(BorderImagePart[] Parts, float MaxMagnification)
+/// <summary>Port-only: up to nine border image parts, stored inline (laying out a border image doesn't allocate).</summary>
+[System.Runtime.CompilerServices.InlineArray(9)]
+public struct BorderImageParts
 {
-    public bool IsEmpty => Parts is null || Parts.Length == 0;
+    private BorderImagePart _element0;
+}
+
+/// <summary>Port-only: where a <see cref="BorderImage"/>'s parts go (CSS Backgrounds 3 §6.2-6.6), in logical pixels.</summary>
+public struct BorderImageLayout
+{
+    private BorderImageParts _parts;
+
+    /// <summary>How many parts are drawn (corners, edges, the middle with <see cref="BorderImage.Fill"/>).</summary>
+    public int Count { get; private set; }
+
+    /// <summary>The largest scale from image pixels to logical pixels among the parts (1 when nothing is drawn).</summary>
+    public float MaxMagnification { get; private set; }
+
+    public readonly bool IsEmpty => Count == 0;
+
+    public readonly BorderImagePart this[int index] => (uint)index < (uint)Count ? _parts[index] : throw new ArgumentOutOfRangeException(nameof(index));
+
+    private void Add(in BorderImagePart part) => _parts[Count++] = part;
 
     /// <summary>The parts of <paramref name="image"/> (<paramref name="intrinsic"/> its size) for an element's border box.</summary>
     public static BorderImageLayout Resolve(BorderImage image, Bounds<Pixels> borderBox, Edges<Pixels> borderWidths, Size<Pixels> intrinsic)
     {
         float iw = intrinsic.Width.Value, ih = intrinsic.Height.Value;
+        var layout = new BorderImageLayout { MaxMagnification = 1 };
         if (!(iw > 0) || !(ih > 0))
         {
-            return new([], 1);
+            return layout;
         }
         // Slices, clamped to the image (§6.2).
         float Slice(float value, float size) => Math.Clamp(image.SliceInFractions ? value * size : value, 0, size);
@@ -232,7 +253,7 @@ public readonly record struct BorderImageLayout(BorderImagePart[] Parts, float M
         float aw = borderBox.Size.Width.Value + ol + or, ah = borderBox.Size.Height.Value + ot + ob;
         if (aw <= 0 || ah <= 0)
         {
-            return new([], 1);
+            return layout;
         }
         // Edge widths (§6.3), scaled down together when opposite ones overlap.
         static float Width(BorderImageLength length, float border, float area, float slice) => length.Kind switch
@@ -247,7 +268,6 @@ public readonly record struct BorderImageLayout(BorderImagePart[] Parts, float M
         float f = MathF.Min(1, MathF.Min(wl + wr > 0 ? aw / (wl + wr) : 1, wt + wb > 0 ? ah / (wt + wb) : 1));
         (wt, wr, wb, wl) = (wt * f, wr * f, wb * f, wl * f);
 
-        var parts = new List<BorderImagePart>(9);
         float sMidW = iw - sl - sr, sMidH = ih - st - sb;
         float dMidW = aw - wl - wr, dMidH = ah - wt - wb;
         float maxMagnification = 0;
@@ -256,7 +276,7 @@ public readonly record struct BorderImageLayout(BorderImagePart[] Parts, float M
             if (sw > 0 && sh > 0 && dw > 0 && dh > 0)
             {
                 maxMagnification = MathF.Max(maxMagnification, MathF.Max(dw / sw, dh / sh));
-                parts.Add(new(Rect(sx, sy, sw, sh), Rect(dx, dy, dw, dh), false, default, default, default, false, false));
+                layout.Add(new(Rect(sx, sy, sw, sh), Rect(dx, dy, dw, dh), false, default, default, default, false, false));
             }
         }
         Corner(0, 0, sl, st, ax, ay, wl, wt);
@@ -275,7 +295,7 @@ public readonly record struct BorderImageLayout(BorderImagePart[] Parts, float M
             BorderImageRepeat repeat = horizontal ? image.RepeatX : image.RepeatY;
             // Tile length along the edge before repeat rounding.
             float tileX = horizontal ? sw * across : dw, tileY = horizontal ? dh : sh * across;
-            parts.Add(Tiled(Rect(sx, sy, sw, sh), Rect(dx, dy, dw, dh), horizontal ? repeat : BorderImageRepeat.Stretch,
+            layout.Add(Tiled(Rect(sx, sy, sw, sh), Rect(dx, dy, dw, dh), horizontal ? repeat : BorderImageRepeat.Stretch,
                 horizontal ? BorderImageRepeat.Stretch : repeat, tileX, tileY));
             float magnification = repeat == BorderImageRepeat.Stretch ? MathF.Max(dw / sw, dh / sh) : across;
             maxMagnification = MathF.Max(maxMagnification, magnification);
@@ -291,9 +311,10 @@ public readonly record struct BorderImageLayout(BorderImagePart[] Parts, float M
             float sy = scaleLeft > 0 ? scaleLeft : scaleRight > 0 ? scaleRight : 1;
             float tileX = image.RepeatX == BorderImageRepeat.Stretch ? dMidW : sMidW * sx;
             float tileY = image.RepeatY == BorderImageRepeat.Stretch ? dMidH : sMidH * sy;
-            parts.Add(Tiled(Rect(sl, st, sMidW, sMidH), Rect(ax + wl, ay + wt, dMidW, dMidH), image.RepeatX, image.RepeatY, tileX, tileY));
+            layout.Add(Tiled(Rect(sl, st, sMidW, sMidH), Rect(ax + wl, ay + wt, dMidW, dMidH), image.RepeatX, image.RepeatY, tileX, tileY));
         }
-        return new([.. parts], maxMagnification > 0 ? maxMagnification : 1);
+        layout.MaxMagnification = maxMagnification > 0 ? maxMagnification : 1;
+        return layout;
     }
 
     private static Bounds<Pixels> Rect(float x, float y, float w, float h) => new(new Point<Pixels>(x, y), new Size<Pixels>(w, h));

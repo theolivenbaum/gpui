@@ -75,8 +75,10 @@ internal sealed unsafe partial class SceneRenderer
             }
             return slot;
         }
-        foreach (EffectLayer layer in root.EffectLayers)
+        // Indexed: enumerating the IReadOnlyList would box its enumerator every frame.
+        for (int layerIndex = 0; layerIndex < root.EffectLayers.Count; layerIndex++)
         {
+            EffectLayer layer = root.EffectLayers[layerIndex];
             _layerSlots.Add(layer.Bounds.IsEmpty ? default : Allocate(layer.Bounds, layer.Filter, layer.Scale));
         }
         for (int s = 0; s <= root.EffectLayers.Count; s++)
@@ -96,7 +98,6 @@ internal sealed unsafe partial class SceneRenderer
     private void AppendFilterParams(ElementFilter filter, float scale)
     {
         ReadOnlySpan<FilterFunction> functions = filter.Functions;
-        Span<float> weights = stackalloc float[1];
         for (int i = 0; i < functions.Length;)
         {
             FilterFunction f = functions[i];

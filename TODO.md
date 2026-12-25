@@ -350,6 +350,12 @@ default output stays Rust GPUI's.
   round, an `feTurbulence` noise texture, filters (blur, grayscale, sepia + hue-rotate, drop shadow), backdrop filters (blur,
   grayscale, invert) over stripes, conic gradients (wheel, pie, tiled checkerboard, repeating sweep) and masks (linear fade,
   radial spot, repeated star image, a blurred box faded in). Existing references are unchanged.
+- ✅ The CSS paint extensions above allocate nothing per frame once warm: border image layouts are inline (`BorderImageParts`),
+  effect layers and their scenes are pooled by the root scene, filter scratch comes from `ArrayPool` (software) or reused
+  images and per-frame buffers (Vulkan) (`FilterTests.SteadyStateEffectFramesDoNotAllocate`, Vulkan
+  `SteadyStateEffectFramesDoNotAllocate`). Frame benchmarks without them are unchanged within noise (interleaved, 3 runs each,
+  medians new/old: `frame/boxes_1000` 0.97, `frame/labels_200` 0.99, `frame/labels_200_cached` 1.03, software labels 1.01,
+  Vulkan labels 0.99, Vulkan panels 0.96, software paths 0.97, `layout/flex_grid_100x10` 1.03; allocations identical).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 - ✅ Background images: `Style.BackgroundLayers` (`.BackgroundLayers(params BackgroundLayer[])`, top layer first as CSS lists
   them; `.BackgroundImage(ImageSource)` for one) painted between the background color and inset shadows. `BackgroundLayer`

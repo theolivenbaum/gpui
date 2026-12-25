@@ -413,14 +413,18 @@ internal sealed unsafe partial class SceneRenderer : IDisposable
     {
         _scenes.Clear();
         _scenes.Add(root);
-        foreach (EffectLayer layer in root.EffectLayers)
+        // Indexed: enumerating the IReadOnlyList would box its enumerator every frame.
+        for (int layerIndex = 0; layerIndex < root.EffectLayers.Count; layerIndex++)
         {
+            EffectLayer layer = root.EffectLayers[layerIndex];
             _scenes.Add(layer.Content);
         }
         // Port-only masks follow the contents (scene _maskScenes[i] for layer i, -1 without one).
         _maskScenes.Clear();
-        foreach (EffectLayer layer in root.EffectLayers)
+        // Indexed: enumerating the IReadOnlyList would box its enumerator every frame.
+        for (int layerIndex = 0; layerIndex < root.EffectLayers.Count; layerIndex++)
         {
+            EffectLayer layer = root.EffectLayers[layerIndex];
             _maskScenes.Add(layer.HasMask ? _scenes.Count : -1);
             if (layer.HasMask)
             {

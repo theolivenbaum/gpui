@@ -216,6 +216,9 @@ public sealed partial class Window
         foreach (Size<DevicePixels> size in data.SvgRasterSizes)
         {
             PlatformWindow.SpriteAtlas.Remove(AtlasKey.ForSvgImage(data.Id.Value, size));
+        }
+        foreach (Size<DevicePixels> size in data.SvgBackgroundRasterSizes)
+        {
             PlatformWindow.SpriteAtlas.Remove(AtlasKey.ForSvgImage(data.Id.Value, size) with { Frame = BackgroundRasterFrame });
         }
     }

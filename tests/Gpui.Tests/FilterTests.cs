@@ -196,4 +196,44 @@ public sealed class FilterTests
         Assert.Equal(1f, layer.Mask!.Quads[0].Background.GradientOpacity);
         Assert.Equal(0.5f, layer.Content.Quads[0].Background.SolidColor.A, 3);
     }
+
+    [Fact]
+    public void SteadyStateEffectFramesDoNotAllocate()
+    {
+        ElementFilter filter = ElementFilter.Of(FilterFunction.Blur(Px(2)), FilterFunction.Sepia(), FilterFunction.DropShadow(new Point<Pixels>(2, 2), Px(1), Rgb(0x000000)));
+        ElementFilter backdropFilter = ElementFilter.Of(FilterFunction.Blur(Px(3)));
+        var scene = new Scene();
+        void Build()
+        {
+            scene.Clear();
+            scene.PushEffect(new EffectParams(filter, 1, All));
+            scene.Insert(new Quad { Bounds = Rect(50, 10, 30, 30), ContentMask = All, Background = Rgb(0x22aa88) });
+            scene.BeginEffectMask();
+            scene.Insert(new Quad { Bounds = Rect(40, 0, 56, 64), ContentMask = All, Background = Rgba(0x00000080) });
+            scene.EndEffectMask();
+            scene.PopEffect();
+            scene.Insert(new BackdropFilter { Bounds = Rect(10, 30, 40, 30), ContentMask = All, Filter = backdropFilter, Scale = 1 });
+            scene.Finish();
+        }
+        var renderer = new SoftwareRenderer();
+        var target = new Framebuffer();
+        target.Resize(200, 100);
+        for (int i = 0; i < 3; i++)
+        {
+            Build();
+            renderer.Draw(scene, target);
+        }
+        long allocated = long.MaxValue;
+        for (int attempt = 0; attempt < 5 && allocated != 0; attempt++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 10; i++)
+            {
+                Build();
+                renderer.Draw(scene, target);
+            }
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        Assert.Equal(0, allocated);
+    }
 }

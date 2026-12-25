@@ -39,6 +39,9 @@ public sealed class RenderImage
     /// <summary>Paint sizes this image's SVG was rasterized at, so dropping the image drops them too.</summary>
     internal HashSet<Size<DevicePixels>> SvgRasterSizes { get; } = [];
 
+    /// <summary>Port-only: sizes this image's SVG was rasterized at for backgrounds and border images (no supersampling).</summary>
+    internal HashSet<Size<DevicePixels>> SvgBackgroundRasterSizes { get; } = [];
+
     /// <summary>Whether the decoded frames themselves were painted (always, for raster images).</summary>
     internal bool BitmapPainted { get; set; }
 

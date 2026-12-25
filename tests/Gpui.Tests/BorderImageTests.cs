@@ -20,12 +20,12 @@ public sealed class BorderImageTests
             Outset = new(Px(0), Px(3), Px(3), Px(0)),
         };
         BorderImageLayout layout = BorderImageLayout.Resolve(image, Box, new Edges<Pixels>(1, 1, 1, 1), new Size<Pixels>(12, 12));
-        Assert.Equal(8, layout.Parts.Length); // no fill: four corners, four edges
-        Assert.Equal(Rect(0, 0, 4, 4), layout.Parts[0].Destination);
-        Assert.Equal(Rect(119, 0, 4, 4), layout.Parts[1].Destination);
-        Assert.Equal(Rect(119, 59, 4, 4), layout.Parts[2].Destination);
-        Assert.Equal(Rect(8, 0, 4, 4), layout.Parts[1].Source);
-        BorderImagePart top = layout.Parts[4];
+        Assert.Equal(8, layout.Count); // no fill: four corners, four edges
+        Assert.Equal(Rect(0, 0, 4, 4), layout[0].Destination);
+        Assert.Equal(Rect(119, 0, 4, 4), layout[1].Destination);
+        Assert.Equal(Rect(119, 59, 4, 4), layout[2].Destination);
+        Assert.Equal(Rect(8, 0, 4, 4), layout[1].Source);
+        BorderImagePart top = layout[4];
         Assert.Equal(Rect(4, 0, 115, 4), top.Destination);
         Assert.True(top.Tiled && top.RepeatX && !top.RepeatY);
         Assert.Equal(new Size<Pixels>(4, 4), top.Tile);
@@ -39,16 +39,16 @@ public sealed class BorderImageTests
         BorderImage image = BorderImage.FromImage("nine.svg", 10, BorderImageRepeat.Round) with { Width = new(Px(40), Px(40), Px(40), Px(40)), Fill = true };
         BorderImageLayout layout = BorderImageLayout.Resolve(image, Box, new Edges<Pixels>(10, 10, 10, 10), new Size<Pixels>(30, 30));
         // 40 + 40 > 60: every width × 60/80.
-        Assert.Equal(Rect(0, 0, 30, 30), layout.Parts[0].Destination);
-        BorderImagePart top = layout.Parts[4];
+        Assert.Equal(Rect(0, 0, 30, 30), layout[0].Destination);
+        BorderImagePart top = layout[4];
         Assert.Equal(60f, top.Destination.Size.Width.Value);
         // A 10 px slice at 3× is 30 px; round fits two across 60.
         Assert.Equal(30f, top.Tile.Width.Value, 4);
-        Assert.Equal(6, layout.Parts.Length); // the box is only as tall as two edges: no side or middle parts
+        Assert.Equal(6, layout.Count); // the box is only as tall as two edges: no side or middle parts
 
         BorderImageLayout spaced = BorderImageLayout.Resolve(BorderImage.FromImage("nine.svg", 10, BorderImageRepeat.Space), Box, new Edges<Pixels>(10, 10, 10, 10),
             new Size<Pixels>(30, 30));
-        BorderImagePart spacedTop = spaced.Parts[4];
+        BorderImagePart spacedTop = spaced[4];
         // 100 px edge, 10 px tiles: ten tiles, no space left.
         Assert.Equal(10f, spacedTop.Step.Width.Value, 4);
     }

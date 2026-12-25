@@ -231,6 +231,49 @@ public sealed class RendererBehaviorTests(VulkanFixture fixture, ITestOutputHelp
         }
     }
 
+    // Port-only: effect layers, masks, backdrop filters, tiled sprites and conic gradients reuse their images and buffers.
+    [Fact]
+    public void SteadyStateEffectFramesDoNotAllocate()
+    {
+        fixture.Require();
+        using var renderer = new VulkanRenderer(fixture.Device!);
+        Scene scene = EffectScene(renderer.Atlas);
+        var fb = new Framebuffer();
+        fb.Resize(96, 64);
+        renderer.Draw(scene, fb);
+        renderer.Draw(scene, fb);
+        long allocated = long.MaxValue;
+        for (int attempt = 0; attempt < 5 && allocated != 0; attempt++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 10; i++)
+            {
+                renderer.Draw(scene, fb);
+            }
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        Assert.Equal(0, allocated);
+        fixture.AssertNoValidationErrors();
+    }
+
+    internal static Scene EffectScene(IPlatformAtlas atlas)
+    {
+        AtlasTile tile = atlas.GetOrInsertWith(AtlasKey.ForImage(9, 0), _ => PixelParityTests.Checker(8, 6))!.Value;
+        ContentMask<ScaledPixels> all = Mask(96, 64);
+        var scene = new Scene();
+        scene.Insert(new Quad { Bounds = Rect(0, 0, 96, 64), ContentMask = all, Background = Background.ConicGradient(20, [new LinearColorStop(Rgb(0xff0000), float.NaN), new LinearColorStop(Rgb(0x0000ff), float.NaN)]) });
+        scene.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(4, 4, 40, 30), ContentMask = all, Opacity = 1, Tiling = new(4, 4, 8, 6, 10, 6, SpriteTilingFlags.RepeatX | SpriteTilingFlags.RepeatY) });
+        scene.PushEffect(new EffectParams(ElementFilter.Of(FilterFunction.Blur(Px(2)), FilterFunction.Grayscale(), FilterFunction.DropShadow(new Point<Pixels>(2, 2), Px(1), Rgb(0x000000))), 1, all));
+        scene.Insert(new Quad { Bounds = Rect(50, 10, 30, 30), ContentMask = all, Background = Rgb(0x22aa88) });
+        scene.BeginEffectMask();
+        scene.Insert(new Quad { Bounds = Rect(40, 0, 56, 64), ContentMask = all, Background = Rgba(0x00000080) });
+        scene.EndEffectMask();
+        scene.PopEffect();
+        scene.Insert(new BackdropFilter { Bounds = Rect(10, 30, 40, 30), ContentMask = all, Filter = ElementFilter.Of(FilterFunction.Blur(Px(3))), Scale = 1 });
+        scene.Finish();
+        return scene;
+    }
+
     private static RasterizedTile SolidTile(int w, int h, uint bgra)
     {
         var bytes = new byte[w * h * 4];
