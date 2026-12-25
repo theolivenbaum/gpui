@@ -1491,7 +1491,8 @@ default output stays Rust GPUI's.
   a change refreshes the window), `Hitbox.IsHovered` is false under keyboard modality unless captured (internal
   `IsHoveredIgnoringLastInput` for file-drop exit), and `Div` hover/group-hover styles taken from element state
   (layout: text color, sizes) are suppressed too. Before, the port kept hover styles after key presses and set
-  keyboard modality on key up as well (`HoverAfterKeyPressTests`, Rust's 4 cases).
+  keyboard modality on key up as well (`HoverAfterKeyPressTests`, Rust's 4 cases). The Paint sample's zoom test now moves the pointer before pinching, since a pinch
+  (which keeps the modality, as in Rust) after shortcuts finds nothing hovered.
 - ✅ 098bfb0 (#759) a held (`IsHeld`) Enter/Space repeat no longer arms keyboard activation on the newly focused
   element (`KeyboardActivationIgnoresRepeatsAfterFocusChange` and the two companion tests).
 - ➖ 53c61a4 (#986) `is_window_hovered` on the web only (cfg wasm); the port has no web backend.

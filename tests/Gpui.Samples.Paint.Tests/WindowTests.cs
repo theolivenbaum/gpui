@@ -203,6 +203,8 @@ public class WindowTests
         window.SimulateKeystrokes("secondary-1");
         Assert.Equal(1, state.Viewport.Zoom);
         Point<Pixels> over = View(cx, window).WindowPoint(new Vector2(150, 100));
+        // As in GPUI, the key presses above suppress hover until the pointer moves, and pinches need the canvas hovered.
+        window.SimulateMouseMove(over);
         window.SimulateInput(new ScrollWheelEvent(over, ScrollDelta.FromLines(0, 1), ModifiersExtensions.Secondary));
         Assert.Equal(1.5f, state.Viewport.Zoom);
         window.SimulateInput(new PinchEvent(over, 1f, Modifiers.None, TouchPhase.Moved));
