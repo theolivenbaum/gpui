@@ -1486,3 +1486,8 @@ default output stays Rust GPUI's.
   it. Unit-tested (`FileDragStateTests`), and the Weston drag-and-drop test still passes.
 - ✅ e73b3fa keep the selection when an empty XIM preedit arrives late (#944): `X11Window.ApplyPreedit` empties marked
   text only when there is some; unit-tested with a fake field (`X11PreeditTests`); the uim-xim test still passes.
+- ✅ 8a482b4 reported position for X11 file drops (#947): already the port's behaviour (`HandleXdndPosition` translates
+  the root position packed in `XdndPosition`; `IntegrationTests` drops at positions the pointer never visits).
+- ✅ 19c545e swapped angle brackets on non-Latin layouts (#940): Wayland's copy of `guess_ascii` had them swapped (X11's
+  didn't); both backends now share `UsKeyboardLayout.GuessAscii`. Tests: shift+comma/period on `ru` (xkb and X11Keys),
+  and every guessed key against the `us` layout.

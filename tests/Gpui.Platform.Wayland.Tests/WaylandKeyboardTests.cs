@@ -10,7 +10,7 @@ public sealed class WaylandKeyboardTests : IDisposable
     private const uint Key1 = 2, KeyMinus = 12, KeyBackspace = 14, KeyTab = 15, KeyQ = 16, KeyA = 30, KeyC = 46,
         KeyComma = 51, KeySlash = 53, KeyLeftShift = 42, KeyLeftCtrl = 29, KeyLeftAlt = 56, KeyLeftMeta = 125,
         KeyF1 = 59, KeyF12 = 88, KeyKp1 = 79, KeyKpEnter = 96, KeyLeft = 105, KeyPageUp = 104, KeyDelete = 111, KeyEsc = 1,
-        KeySpace = 57, KeyEnter = 28, KeySemicolon = 39;
+        KeySpace = 57, KeyEnter = 28, KeySemicolon = 39, KeyDot = 52;
 
     private readonly WaylandKeyboard _keyboard = new();
 
@@ -113,6 +113,38 @@ public sealed class WaylandKeyboardTests : IDisposable
             Assert.Equal(modifiers, keystroke.Modifiers);
             Assert.Equal(keyChar, keystroke.KeyChar);
         }
+    }
+
+    // Port of Rust's non_latin_layout_maps_shifted_comma_and_period_to_angle_brackets (19c545e).
+    [Fact]
+    public void NonLatinLayoutMapsShiftedCommaAndPeriodToAngleBrackets()
+    {
+        Us("ru");
+        Assert.Equal(new Keystroke(Modifiers.None, "<", "Б"), With(KeyLeftShift, KeyComma));
+        Assert.Equal(new Keystroke(Modifiers.None, ">", "Ю"), With(KeyLeftShift, KeyDot));
+    }
+
+    // Port of Rust's guess_ascii_matches_the_us_layout (19c545e).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GuessAsciiMatchesTheUsLayout(bool shift)
+    {
+        WaylandKeyboard kb = Us();
+        if (shift)
+        {
+            kb.UpdateKey(KeyLeftShift, pressed: true);
+        }
+        int checkedKeys = 0;
+        for (uint keycode = WaylandKeyboard.MinKeycode; keycode <= 255; keycode++)
+        {
+            if (Gpui.Platform.Linux.UsKeyboardLayout.GuessAscii(keycode, shift) is { } guess)
+            {
+                Assert.True(guess.ToString() == kb.ToKeystroke(keycode - WaylandKeyboard.MinKeycode).Key, $"keycode {keycode}, shift {shift}");
+                checkedKeys++;
+            }
+        }
+        Assert.Equal(35, checkedKeys);
     }
 
     [Fact]

@@ -23,6 +23,15 @@ public sealed class X11KeysTests
         Assert.Equal(modifiers, keystroke.Modifiers);
         Assert.Equal(keyChar, keystroke.KeyChar);
     }
+
+    // 19c545e: on a Russian layout shift+comma types Б and shift+period Ю; shortcuts see the US characters.
+    [Theory]
+    [InlineData(59, 0x6E2, "Б", "<")]
+    [InlineData(60, 0x6E0, "Ю", ">")]
+    public void NonLatinLayoutMapsShiftedCommaAndPeriodToAngleBrackets(uint keycode, uint keysym, string text, string key)
+    {
+        Assert.Equal(new Keystroke(Modifiers.None, key, text), X11Keys.Keystroke(keysym, text, keycode, Modifiers.Shift));
+    }
 }
 
 /// <summary>How an XIM preedit reaches the input handler (<see cref="X11Window.ApplyPreedit"/>); needs no X server.</summary>
