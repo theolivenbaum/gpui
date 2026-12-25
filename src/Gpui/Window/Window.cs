@@ -892,7 +892,12 @@ public sealed partial class Window : IDisposable
                 ContentMask = mask,
                 Color = shadow.Color.Opacity(opacity),
                 ShapeBounds = shape,
-                ShapeCornerRadii = cornerRadii.Scale(s),
+                ShapeCornerRadii = shadow.Corners switch
+                {
+                    BoxShadowCorners.BoxRadii => cornerRadii.Scale(s),
+                    // Port-only: CSS grows each radius with the spread.
+                    BoxShadowCorners.Spread => SpreadCornerRadii(cornerRadii, shadow.SpreadRadius).Scale(s),
+                },
                 Inset = false,
                 // Port-only: cut the casting box out of the shadow (CSS).
                 ExcludesBox = shadow.Clip == BoxShadowClip.OutsideBorderBox,
@@ -901,6 +906,10 @@ public sealed partial class Window : IDisposable
             });
         }
     }
+
+    private static Corners<Pixels> SpreadCornerRadii(Corners<Pixels> radii, Pixels spread) => new(
+        BoxShadow.SpreadCornerRadius(radii.TopLeft, spread), BoxShadow.SpreadCornerRadius(radii.TopRight, spread),
+        BoxShadow.SpreadCornerRadius(radii.BottomRight, spread), BoxShadow.SpreadCornerRadius(radii.BottomLeft, spread));
 
     public void PaintInsetShadows(Bounds<Pixels> bounds, Corners<Pixels> cornerRadii, ReadOnlySpan<BoxShadow> shadows)
     {

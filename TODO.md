@@ -271,6 +271,12 @@ default output stays Rust GPUI's.
 - ✅ Visual test `port_extensions_2` (references at 1x/1.5x, software and Vulkan): CSS grid with auto-fill and spans, a
   scrolled sticky header, repeating stripes, a tiled ruling, a repeating radial target, gradient-filled text, default vs
   CSS-clipped shadows on translucent boxes, snapped vs fractional text widths. Existing references are unchanged.
+- ✅ Shadow spread grows the corner radii: Rust's `paint_drop_shadows` dilates the box by the spread but keeps the
+  box's radii, so a ring around a circle becomes a rounded square. Port-only `new BoxShadow(..., Corners:
+  BoxShadowCorners.Spread)` grows each radius as CSS Backgrounds 3 §7.1.1 (`r + s`, or `r + s × (1 + (r/s − 1)³)` when
+  `r < s`, so square corners stay square; a negative spread shrinks to no less than 0; `BoxShadow.SpreadCornerRadius`).
+  Only the shadow's `ShapeCornerRadii` change, so both renderers draw it as is; inset shadows already shrink their
+  hole's radii by the spread in Rust (`ShadowSpreadRadiiTests`).
 - ⬜ Mask images (CSS `mask-image`, e.g. a gradient fading a scroll area's edge): not done. The scene has no
   offscreen layers to composite a subtree through a mask, so it would have to be a per-primitive alpha factor carried
   with the content mask (e.g. feathered content-mask edges: `ContentMask` + 4 fade widths, one more vec4 in every GPU

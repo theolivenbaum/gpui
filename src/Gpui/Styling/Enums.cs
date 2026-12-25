@@ -163,8 +163,40 @@ public readonly record struct UnderlineStyle(Pixels Thickness, Hsla? Color, bool
 
 public readonly record struct StrikethroughStyle(Pixels Thickness, Hsla? Color);
 
+/// <param name="Clip">Port-only: where an outer shadow is drawn (Rust GPUI: under the box too).</param>
+/// <param name="Corners">Port-only: an outer shadow's corner radii (Rust GPUI: the box's own radii).</param>
 public readonly record struct BoxShadow(Hsla Color, Point<Pixels> Offset, Pixels BlurRadius, Pixels SpreadRadius, bool Inset = false,
-    BoxShadowClip Clip = BoxShadowClip.None);
+    BoxShadowClip Clip = BoxShadowClip.None, BoxShadowCorners Corners = BoxShadowCorners.BoxRadii)
+{
+    /// <summary>
+    /// Port-only: the corner radius of an outer shadow's shape for a box corner of <paramref name="radius"/>, as CSS
+    /// Backgrounds 3 §7.1.1: <c>r + s</c>, or <c>r + s × (1 + (r / s − 1)³)</c> when the radius is less than a positive
+    /// spread (square corners stay square); a negative spread shrinks the radius to no less than zero.
+    /// </summary>
+    public static Pixels SpreadCornerRadius(Pixels radius, Pixels spread)
+    {
+        float r = radius.Value;
+        float s = spread.Value;
+        if (s <= 0 || r >= s)
+        {
+            return new Pixels(MathF.Max(r + s, 0));
+        }
+        float ratio = (r / s) - 1;
+        return new Pixels(r + (s * (1 + (ratio * ratio * ratio))));
+    }
+}
+
+/// <summary>Port-only: the corner radii of an outer <see cref="BoxShadow"/>'s shape.</summary>
+public enum BoxShadowCorners : byte
+{
+    /// <summary>The box's own radii, whatever the spread (Rust GPUI): a ring around a circle becomes a rounded square.</summary>
+    BoxRadii,
+    /// <summary>
+    /// Each radius grown by the spread (CSS, see <see cref="BoxShadow.SpreadCornerRadius"/>): a ring around a circle
+    /// stays circular. Ignored for inset shadows, whose radii shrink by the spread either way.
+    /// </summary>
+    Spread,
+}
 
 /// <summary>Port-only: where an outer <see cref="BoxShadow"/> is drawn.</summary>
 public enum BoxShadowClip : byte
