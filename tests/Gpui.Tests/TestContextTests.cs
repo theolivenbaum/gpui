@@ -158,6 +158,108 @@ public class TestContextTests
         Assert.Equal(new Size<Pixels>(640, 480), visual.Update((window, _) => window.ViewportSize));
     });
 
+    // ---- App launch and scoped access (upstream eda90bc, #920) ------------------------------------------------------
+
+    [Fact]
+    public void DisplayChangeFlushesEffects() => GpuiTest.Run(cx =>
+    {
+        bool flushed = false;
+        using Subscription subscription = cx.App.ObserveDisplays((_, app) => app.Defer(_ => flushed = true));
+        cx.Platform.Displays = [new TestDisplay(), new TestDisplay { Id = new DisplayId(2) }];
+        cx.Platform.SimulateDisplaysChanged();
+        Assert.True(flushed);
+    });
+
+    [Fact]
+    public void AsyncSubscribeFlushesEffects() => GpuiTest.Run(cx =>
+    {
+        Entity<StreamEmitter> source = cx.New(() => new StreamEmitter());
+        using Subscription subscription = cx.App.AsyncApp.Update(app => app.Subscribe<StreamEmitter, uint>(source, (_, _, _) => { }));
+        Assert.Equal(0, cx.App.PendingEffectCount);
+    });
+
+    [Fact]
+    public void ApplicationLaunchFlushesTheLaunchCallbacksEffects()
+    {
+        var platform = new TestPlatform(new Scheduler.TestDispatcher(0));
+        bool launched = false;
+        ApplicationHandle handle = ApplicationHandle.Launch(platform, app => app.AccessibilityForceDisabled = true, app =>
+        {
+            Assert.True(app.AccessibilityForceDisabled);
+            app.Defer(_ => launched = true);
+        });
+        Assert.True(launched);
+        Assert.True(handle.Read(app => app.AccessibilityForceDisabled));
+    }
+
+    [Fact]
+    public void EmbeddedUpdatesFlushAtTheOutermostScope()
+    {
+        ApplicationHandle handle = ApplicationHandle.Launch(new TestPlatform(new Scheduler.TestDispatcher(0)), null, _ => { });
+        ApplicationHandle other = handle;
+        bool flushed = false;
+        handle.Update(app =>
+        {
+            ((IAppContext)app).UpdateApp(inner =>
+            {
+                inner.Defer(_ => flushed = true);
+                return 0;
+            });
+            Assert.False(flushed);
+            AppAccessException error = Assert.Throws<AppAccessException>(() =>
+                other.OpenWindow<EmptyView>(new WindowOptions(), (_, _) => throw new InvalidOperationException("nested window creation should not run the builder")));
+            Assert.Equal(AppAccessError.Borrowed, error.Error);
+        });
+        Assert.True(flushed);
+        bool built = false;
+        handle.OpenWindow(new WindowOptions(), (_, app) =>
+        {
+            built = true;
+            return app.New(() => new EmptyView());
+        });
+        Assert.True(built);
+    }
+
+    private sealed class Setting : IGlobal
+    {
+        public int Value { get; init; }
+    }
+
+    [Fact]
+    public void AppAccessReportsQuittingAndRelease()
+    {
+        ApplicationHandle handle = ApplicationHandle.Launch(new TestPlatform(new Scheduler.TestDispatcher(0)), null, app => app.SetGlobal(new Setting { Value = 7 }));
+        AsyncApp async = handle.Read(app => app.AsyncApp);
+        Assert.Equal(7, async.TryReadGlobal<Setting, int>((setting, _) => setting.Value));
+        AppAccessError? duringQuit = null;
+        handle.Update(app => app.OnQuit(_ => duringQuit = handle.TryUpdate(_ => 0, out int _, out AppAccessError error) ? null : error));
+        handle.Update(app => app.Quit());
+        Assert.Equal(AppAccessError.Quitting, duringQuit);
+        Assert.False(async.TryUpdate(_ => 0, out int _, out AppAccessError afterQuit));
+        Assert.Equal(AppAccessError.Released, afterQuit);
+        Assert.Equal(0, async.TryReadGlobal<Setting, int>((setting, _) => setting.Value));
+    }
+
+    [Fact]
+    public void WindowHandleReadsTheRootWithoutUpdating() => GpuiTest.Run(cx =>
+    {
+        WindowHandle<CounterView> window = cx.AddWindow<CounterView>((_, _) => new CounterView());
+        window.Update(cx, (view, _, vcx) =>
+        {
+            view.Value = 3;
+            vcx.Notify();
+        });
+        Assert.Equal(3, window.ReadWith(cx, (view, _) => view.Value));
+        Assert.Equal(3, window.Entity(cx).Read(cx).Value);
+    });
+
+    private sealed class CounterView : IRender<CounterView>
+    {
+        public int Value;
+
+        public IIntoElement Render(Window window, Context<CounterView> cx) => Div();
+    }
+
     private sealed class Counter
     {
         public int Value;

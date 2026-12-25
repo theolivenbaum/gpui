@@ -222,7 +222,7 @@ public sealed class EmptyView : IRender<EmptyView>
 /// updates run in the window and draw it, and input is simulated through its <see cref="TestWindow"/>.
 /// It is an app context, so entity APIs take it directly.
 /// </summary>
-public sealed class VisualTestContext : AppContextBase
+public sealed class VisualTestContext : AppContextBase, IWindowContext
 {
     private VisualTestContext(TestAppContext cx, WindowId window)
     {
@@ -263,6 +263,8 @@ public sealed class VisualTestContext : AppContextBase
 
     /// <inheritdoc cref="Update(Action{Window, App})"/>
     public TResult Update<TResult>(Func<Window, App, TResult> update) => App.UpdateWindow(WindowId, update);
+
+    TResult IWindowContext.UpdateContextWindow<TResult>(Func<Window, App, TResult> update) => Update(update);
 
     /// <summary>Reads an entity (Rust's <c>read_entity</c>).</summary>
     public TResult ReadEntity<T, TResult>(Entity<T> entity, Func<T, App, TResult> read) where T : class =>
@@ -359,18 +361,6 @@ public sealed class VisualTestContext : AppContextBase
 
     public void SimulateScroll(Point<Pixels> position, Point<Pixels> delta) =>
         SimulateEvent(new ScrollWheelEvent(position, ScrollDelta.FromPixels(delta), Modifiers.None));
-}
-
-/// <summary>Entity helpers for <see cref="VisualTestContext"/>.</summary>
-public static class VisualTestContextExtensions
-{
-    /// <summary>Updates <paramref name="entity"/> with the context's window (Rust's <c>Entity::update_in</c>).</summary>
-    public static void UpdateIn<T>(this Entity<T> entity, VisualTestContext cx, Action<T, Window, Context<T>> update) where T : class =>
-        cx.Update((window, app) => entity.Update(app, (state, ecx) => update(state, window, ecx)));
-
-    /// <inheritdoc cref="UpdateIn{T}(Entity{T}, VisualTestContext, Action{T, Window, Context{T}})"/>
-    public static TResult UpdateIn<T, TResult>(this Entity<T> entity, VisualTestContext cx, Func<T, Window, Context<T>, TResult> update) where T : class =>
-        cx.Update((window, app) => entity.Update(app, (state, ecx) => update(state, window, ecx)));
 }
 
 /// <summary>A test window plus helpers to simulate input against it.</summary>

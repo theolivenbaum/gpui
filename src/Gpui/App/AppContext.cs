@@ -12,10 +12,14 @@ public interface IEventEmitter<TEvent>;
 /// Operations available from both <see cref="App"/> and an entity's <see cref="Context{T}"/>,
 /// the C# counterpart of Rust's <c>AppContextBase</c> trait and <c>Context: DerefMut&lt;Target = App&gt;</c>.
 /// </summary>
-public abstract class AppContextBase
+public abstract class AppContextBase : IAppContext
 {
     /// <summary>The app this context belongs to.</summary>
     internal abstract App Core { get; }
+
+    TResult IAppContext.ReadApp<TResult>(Func<App, TResult> read) => read(Core);
+
+    TResult IAppContext.UpdateApp<TResult>(Func<App, TResult> update) => Core.Updating(() => update(Core));
 
     public ForegroundExecutor ForegroundExecutor => Core.ForegroundExecutorCore;
 
@@ -119,7 +123,7 @@ public abstract class AppContextBase
 /// A handle for async code running on the main thread. Every operation re-enters the app, so
 /// it may fail with <see cref="AppReleasedException"/> after the app quits.
 /// </summary>
-public sealed class AsyncApp
+public sealed class AsyncApp : IAppContext
 {
     private readonly WeakReference<App> _app;
 
@@ -136,9 +140,71 @@ public sealed class AsyncApp
 
     public App App => _app.TryGetTarget(out App? app) && !app.IsQuitting ? app : throw new AppReleasedException();
 
-    public TResult Update<TResult>(Func<App, TResult> update) => update(App);
+    private bool TryGetApp([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out App? app, out AppAccessError error)
+    {
+        if (!_app.TryGetTarget(out app) || app.IsQuitting)
+        {
+            (app, error) = (null, AppAccessError.Released);
+            return false;
+        }
+        if (app.RunningQuitHandlers)
+        {
+            (app, error) = (null, AppAccessError.Quitting);
+            return false;
+        }
+        error = default;
+        return true;
+    }
 
-    public void Update(Action<App> update) => update(App);
+    /// <summary>Reads app state unless the app is unavailable (Rust's <c>AsyncApp::try_read</c>).</summary>
+    public bool TryRead<TResult>(Func<App, TResult> read, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TResult result, out AppAccessError error)
+    {
+        if (!TryGetApp(out App? app, out error))
+        {
+            result = default;
+            return false;
+        }
+        result = read(app);
+        return true;
+    }
+
+    /// <summary>Updates the app unless it is unavailable (Rust's <c>AsyncApp::try_update</c>).</summary>
+    public bool TryUpdate<TResult>(Func<App, TResult> update, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TResult result, out AppAccessError error)
+    {
+        if (!TryGetApp(out App? app, out error))
+        {
+            result = default;
+            return false;
+        }
+        result = app.Updating(() => update(app));
+        return true;
+    }
+
+    /// <summary>Reads a global, or returns <see langword="default"/> if it isn't set or the app is unavailable (Rust's <c>try_read_global</c>).</summary>
+    public TResult? TryReadGlobal<TGlobal, TResult>(Func<TGlobal, App, TResult> read) where TGlobal : class, IGlobal =>
+        TryGetApp(out App? app, out _) && app.TryGlobalCore<TGlobal>() is { } global ? read(global, app) : default;
+
+    TResult IAppContext.ReadApp<TResult>(Func<App, TResult> read) => read(App);
+
+    TResult IAppContext.UpdateApp<TResult>(Func<App, TResult> update)
+    {
+        App app = App;
+        return app.Updating(() => update(app));
+    }
+
+    /// <summary>Updates the app; effects flush when the outermost update returns.</summary>
+    public TResult Update<TResult>(Func<App, TResult> update)
+    {
+        App app = App;
+        return app.Updating(() => update(app));
+    }
+
+    /// <inheritdoc cref="Update{TResult}(Func{App, TResult})"/>
+    public void Update(Action<App> update)
+    {
+        App app = App;
+        app.Updating(() => update(app));
+    }
 
     public void Update<T>(Entity<T> entity, Action<T, Context<T>> update) where T : class => App.UpdateEntity(entity, update);
 

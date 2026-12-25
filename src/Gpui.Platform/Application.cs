@@ -139,14 +139,23 @@ public sealed class Application
     /// <summary>The pure C# OpenType text system with the OS's fonts. TODO(port): DirectWrite and CoreText.</summary>
     public static IPlatformTextSystem CreateTextSystem() => new Gpui.Text.OpenTypeTextSystem();
 
-    /// <summary>Creates the app, calls <paramref name="onLaunch"/>, and runs the event loop until quit.</summary>
-    public void Run(Action<App> onLaunch)
+    /// <summary>
+    /// Creates the app, calls <paramref name="onLaunch"/>, and runs the event loop until quit. The app is constructed
+    /// here, at launch, from the configuration collected so far (Rust's <c>Application::run</c>).
+    /// </summary>
+    public void Run(Action<App> onLaunch) => RunEmbedded(onLaunch);
+
+    /// <summary>
+    /// Launches the app like <see cref="Run"/> and returns a handle that keeps it alive (Rust's <c>run_embedded</c>). For
+    /// platforms whose run loop belongs to someone else, <see cref="IPlatform.Run"/> calls the launch callback and
+    /// returns; the embedder re-enters the app through the handle whenever its loop yields. Both share one launch path.
+    /// </summary>
+    public ApplicationHandle RunEmbedded(Action<App> onLaunch) => ApplicationHandle.Launch(Platform, app =>
     {
-        var app = new App(Platform) { AccessibilityForceDisabled = _inaccessible };
+        app.AccessibilityForceDisabled = _inaccessible;
         if (_quitMode is { } quitMode)
         {
             app.QuitMode = quitMode;
         }
-        Platform.Run(() => app.Updating(() => onLaunch(app)));
-    }
+    }, onLaunch);
 }

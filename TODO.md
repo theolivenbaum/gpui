@@ -1481,3 +1481,16 @@ default output stays Rust GPUI's.
   `OpenWindows` (now read-only), so a kept inspection handle doesn't keep it discoverable; `SimulateEvent` skips a window an
   earlier event closed. ➖ `PlatformWindow::as_test`, `Window::simulate_mouse_move` and the per-benchmark registries:
   the port never had them (C# lookups don't borrow the app).
+- ✅ eda90bc (#920) construct `App` at launch, scoped app access: the context traits map to interfaces —
+  `IAppContext` (`ReadApp`/`UpdateApp`, Rust's `AppContext`) implemented by `AppContextBase` (so `App`, `Context<T>`,
+  the test contexts), `AsyncApp` and `ApplicationHandle`; `IWindowContext` (`WindowId`, `UpdateContextWindow`, Rust's
+  `WindowContext`, ex-`VisualContext`) implemented by `VisualTestContext`; `AppContextExtensions` gives any
+  `IAppContext` `New`, `entity.Update/ReadWith`, `entity.UpdateIn` (window contexts) and the typed `WindowHandle`
+  helpers (`Update(cx, (view, window, vcx) => …)`, `ReadWith`, `Entity`; root reads never start an update). New
+  `ApplicationHandle` (`Read`/`Update`/`TryRead`/`TryUpdate`, synchronous `OpenWindow` that fails with
+  `AppAccessError.Borrowed` during an update), `AppAccessError`/`AppAccessException`, `AsyncApp.TryRead`/`TryUpdate`/
+  `TryReadGlobal`; `AsyncApp.Update` now flushes effects at its end. `Application.Run` and the new `RunEmbedded` share
+  `ApplicationHandle.Launch`, which constructs the app from the collected configuration, reads the displays again at
+  launch (Rust's `displays_changed` in `run`) and flushes the launch callback's effects. ➖ `GlobalContext`
+  (`BorrowAppContext`): globals stay on `AppContextBase`; `Entity::as_mut`/`BorrowMut<App>`, derive macros: no
+  counterpart; display-change and subscription flushing already happened in the port (tests added).

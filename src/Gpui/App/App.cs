@@ -500,6 +500,15 @@ public sealed partial class App : AppContextBase
 
     public void OnQuit(Action<App> handler) => _quitHandlers.Add(handler);
 
+    /// <summary>Whether the app is running its quit handlers (Rust's quitting phase: <see cref="AppAccessError.Quitting"/>).</summary>
+    internal bool RunningQuitHandlers { get; private set; }
+
+    /// <summary>How many effects are queued (for tests: zero between updates).</summary>
+    internal int PendingEffectCount => _pendingEffects.Count;
+
+    /// <summary>Whether an update is in progress (effects flush when it returns).</summary>
+    internal bool IsUpdating => _pendingUpdates > 0;
+
     /// <summary>Asks the platform to leave its run loop.</summary>
     public void Quit()
     {
@@ -507,9 +516,17 @@ public sealed partial class App : AppContextBase
         {
             return;
         }
-        foreach (Action<App> handler in _quitHandlers)
+        RunningQuitHandlers = true;
+        try
         {
-            handler(this);
+            foreach (Action<App> handler in _quitHandlers.ToArray())
+            {
+                handler(this);
+            }
+        }
+        finally
+        {
+            RunningQuitHandlers = false;
         }
         IsQuitting = true;
         PlatformCore.Quit();

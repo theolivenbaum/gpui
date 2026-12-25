@@ -91,6 +91,9 @@ public sealed partial class App
         return events;
     }
 
+    /// <summary>Reads the displays again at launch: some platforms only connect to their display server in <c>Run</c>.</summary>
+    internal void RefreshDisplays() => DisplaysChanged();
+
     private void DisplaysChanged()
     {
         Dictionary<DisplayId, (Bounds<Pixels> Bounds, TimeSpan? RefreshInterval)> current = ReadDisplays();
