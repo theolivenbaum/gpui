@@ -47,6 +47,16 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         return id;
     }
 
+    /// <summary>
+    /// The face for <paramref name="font"/> at <paramref name="fontSize"/>: port-only <see cref="FontOpticalSizing.Auto"/>
+    /// fonts get <c>opsz</c> = the font size (<see cref="Font.OpticalSize"/>); other fonts are <see cref="ResolveFont(Font)"/>.
+    /// </summary>
+    public FontId ResolveFont(Font font, Pixels fontSize) => font.OpticalSizing switch
+    {
+        FontOpticalSizing.None => ResolveFont(font),
+        FontOpticalSizing.Auto => ResolveFont(font with { OpticalSize = fontSize.Value }),
+    };
+
     public FontMetrics Metrics(FontId fontId)
     {
         if (!_metrics.TryGetValue(fontId, out FontMetrics metrics))
@@ -56,6 +66,62 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         }
         return metrics;
     }
+
+    /// <summary>
+    /// Port-only: a font's vertical metrics as Chromium uses them on Linux (Blink's <c>FontMetrics</c>): ascent and descent
+    /// rounded to whole pixels (the font's typo metrics when it sets USE_TYPO_METRICS, else hhea, like Skia), and the line
+    /// spacing of CSS <c>line-height: normal</c>, their sum plus the rounded line gap. In CSS (logical) pixels, as Chromium
+    /// lays out at any device scale factor.
+    /// </summary>
+    public CssFontMetrics CssFontMetrics(FontId fontId, Pixels fontSize)
+    {
+        FontMetrics m = Metrics(fontId);
+        float size = fontSize.Value;
+        float ascent = MathF.Floor((size * m.Ascent / m.UnitsPerEm) + 0.5f);
+        float descent = MathF.Floor((size * -m.Descent / m.UnitsPerEm) + 0.5f);
+        float lineGap = MathF.Floor((size * m.LineGap / m.UnitsPerEm) + 0.5f);
+        return new CssFontMetrics(new Pixels(ascent), new Pixels(descent), new Pixels(lineGap), new Pixels(ascent + descent + lineGap));
+    }
+
+    /// <summary>
+    /// Port-only: the baseline's offset from the top of a line box of <paramref name="lineHeight"/> (a multiple of 1/64
+    /// px) holding text of <paramref name="metrics"/>, as Blink's <c>CalculateLeadingSpace</c>: the half-leading above the
+    /// text, <c>(lineHeight - (ascent + descent)) / 2</c> in layout units, floored to a whole pixel (plus 1/1024 px, so the
+    /// painted glyphs round halves up as Skia does).
+    /// </summary>
+    internal static Pixels CssBaselineOffset(Pixels lineHeight, CssFontMetrics metrics)
+    {
+        int lineHeight64 = (int)MathF.Round(lineHeight.Value * 64);
+        int ascent = (int)metrics.Ascent.Value;
+        int descent = (int)metrics.Descent.Value;
+        int halfLeading64 = (lineHeight64 - ((ascent + descent) * 64)) / 2;
+        int halfLeading = (int)MathF.Floor(halfLeading64 / 64f);
+        // Skia rounds glyph positions half up; GPUI rounds halves toward zero. A baseline at a half pixel (after a
+        // 17.5 px line) goes down a pixel in Chromium, so it is nudged by much less than a layout unit.
+        return new Pixels(halfLeading + ascent + BaselineHalfUpNudge);
+    }
+
+    /// <summary>
+    /// Port-only: a CSS line height in Chromium's layout units (1/64 px): a multiple of the font size (its own layout
+    /// units) truncated, an absolute length rounded.
+    /// </summary>
+    internal static Pixels CssLineHeight(DefiniteLength lineHeight, Pixels fontSize, Pixels remSize)
+    {
+        int raw;
+        if (lineHeight.Kind == DefiniteLengthKind.Fraction)
+        {
+            float fontSizeUnits = MathF.Round(fontSize.Value * 64) / 64;
+            raw = (int)(fontSizeUnits * (lineHeight.FractionValue * 100f) / 100f * 64);
+        }
+        else
+        {
+            raw = (int)MathF.Round(lineHeight.ToPixels(fontSize, remSize).Value * 64);
+        }
+        return new Pixels(raw / 64f);
+    }
+
+    /// <summary>1/1024 px: rounds a baseline at a half pixel up without moving any other layout unit.</summary>
+    private const float BaselineHalfUpNudge = 1f / 1024;
 
     /// <summary>
     /// The glyph's raster bounds, cached: computing them decodes the outline, and every painted
@@ -465,7 +531,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
 
     internal readonly record struct LineKey(string Text, Pixels FontSize, ulong RunsHash);
 
-    internal readonly record struct TextKey(string Text, Pixels FontSize, int RunsHash, Pixels? WrapWidth, int? LineClamp, OverflowWrap OverflowWrap, SoftHyphens SoftHyphens);
+    internal readonly record struct TextKey(string Text, Pixels FontSize, int RunsHash, Pixels? WrapWidth, int? LineClamp, OverflowWrap OverflowWrap, SoftHyphens SoftHyphens, LineBreakRules LineBreakRules, TextWidthRounding WidthRounding);
 
     private static int HashTextRuns(ReadOnlySpan<TextRun> runs)
     {
@@ -481,14 +547,18 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     /// Shapes <paramref name="text"/> into lines split at newlines and, when
     /// <paramref name="wrapWidth"/> is set, wrapped at UAX #14 line break opportunities (see <see cref="ComputeWraps"/>).
     /// Port-only <paramref name="overflowWrap"/>: whether a word wider than the line breaks (GPUI) or overflows (CSS's default);
-    /// <paramref name="softHyphens"/>: whether rows broken at a soft hyphen show a hyphen (CSS) or not (GPUI).
+    /// <paramref name="softHyphens"/>: whether rows broken at a soft hyphen show a hyphen (CSS) or not (GPUI);
+    /// <paramref name="lineBreakRules"/>: where rows may break (UAX #14, GPUI, or as Chromium); <paramref name="widthRounding"/>:
+    /// with <see cref="TextWidthRounding.Fractional"/> widths a row may overflow the wrap width by up to 1/128 px
+    /// (see <see cref="ComputeWraps"/>).
     /// </summary>
     public WrappedLine[] ShapeText(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp = null,
-        OverflowWrap overflowWrap = OverflowWrap.Anywhere, SoftHyphens softHyphens = SoftHyphens.Invisible)
+        OverflowWrap overflowWrap = OverflowWrap.Anywhere, SoftHyphens softHyphens = SoftHyphens.Invisible,
+        LineBreakRules lineBreakRules = LineBreakRules.Unicode, TextWidthRounding widthRounding = TextWidthRounding.Snapped)
     {
         // Layout measures text at several widths per frame and every frame rebuilds its elements,
         // so shaped paragraphs are cached for this and the previous frame.
-        var key = new TextKey(text, fontSize, HashTextRuns(runs), wrapWidth, lineClamp, overflowWrap, softHyphens);
+        var key = new TextKey(text, fontSize, HashTextRuns(runs), wrapWidth, lineClamp, overflowWrap, softHyphens, lineBreakRules, widthRounding);
         LayoutCache cache = Cache;
         if (cache.CurrentText.TryGetValue(key, out var hit) && runs.SequenceEqual(hit.Runs))
         {
@@ -500,7 +570,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             cache.CurrentTextKeys.Add(key);
             return hit.Lines;
         }
-        WrappedLine[] lines = ShapeTextUncached(text, fontSize, runs, wrapWidth, lineClamp, overflowWrap, softHyphens);
+        WrappedLine[] lines = ShapeTextUncached(text, fontSize, runs, wrapWidth, lineClamp, overflowWrap, softHyphens, lineBreakRules, widthRounding);
         if (!cache.CurrentText.ContainsKey(key))
         {
             cache.CurrentTextKeys.Add(key);
@@ -523,7 +593,8 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         return false;
     }
 
-    private WrappedLine[] ShapeTextUncached(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp, OverflowWrap overflowWrap, SoftHyphens softHyphens)
+    private WrappedLine[] ShapeTextUncached(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp, OverflowWrap overflowWrap, SoftHyphens softHyphens,
+        LineBreakRules lineBreakRules, TextWidthRounding widthRounding)
     {
         var lines = new List<WrappedLine>();
         if (lineClamp == 0)
@@ -539,9 +610,9 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             int newline = text.IndexOf('\n', lineStart);
             int lineEnd = newline < 0 ? text.Length : newline;
             string lineText = text[lineStart..lineEnd];
-            SliceRuns(runs, lineStart, lineEnd, fontRuns, decorationRuns);
+            SliceRuns(runs, lineStart, lineEnd, fontSize, fontRuns, decorationRuns);
             LineLayout layout = LayoutLine(lineText, fontSize, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(fontRuns));
-            int[] wraps = wrapWidth is { } width ? ComputeWraps(lineText, layout, width, overflowWrap) : [];
+            int[] wraps = wrapWidth is { } width ? ComputeWraps(lineText, layout, width, overflowWrap, lineBreakRules, widthRounding) : [];
             if (remaining is { } rows && wraps.Length >= rows)
             {
                 // Like Rust's `layout_wrapped_line` with a row limit: the last allowed row keeps the
@@ -582,12 +653,12 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     {
         var fontRuns = new List<FontRun>(runs.Length);
         var decorationRuns = new List<DecorationRun>(runs.Length);
-        SliceRuns(runs, 0, text.Length, fontRuns, decorationRuns);
+        SliceRuns(runs, 0, text.Length, fontSize, fontRuns, decorationRuns);
         LineLayout layout = LayoutLine(text, fontSize, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(fontRuns));
         return new ShapedLine(text, layout, [.. decorationRuns]);
     }
 
-    private void SliceRuns(ReadOnlySpan<TextRun> runs, int start, int end, List<FontRun> fontRuns, List<DecorationRun> decorationRuns)
+    private void SliceRuns(ReadOnlySpan<TextRun> runs, int start, int end, Pixels fontSize, List<FontRun> fontRuns, List<DecorationRun> decorationRuns)
     {
         fontRuns.Clear();
         decorationRuns.Clear();
@@ -603,7 +674,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             {
                 continue;
             }
-            FontId fontId = ResolveFont(run.Font);
+            FontId fontId = ResolveFont(run.Font, fontSize);
             if (fontRuns.Count > 0 && fontRuns[^1].FontId == fontId && fontRuns[^1].LetterSpacing == run.LetterSpacing)
             {
                 fontRuns[^1] = fontRuns[^1] with { Length = fontRuns[^1].Length + (e - s) };
@@ -628,9 +699,21 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     /// port-only <see cref="OverflowWrap.Normal"/>, which lets it overflow. Each cluster's width is the advance its
     /// glyphs have in the shaped line, so the result does not depend on the visual order of mixed-direction text; the
     /// rows are re-ordered for display by <see cref="WrappedLine.Rows"/>. Trailing whitespace may hang past the edge.
+    /// Port-only <paramref name="lineBreakRules"/> <see cref="LineBreakRules.Css"/> takes Chromium's opportunities instead
+    /// (<see cref="Gpui.Text.CssLineBreaks"/>). With port-only <see cref="TextWidthRounding.Fractional"/> widths a row fits
+    /// when it overflows <paramref name="width"/> by at most half of a 64th of a pixel (Blink's layout unit): such a width enters
+    /// layout unrounded, and the float arithmetic of the layout engine (a box's inner width is its outer width less its
+    /// padding and borders) can hand the text a width a few ulps under the one it measured, which must not wrap it. Snapped
+    /// widths are whole device pixels, so GPUI (and Rust) compare exactly.
     /// </summary>
-    internal static int[] ComputeWraps(string text, LineLayout layout, Pixels width, OverflowWrap overflowWrap = OverflowWrap.Anywhere)
+    internal static int[] ComputeWraps(string text, LineLayout layout, Pixels width, OverflowWrap overflowWrap = OverflowWrap.Anywhere,
+        LineBreakRules lineBreakRules = LineBreakRules.Unicode, TextWidthRounding widthRounding = TextWidthRounding.Snapped)
     {
+        width += widthRounding switch
+        {
+            TextWidthRounding.Snapped => Pixels.Zero,
+            TextWidthRounding.Fractional => new Pixels(FractionalWrapSlack),
+        };
         if (layout.Width <= width || text.Length == 0)
         {
             return [];
@@ -672,7 +755,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         }
 
         var wraps = new List<int>();
-        Gpui.Text.LineBreaks.Enumerator breaks = Gpui.Text.LineBreaks.Opportunities(text);
+        using var breaks = new BreakCursor(text, lineBreakRules);
         int nextBreak = breaks.MoveNext() ? breaks.Current : int.MaxValue;
         // Whether a break opportunity (at a cluster start) lies between the previous non-space cluster and this one.
         bool pendingBreak = false;
@@ -735,7 +818,70 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         }
         return [.. wraps];
     }
+
+    /// <summary>How far a row of fractional-width text may overflow its wrap width and still fit: half of a 64th of a pixel.</summary>
+    private const float FractionalWrapSlack = 1f / 128;
+
+    /// <summary>The break opportunities of either set of rules.</summary>
+    private ref struct BreakCursor
+    {
+        private Gpui.Text.LineBreaks.Enumerator _unicode;
+        private readonly byte[]? _css;
+        private readonly int _length;
+        private int _position;
+
+        public BreakCursor(string text, LineBreakRules rules)
+        {
+            _length = text.Length;
+            switch (rules)
+            {
+                case LineBreakRules.Unicode:
+                    _unicode = Gpui.Text.LineBreaks.Opportunities(text);
+                    break;
+                case LineBreakRules.Css:
+                    _css = System.Buffers.ArrayPool<byte>.Shared.Rent(text.Length + 1);
+                    Gpui.Text.CssLineBreaks.Compute(text, _css);
+                    break;
+            }
+        }
+
+        public int Current { get; private set; }
+
+        public bool MoveNext()
+        {
+            if (_css is null)
+            {
+                bool more = _unicode.MoveNext();
+                Current = _unicode.Current;
+                return more;
+            }
+            while (_position < _length)
+            {
+                int i = ++_position;
+                if (_css[i] != Gpui.Text.CssLineBreaks.NoBreak)
+                {
+                    Current = i;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public readonly void Dispose()
+        {
+            if (_css is not null)
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(_css);
+            }
+        }
+    }
 }
+
+/// <summary>
+/// Port-only: a font's vertical metrics as Chromium rounds them (<see cref="TextSystem.CssFontMetrics"/>), in logical pixels.
+/// </summary>
+/// <param name="LineSpacing">The line height of CSS <c>line-height: normal</c>.</param>
+public readonly record struct CssFontMetrics(Pixels Ascent, Pixels Descent, Pixels LineGap, Pixels LineSpacing);
 
 /// <summary>Decoration (color, background, underline) for a span of a shaped line.</summary>
 /// <param name="Shadows">Port-only: the run's CSS text shadows, or null.</param>

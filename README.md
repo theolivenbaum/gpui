@@ -70,7 +70,8 @@ sealed class Hello : IRender<Hello>
   widths, per-side border colours, multi-stop, radial and repeating gradients, letter-spacing, text shadows,
   transforms (including percentage translation), `calc()` lengths, sticky positioning, CSS-style shadow clipping,
   aspect ratio for content-sized boxes, CSS `overflow-wrap` and soft hyphens, WOFF/WOFF2 fonts, background images
-  (`background-size`/`-position`/`-repeat`/`-origin`/`-clip`), `border-image`, conic gradients, and offscreen effect layers
+  (`background-size`/`-position`/`-repeat`/`-origin`/`-clip`), `border-image`, conic gradients, Chromium's line
+  breaking and baselines, variable font axes (`font-variation-settings`) and optical sizing, and offscreen effect layers
   for CSS `filter`, `backdrop-filter` and `mask-image` (both renderers, compared with Chromium in `tests/Gpui.Tests/Chromium`). They
   exist for [Tesserae on GPUI](https://github.com/curiosity-ai/tesserae-gpui), which draws a CSS component library
   with them. The list, with the API for each, is in [TODO.md](TODO.md#port-only-extensions-not-in-rust-gpui-opt-in-defaults-unchanged).

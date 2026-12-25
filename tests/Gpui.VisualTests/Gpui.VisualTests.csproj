@@ -19,6 +19,8 @@
     <!-- Noto Sans CJK SC is a 16 MB download (fonts/fetch-cjk-font.sh); scenes with CJK text skip without it. -->
     <None Include="../../.references/gpui/crates/gpui_visual_tests/fonts/noto/*.otf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../.references/gpui/crates/gpui_visual_tests/fonts/GpuiVisualTofu.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Port-only scenes: the variable fonts of the CSS-parity tests (Literata wght, Zeitung Serif opsz). -->
+    <None Include="../Gpui.Tests/Fonts/Literata-VF.ascii.ttf;../Gpui.Tests/Fonts/ZeitungSerif-opsz.ascii.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../.references/gpui/crates/gpui/examples/image/arrow_circle.svg;../../.references/gpui/crates/gpui/examples/image/color.svg;../../.references/gpui/crates/gpui/examples/image/app-icon.png" LinkBase="Assets" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

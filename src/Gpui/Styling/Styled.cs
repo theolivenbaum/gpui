@@ -271,6 +271,10 @@ public static partial class StyledExtensions
     public static T Text3xl<T>(this T s) where T : IStyled => s.TextSize(new Rems(1.875f));
     public static T FontFamily<T>(this T s, string family) where T : IStyled { s.Style.TextMut.FontFamily = family; return s; }
     public static T FontWeight<T>(this T s, FontWeight weight) where T : IStyled { s.Style.TextMut.FontWeight = weight; return s; }
+    /// <summary>Port-only: variable font axis values for this subtree's text (CSS <c>font-variation-settings</c>), e.g. <c>("opsz", 14)</c>.</summary>
+    public static T FontVariations<T>(this T s, params (string Tag, float Value)[] settings) where T : IStyled { s.Style.TextMut.FontVariations = new FontVariations(settings); return s; }
+    /// <summary>Port-only: whether variable fonts' <c>opsz</c> follows the font size (CSS <c>font-optical-sizing</c>) in this subtree.</summary>
+    public static T FontOpticalSizing<T>(this T s, FontOpticalSizing sizing) where T : IStyled { s.Style.TextMut.FontOpticalSizing = sizing; return s; }
     public static T FontBold<T>(this T s) where T : IStyled => s.FontWeight(Gpui.FontWeight.Bold);
     public static T Italic<T>(this T s) where T : IStyled { s.Style.TextMut.FontStyle = FontStyle.Italic; return s; }
     public static T NotItalic<T>(this T s) where T : IStyled { s.Style.TextMut.FontStyle = FontStyle.Normal; return s; }
@@ -293,6 +297,16 @@ public static partial class StyledExtensions
     /// <c>hyphens: manual</c>), inherited like other text styles.
     /// </summary>
     public static T SoftHyphens<T>(this T s, SoftHyphens hyphens) where T : IStyled { s.Style.TextMut.SoftHyphens = hyphens; return s; }
+    /// <summary>
+    /// Port-only: where this subtree's text may wrap (<see cref="Gpui.LineBreakRules.Css"/> breaks as Chromium does),
+    /// inherited like other text styles.
+    /// </summary>
+    public static T LineBreakRules<T>(this T s, LineBreakRules rules) where T : IStyled { s.Style.TextMut.LineBreakRules = rules; return s; }
+    /// <summary>
+    /// Port-only: where this subtree's baselines sit in their line boxes (<see cref="Gpui.BaselineMetrics.Css"/> rounds
+    /// as Chromium does), inherited like other text styles.
+    /// </summary>
+    public static T BaselineMetrics<T>(this T s, BaselineMetrics metrics) where T : IStyled { s.Style.TextMut.BaselineMetrics = metrics; return s; }
     /// <summary>Port-only: how text widths and glyph origins round (<see cref="Gpui.TextWidthRounding"/>), inherited like other text styles.</summary>
     public static T TextWidthRounding<T>(this T s, TextWidthRounding rounding) where T : IStyled { s.Style.TextMut.WidthRounding = rounding; return s; }
     /// <summary>Port-only: CSS-like fractional text widths and glyph positions for this subtree (<see cref="Gpui.TextWidthRounding.Fractional"/>).</summary>

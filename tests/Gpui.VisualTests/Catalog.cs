@@ -42,6 +42,7 @@ public static class Catalog
         PortExtensionScenes.PortExtensions2(),
         PortExtensionScenes.PortExtensions3(),
         PortExtensionScenes.PortExtensions4(),
+        PortExtensionScenes.PortExtensions5(),
     ];
 
     /// <summary>The scale factors the committed references cover.</summary>

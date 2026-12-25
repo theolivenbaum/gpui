@@ -44,6 +44,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
         _style = null;
         _lines = null;
         _lineHeight = default;
+        _baseline = null;
         _key = default;
         _probe0 = _probe1 = _probe2 = default;
         _final = default;
@@ -144,6 +145,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
         public ShapeKey FinalKey;
         public WrappedLine[]? FinalLines;
         public Pixels LineHeight;
+        public Pixels? Baseline;
     }
 
     private MeasureState? _measureState;
@@ -173,6 +175,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
             _lines = previous.FinalLines;
             _key = previous.FinalKey;
             _lineHeight = previous.LineHeight;
+            _baseline = previous.Baseline;
         }
         else
         {
@@ -223,6 +226,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
                 state.FinalKey = _key;
                 state.FinalLines = _lines;
                 state.LineHeight = _lineHeight;
+                state.Baseline = _baseline;
             }
         }
         Pixels width = Pixels.Zero;
@@ -254,8 +258,11 @@ public sealed class TextElement : Element, IKeyedMeasurable
 
     /// <summary>The first line's baseline (Rust's <c>first_baseline</c>: the unwrapped layout's baseline offset).</summary>
     public Pixels? FirstBaseline => _lines is [{ } first, ..]
-        ? ((_lineHeight - first.Layout.Ascent - first.Layout.Descent) / 2f) + first.Layout.Ascent
+        ? _baseline ?? (((_lineHeight - first.Layout.Ascent - first.Layout.Descent) / 2f) + first.Layout.Ascent)
         : null;
+
+    /// <summary>Port-only: the baseline's offset in each line box with <see cref="BaselineMetrics.Css"/>, else null (centred metrics).</summary>
+    private Pixels? _baseline;
 
     // Layout probes text at several widths (min-content, max-content, final); keep the last few.
     private (ShapeKey Key, WrappedLine[] Lines) _probe0, _probe1, _probe2;
@@ -278,10 +285,18 @@ public sealed class TextElement : Element, IKeyedMeasurable
         // `line_height_in_pixels`, which rounds it to logical pixels.
         // Port-only: Fractional keeps the CSS line height as is.
         Pixels exact = style.LineHeight.ToPixels(style.FontSize, window.RemSize);
-        _lineHeight = style.LineHeightRounding switch
+        _lineHeight = (style.LineHeightRounding, style.BaselineMetrics) switch
         {
-            LineHeightRounding.Snapped => window.PixelSnap(exact),
-            LineHeightRounding.Fractional => exact,
+            (LineHeightRounding.Snapped, _) => window.PixelSnap(exact),
+            (LineHeightRounding.Fractional, BaselineMetrics.Exact) => exact,
+            // Port-only: Chromium's line heights are layout units (1/64 px).
+            (LineHeightRounding.Fractional, BaselineMetrics.Css) => TextSystem.CssLineHeight(style.LineHeight, fontSize, window.RemSize),
+        };
+        _baseline = style.BaselineMetrics switch
+        {
+            BaselineMetrics.Exact => null,
+            BaselineMetrics.Css => TextSystem.CssBaselineOffset(_lineHeight,
+                window.App.TextSystem.CssFontMetrics(window.App.TextSystem.ResolveFont(style.Font, fontSize), fontSize)),
         };
         ReadOnlySpan<TextRun> runs;
         if (_highlights is null)
@@ -300,7 +315,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
             (text, TextRun[] truncatedRuns) = Truncate(style, overflow, key.Wrap, truncateWidth, fontSize, runs.ToArray(), window);
             runs = truncatedRuns;
         }
-        _lines = window.App.TextSystem.ShapeText(text, fontSize, runs, key.Wrap, style.LineClamp, style.OverflowWrap, style.SoftHyphens);
+        _lines = window.App.TextSystem.ShapeText(text, fontSize, runs, key.Wrap, style.LineClamp, style.OverflowWrap, style.SoftHyphens, style.LineBreakRules, style.WidthRounding);
         switch (_nextProbe++ % 3)
         {
             case 0: _probe0 = (key, _lines); break;
@@ -317,11 +332,11 @@ public sealed class TextElement : Element, IKeyedMeasurable
         {
             return (string.Empty, []);
         }
-        var truncation = new TextTruncation(system, system.ResolveFont(style.Font), fontSize);
+        var truncation = new TextTruncation(system, system.ResolveFont(style.Font, fontSize), fontSize);
         if (style.LineClamp is { } maxLines && wrapWidth is { } wrap)
         {
             return truncation.TruncateWrappedLine(Text, wrap.Value, maxLines, overflow.Ellipsis, runs, overflow.Side,
-                text => system.ShapeText(text, fontSize, runs, wrap, overflowWrap: style.OverflowWrap, softHyphens: style.SoftHyphens));
+                text => system.ShapeText(text, fontSize, runs, wrap, overflowWrap: style.OverflowWrap, softHyphens: style.SoftHyphens, lineBreakRules: style.LineBreakRules, widthRounding: style.WidthRounding));
         }
         // Rust skips truncation when the honestly shaped text fits (per-character widths ignore kerning).
         WrappedLine[] unclipped = system.ShapeText(Text, fontSize, runs, null);
@@ -372,7 +387,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
                 {
                     break;
                 }
-                line.Paint(origin, _lineHeight, style.TextAlign, bounds.Size.Width, window);
+                line.Paint(origin, _lineHeight, style.TextAlign, bounds.Size.Width, window, _baseline);
                 int visualLines = line.WrapCount + 1;
                 painted += visualLines;
                 origin = origin with { Y = origin.Y + (_lineHeight * visualLines) };

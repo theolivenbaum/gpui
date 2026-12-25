@@ -356,6 +356,78 @@ default output stays Rust GPUI's.
   `SteadyStateEffectFramesDoNotAllocate`). Frame benchmarks without them are unchanged within noise (interleaved, 3 runs each,
   medians new/old: `frame/boxes_1000` 0.97, `frame/labels_200` 0.99, `frame/labels_200_cached` 1.03, software labels 1.01,
   Vulkan labels 0.99, Vulkan panels 0.96, software paths 0.97, `layout/flex_grid_100x10` 1.03; allocations identical).
+- ✅ CSS line breaking: Rust GPUI wraps at UAX #14 opportunities (ICU's segmenter; the port uses the `unicode-linebreak`
+  pair table). Chromium (`word-break: normal; line-break: auto`) takes different ones: Blink's
+  `LazyLineBreakIterator::NextBreakablePosition` answers pairs in `'!'`..U+00FF from a build-time table (printable ASCII:
+  the old WebKit/IE table, breaking only after `-` and `?` and before `( [ { <` after most characters, so not after `/`
+  in `mount/removal`, not before `!`; the rest from ICU), breaks after `-` before a digit only after an ASCII letter or
+  digit (`5-|10`, not ` -10`), keeps U+2019 with its neighbours, breaks after space runs, and asks ICU 78's
+  `line_normal` rules (Unicode 17, CJ as ID, LB25 as a number expression) for everything else. Port-only
+  `TextStyle.LineBreakRules = LineBreakRules.Css` (`.LineBreakRules(LineBreakRules.Css)`; `TextSystem.ShapeText(...,
+  lineBreakRules)`, part of the shaped-text key) wraps at those (`Gpui.Text.CssLineBreaks`: Blink's layer over a
+  Unicode 17 UAX #14 implementation, tables from `scripts/generate-css-linebreak-tables.py`; it passes the Unicode
+  17 `LineBreakTest.txt` with CJ as NS). Checked against Chromium 158 (`scripts/chromium-line-breaks.js`, data in
+  `tests/Gpui.Tests/Data/Chromium`): all 36,100 pairs of '!'..U+00FF, 65,712 pairs of 136 characters (punctuation,
+  dashes, quotes, spaces, ZWSP/WJ/ZWJ, CJK incl. small kana and fullwidth forms, Hangul jamo, emoji and modifiers, RI,
+  combining marks, Hebrew, Arabic, Devanagari, Tibetan, Ethiopic) in three contexts, 49 sentences (URLs, paths, code,
+  JSON, prices, CJK, quotes) and 3,000 random strings. Observed in Chromium and copied: no break between U+200B and
+  U+3000. Not matched: dictionary breaking of Southeast Asian scripts (Thai, Lao, Khmer, Myanmar stay unbroken, as in
+  GPUI), and emoji modifiers without a base followed by another modifier (Chromium's line breaker skips some of the
+  iterator's opportunities there, depending on the emoji font) (`CssLineBreakTests`).
+- ✅ Fractional text at its measured width wraps: with `TextWidthRounding.Fractional` a box stretched to its
+  content-sized column gets its inner width back as outer width less padding and borders, a float a few ulps under the
+  text width it measured (55.342 → 55.341995), and the last word wrapped (Tesserae's "List view", "Add filter",
+  "Show HTML" labels: 22 cases in its Zeitung samples). Port-only mode only: snapped widths are whole device pixels,
+  so the arithmetic is exact, and neither Rust nor the port's default wraps. Fix: with fractional widths
+  `ComputeWraps` lets a row overflow the wrap width by up to 1/128 px (half of Blink's 1/64 px layout unit, below which
+  Chromium can't tell widths apart); `ShapeText(..., widthRounding)` is part of the shaped-text key
+  (`FractionalTextWidthTests.TextLaidOutAtItsMeasuredWidthDoesNotWrap`/`FractionalRowsFitWithinALayoutUnit`).
+- ✅ Variable font axes and optical sizing: Rust GPUI sets only `wght` from the weight. Port-only
+  `TextStyle.FontVariations` (`.FontVariations(("opsz", 14), ("wght", 450))`, `new FontVariations([(tag, value)])`,
+  compared by value; four-character tags, clamped to the axis, unknown axes ignored; CSS `font-variation-settings`)
+  and `TextStyle.FontOpticalSizing = FontOpticalSizing.Auto` (`.FontOpticalSizing(FontOpticalSizing.Auto)`, CSS
+  `font-optical-sizing: auto`: `opsz` = the font size in CSS px). Carried by `Font.Variations`/`Font.OpticalSizing`;
+  `TextSystem.ResolveFont(font, fontSize)` fills `Font.OpticalSize` from the size (text runs resolve through it), and
+  `OpenTypeTextSystem` makes one cached face instance per axis set (weight → `wght`, then optical size → `opsz`, then
+  the explicit settings win), so shaping (HVAR advances, feature variations), metrics and rasterization use the axes
+  and the FontId, and with it the glyph atlas key and the line/text caches, differs per axis set. Fallback faces don't
+  take the axes (as they don't take the weight). Checked against Chromium's widths of the same text in Zeitung Serif
+  (opsz 8-60) at 17 sizes with optical sizing off/on/pinned and Literata `wght` via weight and settings
+  (`scripts/chromium-text-metrics.js`): within 1/64 px plus 0.02% (Chromium's advances carry unrounded variation
+  deltas where HarfBuzz rounds each to a font unit, as HarfBuzz C does; and Skia sets FreeType's size in 26.6 fixed
+  point, so 14.56 px shapes as 14.546875 px there: the test shapes at that size, GPUI doesn't) (`FontVariationTests`).
+- ✅ Chromium baselines: GPUI centres the shaped line's fractional ascent and descent (the largest of its fonts) in the
+  line height. Blink (Linux, `FontMetrics::AscentDescentWithHacks`, `CalculateLeadingSpace`) rounds the primary font's
+  ascent and descent (Skia's: OS/2 typo metrics with USE_TYPO_METRICS, else hhea) to whole pixels, keeps the line
+  height in 1/64 px layout units (a multiple of the font size truncated, a length rounded), floors the half-leading
+  above the text to a whole pixel, and paints glyphs rounded half up. Port-only `TextStyle.BaselineMetrics =
+  BaselineMetrics.Css` (`.BaselineMetrics(BaselineMetrics.Css)`) does the same (`TextElement`: baseline offset passed to
+  `WrappedLine.Paint(..., baseline)` and `TextPainter.PaintRangeAt(..., baseline, ...)`, also `FirstBaseline`; with
+  fractional line heights the line height is quantized to layout units). `TextSystem.CssFontMetrics(fontId, fontSize)`
+  gives the rounded ascent, descent, line gap and `LineSpacing` (CSS `line-height: normal`). Checked against Chromium
+  158: 800 cases (IBM Plex Sans, Literata, Inter, Noto Sans CJK SC, Zeitung Serif; 16 sizes incl. 14.56 px; ten line
+  heights incl. 17.5 px and 20 px; three lines): every baseline and block height to the layout unit, every painted
+  glyph on its pixel; GPUI's default paints 391 of the 800 a pixel off. Chromium lays out the same at an emulated 1.5× device
+  scale factor, so the metrics are rounded in CSS px. Not modelled: VDMX tables, tiny fonts (ascent under 3 px),
+  Linux's descent borrowing with subpixel positioning (off in Chromium at 1×), and the union with fallback fonts'
+  metrics under `line-height: normal` (`CssBaselineTests`).
+- ✅ Visual test `port_extensions_5` (references at 1x/1.5x, software and Vulkan): UAX #14 vs CSS line breaking of
+  `mount/removal back/forward` and `random 5-10 seconds`, a fractional-width label stretched in a column on one line,
+  Zeitung Serif at four sizes with `opsz` at its default, auto and pinned, and Literata lines with GPUI's and
+  Chromium's baselines over rules at Chromium's baselines. The visual tests now also bundle `Literata-VF.ascii.ttf` and
+  `ZeitungSerif-opsz.ascii.ttf` (OFL subsets, `tests/Gpui.Tests/Fonts`); existing references are unchanged (also
+  `text_scripts` with the CJK font). The four opt-ins off cost nothing measurable (8 interleaved process runs against
+  ace13d5, fastest half: `frame/labels_200` 777 → 787 µs, `labels_200_cached` 260 → 265 µs, `boxes_1000`, shaping and
+  layout within ±1%; `TextStyle`/`TextStyleRefinement` are 80 bytes larger per frame). Passing the baseline through
+  `TextPainter.PaintRange` as an optional argument had cost `labels_200` 4% (the glyph loop's codegen), hence the separate
+  `PaintRangeAt`. In Tesserae (scratch build, opt-ins on in `TssStyle.ApplyText`) the representative screenshots move:
+  Graustufe 2.3-7.0% → 0.6-2.5% (baselines), Zeitung 5.2-14.6% → 2.0-4.6% (optical sizing), Pixel Avatar 9.35% → 3.19%
+  (line breaking).
+- ⬜ Mask images (CSS `mask-image`, e.g. a gradient fading a scroll area's edge): not done. The scene has no
+  offscreen layers to composite a subtree through a mask, so it would have to be a per-primitive alpha factor carried
+  with the content mask (e.g. feathered content-mask edges: `ContentMask` + 4 fade widths, one more vec4 in every GPU
+  primitive struct and a per-pixel factor in every software draw path, including the glyph fast paths). Consumers can
+  fade over a solid backdrop with a gradient overlay meanwhile.
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 - ✅ Background images: `Style.BackgroundLayers` (`.BackgroundLayers(params BackgroundLayer[])`, top layer first as CSS lists
   them; `.BackgroundImage(ImageSource)` for one) painted between the background color and inset shadows. `BackgroundLayer`
@@ -1467,6 +1539,9 @@ default output stays Rust GPUI's.
   6.5 ms alone, still 7.3 ms shared. No single inlining decision explains it.
   ✅ `frame/labels_200` regressed 0.98× → 1.43× with subpixel text: tiered PGO inlined `PaintGlyph` only in some
   processes. It is now `AggressiveInlining` (miss path and subpixel sprite out of line): 0.98× Rust again.
+  ⬜ Since the upstream sync of 9b5c8f9 (test apps draw only on display ticks) the `frame/*` benchmarks time only the
+  notify (~0.1 µs): `FrameBench` and `labels_200_cached` must also deliver the frame (`window.RunFrame()` after the
+  update). Rust's side needs the same check. With that change, measured for the port-only text opt-ins (off).
 - ⏸ Benchmarks in CI (disabled with the workflow): the `benchmarks` job of `dotnet.yml.disabled` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits
