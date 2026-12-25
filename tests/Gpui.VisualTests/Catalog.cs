@@ -39,6 +39,7 @@ public static class Catalog
         CompositeScenes.AnimationFrames().WithVariants(Variants.Animation),
         // Port-only (no Rust original): features added for CSS-parity consumers.
         PortExtensionScenes.PortExtensions(),
+        PortExtensionScenes.PortExtensions2(),
     ];
 
     /// <summary>The scale factors the committed references cover.</summary>

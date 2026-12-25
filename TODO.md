@@ -268,6 +268,14 @@ default output stays Rust GPUI's.
   (`Window.UnsnappedLayoutOrigin`, `LayoutEngine.UnsnappedOrigin`), so glyphs land on their quarter-pixel variants as in
   Chromium; bounds and hit testing stay snapped, and the final measurement's lines are painted, so nothing rewraps
   (`FractionalTextWidthTests`).
+- ✅ Visual test `port_extensions_2` (references at 1x/1.5x, software and Vulkan): CSS grid with auto-fill and spans, a
+  scrolled sticky header, repeating stripes, a tiled ruling, a repeating radial target, gradient-filled text, default vs
+  CSS-clipped shadows on translucent boxes, snapped vs fractional text widths. Existing references are unchanged.
+- ⬜ Mask images (CSS `mask-image`, e.g. a gradient fading a scroll area's edge): not done. The scene has no
+  offscreen layers to composite a subtree through a mask, so it would have to be a per-primitive alpha factor carried
+  with the content mask (e.g. feathered content-mask edges: `ContentMask` + 4 fade widths, one more vec4 in every GPU
+  primitive struct and a per-pixel factor in every software draw path, including the glyph fast paths). Consumers can
+  fade over a solid backdrop with a gradient overlay meanwhile.
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)

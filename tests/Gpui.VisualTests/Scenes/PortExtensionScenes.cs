@@ -38,4 +38,61 @@ public static class PortExtensionScenes
                 .Child(Grid(palette, size, columns, [("port-only", cells)]))
                 .Child(LabeledRow(palette, "line height 1.4", Div().Flex().Gap4().ItemsStart().Child(Lines(LineHeightRounding.Snapped)).Child(Lines(LineHeightRounding.Fractional))));
         }).WithVariants(Variants.LightInterface);
+
+    public static SceneSpec PortExtensions2() => SceneSpec.Elements(
+        "port_extensions_2",
+        "Second round of port-only features. Top row: a CSS grid `120px repeat(auto-fill, minmax(60px, 1fr))` of eight numbered cards (one fixed column then three flexible ones, with a card spanning two columns and a tall one spanning two rows); a scrolled list whose sticky blue header stays at its top over rows 3-6; diagonal 45° repeating stripes (dark 3 px, amber 5 px); a lined-paper box tiled every 12 px; a repeating radial target; and gradient-filled text \"Gradient\" going from red to violet. Bottom row: two translucent blue boxes with an offset black shadow: the left (GPUI) shows the shadow through the box, the right (CSS clip) does not; then two rows of single-letter boxes with 0.4 px letter-spacing, snapped (left, wider, drifting) and fractional (right, shorter, evenly spaced).",
+        1100, 330,
+        (palette, _) =>
+        {
+            var columns = GridTrackList.Of(Px(120), GridTrackEntry.Repeat(GridRepetition.AutoFill, GridTrack.MinMax(Px(60), GridTrackBreadth.Fr(1))));
+            var scroll = new ScrollHandle();
+            LinearColorStop[] stripes = [new(Rgb(0x223344), 0), new(Rgb(0x223344), 3), new(Rgb(0xf1c40f), 3), new(Rgb(0xf1c40f), 8)];
+            Background stripe = Background.RepeatingLinearGradient(45, stripes, GradientStopUnits.Pixels);
+            Background ruling = Background.LinearGradient(180, [new(Rgb(0x93c5fd), 0), new(Rgb(0x93c5fd), 0.08f), new(Rgb(0xfffbeb), 0.08f), new(Rgb(0xfffbeb), 1)])
+                .WithTile(new GradientTile(DefiniteLength.Fraction(1), Px(12), Y: Px(11)));
+            Background target = Background.RepeatingRadialGradient(RadialGradientShape.Circle, RadialGradientExtent.ClosestSide,
+                [new(Rgb(0xe74c3c), 0), new(Rgb(0xe74c3c), 4), new(Rgb(0xffffff), 4), new(Rgb(0xffffff), 8)], units: GradientStopUnits.Pixels);
+            Background text = Background.LinearGradient(90, [new(Rgb(0xe74c3c), 0), new(Rgb(0xf39c12), 0.5f), new(Rgb(0x8e44ad), 1)]);
+            return (_, _) =>
+            {
+                scroll.SetOffset(new Point<Pixels>(0, -50));
+                Div Card(int i) => Div().Bg(palette.Surface).Border1().BorderColor(palette.Border).Rounded(Px(4)).P1().TextSize(Px(11)).TextColor(palette.Text).Child($"{i}");
+                Div grid = Div().W(Px(320)).Grid().GridTemplateColumns(columns).Gap(Px(4)).GridAutoRows(GridTrackList.Of(Px(26)));
+                for (int i = 1; i <= 8; i++)
+                {
+                    Div card = Card(i);
+                    grid.Child(i switch { 2 => card.ColSpan(2), 4 => card.RowSpan(2), _ => card });
+                }
+                Div list = Div().WithId("sticky-list").W(Px(100)).H(Px(100)).OverflowYScroll().TrackScroll(scroll).Flex().FlexCol().Border1().BorderColor(palette.Border)
+                    .Child(Div().H(Px(22)).FlexShrink0().Bg(palette.Accent).TextColor(palette.AccentText).TextSize(Px(11)).Px2().Sticky().Top(Px(0)).Child("Header"));
+                for (int i = 1; i <= 10; i++)
+                {
+                    list.Child(Div().H(Px(20)).FlexShrink0().Px2().TextSize(Px(11)).TextColor(palette.Text).Child($"row {i}"));
+                }
+                Div Shadowed(BoxShadowClip clip) => Div().Size(Px(56)).Rounded(Px(8)).Bg(((Hsla)Rgb(0x3498db)).Opacity(0.3f))
+                    .Shadow(new BoxShadow(((Hsla)Rgb(0x000000)).Opacity(0.6f), new Point<Pixels>(8, 8), Px(4), Px(0), Clip: clip));
+                Div Letters(TextWidthRounding rounding)
+                {
+                    Div row = Div().Flex().FlexRow().TextSize(Px(13)).LetterSpacing(Px(0.4f)).TextColor(palette.Text).TextWidthRounding(rounding);
+                    foreach (char c in "letterbyletter")
+                    {
+                        row.Child(Div().Child(c.ToString()));
+                    }
+                    return row.Child(Div().W(Px(2)).H(Px(14)).Bg(palette.Tick));
+                }
+                return SceneRoot(palette, "port_extensions_2")
+                    .Child(Div().Flex().Gap4().ItemsStart()
+                        .Child(grid)
+                        .Child(list)
+                        .Child(Div().Size(Px(90)).Bg(stripe))
+                        .Child(Div().W(Px(90)).H(Px(96)).Bg(ruling).Border1().BorderColor(palette.Border))
+                        .Child(Div().Size(Px(90)).RoundedFull().Bg(target))
+                        .Child(Div().TextSize(Px(36)).FontWeight(FontWeight.Bold).TextFill(text).Child("Gradient")))
+                    .Child(Div().Flex().Gap4().ItemsCenter()
+                        .Child(Shadowed(BoxShadowClip.None))
+                        .Child(Shadowed(BoxShadowClip.OutsideBorderBox))
+                        .Child(Div().Flex().FlexCol().Gap1().Child(Letters(TextWidthRounding.Snapped)).Child(Letters(TextWidthRounding.Fractional))));
+            };
+        }).WithVariants(Variants.LightInterface);
 }
