@@ -131,4 +131,76 @@ public static class PortExtensionScenes
                         .Child(Div().Absolute().Left(Px(10)).Top(Px(10)).W(Px(40)).H(Px(20)).Border1().BorderDashed().BorderColor(palette.Tick))
                         .Child(Div().Absolute().Left(Px(10)).Top(Px(10)).W(Px(40)).H(Px(20)).Bg(palette.Accent).TranslatePercent(0.5f, 0.25f))));
         }).WithVariants(Variants.LightInterface);
+
+    private static RenderImage SvgImage(string svg) => ImageLoading.RenderSvg(Svg.SvgDocument.Parse(svg), ImageLoading.SvgImageScale);
+
+    public static SceneSpec PortExtensions4() => SceneSpec.Elements(
+        "port_extensions_4",
+        "Fourth round of port-only features (CSS backgrounds, border images, filters, conic gradients, masks). Top row: a rounded box with a translucent border over a repeating red/amber/blue checker image; checker copies spaced and rounded to fit; a green dot image contained at the right of its content box; Graustufe's dithered card edge (an ink frame with a dotted drop edge right and bottom); a nine-part image stretched with its middle; the same tiled round; a soft violet noise texture. Middle row (CSS filter on a rounded gradient box with a checker child): blur(3px); grayscale; sepia + hue-rotate; a drop shadow down and right; then backdrop filters over diagonal stripes: blur in a rounded frosted box, grayscale, and invert. Bottom row: a conic color wheel; a pie chart in a circle with hard stops; a tiled repeating-conic checkerboard; a repeating sweep from 10°; then masks over stripes: a fade to the right, a radial spotlight, a repeated star mask, and a blurred box faded in from the top.",
+        1100, 440,
+        (palette, _) =>
+        {
+            RenderImage checker = SvgImage("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><rect width='10' height='10' fill='#e33'/><rect x='10' y='10' width='10' height='10' fill='#36c'/><rect x='10' width='10' height='10' fill='#fc3'/></svg>");
+            RenderImage dot = SvgImage("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='12'><circle cx='8' cy='6' r='5' fill='#2a8'/></svg>");
+            RenderImage nine = SvgImage("<svg xmlns='http://www.w3.org/2000/svg' width='30' height='30'><rect width='30' height='30' fill='#fc3'/><rect width='10' height='10' fill='#e33'/><rect x='20' width='10' height='10' fill='#36c'/><rect y='20' width='10' height='10' fill='#2a8'/><rect x='20' y='20' width='10' height='10' fill='#a3c'/><circle cx='15' cy='15' r='4' fill='#fff'/></svg>");
+            RenderImage edge = SvgImage("<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' shape-rendering='crispEdges'><path fill='#161513' d='M0 0h9v1h-9zM0 8h9v1h-9zM0 1h1v7h-1zM8 1h1v7h-1z'/><path fill='#161513' d='M9 3h1v1h-1zM10 4h1v1h-1zM9 5h1v1h-1zM10 6h1v1h-1zM9 7h1v1h-1zM10 8h1v1h-1zM3 9h1v1h-1zM5 9h1v1h-1zM7 9h1v1h-1zM9 9h1v1h-1zM4 10h1v1h-1zM6 10h1v1h-1zM8 10h1v1h-1zM10 10h1v1h-1z'/></svg>");
+            RenderImage noise = SvgImage("<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.4 0 0 0 0 0.2 0 0 0 0 0.6 0.9 0 0 0 -0.2'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>");
+            RenderImage star = SvgImage("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><path d='M10 1 L12.6 7.2 L19.5 7.6 L14.2 12 L15.9 18.7 L10 15 L4.1 18.7 L5.8 12 L0.5 7.6 L7.4 7.2 Z' fill='#000'/></svg>");
+            LinearColorStop S(uint rgb, float p = float.NaN) => new(Rgb(rgb), p);
+            LinearColorStop A(float alpha, float p) => new(Rgba((uint)MathF.Round(alpha * 255)), p);
+            Background rainbow = Background.LinearGradient(90, [S(0xee3333), S(0xffcc33, 0.5f), S(0x3366cc)]);
+            Background stripes = Background.RepeatingLinearGradient(45, [S(0xee3333, 0), S(0xee3333, 6), S(0xffcc33, 6), S(0xffcc33, 12), S(0x3366cc, 12), S(0x3366cc, 18)], GradientStopUnits.Pixels);
+            BackgroundLayer checkerLayer = BackgroundLayer.FromImage(checker);
+            BorderImage nineImage = BorderImage.FromImage(nine, 10) with { Fill = true };
+            var size = new Size<Pixels>(96, 96);
+            return (_, _) =>
+            {
+            Div Filtered(params FilterFunction[] f) => Div().Size(Px(64)).Rounded(Px(10)).BorderW(Px(3)).BorderColor(Rgb(0x11aa55)).Bg(rainbow).Filter(ElementFilter.Of(f))
+                .Flex().ItemsCenter().JustifyCenter().Child(Div().W(Px(30)).H(Px(22)).Rounded(Px(4)).BackgroundImage(checker));
+            Div Backdrop(ElementFilter f) => Div().Size(Px(72)).Bg(stripes).Flex().ItemsCenter().JustifyCenter()
+                .Child(Div().Size(Px(48)).Rounded(Px(12)).BorderW(Px(1)).BorderColor(Rgba(0xffffff99)).Bg(Rgba(0xffffff26)).BackdropFilter(f));
+            IIntoElement[] images =
+            [
+                Div().Size(Px(72)).BorderW(Px(5)).BorderColor(Rgba(0x00000040)).Rounded(Px(14)).Bg(Rgb(0xeeeeee)).BackgroundLayers(checkerLayer),
+                Div().Size(Px(72)).Bg(Rgb(0xeeeeee)).BackgroundLayers(checkerLayer with { Size = BackgroundSize.Of(Px(16), Px(14)), RepeatX = BackgroundRepeatStyle.Space, RepeatY = BackgroundRepeatStyle.Round }),
+                Div().Size(Px(72)).P(Px(8)).BorderW(Px(3)).BorderColor(Rgb(0x888888)).Bg(Rgb(0xdddddd)).BackgroundLayers(BackgroundLayer.FromImage(dot) with
+                {
+                    Size = BackgroundSize.Contain, RepeatX = BackgroundRepeatStyle.NoRepeat, RepeatY = BackgroundRepeatStyle.NoRepeat,
+                    PositionX = DefiniteLength.Fraction(1), PositionY = DefiniteLength.Fraction(0.5f), Origin = BackgroundBox.ContentBox, Clip = BackgroundBox.PaddingBox,
+                }),
+                Div().W(Px(72)).H(Px(48)).Bg(Rgb(0xf4f2ec)).BorderW(Px(1)).BorderImage(BorderImage.FromImage(edge, 4, BorderImageRepeat.Repeat) with
+                {
+                    Width = new(Px(4), Px(4), Px(4), Px(4)), Outset = new(Px(0), Px(3), Px(3), Px(0)),
+                }),
+                Div().Size(Px(72)).BorderW(Px(10)).BorderImage(nineImage),
+                Div().W(Px(80)).H(Px(66)).BorderW(Px(10)).BorderImage(nineImage with { RepeatX = BorderImageRepeat.Round, RepeatY = BorderImageRepeat.Round }),
+                Div().Size(Px(72)).Rounded(Px(8)).Bg(Rgb(0xeeeef8)).BackgroundImage(noise),
+            ];
+            IIntoElement[] filters =
+            [
+                Filtered(FilterFunction.Blur(Px(3))),
+                Filtered(FilterFunction.Grayscale()),
+                Filtered(FilterFunction.Sepia(0.8f), FilterFunction.HueRotate(120)),
+                Filtered(FilterFunction.DropShadow(new Point<Pixels>(4, 5), Px(3), Rgba(0x00002899))),
+                Backdrop(ElementFilter.Of(FilterFunction.Blur(Px(4)))),
+                Backdrop(ElementFilter.Of(FilterFunction.Grayscale())),
+                Backdrop(ElementFilter.Of(FilterFunction.Invert())),
+            ];
+            IIntoElement[] conics =
+            [
+                Div().Size(Px(72)).Bg(Background.ConicGradient(0, [S(0xee3333), S(0xffcc33), S(0x22aa88), S(0x3366cc), S(0xaa33cc), S(0xee3333)])),
+                Div().Size(Px(72)).RoundedFull().Bg(Background.ConicGradient(0, [S(0xee3333, 0), S(0xee3333, 0.3f), S(0xffcc33, 0.3f), S(0xffcc33, 0.55f), S(0x22aa88, 0.55f), S(0x22aa88, 0.8f), S(0x3366cc, 0.8f)])),
+                Div().Size(Px(72)).Bg(Background.RepeatingConicGradient(0, [S(0x333333, 0), S(0x333333, 0.25f), S(0xeeeeee, 0.25f), S(0xeeeeee, 0.5f)]).WithTile(new GradientTile(Px(18), Px(18)))),
+                Div().Size(Px(72)).Bg(Background.RepeatingConicGradient(10, [S(0xee3333, 0), S(0xffcc33, 15 / 360f), S(0xee3333, 30 / 360f)], 0.6f, 0.4f)),
+                Div().Size(Px(72)).Bg(stripes).MaskImage(Background.LinearGradient(90, [A(1, 0.5f), A(0, 1)])),
+                Div().Size(Px(72)).Bg(stripes).MaskImage(Background.RadialGradient(RadialGradientShape.Circle, RadialGradientExtent.ClosestSide, [A(1, 0.4f), A(0, 1)])),
+                Div().Size(Px(72)).Bg(stripes).MaskLayers(BackgroundLayer.MaskFromImage(star) with { Size = BackgroundSize.Of(Px(24), Px(24)) }),
+                Div().Size(Px(72)).Bg(stripes).Filter(ElementFilter.Of(FilterFunction.Blur(Px(2)))).MaskImage(Background.LinearGradient(180, [A(0, 0), A(1, 0.6f)])),
+            ];
+            return SceneRoot(palette, "port_extensions_4")
+                .Child(Grid(palette, size, ["image", "space round", "contain", "edge", "stretch", "round", "noise"], [("backgrounds", images)]))
+                .Child(Grid(palette, size, ["blur", "grayscale", "sepia hue", "shadow", "bd blur", "bd gray", "bd invert"], [("filters", filters)]))
+                .Child(Grid(palette, size, ["conic", "pie", "checker", "sweep", "fade", "spot", "stars", "blur fade"], [("conic, masks", conics)]));
+            };
+        }).WithVariants(Variants.LightInterface);
 }

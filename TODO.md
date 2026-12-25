@@ -345,6 +345,11 @@ default output stays Rust GPUI's.
   masks with mask-size/position, a masked blurred element, a masked rounded box with a child): 0.008% of pixels beyond ±24,
   mean 0.41 levels (`FilterTests.Masks*`, `DivMasks*`, Vulkan `MaskedEffectLayers`). Not supported: `mask-mode: luminance`,
   `mask-composite` other than add, `mask-border`.
+- ✅ Visual test `port_extensions_4` (references at 1x/1.5x, software and Vulkan): background images (rounded checker,
+  space/round, contained dot in the content box), Graustufe's dithered border-image edge, nine-part border images stretched and
+  round, an `feTurbulence` noise texture, filters (blur, grayscale, sepia + hue-rotate, drop shadow), backdrop filters (blur,
+  grayscale, invert) over stripes, conic gradients (wheel, pie, tiled checkerboard, repeating sweep) and masks (linear fade,
+  radial spot, repeated star image, a blurred box faded in). Existing references are unchanged.
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 - ✅ Background images: `Style.BackgroundLayers` (`.BackgroundLayers(params BackgroundLayer[])`, top layer first as CSS lists
   them; `.BackgroundImage(ImageSource)` for one) painted between the background color and inset shadows. `BackgroundLayer`

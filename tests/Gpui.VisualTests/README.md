@@ -14,7 +14,7 @@ GPUI_VISUAL_ALL_VARIANTS=1 ...   # also 1.25x and 2x, like Rust (no committed re
 GPUI_VISUAL_OUTPUT=dir ...       # where failures write <stem>.actual.png and <stem>.diff.png
 ```
 
-`port_extensions`, `port_extensions_2` and `port_extensions_3` (`Scenes/PortExtensionScenes.cs`) are port-only: it covers features GPUI for .NET adds (TODO.md,
+`port_extensions` to `port_extensions_4` (`Scenes/PortExtensionScenes.cs`) are port-only: they cover features GPUI for .NET adds (TODO.md,
 "Port-only extensions") and have no `Original/` render.
 
 After updating, look at the changed PNGs (each scene's description in `Scenes/` says what correct
