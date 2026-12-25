@@ -6,7 +6,7 @@ Last updated: 2026-12-19 (Linux container session).
 
 
 **Reference revision:** `.references/gpui` is zed-industries/gpui `9b5c8f9` (2026-12-25). It was `edf25d5` before; the
-72 upstream commits in between are being ported (see "Upstream sync" below).
+72 upstream commits in between are ported (see "Upstream sync" below).
 
 ## Validation status by platform
 
@@ -1481,7 +1481,9 @@ default output stays Rust GPUI's.
 
 ## Upstream sync (edf25d5 → 9b5c8f9)
 
-- 🟡 Porting the 72 upstream commits; per-commit status is recorded here as each lands.
+- ✅ All 72 upstream commits are handled (ported, already in the port, or not applicable, one line each below). Open:
+  433c830 `VisualTestAppContext` (not ported), the `App.Quit` platform hook, running the native-window cases against
+  `TestPlatform`, headless appearance and frame pacing; Windows/macOS fixes marked 🧪 are untested.
 - ➖ 0ca3173 (#840) release notes only (linear gradient stops listed under breaking changes); nothing to port.
 - ✅ 660c7d3 (#846) `Units.Degrees/Gradians/Turns` (+ `Radians` arithmetic); `Percentage`/`Units.Percentage` are
   `[Obsolete]` (use `Turns`) (`AngleTests`).
