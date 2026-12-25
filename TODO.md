@@ -1473,3 +1473,6 @@ default output stays Rust GPUI's.
 - ✅ 3b72814 (#890) the port has no `reserve_entity`/`insert_entity` (so no skipped creation effect); ported the other
   half: a creation window that closed before `ObserveNew` delivery reaches observers as null and isn't seeded as the
   entity's current window (`EntityCreationSurvivesWindowCloseBeforeDelivery`).
+- ➖ 6ef1bd8 (#753) touch pan slop: the port has no `TouchGestureRecognizer` (no touch input yet, see Gestures above).
+- ✅ 3c84fe6 (#799) already effectively in the port: `NotifyCore` keeps no per-entity invalidator map (windows are
+  asked directly) and the pending-notify set drains on flush; added the upstream test (`AssetNotifyTests`).

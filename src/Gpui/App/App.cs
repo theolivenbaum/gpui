@@ -264,6 +264,9 @@ public sealed partial class App : AppContextBase
         }
     }
 
+    /// <summary>Whether the app holds notification state for <paramref name="entityId"/> (tests: upstream #799).</summary>
+    internal bool HasNotificationEntry(EntityId entityId) => _pendingNotifications.Contains(entityId);
+
     /// <summary>Re-renders <paramref name="view"/> in the windows showing it, without notifying its observers.</summary>
     internal void InvalidateView(EntityId view)
     {
