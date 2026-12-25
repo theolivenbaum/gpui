@@ -261,6 +261,11 @@ public static partial class StyledExtensions
     public static T LetterSpacing<T>(this T s, Pixels spacing) where T : IStyled { s.Style.TextMut.LetterSpacing = spacing; return s; }
     /// <summary>Port-only: how line heights become pixels (<see cref="Gpui.LineHeightRounding"/>), inherited like other text styles.</summary>
     public static T LineHeightRounding<T>(this T s, LineHeightRounding rounding) where T : IStyled { s.Style.TextMut.LineHeightRounding = rounding; return s; }
+    /// <summary>
+    /// Port-only: what wrapping text does with a word wider than the line (CSS <c>overflow-wrap</c>;
+    /// <see cref="Gpui.OverflowWrap.Normal"/> lets it overflow), inherited like other text styles.
+    /// </summary>
+    public static T OverflowWrap<T>(this T s, OverflowWrap wrap) where T : IStyled { s.Style.TextMut.OverflowWrap = wrap; return s; }
     /// <summary>Port-only: how text widths and glyph origins round (<see cref="Gpui.TextWidthRounding"/>), inherited like other text styles.</summary>
     public static T TextWidthRounding<T>(this T s, TextWidthRounding rounding) where T : IStyled { s.Style.TextMut.WidthRounding = rounding; return s; }
     /// <summary>Port-only: CSS-like fractional text widths and glyph positions for this subtree (<see cref="Gpui.TextWidthRounding.Fractional"/>).</summary>

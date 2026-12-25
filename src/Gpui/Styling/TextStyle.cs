@@ -48,6 +48,22 @@ public enum TextWidthRounding : byte
     Fractional,
 }
 
+/// <summary>
+/// Port-only: what wrapping text does with a word (the text between two UAX #14 break opportunities) wider than the
+/// line, as CSS <c>overflow-wrap</c>.
+/// </summary>
+public enum OverflowWrap : byte
+{
+    /// <summary>
+    /// GPUI's behavior (CSS <c>anywhere</c>, and <c>break-word</c>, which differs only in min-content sizes, which
+    /// GPUI's text doesn't report): the word breaks between clusters at the last one that fits.
+    /// </summary>
+    Anywhere,
+
+    /// <summary>CSS's default: the word stays whole and overflows the line; the next break opportunity wraps.</summary>
+    Normal,
+}
+
 /// <summary>The fully resolved text style of an element.</summary>
 public sealed record TextStyle
 {
@@ -79,6 +95,8 @@ public sealed record TextStyle
     public UnderlineStyle? Underline { get; init; }
     public StrikethroughStyle? Strikethrough { get; init; }
     public WhiteSpace WhiteSpace { get; init; } = WhiteSpace.Normal;
+    /// <summary>Port-only: whether a word wider than the line breaks (GPUI, the default) or overflows (CSS's default).</summary>
+    public OverflowWrap OverflowWrap { get; init; } = OverflowWrap.Anywhere;
     public TextOverflow? TextOverflow { get; init; }
     public TextAlign TextAlign { get; init; } = TextAlign.Left;
     public int? LineClamp { get; init; }
@@ -120,6 +138,7 @@ public sealed record TextStyle
             Underline = refinement.Underline ?? Underline,
             Strikethrough = refinement.Strikethrough ?? Strikethrough,
             WhiteSpace = refinement.WhiteSpace ?? WhiteSpace,
+            OverflowWrap = refinement.OverflowWrap ?? OverflowWrap,
             TextOverflow = refinement.TextOverflow ?? TextOverflow,
             TextAlign = refinement.TextAlign ?? TextAlign,
             LineClamp = refinement.LineClamp ?? LineClamp,
@@ -151,6 +170,8 @@ public sealed class TextStyleRefinement
     public UnderlineStyle? Underline;
     public StrikethroughStyle? Strikethrough;
     public WhiteSpace? WhiteSpace;
+    /// <summary>Port-only: see <see cref="TextStyle.OverflowWrap"/>.</summary>
+    public OverflowWrap? OverflowWrap;
     public TextOverflow? TextOverflow;
     public TextAlign? TextAlign;
     public int? LineClamp;
@@ -158,7 +179,7 @@ public sealed class TextStyleRefinement
     public bool IsEmpty =>
         Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontSize is null
         && LineHeight is null && LineHeightRounding is null && WidthRounding is null && FontWeight is null && FontStyle is null && LetterSpacing is null && TextShadows is null && TextFill is null && BackgroundColor is null && Underline is null
-        && Strikethrough is null && WhiteSpace is null && TextOverflow is null && TextAlign is null && LineClamp is null;
+        && Strikethrough is null && WhiteSpace is null && OverflowWrap is null && TextOverflow is null && TextAlign is null && LineClamp is null;
 
     /// <summary>Applies <paramref name="other"/>'s set fields on top of this one.</summary>
     public void Refine(TextStyleRefinement other)
@@ -180,6 +201,7 @@ public sealed class TextStyleRefinement
         Underline = other.Underline ?? Underline;
         Strikethrough = other.Strikethrough ?? Strikethrough;
         WhiteSpace = other.WhiteSpace ?? WhiteSpace;
+        OverflowWrap = other.OverflowWrap ?? OverflowWrap;
         TextOverflow = other.TextOverflow ?? TextOverflow;
         TextAlign = other.TextAlign ?? TextAlign;
         LineClamp = other.LineClamp ?? LineClamp;

@@ -297,6 +297,11 @@ default output stays Rust GPUI's.
   other through the ratio, at least its content size there (CSS's automatic minimum), clamped by min/max, then lays out
   with both known (`LayoutTree.ComputeWithTransferredAspectRatio`; up to two extra sizing passes for such boxes only).
   Taffy's fixtures are unchanged (`LayoutTreeTests.*AspectRatio*`, `AspectRatioTransferTests`).
+- ✅ `overflow-wrap: normal`: Rust GPUI breaks a word wider than the line at the last cluster that fits
+  (`Break::Emergency` in `wrap_plan`, i.e. CSS `anywhere`/`break-word`). Port-only `TextStyle.OverflowWrap =
+  OverflowWrap.Normal` (`.OverflowWrap(OverflowWrap.Normal)`; `TextSystem.ShapeText(..., overflowWrap)`, part of the
+  shaped-text cache key) lets it overflow and wraps at the next break opportunity, as CSS's default. Break
+  opportunities inside the word (hyphens, ideographs) are still taken (`LineBreakingTests`).
 - ⬜ Mask images (CSS `mask-image`, e.g. a gradient fading a scroll area's edge): not done. The scene has no
   offscreen layers to composite a subtree through a mask, so it would have to be a per-primitive alpha factor carried
   with the content mask (e.g. feathered content-mask edges: `ContentMask` + 4 fade widths, one more vec4 in every GPU
@@ -734,6 +739,13 @@ default output stays Rust GPUI's.
   stream, so its wrapped right-to-left paragraphs read bottom to top (asserted upstream in
   `test_wrap_right_to_left_text`); the port deliberately follows UAX #9 §3.4 instead. This is the one intended
   difference behind most of text_scripts' share in `OriginalParityTests` (0.52 of 0.57%). Don't "fix" it to match.
+- ✅ Wrapping at UAX #14 line break opportunities, as Rust (`wrap_plan` takes ICU's `LineSegmenter` breaks that
+  start a cluster; the port wrapped at white space only): after hyphens (HY, BA: `-`, U+2010, soft hyphens), between
+  ideographs, never before closing punctuation or after a no-break space, none between a hyphen and a digit
+  (`5-10`, LB25). `ComputeWraps` walks `Gpui.Text.LineBreaks` (the `unicode-linebreak` pair table, moved from
+  `Gpui.Text` to core, which `Gpui.Text` now sees through `InternalsVisibleTo`) without allocating. Kept from the port:
+  white space (not no-break spaces) hangs past the edge instead of starting rows; logical-order wrapping. Soft hyphens
+  stay invisible when broken, as in Rust (`LineBreakingTests`, Rust's `test_wrap_line_break_opportunities` cases).
 - ✅ Font fallback as in Rust's text systems: a font's `Fallbacks` families are tried in order before the
   collection-wide fallback (they were ignored), and fallback faces don't change the line's ascent/descent.
   The chain is remembered per primary face (the last chain requested for a face wins). Tests: `TextRenderingTests`.

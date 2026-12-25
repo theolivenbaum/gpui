@@ -465,7 +465,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
 
     internal readonly record struct LineKey(string Text, Pixels FontSize, ulong RunsHash);
 
-    internal readonly record struct TextKey(string Text, Pixels FontSize, int RunsHash, Pixels? WrapWidth, int? LineClamp);
+    internal readonly record struct TextKey(string Text, Pixels FontSize, int RunsHash, Pixels? WrapWidth, int? LineClamp, OverflowWrap OverflowWrap);
 
     private static int HashTextRuns(ReadOnlySpan<TextRun> runs)
     {
@@ -479,13 +479,15 @@ public sealed class TextSystem(IPlatformTextSystem platform)
 
     /// <summary>
     /// Shapes <paramref name="text"/> into lines split at newlines and, when
-    /// <paramref name="wrapWidth"/> is set, wrapped at word boundaries.
+    /// <paramref name="wrapWidth"/> is set, wrapped at UAX #14 line break opportunities (see <see cref="ComputeWraps"/>).
+    /// Port-only <paramref name="overflowWrap"/>: whether a word wider than the line breaks (GPUI) or overflows (CSS's default).
     /// </summary>
-    public WrappedLine[] ShapeText(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp = null)
+    public WrappedLine[] ShapeText(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp = null,
+        OverflowWrap overflowWrap = OverflowWrap.Anywhere)
     {
         // Layout measures text at several widths per frame and every frame rebuilds its elements,
         // so shaped paragraphs are cached for this and the previous frame.
-        var key = new TextKey(text, fontSize, HashTextRuns(runs), wrapWidth, lineClamp);
+        var key = new TextKey(text, fontSize, HashTextRuns(runs), wrapWidth, lineClamp, overflowWrap);
         LayoutCache cache = Cache;
         if (cache.CurrentText.TryGetValue(key, out var hit) && runs.SequenceEqual(hit.Runs))
         {
@@ -497,7 +499,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             cache.CurrentTextKeys.Add(key);
             return hit.Lines;
         }
-        WrappedLine[] lines = ShapeTextUncached(text, fontSize, runs, wrapWidth, lineClamp);
+        WrappedLine[] lines = ShapeTextUncached(text, fontSize, runs, wrapWidth, lineClamp, overflowWrap);
         if (!cache.CurrentText.ContainsKey(key))
         {
             cache.CurrentTextKeys.Add(key);
@@ -506,7 +508,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         return lines;
     }
 
-    private WrappedLine[] ShapeTextUncached(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp)
+    private WrappedLine[] ShapeTextUncached(string text, Pixels fontSize, ReadOnlySpan<TextRun> runs, Pixels? wrapWidth, int? lineClamp, OverflowWrap overflowWrap)
     {
         var lines = new List<WrappedLine>();
         if (lineClamp == 0)
@@ -524,7 +526,7 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             string lineText = text[lineStart..lineEnd];
             SliceRuns(runs, lineStart, lineEnd, fontRuns, decorationRuns);
             LineLayout layout = LayoutLine(lineText, fontSize, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(fontRuns));
-            int[] wraps = wrapWidth is { } width ? ComputeWraps(lineText, layout, width) : [];
+            int[] wraps = wrapWidth is { } width ? ComputeWraps(lineText, layout, width, overflowWrap) : [];
             if (remaining is { } rows && wraps.Length >= rows)
             {
                 // Like Rust's `layout_wrapped_line` with a row limit: the last allowed row keeps the
@@ -590,12 +592,15 @@ public sealed class TextSystem(IPlatformTextSystem platform)
     }
 
     /// <summary>
-    /// Greedy word wrap in logical order: returns UTF-16 indices where new visual lines start.
-    /// Each cluster's width is the advance its glyphs have in the shaped line, so the result does
-    /// not depend on the visual order of mixed-direction text; the rows are re-ordered for display
-    /// by <see cref="WrappedLine.Rows"/>. Trailing whitespace may hang past the edge.
+    /// Greedy wrap in logical order: returns UTF-16 indices where new visual lines start. Like Rust's
+    /// <c>wrap_plan</c>/<c>wrap</c>, a row may end at a UAX #14 line break opportunity (<see cref="Gpui.Text.LineBreaks"/>:
+    /// after spaces and hyphens, between ideographs, never before closing punctuation) that starts a cluster, and a
+    /// word wider than the line breaks at the last cluster that fits, unless <paramref name="overflowWrap"/> is the
+    /// port-only <see cref="OverflowWrap.Normal"/>, which lets it overflow. Each cluster's width is the advance its
+    /// glyphs have in the shaped line, so the result does not depend on the visual order of mixed-direction text; the
+    /// rows are re-ordered for display by <see cref="WrappedLine.Rows"/>. Trailing whitespace may hang past the edge.
     /// </summary>
-    internal static int[] ComputeWraps(string text, LineLayout layout, Pixels width)
+    internal static int[] ComputeWraps(string text, LineLayout layout, Pixels width, OverflowWrap overflowWrap = OverflowWrap.Anywhere)
     {
         if (layout.Width <= width || text.Length == 0)
         {
@@ -638,6 +643,10 @@ public sealed class TextSystem(IPlatformTextSystem platform)
         }
 
         var wraps = new List<int>();
+        Gpui.Text.LineBreaks.Enumerator breaks = Gpui.Text.LineBreaks.Opportunities(text);
+        int nextBreak = breaks.MoveNext() ? breaks.Current : int.MaxValue;
+        // Whether a break opportunity (at a cluster start) lies between the previous non-space cluster and this one.
+        bool pendingBreak = false;
         int lineStart = 0;
         int lastBreak = -1;
         float lineWidth = 0;
@@ -648,25 +657,50 @@ public sealed class TextSystem(IPlatformTextSystem platform)
             {
                 continue;
             }
-            bool isSpace = char.IsWhiteSpace(text[i]);
-            if (i > lineStart && !isSpace && char.IsWhiteSpace(text[i - 1]))
+            while (nextBreak <= i)
+            {
+                // Rust ignores opportunities inside shaped clusters.
+                if (nextBreak == i && i > 0)
+                {
+                    pendingBreak = true;
+                }
+                nextBreak = breaks.MoveNext() ? breaks.Current : int.MaxValue;
+            }
+            // White space hangs, except no-break spaces, which glue words together.
+            bool isSpace = char.IsWhiteSpace(text[i]) && text[i] is not ('\u00A0' or '\u2007' or '\u202F');
+            if (isSpace)
+            {
+                lineWidth += advance;
+                continue;
+            }
+            if (pendingBreak && i > lineStart)
             {
                 lastBreak = i;
             }
-            if (!isSpace && i > lineStart && lineWidth + advance > width.Value)
+            pendingBreak = false;
+            if (i > lineStart && lineWidth + advance > width.Value)
             {
-                int wrap = lastBreak > lineStart ? lastBreak : i;
-                wraps.Add(wrap);
-                lineWidth = 0;
-                for (int k = wrap; k < i; k++)
-                {
-                    if (!float.IsNaN(advances[k]))
+                int wrap = lastBreak > lineStart ? lastBreak
+                    : overflowWrap switch
                     {
-                        lineWidth += advances[k];
+                        OverflowWrap.Anywhere => i,
+                        // Port-only: the word overflows; the next break opportunity wraps.
+                        OverflowWrap.Normal => -1,
+                    };
+                if (wrap >= 0)
+                {
+                    wraps.Add(wrap);
+                    lineWidth = 0;
+                    for (int k = wrap; k < i; k++)
+                    {
+                        if (!float.IsNaN(advances[k]))
+                        {
+                            lineWidth += advances[k];
+                        }
                     }
+                    lineStart = wrap;
+                    lastBreak = -1;
                 }
-                lineStart = wrap;
-                lastBreak = -1;
             }
             lineWidth += advance;
         }

@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Gpui.Tests" />
+    <!-- The UAX #14 line breaker (Gpui.Text.LineBreaks) wraps text here and splits words for shaping there. -->
+    <InternalsVisibleTo Include="Gpui.Text" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Gpui.Util/Gpui.Util.csproj" />

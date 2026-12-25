@@ -5,7 +5,8 @@ namespace Gpui.Text;
 /// <summary>
 /// UAX #14 line break opportunities, as the <c>unicode-linebreak</c> crate finds them: the default
 /// algorithm as a pair table, with complex-context (SA) characters treated as alphabetic. This is the
-/// breaker cosmic-text, GPUI's Linux text system, splits text into separately shaped words with.
+/// breaker cosmic-text, GPUI's Linux text system, splits text into separately shaped words with. Also where
+/// <see cref="TextSystem.ComputeWraps"/> may wrap (Rust wraps at ICU's UAX #14 segmenter's breaks).
 /// </summary>
 internal static partial class LineBreaks
 {
