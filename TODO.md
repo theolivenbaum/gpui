@@ -61,10 +61,10 @@ Last updated: 2026-12-19 (Linux container session).
    `bestMatchFromAppearancesWithNames:`); `ClipboardKind.Find` uses `NSPasteboardNameFind`. Appearance-change
    notifications are still not wired. Still to port (no `NSTextInputClient`): 5aede63, return an autoreleased
    `NSAttributedString` from `attributedSubstringForProposedRange:actualRange:`.
-
 7. Test pasteboards (upstream 9c2b72f, written blind): `MacPlatform.TestPasteboardName` swaps the general pasteboard
    for a named one, `UniqueTestPasteboardName()` makes UUID names; check `pasteboardWithName:` with such a name round-trips
    text, and that no test uses `pasteboardWithUniqueName` (its names collide across processes).
+
 ## Rust crate → C# project map
 
 | Rust crate (`.references/gpui/crates`) | C# project | Status |
