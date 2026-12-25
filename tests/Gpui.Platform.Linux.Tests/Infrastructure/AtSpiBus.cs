@@ -106,6 +106,16 @@ public sealed class AtSpiBus : IDisposable
         try
         {
             using DBusConnection bus = DBusConnection.ConnectAsync(address).GetAwaiter().GetResult();
+            // Ask the bus to activate the registry instead of waiting for something else to: on some systems
+            // (no session manager, no desktop asking for accessibility) nothing else starts it.
+            try
+            {
+                bus.CallAsync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "StartServiceByName", "su", "org.a11y.atspi.Registry", 0u).GetAwaiter().GetResult();
+            }
+            catch (DBusException)
+            {
+                // Not activatable here: fall through and wait, as before.
+            }
             DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
             while (true)
             {
