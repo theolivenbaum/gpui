@@ -69,6 +69,25 @@ public class KeymapTests
         }
     }
 
+    // Upstream f7f7955 (#981): keystroke.rs `parses_dash_as_a_key` and `rejects_a_dash_after_the_key`.
+    [Theory]
+    [InlineData("-", Modifiers.None)]
+    [InlineData("ctrl--", Modifiers.Control)]
+    [InlineData("ctrl-shift--", Modifiers.Control | Modifiers.Shift)]
+    public void ParsesDashAsAKey(string source, Modifiers modifiers)
+    {
+        Keystroke keystroke = Keystroke.Parse(source);
+        Assert.Equal("-", keystroke.Key);
+        Assert.Equal(modifiers, keystroke.Modifiers);
+    }
+
+    [Theory]
+    [InlineData("a-")]
+    [InlineData("ctrl-k-")]
+    [InlineData("ctrl-k--")]
+    [InlineData("enter-")]
+    public void RejectsADashAfterTheKey(string source) => Assert.False(Keystroke.TryParse(source, out _));
+
     [Fact]
     public void ParsesPredicates()
     {

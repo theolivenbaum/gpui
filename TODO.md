@@ -1483,3 +1483,5 @@ default output stays Rust GPUI's.
 - ✅ a7f939a (#980) `KeyBindingContextPredicate.ToString()` now formats keymap syntax like Rust's `Display` (it was
   the record default), with parentheses around `>` inside `&&`/`||` and around a nested `>` child
   (`PredicatesFormatAsTextThatParsesBack`, Rust's `test_context_display` cases).
+- ✅ f7f7955 (#981) already effectively in the port: `Keystroke.TryParse` fails when a non-final component isn't a
+  modifier, so `ctrl-k-` never became `ctrl--`; added the upstream tests (`ParsesDashAsAKey`, `RejectsADashAfterTheKey`).
