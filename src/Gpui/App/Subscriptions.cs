@@ -66,16 +66,19 @@ internal sealed class SubscriberSet<TKey, TCallback> where TKey : notnull
                 }
             });
         }
+        // Weak, so a live subscription (e.g. a test's Observation stream) doesn't keep the registry, and with it the
+        // app's callbacks, alive (Rust's weak keyed-subscriber handle).
+        var registry = new WeakReference<SubscriberSet<TKey, TCallback>>(this);
         return new Subscription(() =>
         {
             entry.Active = false;
             entry.Pending = false;
-            if (_byKey.TryGetValue(key, out List<Entry>? entries))
+            if (registry.TryGetTarget(out SubscriberSet<TKey, TCallback>? set) && set._byKey.TryGetValue(key, out List<Entry>? entries))
             {
                 entries.Remove(entry);
                 if (entries.Count == 0)
                 {
-                    _byKey.Remove(key);
+                    set._byKey.Remove(key);
                 }
             }
         });
@@ -84,6 +87,9 @@ internal sealed class SubscriberSet<TKey, TCallback> where TKey : notnull
     public void RemoveKey(TKey key) => _byKey.Remove(key);
 
     public bool HasKey(TKey key) => _byKey.ContainsKey(key);
+
+    /// <summary>How many callbacks are registered for <paramref name="key"/>, active or pending (for tests).</summary>
+    public int Count(TKey key) => _byKey.TryGetValue(key, out List<Entry>? list) ? list.Count : 0;
 
     /// <summary>Invokes callbacks for <paramref name="key"/>; removes those returning false.</summary>
     public void Retain(TKey key, Func<TCallback, bool> invoke)

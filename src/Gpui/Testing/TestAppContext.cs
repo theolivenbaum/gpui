@@ -69,6 +69,74 @@ public sealed class TestAppContext : AppContextBase
     /// <summary>Reads an entity, e.g. to assert on it (Rust's <c>read_entity</c> returning <c>()</c>).</summary>
     public void ReadEntity<T>(Entity<T> entity, Action<T, App> read) where T : class => read(entity.Read(this), App);
 
+    /// <summary>
+    /// A stream with an item each time <paramref name="entity"/> calls <c>cx.Notify()</c> (Rust's <c>notifications</c>).
+    /// It drains and ends when the entity is released or the app quits. Disposing it unsubscribes.
+    /// </summary>
+    public Observation<ValueTuple> Notifications<T>(Entity<T> entity) where T : class
+    {
+        var observation = new Observation<ValueTuple>();
+        WatchLifetime(entity.EntityId, observation);
+        observation.Own(App.ObserveCore(entity.EntityId, _ =>
+        {
+            observation.Push(default);
+            return true;
+        }));
+        return observation;
+    }
+
+    /// <summary>
+    /// A stream of the <typeparamref name="TEvent"/>s <paramref name="entity"/> emits (Rust's <c>events</c>). It drains
+    /// and ends when the entity is released or the app quits. Disposing it unsubscribes. Subscribing doesn't access the
+    /// emitter.
+    /// </summary>
+    public Observation<TEvent> Events<T, TEvent>(Entity<T> entity) where T : class, IEventEmitter<TEvent>
+    {
+        var observation = new Observation<TEvent>();
+        WatchLifetime(entity.EntityId, observation);
+        observation.Own(App.SubscribeCore(entity.EntityId, typeof(TEvent), (evt, _) =>
+        {
+            observation.Push((TEvent)evt);
+            return true;
+        }));
+        return observation;
+    }
+
+    private void WatchLifetime<TItem>(EntityId entity, Observation<TItem> observation)
+    {
+        observation.Own(App.ObserveReleaseCore(entity, (_, _) => observation.Complete()));
+        App.OnQuit(_ => observation.Complete());
+    }
+
+    /// <summary>
+    /// Waits until <paramref name="predicate"/> holds for <paramref name="entity"/>, checking it now and after each
+    /// notification (Rust's <c>condition</c>). Fails if the entity is released, or after 3 s of virtual time.
+    /// Cancelling the wait removes its observer.
+    /// </summary>
+    public Task Condition<T>(Entity<T> entity, Func<T, Context<T>, bool> predicate, CancellationToken cancellation = default)
+        where T : class =>
+        // Polled on the foreground executor, like the Rust future, so its awaits resume there in dispatcher order.
+        ForegroundExecutor.Spawn(async () =>
+        {
+            using Observation<ValueTuple> notifications = Notifications(entity);
+            Task timeout = Executor.Timer(TimeSpan.FromSeconds(3)).AsTask();
+            while (!entity.Update(this, predicate))
+            {
+                Task<bool> next = notifications.WaitToReadAsync(cancellation);
+                if (await Task.WhenAny(next, timeout) == timeout)
+                {
+                    throw new TimeoutException("condition timed out");
+                }
+                if (!await next)
+                {
+                    throw new InvalidOperationException("entity dropped");
+                }
+                while (notifications.TryRead(out _))
+                {
+                }
+            }
+        });
+
     public void RunUntilParked() => Dispatcher.RunUntilParked();
 
     public void AdvanceClock(TimeSpan duration) => Dispatcher.AdvanceClock(duration);

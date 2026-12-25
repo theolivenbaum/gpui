@@ -227,7 +227,8 @@ public sealed partial class App : AppContextBase
             _eventListeners.RemoveKey(slot.Id);
             if (_releaseListeners.Remove(slot.Id, out List<Action<object, App>>? listeners) && slot.State is { } state)
             {
-                foreach (Action<object, App> listener in listeners)
+                // A snapshot: a listener may unsubscribe others (an Observation completing drops its subscriptions).
+                foreach (Action<object, App> listener in listeners.ToArray())
                 {
                     listener(state, this);
                 }
@@ -380,6 +381,10 @@ public sealed partial class App : AppContextBase
     internal Subscription SubscribeCore(EntityId emitter, Type eventType, Func<object, App, bool> handler) =>
         _eventListeners.Insert(emitter, (eventType, handler), DeferCore);
 
+    /// <summary>How many observers, event listeners and release listeners <paramref name="entity"/> has (for tests).</summary>
+    internal (int Observers, int EventListeners, int ReleaseListeners) ListenerCounts(EntityId entity) =>
+        (_observers.Count(entity), _eventListeners.Count(entity), _releaseListeners.TryGetValue(entity, out List<Action<object, App>>? list) ? list.Count : 0);
+
     internal Subscription ObserveReleaseCore(EntityId entity, Action<object, App> callback)
     {
         if (!_releaseListeners.TryGetValue(entity, out List<Action<object, App>>? list))
@@ -388,7 +393,15 @@ public sealed partial class App : AppContextBase
             _releaseListeners.Add(entity, list);
         }
         list.Add(callback);
-        return new Subscription(() => list.Remove(callback));
+        var app = new WeakReference<App>(this);
+        return new Subscription(() =>
+        {
+            list.Remove(callback);
+            if (list.Count == 0 && app.TryGetTarget(out App? target) && target._releaseListeners.TryGetValue(entity, out List<Action<object, App>>? current) && current == list)
+            {
+                target._releaseListeners.Remove(entity);
+            }
+        });
     }
 
     // ---- Globals ---------------------------------------------------------------------------

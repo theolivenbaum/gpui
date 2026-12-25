@@ -1467,3 +1467,11 @@ default output stays Rust GPUI's.
 ## Upstream sync (edf25d5 → 9b5c8f9)
 
 - 🟡 Porting the 72 upstream commits; per-commit status is recorded here as each lands.
+
+### App lifecycle, test infrastructure and scheduler
+
+- ✅ acc8063 (#888) test observation streams unsubscribe when dropped: `TestAppContext.Notifications`/`Events`
+  return `Observation<T>` (`Gpui.Testing`; `IAsyncEnumerable<T>` + `TryRead`/`WaitToReadAsync`/`IsTerminated`,
+  `Dispose` unsubscribes, buffered items stay readable after entity release or app quit), `Condition` (3 s virtual
+  timeout, cancellable through its token, removes its observer); subscriptions hold their registry weakly; a release
+  listener can now unsubscribe other listeners of the same entity.
