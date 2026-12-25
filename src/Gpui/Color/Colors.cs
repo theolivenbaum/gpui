@@ -251,6 +251,8 @@ public enum BackgroundTag : uint
     Checkerboard = 3,
     /// <summary>Port-only: a CSS radial gradient (<see cref="Background.RadialGradient"/>).</summary>
     RadialGradient = 4,
+    /// <summary>Port-only: a CSS conic gradient (<see cref="Background.ConicGradient"/>).</summary>
+    ConicGradient = 5,
 }
 
 /// <summary>Port-only: the ending shape of a radial gradient (CSS <c>circle</c> / <c>ellipse</c>).</summary>
@@ -659,6 +661,43 @@ public struct Background : IEquatable<Background>
     public static Background RepeatingLinearGradient(float angle, ReadOnlySpan<LinearColorStop> stops, GradientStopUnits units = GradientStopUnits.Fraction) =>
         StopTableLinear(angle, stops, repeating: true, units);
 
+    /// <summary>
+    /// Port-only: a CSS conic gradient: colors swept clockwise around (<paramref name="centerX"/>, <paramref name="centerY"/>)
+    /// (fractions of the painted bounds, CSS <c>at</c>), starting at <paramref name="fromDegrees"/> (0 = up, CSS <c>from</c>);
+    /// stop positions are fractions of a full turn (an angle stop is degrees / 360; NaN: auto), hard stops at equal positions.
+    /// </summary>
+    public static Background ConicGradient(float fromDegrees, ReadOnlySpan<LinearColorStop> stops, float centerX = 0.5f, float centerY = 0.5f) =>
+        Conic(fromDegrees, stops, centerX, centerY, repeating: false);
+
+    /// <summary>Port-only: CSS <c>repeating-conic-gradient()</c>: the stops repeat every (last - first) turn fraction.</summary>
+    public static Background RepeatingConicGradient(float fromDegrees, ReadOnlySpan<LinearColorStop> stops, float centerX = 0.5f, float centerY = 0.5f) =>
+        Conic(fromDegrees, stops, centerX, centerY, repeating: true);
+
+    private static Background Conic(float fromDegrees, ReadOnlySpan<LinearColorStop> stops, float centerX, float centerY, bool repeating)
+    {
+        LinearColorStop[] normalized = GradientStops.Normalize(stops);
+        var background = new Background
+        {
+            Tag = BackgroundTag.ConicGradient,
+            GradientAngleOrPatternHeight = fromDegrees,
+            _gradient = new GradientStops(normalized, RadialGradientShape.Ellipse, RadialGradientExtent.FarthestCorner, centerX, centerY, repeating),
+        };
+        background.Colors[0] = normalized[0];
+        background.Colors[1] = normalized[^1];
+        return background;
+    }
+
+    /// <summary>
+    /// Port-only: a point's progress (0-1) around a conic gradient centered at (<paramref name="cx"/>, <paramref name="cy"/>),
+    /// clockwise from <paramref name="fromDegrees"/> with 0 up. The shaders compute the same.
+    /// </summary>
+    public static float ConicProgress(float x, float y, float cx, float cy, float fromDegrees)
+    {
+        float degrees = MathF.Atan2(x - cx, cy - y) * (180f / MathF.PI);
+        float t = (degrees - fromDegrees) / 360f;
+        return t - MathF.Floor(t);
+    }
+
     /// <summary>Port-only: CSS <c>repeating-radial-gradient()</c> (see <see cref="RadialGradient"/>).</summary>
     public static Background RepeatingRadialGradient(RadialGradientShape shape, RadialGradientExtent extent, ReadOnlySpan<LinearColorStop> stops,
         float centerX = 0.5f, float centerY = 0.5f, GradientStopUnits units = GradientStopUnits.Fraction)
@@ -806,7 +845,7 @@ public struct Background : IEquatable<Background>
         BackgroundTag.LinearGradient => GradientIsTransparent(),
         BackgroundTag.PatternSlash => SolidColor.IsTransparent,
         BackgroundTag.Checkerboard => SolidColor.IsTransparent,
-        BackgroundTag.RadialGradient => GradientIsTransparent(),
+        BackgroundTag.RadialGradient or BackgroundTag.ConicGradient => GradientIsTransparent(),
     };
 
     public readonly bool Equals(Background other) =>
@@ -835,5 +874,6 @@ public struct Background : IEquatable<Background>
         BackgroundTag.PatternSlash => $"PatternSlash({SolidColor}, {GradientAngleOrPatternHeight})",
         BackgroundTag.Checkerboard => $"Checkerboard({SolidColor}, {GradientAngleOrPatternHeight})",
         BackgroundTag.RadialGradient => $"RadialGradient({_gradient?.Shape}, {_gradient?.Extent}, {_gradient?.Stops.Length} stops)",
+        BackgroundTag.ConicGradient => $"ConicGradient(from {GradientAngleOrPatternHeight}, {_gradient?.Stops.Length} stops)",
     };
 }

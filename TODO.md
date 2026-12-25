@@ -205,7 +205,7 @@ default output stays Rust GPUI's.
   and keep GPUI's dithering and Oklab option; GPUI's two-stop gradient is untouched (`Background.Gradient` null).
   `Opacity` fades a stop table without allocating (`GradientOpacity`). Software renders from pooled stop colors;
   Vulkan adds storage binding 8 (`gradient_stops`, two vec4 per stop) and `extra.yz` on quads and paths
-  (`GradientStopTests`, Vulkan `StopTableGradients`). Not done: conic gradients, explicit radial sizes.
+  (`GradientStopTests`, Vulkan `StopTableGradients`). Not done: explicit radial sizes (conic gradients: below).
 - ✅ Letter-spacing: `TextStyle.LetterSpacing` (`.LetterSpacing(Px(n))`), carried by `TextRun.LetterSpacing` and
   `FontRun.LetterSpacing` (runs with different spacing don't merge; part of the line cache key). `TextSystem.LayoutLine`
   adds it after every cluster, the last included (Chromium), so widths, wrapping, `XForIndex` and `ClosestIndexForX`
@@ -397,6 +397,15 @@ default output stays Rust GPUI's.
   doesn't see content beyond it), a backdrop inside a rotated element covers its bounding box without corners, no `url()`
   (SVG) filters, effect layers allocate offscreen memory (software: one full-size scratch; Vulkan: 4 viewport-size images and the
   results image) (`FilterTests`, Vulkan `FilteredEffectLayers`, `BackdropFilters`).
+- ✅ Conic gradients: `Background.ConicGradient(fromDegrees, stops, centerX = 0.5f, centerY = 0.5f)` and
+  `Background.RepeatingConicGradient(...)` (new `BackgroundTag.ConicGradient`): CSS `conic-gradient(from <angle> at <x> <y>, ...)`
+  with 0° up and clockwise sweep; stop positions are fractions of a turn (an angle stop is degrees / 360, NaN = auto, equal
+  positions make hard stops), the stop table interpolates and repeats like the other CSS gradients and takes `WithTile`
+  (`repeating-conic-gradient(#333 0 25%, #eee 0 50%) 0 0 / 20px 20px` is `RepeatingConicGradient(0, stops).WithTile(new
+  GradientTile(Px(20), Px(20)))`). `Background.ConicProgress` is the shared math (software `Shaders.BackgroundColor`, Vulkan
+  `background_color` with the center and angle in the quad's background params); quads and paths. Chromium parity
+  (`Chromium/conic-gradients.html`: wheel, from/at, pie with hard stops, angle stops, tiled checkerboard, repeating sweep):
+  0.22% of pixels beyond ±24, mean 0.35 levels (`GradientStopTests.ConicProgressSweepsClockwiseFromUp`, Vulkan `ConicGradients`).
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA

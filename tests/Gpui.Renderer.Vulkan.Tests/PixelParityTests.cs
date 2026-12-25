@@ -367,6 +367,20 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
 
     private static Background RedToBlue => Background.LinearGradient(90, [new LinearColorStop(Rgb(0xee3333), 0), new LinearColorStop(Rgb(0xffcc33), 0.5f), new LinearColorStop(Rgb(0x3366cc), 1)]);
 
+    // Port-only: conic gradients (from/at, hard stops, repeating, tiled, on a path).
+    [Fact]
+    public void ConicGradients() => _compare.AssertMatches(nameof(ConicGradients), 220, 140, (s, _) =>
+    {
+        ContentMask<ScaledPixels> all = Mask(220, 140);
+        LinearColorStop S(uint rgb, float p = float.NaN) => new(Rgb(rgb), p);
+        s.Insert(new Quad { Bounds = Rect(4, 4, 100, 60), ContentMask = all, Background = Background.ConicGradient(30, [S(0xee3333), S(0xffcc33), S(0x3366cc), S(0xee3333)], 0.3f, 0.6f) });
+        s.Insert(new Quad { Bounds = Rect(110, 4, 60, 60), ContentMask = all, CornerRadii = Corners<ScaledPixels>.All(new(30)),
+            Background = Background.ConicGradient(0, [S(0xee3333, 0), S(0xee3333, 0.3f), S(0x22aa88, 0.3f), S(0x22aa88, 0.7f), S(0x3366cc, 0.7f)]) });
+        s.Insert(new Quad { Bounds = Rect(4, 70, 100, 66), ContentMask = all, Background = Background.RepeatingConicGradient(0,
+            [S(0x333333, 0), S(0x333333, 0.25f), S(0xeeeeee, 0.25f), S(0xeeeeee, 0.5f)]).WithTile(new GradientTile(Px(16), Px(16))).AtDeviceScale(1) });
+        s.Insert(new Quad { Bounds = Rect(110, 70, 106, 66), ContentMask = all, Background = Background.RepeatingConicGradient(-20, [S(0xaa33cc, 0), S(0xffcc33, 0.05f), S(0xaa33cc, 0.1f)]) });
+    });
+
     // Port-only: effect layers (CSS filter) with every filter function, nested layers and a layer clipped by its mask.
     [Fact]
     public void FilteredEffectLayers() => _compare.AssertMatches(nameof(FilteredEffectLayers), 260, 180, (s, atlas) =>

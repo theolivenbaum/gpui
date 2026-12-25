@@ -1,0 +1,14 @@
+<!-- size: 430x200 scale: 1 -->
+<!-- Port-only conic gradients (ChromiumParityTests.ConicGradients): rainbow wheel, from/at, hard-stop pie, angle stops,
+     a repeating conic checkerboard tiled by background-size, and a repeating sweep. -->
+<html><head><style>
+body { margin: 0; background: #fff; }
+div { position: absolute; }
+</style></head><body>
+<div style="left:10px;top:10px;width:120px;height:80px;background:conic-gradient(#e33, #fc3, #2a8, #36c, #a3c, #e33)"></div>
+<div style="left:150px;top:10px;width:120px;height:80px;background:conic-gradient(from 45deg at 30% 70%, #36c, #fc3 40%, #e33)"></div>
+<div style="left:290px;top:10px;width:80px;height:80px;border-radius:50%;background:conic-gradient(#e33 0 30%, #fc3 30% 55%, #2a8 55% 80%, #36c 80%)"></div>
+<div style="left:10px;top:105px;width:120px;height:85px;background:conic-gradient(from -90deg, #222 90deg, #ddd 90deg 180deg, #36c 180deg)"></div>
+<div style="left:150px;top:105px;width:120px;height:85px;background:repeating-conic-gradient(#333 0 25%, #eee 0 50%) 0 0 / 20px 20px"></div>
+<div style="left:290px;top:105px;width:130px;height:85px;background:repeating-conic-gradient(from 10deg at 60% 40%, #e33 0deg, #fc3 15deg, #e33 30deg)"></div>
+</body></html>

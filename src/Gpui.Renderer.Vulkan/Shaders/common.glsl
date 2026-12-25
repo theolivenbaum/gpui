@@ -253,6 +253,7 @@ const uint BG_LINEAR_GRADIENT = 1u;
 const uint BG_PATTERN_SLASH = 2u;
 const uint BG_CHECKERBOARD = 3u;
 const uint BG_RADIAL_GRADIENT = 4u;
+const uint BG_CONIC_GRADIENT = 5u;
 
 float srgb_to_linear_c(float a) {
     return a < 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
@@ -340,7 +341,13 @@ vec4 background_color(vec4 color0, vec4 color1, vec4 params, uint tag, uint colo
         }
         float progress;
         float line_length;
-        if (tag == BG_RADIAL_GRADIENT) {
+        if (tag == BG_CONIC_GRADIENT) {
+            // Port-only (Background.ConicProgress): clockwise from params.z degrees, 0 up, around params.xy.
+            float degrees = atan(local.x - params.x, params.y - local.y) * (180.0 / PI);
+            float t = (degrees - params.z) / 360.0;
+            progress = t - floor(t);
+            line_length = 1.0;
+        } else if (tag == BG_RADIAL_GRADIENT) {
             progress = length((local - params.xy) / params.zw);
             line_length = params.z;
         } else {

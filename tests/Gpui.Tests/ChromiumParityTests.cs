@@ -154,6 +154,18 @@ public sealed class ChromiumParityTests(ITestOutputHelper output)
                 .Bg(Rgba(0xffffff26)).BackdropFilter(filter)));
     }
 
+    private static LinearColorStop Stop(uint rgb, float position = float.NaN) => new(Rgb(rgb), position);
+
+    private static IIntoElement ConicGradients() => Div().Size(Px(430)).Bg(Rgb(0xffffff)).Children(
+        Box(10, 10, 120, 80).Bg(Background.ConicGradient(0, [Stop(0xee3333), Stop(0xffcc33), Stop(0x22aa88), Stop(0x3366cc), Stop(0xaa33cc), Stop(0xee3333)])),
+        Box(150, 10, 120, 80).Bg(Background.ConicGradient(45, [Stop(0x3366cc), Stop(0xffcc33, 0.4f), Stop(0xee3333)], 0.3f, 0.7f)),
+        Box(290, 10, 80, 80).RoundedFull().Bg(Background.ConicGradient(0,
+            [Stop(0xee3333, 0), Stop(0xee3333, 0.3f), Stop(0xffcc33, 0.3f), Stop(0xffcc33, 0.55f), Stop(0x22aa88, 0.55f), Stop(0x22aa88, 0.8f), Stop(0x3366cc, 0.8f)])),
+        Box(10, 105, 120, 85).Bg(Background.ConicGradient(-90, [Stop(0x222222, 0.25f), Stop(0xdddddd, 0.25f), Stop(0xdddddd, 0.5f), Stop(0x3366cc, 0.5f)])),
+        Box(150, 105, 120, 85).Bg(Background.RepeatingConicGradient(0, [Stop(0x333333, 0), Stop(0x333333, 0.25f), Stop(0xeeeeee, 0.25f), Stop(0xeeeeee, 0.5f)])
+            .WithTile(new GradientTile(Px(20), Px(20)))),
+        Box(290, 105, 130, 85).Bg(Background.RepeatingConicGradient(10, [Stop(0xee3333, 0), Stop(0xffcc33, 15 / 360f), Stop(0xee3333, 30 / 360f)], 0.6f, 0.4f)));
+
     public static TheoryData<string> Cases => [.. s_cases.Keys];
 
     private static readonly Dictionary<string, (Func<IIntoElement> Build, int Tolerance, double MaxShare)> s_cases = new()
@@ -162,6 +174,7 @@ public sealed class ChromiumParityTests(ITestOutputHelper output)
         // `space` with sub-pixel gaps (the bottom left box) places its tiles differently from Chromium: ~3% of the page.
         ["border-image"] = (BorderImages, 24, 0.045),
         ["filters"] = (Filters, 24, 0.01),
+        ["conic-gradients"] = (ConicGradients, 24, 0.01),
         ["backdrop-filters"] = (BackdropFilters, 24, 0.01),
     };
 

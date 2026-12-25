@@ -131,4 +131,19 @@ public sealed class GradientStopTests
         Assert.Equal(3, quad.Background.Gradient!.Stops.Length);
         Assert.Equal(0.5f, quad.Background.GradientOpacity);
     }
+
+    [Fact]
+    public void ConicProgressSweepsClockwiseFromUp()
+    {
+        Assert.Equal(0f, Background.ConicProgress(50, 0, 50, 50, 0), 4);
+        Assert.Equal(0.25f, Background.ConicProgress(100, 50, 50, 50, 0), 4);
+        Assert.Equal(0.5f, Background.ConicProgress(50, 100, 50, 50, 0), 4);
+        Assert.Equal(0.75f, Background.ConicProgress(0, 50, 50, 50, 0), 4);
+        // `from 90deg` starts at the right.
+        Assert.Equal(0f, Background.ConicProgress(100, 50, 50, 50, 90), 4);
+        Assert.Equal(0.75f, Background.ConicProgress(50, 0, 50, 50, 90), 4);
+        Background conic = Background.ConicGradient(0, [new LinearColorStop(Rgb(0xff0000), float.NaN), new LinearColorStop(Rgb(0x0000ff), float.NaN)]);
+        Assert.Equal(BackgroundTag.ConicGradient, conic.Tag);
+        Assert.False(conic.IsTransparent);
+    }
 }

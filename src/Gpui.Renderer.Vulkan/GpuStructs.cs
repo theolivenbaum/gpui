@@ -156,6 +156,7 @@ internal static class GpuConvert
             case BackgroundTag.PatternSlash:
             case BackgroundTag.Checkerboard:
             case BackgroundTag.RadialGradient:
+            case BackgroundTag.ConicGradient:
                 return (Color(background.SolidColor), default);
         }
         return (Color(background.SolidColor), default);
@@ -180,6 +181,13 @@ internal static class GpuConvert
                 (float rx, float ry) = gradient.Radii(w, h, cx, cy);
                 return new(area.Origin.X.Value + cx, area.Origin.Y.Value + cy, rx, ry);
             }
+            case BackgroundTag.ConicGradient when background.Gradient is { } conic:
+            {
+                // Port-only: the center in device pixels and the start angle.
+                Bounds<ScaledPixels> area = conic.Tile is { } tile ? tile.Resolve(bounds, background.DeviceScale) : bounds;
+                return new(area.Origin.X.Value + (conic.CenterX * area.Size.Width.Value), area.Origin.Y.Value + (conic.CenterY * area.Size.Height.Value),
+                    background.GradientAngleOrPatternHeight, 0);
+            }
             case BackgroundTag.PatternSlash:
             {
                 float encoded = background.GradientAngleOrPatternHeight;
@@ -195,6 +203,7 @@ internal static class GpuConvert
             case BackgroundTag.LinearGradient:
             case BackgroundTag.Checkerboard:
             case BackgroundTag.RadialGradient:
+            case BackgroundTag.ConicGradient:
                 return new(background.GradientAngleOrPatternHeight, background.Colors[0].Percentage, background.Colors[1].Percentage, 0);
         }
         return new(background.GradientAngleOrPatternHeight, background.Colors[0].Percentage, background.Colors[1].Percentage, 0);

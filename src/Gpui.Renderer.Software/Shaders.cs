@@ -155,7 +155,13 @@ internal static class Shaders
                 colors[i] = background.ColorSpace == ColorSpace.Oklab ? LinearToOklab(SrgbToLinear(c)) : c;
             }
             Vector4 radial = default;
-            if (background.Tag == BackgroundTag.RadialGradient)
+            if (background.Tag == BackgroundTag.ConicGradient)
+            {
+                // Port-only conic gradients: the center in device pixels.
+                Bounds<ScaledPixels> area = gradient.Tile is { } tile ? tile.Resolve(bounds, background.DeviceScale) : bounds;
+                radial = new Vector4(area.Origin.X.Value + (gradient.CenterX * area.Size.Width.Value), area.Origin.Y.Value + (gradient.CenterY * area.Size.Height.Value), 0, 0);
+            }
+            else if (background.Tag == BackgroundTag.RadialGradient)
             {
                 // A tiled gradient's geometry is its first tile's.
                 Bounds<ScaledPixels> area = gradient.Tile is { } tile ? tile.Resolve(bounds, background.DeviceScale) : bounds;
@@ -255,7 +261,12 @@ internal static class Shaders
                 return default;
             }
             var local = new Vector2(x, y);
-            if (background.Tag == BackgroundTag.RadialGradient)
+            if (background.Tag == BackgroundTag.ConicGradient)
+            {
+                progress = Background.ConicProgress(local.X, local.Y, prepared.Radial.X, prepared.Radial.Y, background.GradientAngleOrPatternHeight);
+                length = 1;
+            }
+            else if (background.Tag == BackgroundTag.RadialGradient)
             {
                 Vector4 r = prepared.Radial;
                 progress = ((local - new Vector2(r.X, r.Y)) / new Vector2(r.Z, r.W)).Length();
@@ -272,6 +283,7 @@ internal static class Shaders
         {
             case BackgroundTag.Solid:
             case BackgroundTag.RadialGradient:
+            case BackgroundTag.ConicGradient:
                 return color;
             case BackgroundTag.LinearGradient:
             {
