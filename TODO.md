@@ -1502,3 +1502,9 @@ default output stays Rust GPUI's.
   `Win32Clipboard.DibToBmp` with Rust's checked header/palette/size arithmetic. The conversion is unit-tested here (new
   `tests/Gpui.Platform.Windows.Tests`, runs on every OS); the clipboard read is unrun. PNG/GIF formats and image
   preferences are still Linux-only.
+- ➖ 9294268 keep the dock menu when recent items are off (#915): the Win32 backend has no jump list
+  (`ICustomDestinationList`); when it gets one, skip the "Recent Folders" category on `E_ACCESSDENIED` and still add the
+  tasks and commit.
+- ✅ 6a3233f quote recent folders in the jump list (#923): no jump list yet (above), but its argument quoting, Rust's
+  `encode_arguments`, is ported as `Win32CommandLine.EncodeArguments` and tested (Rust's cases, root-of-drive folders,
+  and a round trip through `CommandLineToArgvW`'s rules) for the jump list and `Restart` to use.
