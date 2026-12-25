@@ -26,6 +26,26 @@ public sealed class FreedesktopNotifications(IDispatcher dispatcher, string? ses
     /// <summary>The app name notifications carry: the one <see cref="App.SetAppIdentity"/> set, else the executable's name (as notify-rust does).</summary>
     public string? AppName { get; set; }
 
+    /// <summary>
+    /// The app identifier <see cref="App.SetAppIdentity"/> set (e.g. <c>dev.zed.Zed</c>), sent as the <c>desktop-entry</c>
+    /// hint so the notification daemon finds the app's <c>.desktop</c> file for its icon and grouping.
+    /// </summary>
+    public string? AppId { get; set; }
+
+    /// <summary>
+    /// The <c>hints</c> argument of <c>Notify</c> (Rust's <c>build_notification</c>): <c>desktop-entry</c> when there is
+    /// an app id. No <c>app_icon</c> is sent, so the daemon takes <c>Icon=</c> from the desktop entry.
+    /// </summary>
+    public static Dictionary<string, DBusVariant> BuildHints(string? appId)
+    {
+        var hints = new Dictionary<string, DBusVariant>();
+        if (!string.IsNullOrEmpty(appId))
+        {
+            hints["desktop-entry"] = DBusVariant.String(appId);
+        }
+        return hints;
+    }
+
     /// <summary>The transport id of button <paramref name="index"/>, distinct from any id the caller gives an action.</summary>
     public static string TransportId(int index) => "gpui-action-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -104,7 +124,7 @@ public sealed class FreedesktopNotifications(IDispatcher dispatcher, string? ses
             using IDisposable invoked = await bus.SubscribeAsync(new DBusSignalMatch(Path: ObjectPath, Interface: Interface, Member: "ActionInvoked"), Handle).ConfigureAwait(false);
             using IDisposable closed = await bus.SubscribeAsync(new DBusSignalMatch(Path: ObjectPath, Interface: Interface, Member: "NotificationClosed"), Handle).ConfigureAwait(false);
             DBusMessage reply = await bus.CallAsync(ServiceName, ObjectPath, Interface, "Notify", "susssasa{sv}i",
-                AppName ?? DefaultAppName(), 0u, "", notification.Title, notification.Body, actions, new Dictionary<string, DBusVariant>(), -1).ConfigureAwait(false);
+                string.IsNullOrEmpty(AppName) ? DefaultAppName() : AppName, 0u, "", notification.Title, notification.Body, actions, BuildHints(AppId), -1).ConfigureAwait(false);
             DBusMessage[] pending;
             lock (early)
             {

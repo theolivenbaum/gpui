@@ -447,6 +447,7 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
     public void SetAppIdentity(string identifier, string name)
     {
         _appIdentity = (identifier, name);
+        _notifications.AppId = identifier;
         _notifications.AppName = name;
         _connection?.SetAppIdentity(identifier, name);
     }

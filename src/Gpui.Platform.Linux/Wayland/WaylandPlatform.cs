@@ -751,7 +751,11 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         }
     }
 
-    public void SetAppIdentity(string identifier, string name) => Notifications.AppName = name;
+    public void SetAppIdentity(string identifier, string name)
+    {
+        Notifications.AppId = identifier;
+        Notifications.AppName = name;
+    }
 
     public void ShowSystemNotification(SystemNotification notification) => Notifications.Show(notification);
 

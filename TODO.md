@@ -1479,3 +1479,5 @@ default output stays Rust GPUI's.
   is part of the shortcut unless Alt is held); X11 and Wayland report no `KeyChar` for ctrl-alt. Window hover already
   came from the backend. `KeybindingKeystroke` display fields: n/a (the port has no `KeybindingKeystroke`).
   Left: `Window.DispatchTextInput` still checks the OS for which modifiers block typing.
+- ✅ 1c98be3 desktop-entry hint on notifications (#867): `SetAppIdentity`'s identifier is sent as the `desktop-entry` hint
+  (`FreedesktopNotifications.AppId`/`BuildHints`); an empty name falls back to the executable's, as notify-rust does.
