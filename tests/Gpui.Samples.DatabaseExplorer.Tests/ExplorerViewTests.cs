@@ -167,7 +167,7 @@ public partial class ExplorerViewTests(DemoFixture demo) : IClassFixture<DemoFix
         window.SimulateKeystrokes("down down");
         Assert.Equal(2, grid.SelectedRow);
         window.SimulateKeystrokes("secondary-c");
-        Assert.Equal(grid.SelectedRowText(), cx.App.ReadFromClipboard()?.Text);
+        Assert.Equal(grid.SelectedRowText(), cx.App.ReadClipboard(ClipboardKind.Standard)?.Text);
         Assert.Contains('\t', grid.SelectedRowText()!);
     }
 

@@ -136,7 +136,7 @@ public class WindowTests
         Drag(cx, window, new Vector2(0, 0), new Vector2(9.5f, 9.5f));
         Assert.Equal(new PixelRect(0, 0, 10, 10), state.Selection?.Rect);
         window.SimulateKeystrokes("secondary-c");
-        Assert.NotNull(cx.App.ReadFromClipboard()?.Image);
+        Assert.NotNull(cx.App.ReadClipboard(ClipboardKind.Standard)?.Image);
         window.SimulateKeystrokes("secondary-v");
         Assert.True(state.Selection!.IsFloating);
         Drag(cx, window, new Vector2(5, 5), new Vector2(105, 55));

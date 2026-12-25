@@ -4,6 +4,9 @@
     <RootNamespace>Gpui.Platform.Windows</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.Windows.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Gpui/Gpui.csproj" />
     <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
   </ItemGroup>

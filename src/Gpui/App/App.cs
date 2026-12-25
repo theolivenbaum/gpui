@@ -480,13 +480,21 @@ public sealed partial class App : AppContextBase
             window.Dispose();
             NotifyWindowClosed(id);
         }
-        if (_windows.Count == 0 && QuitMode == QuitMode.LastWindowClosed)
+        if (_windows.Count == 0 && QuitsOnLastWindowClosed())
         {
             Quit();
         }
     }
 
-    public QuitMode QuitMode { get; set; } = QuitMode.LastWindowClosed;
+    private bool QuitsOnLastWindowClosed() => QuitMode switch
+    {
+        QuitMode.Default => PlatformCore.QuitsAfterLastWindowByDefault,
+        QuitMode.LastWindowClosed => true,
+        QuitMode.Explicit => false,
+    };
+
+    /// <summary>When the app quits on its own; Rust's default, <see cref="QuitMode.Default"/>, lets the platform decide.</summary>
+    public QuitMode QuitMode { get; set; } = QuitMode.Default;
 
     public void OnQuit(Action<App> handler) => _quitHandlers.Add(handler);
 
@@ -512,9 +520,26 @@ public sealed partial class App : AppContextBase
 
     public IPlatformDisplay? PrimaryDisplay => PlatformCore.PrimaryDisplay;
 
-    public void WriteToClipboard(ClipboardItem item) => PlatformCore.WriteToClipboard(item);
+    /// <summary>Reads data from the given clipboard (Rust's <c>read_clipboard</c>).</summary>
+    public ClipboardItem? ReadClipboard(ClipboardKind kind) => PlatformCore.ReadClipboard(kind);
 
-    public ClipboardItem? ReadFromClipboard() => PlatformCore.ReadFromClipboard();
+    /// <summary>
+    /// Reads data from the given clipboard, completing once the contents are available (Rust's
+    /// <c>read_clipboard_async</c>). Prefer it in code that can await: platforms whose clipboard access is asynchronous
+    /// can only answer here.
+    /// </summary>
+    public Task<ClipboardItem?> ReadClipboardAsync(ClipboardKind kind) => PlatformCore.ReadClipboardAsync(kind);
+
+    /// <summary>Writes data to the given clipboard (Rust's <c>write_clipboard</c>).</summary>
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item) => PlatformCore.WriteClipboard(kind, item);
+
+    /// <summary>Writes data to the standard clipboard.</summary>
+    [Obsolete("Use WriteClipboard(ClipboardKind.Standard, item).")]
+    public void WriteToClipboard(ClipboardItem item) => WriteClipboard(ClipboardKind.Standard, item);
+
+    /// <summary>Reads data from the standard clipboard.</summary>
+    [Obsolete("Use ReadClipboard(ClipboardKind.Standard).")]
+    public ClipboardItem? ReadFromClipboard() => ReadClipboard(ClipboardKind.Standard);
 
     /// <summary>Ranks the image formats clipboard reads prefer when a source offers several (Rust's <c>set_clipboard_image_preferences</c>).</summary>
     public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => PlatformCore.SetClipboardImagePreferences(preferences);
@@ -620,8 +645,18 @@ public sealed partial class App : AppContextBase
     }
 }
 
+/// <summary>When the application quits on its own (Rust's <c>QuitMode</c>).</summary>
 public enum QuitMode : byte
 {
+    /// <summary>
+    /// Follow the platform's convention (<see cref="IPlatform.QuitsAfterLastWindowByDefault"/>): quit when the last
+    /// window closes on Windows and Linux, and only when asked on macOS.
+    /// </summary>
+    Default,
+
+    /// <summary>Quit automatically when the last window is closed.</summary>
     LastWindowClosed,
+
+    /// <summary>Quit only when <see cref="App.Quit"/> is called.</summary>
     Explicit,
 }

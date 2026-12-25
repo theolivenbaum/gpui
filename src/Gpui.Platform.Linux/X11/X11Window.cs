@@ -917,13 +917,31 @@ internal sealed unsafe class X11Window : IPlatformWindow
             switch (ime.Kind)
             {
                 case PendingImeKind.SetMarkedText:
-                    handler.ReplaceAndMarkTextInRange(null, ime.Text, ime.Text.Length == 0 ? null : new Range(ime.Caret, ime.Caret));
+                    ApplyPreedit(handler, ime.Text, ime.Caret);
                     UpdateImeSpot(handler);
                     break;
                 case PendingImeKind.Done:
                     break;
             }
         }
+    }
+
+    /// <summary>
+    /// Shows the preedit as marked text (Rust's <c>xim_handle_preedit</c>). An empty preedit only empties marked text
+    /// (Rust's <c>ImeInput::ClearMarkedText</c>): input methods such as fcitx5 answer the reset a pointer press causes
+    /// with an empty preedit, which can arrive after the click made a selection; replacing that would delete it.
+    /// </summary>
+    internal static void ApplyPreedit(IPlatformInputHandler handler, string text, int caret)
+    {
+        if (text.Length == 0)
+        {
+            if (handler.MarkedTextRange() is not null)
+            {
+                handler.ReplaceAndMarkTextInRange(null, "", null);
+            }
+            return;
+        }
+        handler.ReplaceAndMarkTextInRange(null, text, new Range(caret, caret));
     }
 
     /// <summary>Moves the input method's candidate window under the selection, as the Rust backend does.</summary>

@@ -751,7 +751,11 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
         }
     }
 
-    public void SetAppIdentity(string identifier, string name) => Notifications.AppName = name;
+    public void SetAppIdentity(string identifier, string name)
+    {
+        Notifications.AppId = identifier;
+        Notifications.AppName = name;
+    }
 
     public void ShowSystemNotification(SystemNotification notification) => Notifications.Show(notification);
 
@@ -759,6 +763,9 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
     public Task DismissSystemNotification(string tag) => Task.CompletedTask;
 
     public void OnSystemNotificationResponse(Action<SystemNotificationResponse> callback) => Notifications.OnResponse(callback);
+
+    /// <summary>Linux apps quit when their last window closes.</summary>
+    public bool QuitsAfterLastWindowByDefault => true;
 
     public void Quit()
     {
@@ -1953,17 +1960,28 @@ public sealed unsafe class WaylandPlatform : IPlatform, IDisposable
 
     private Action<IReadOnlyList<string>>? _openUrls;
 
-    public void WriteToClipboard(ClipboardItem item) => Clipboard.Write(item);
+    /// <summary>
+    /// Sets CLIPBOARD (<see cref="ClipboardKind.Standard"/>) or PRIMARY (<see cref="ClipboardKind.Primary"/>, middle-click
+    /// paste). Wayland has no find pasteboard.
+    /// </summary>
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item)
+    {
+        if (Selection(kind) is { } selection)
+        {
+            Clipboard.Write(selection, item);
+        }
+    }
 
-    public ClipboardItem? ReadFromClipboard() => Clipboard.Read();
+    public ClipboardItem? ReadClipboard(ClipboardKind kind) => Selection(kind) is { } selection ? Clipboard.Read(selection) : null;
+
+    private static WaylandSelection? Selection(ClipboardKind kind) => kind switch
+    {
+        ClipboardKind.Standard => WaylandSelection.Clipboard,
+        ClipboardKind.Primary => WaylandSelection.Primary,
+        ClipboardKind.Find => null,
+    };
 
     public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => Clipboard.ImagePreferences = preferences;
-
-    /// <summary>Sets the PRIMARY selection (middle-click paste), like Rust's <c>write_to_primary</c>.</summary>
-    public void WriteToPrimary(ClipboardItem item) => Clipboard.Write(WaylandSelection.Primary, item);
-
-    /// <summary>Reads the PRIMARY selection.</summary>
-    public ClipboardItem? ReadFromPrimary() => Clipboard.Read(WaylandSelection.Primary);
 
     /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
     /// <summary>

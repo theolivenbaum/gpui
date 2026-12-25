@@ -544,7 +544,7 @@ public sealed class TextField : IRender<TextField>, IEntityInputHandler<TextFiel
             .OnAction(cx.Listener<FieldEnd>((v, _, _, c) => v.MoveTo(v.Content.Length, c)))
             .OnAction(cx.Listener<FieldPaste>((v, _, w, c) =>
             {
-                if (c.App.ReadFromClipboard() is { } item)
+                if (c.App.ReadClipboard(ClipboardKind.Standard) is { } item)
                 {
                     v.ReplaceTextInRange(null, item.Text.ReplaceLineEndings(" "), w, c);
                 }
@@ -553,14 +553,14 @@ public sealed class TextField : IRender<TextField>, IEntityInputHandler<TextFiel
             {
                 if (!IsEmpty(v.SelectedRange))
                 {
-                    c.App.WriteToClipboard(new ClipboardItem(v.SelectedText));
+                    c.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(v.SelectedText));
                 }
             }))
             .OnAction(cx.Listener<FieldCut>((v, _, w, c) =>
             {
                 if (!IsEmpty(v.SelectedRange))
                 {
-                    c.App.WriteToClipboard(new ClipboardItem(v.SelectedText));
+                    c.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(v.SelectedText));
                     v.ReplaceTextInRange(null, "", w, c);
                 }
             }))

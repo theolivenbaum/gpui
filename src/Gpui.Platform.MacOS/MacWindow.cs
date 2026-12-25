@@ -101,7 +101,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
 
     public float ScaleFactor => (float)ObjC.SendReturnDouble(_window, "backingScaleFactor");
 
-    public WindowAppearance Appearance => WindowAppearance.Light;
+    public WindowAppearance Appearance => MacAppearance.FromNative(ObjC.Send(_window, "effectiveAppearance"));
 
     public Point<Pixels> MousePosition { get; private set; }
 

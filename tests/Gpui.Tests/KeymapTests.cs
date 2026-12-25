@@ -188,6 +188,25 @@ public class KeymapTests
         Assert.False(new Keystroke(Modifiers.Control, "/", "?").Matches(Keystroke.Parse("?")));
     }
 
+    // Port of Rust's typed_characters_match_bindings_without_the_modifiers_that_produced_them (53ff7df).
+    [Theory]
+    // Option or Alt types a character.
+    [InlineData(Modifiers.Alt, "s", "ß", "ß", true)]
+    // AltGr is reported as ctrl-alt.
+    [InlineData(Modifiers.Control | Modifiers.Alt, "q", "@", "@", true)]
+    [InlineData(Modifiers.Control | Modifiers.Alt, "q", "@", "ctrl-@", false)]
+    [InlineData(Modifiers.Control | Modifiers.Alt, "q", "@", "ctrl-alt-q", true)]
+    // Without Alt, Control is part of the shortcut.
+    [InlineData(Modifiers.Control, ";", "ö", "ctrl-ö", true)]
+    [InlineData(Modifiers.Control, ";", "ö", "ö", false)]
+    [InlineData(Modifiers.Control, ";", "ö", "ctrl-;", true)]
+    [InlineData(Modifiers.Platform, ";", "ö", "cmd-ö", true)]
+    [InlineData(Modifiers.Platform, ";", "ö", "ö", false)]
+    public void TypedCharactersMatchBindingsWithoutTheModifiersThatProducedThem(Modifiers modifiers, string key, string keyChar, string binding, bool matches)
+    {
+        Assert.Equal(matches, new Keystroke(modifiers, key, keyChar).Matches(Keystroke.Parse(binding)));
+    }
+
     // ---- Window dispatch ----------------------------------------------------------------
 
     private sealed class Field : IRender<Field>, IEntityInputHandler<Field>
