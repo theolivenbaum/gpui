@@ -90,7 +90,8 @@ public class DedicatedExecutorTests
             var outcomes = new List<string>();
             for (ulong seed = 0; seed < 20; seed++)
             {
-                var dispatcher = new TestDispatcher(seed);
+                using var runtime = new TestRuntime(seed);
+                TestDispatcher dispatcher = runtime.Scheduler;
                 var background = new BackgroundExecutor(dispatcher);
                 var trace = new List<int>();
                 var tasks = new List<Task<int>>();
@@ -110,7 +111,7 @@ public class DedicatedExecutorTests
                 dispatcher.RunUntilParked();
                 Assert.Equal([0, 1, 2, 3], tasks.Select(t => t.Result));
                 outcomes.Add(string.Join(",", trace));
-                dispatcher.EndTest();
+                runtime.Finish();
             }
             return outcomes;
         }

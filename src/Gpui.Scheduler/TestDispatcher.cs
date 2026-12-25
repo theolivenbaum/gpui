@@ -131,6 +131,10 @@ public sealed class TestDispatcher : IDispatcher
 
     public void Dispatch(Runnable runnable, Priority priority)
     {
+        if (IsShutDown)
+        {
+            return;
+        }
         AssertCorrectThread();
         lock (_lock)
         {
@@ -145,6 +149,10 @@ public sealed class TestDispatcher : IDispatcher
 
     public void DispatchOnMainThread(Runnable runnable, Priority priority, SessionId session)
     {
+        if (IsShutDown)
+        {
+            return;
+        }
         AssertCorrectThread();
         lock (_lock)
         {
@@ -170,6 +178,10 @@ public sealed class TestDispatcher : IDispatcher
 
     public void DispatchAfter(TimeSpan delay, Runnable runnable)
     {
+        if (IsShutDown)
+        {
+            return;
+        }
         lock (_lock)
         {
             _delayed.Enqueue(runnable, (_now + delay, _sequence++));
@@ -276,7 +288,11 @@ public sealed class TestDispatcher : IDispatcher
     /// Ends the test (Rust's <c>end_test</c>, called by <c>GpuiTest</c> after a passing body): throws the first
     /// non-determinism detected, and from now on throws as soon as another thread queues work.
     /// </summary>
-    public void EndTest()
+    [Obsolete("Removed upstream (gpui_scheduler d36fde6): call TestRuntime.Finish().")]
+    public void EndTest() => CheckDeterminism();
+
+    /// <summary>Throws the first non-determinism detected, and from now on throws as soon as another thread queues work.</summary>
+    internal void CheckDeterminism()
     {
         lock (_lock)
         {
@@ -324,7 +340,29 @@ public sealed class TestDispatcher : IDispatcher
         }
     }
 
+    private volatile bool _shutDown;
+
+    /// <summary>Whether the owning <see cref="TestRuntime"/> ended: queued work was dropped and later work is dropped unrun.</summary>
+    public bool IsShutDown => _shutDown;
+
+    /// <summary>
+    /// Drops every queued runnable and timer without running them, and from now on drops whatever is queued, from any
+    /// thread, without running it (Rust's <c>TestRuntime</c> drop): a task parked on an outside wake source that wakes
+    /// after the test can't run its continuation inside the waker's call or on the wrong thread.
+    /// </summary>
+    internal void Shutdown()
+    {
+        _shutDown = true;
+        lock (_lock)
+        {
+            _runnables.Clear();
+            _delayed.Clear();
+            _pendingTraces.Clear();
+        }
+    }
+
     /// <summary>Drops every queued runnable and timer without running them (GPUI's <c>drain_tasks</c>, at the end of a test).</summary>
+    [Obsolete("Removed upstream (gpui_scheduler d36fde6): own the scheduler with a TestRuntime and dispose it.")]
     public void DrainTasks()
     {
         lock (_lock)

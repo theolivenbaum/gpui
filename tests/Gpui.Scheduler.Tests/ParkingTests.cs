@@ -93,9 +93,10 @@ public class ParkingTests
     }
 
     [Fact]
-    public void DrainTasksDropsQueuedWork()
+    public void DisposingTheRuntimeDropsQueuedWork()
     {
-        var dispatcher = new TestDispatcher(0);
+        var runtime = new TestRuntime(0);
+        TestDispatcher dispatcher = runtime.Scheduler;
         var fg = new ForegroundExecutor(dispatcher);
         bool ran = false;
         _ = fg.Spawn(async () =>
@@ -103,7 +104,7 @@ public class ParkingTests
             await fg.Timer(TimeSpan.FromSeconds(1));
             ran = true;
         });
-        dispatcher.DrainTasks();
+        runtime.Dispose();
         Assert.False(dispatcher.HasPendingWork);
         dispatcher.RunTimersToCompletion();
         Assert.False(ran);

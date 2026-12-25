@@ -270,16 +270,20 @@ public static partial class GpuiTest
     /// <summary>Runs one seeded test with its end-of-test checks (Rust's <c>run_test_once</c>).</summary>
     public static void RunOnce(ulong seed, Action<TestDispatcher> test)
     {
-        var dispatcher = new TestDispatcher(seed);
+        var runtime = new TestRuntime(seed);
         try
         {
-            test(dispatcher);
-            dispatcher.EndTest();
+            test(runtime.Scheduler);
+            runtime.Finish();
         }
         catch (Exception error)
         {
             error.Data["SEED"] = seed;
             ExceptionDispatchInfo.Capture(error).Throw();
+        }
+        finally
+        {
+            runtime.Dispose();
         }
     }
 }

@@ -10,10 +10,10 @@ public class TestSchedulerParityTests
     {
         for (ulong seed = 0; seed < (ulong)iterations; seed++)
         {
-            var dispatcher = new TestDispatcher(seed);
-            test(dispatcher);
-            dispatcher.RunUntilParked();
-            dispatcher.EndTest();
+            using var runtime = new TestRuntime(seed);
+            test(runtime.Scheduler);
+            runtime.Scheduler.RunUntilParked();
+            runtime.Finish();
         }
     }
 
@@ -336,7 +336,9 @@ public class TestSchedulerParityTests
         Task.Factory.StartNew(() => context.Post(_ => { }, null), TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)
             .Wait(TestContext.Current.CancellationToken);
 #pragma warning restore xUnit1031
+#pragma warning disable CS0618 // the obsolete EndTest shim still reports non-determinism
         var error = Assert.Throws<InvalidOperationException>(dispatcher.EndTest);
+#pragma warning restore CS0618
         Assert.Contains("Your test is not deterministic", error.Message);
     }
 
@@ -344,7 +346,9 @@ public class TestSchedulerParityTests
     public void NondeterminismAfterTheTestEndedThrowsOnTheOffendingThread()
     {
         var dispatcher = new TestDispatcher(0);
+#pragma warning disable CS0618 // the obsolete EndTest shim: a finished, still running scheduler rejects outside work
         dispatcher.EndTest();
+#pragma warning restore CS0618
         var background = new BackgroundExecutor(dispatcher);
         var error = Assert.ThrowsAny<Exception>(() =>
             Task.Factory.StartNew(() => background.Spawn(() => Task.CompletedTask), TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)
@@ -361,7 +365,9 @@ public class TestSchedulerParityTests
         var external = new TaskCompletionSource();
         Task.Factory.StartNew(external.SetResult, TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         foreground.BlockOn(async () => await external.Task);
+#pragma warning disable CS0618 // the obsolete EndTest shim
         dispatcher.EndTest();
+#pragma warning restore CS0618
     }
 
     [Fact]
@@ -498,7 +504,9 @@ public class TestSchedulerParityTests
         executor.AllowParking();
         Assert.Equal(caller, dispatcher.RunUntil(executor.SpawnBlocking(() => Environment.CurrentManagedThreadId, TestContext.Current.CancellationToken)));
         executor.ForbidParking();
+#pragma warning disable CS0618 // the obsolete EndTest shim
         dispatcher.EndTest();
+#pragma warning restore CS0618
     }
 
     [Fact]

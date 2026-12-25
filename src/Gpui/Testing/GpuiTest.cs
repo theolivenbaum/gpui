@@ -79,10 +79,12 @@ public static partial class GpuiTest
                 }
                 try
                 {
-                    var dispatcher = new TestDispatcher(seed);
-                    test(dispatcher, seed);
-                    // Report work queued from other threads (Rust's `end_test`).
-                    dispatcher.EndTest();
+                    // The runtime owns the scheduler: Finish reports work queued from other threads (Rust's
+                    // `finish`), and disposing it, even when the test throws, cancels what is still pending on this
+                    // thread (upstream d36fde6).
+                    using var runtime = new TestRuntime(seed);
+                    test(runtime.Scheduler, seed);
+                    runtime.Finish();
                     break;
                 }
                 catch (Exception error) when (attempt < maxRetries)
@@ -154,29 +156,23 @@ public static partial class GpuiTest
         {
             contexts[i] = TestAppContext.ForTest(dispatcher, name);
         }
-        try
+        // A sync body runs directly. An async body runs on the first app's foreground executor and is
+        // driven to completion there (Rust's `block_test`): awaits resume on the test thread, in dispatcher order.
+        if (isAsync)
         {
-            // A sync body runs directly. An async body runs on the first app's foreground executor and is
-            // driven to completion there (Rust's `block_test`): awaits resume on the test thread, in dispatcher order.
-            if (isAsync)
-            {
-                dispatcher.RunUntil(contexts[0].ForegroundExecutor.Spawn(() => body(contexts)!));
-            }
-            else
-            {
-                body(contexts);
-            }
-            foreach (TestAppContext cx in contexts)
-            {
-                cx.RunUntilParked();
-                cx.Executor.ForbidParking();
-                cx.Quit();
-                cx.RunUntilParked();
-            }
+            dispatcher.RunUntil(contexts[0].ForegroundExecutor.Spawn(() => body(contexts)!));
         }
-        finally
+        else
         {
-            dispatcher.DrainTasks();
+            body(contexts);
         }
+        foreach (TestAppContext cx in contexts)
+        {
+            cx.RunUntilParked();
+            cx.Executor.ForbidParking();
+            cx.Quit();
+            cx.RunUntilParked();
+        }
+        // Pending tasks are cancelled when RunTest's TestRuntime is disposed.
     }
 }

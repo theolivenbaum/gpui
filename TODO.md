@@ -1698,3 +1698,13 @@ default output stays Rust GPUI's.
   open options (`WindowBounds` reports it; `Zoom` toggles maximized, `ToggleFullscreen` fullscreen; `SetBounds` is
   ignored while either), `MinimizeCount`, `WindowMenuPosition`, and credentials kept in memory per key. Already there:
   window move counts, revealed paths, the open-URLs callback.
+- ➖ ba01c61 (#966) test controls gated by module: a Rust compile-time split (benchmarks mustn't enable
+  `test-support`). The port has no cargo features; `TestPlatform`/`TestWindow` already keep their simulation
+  controls in partial files (`TestPlatform.*.cs`, `TestWindow.*.cs`) in `Gpui.Testing`, which benchmarks use as is.
+- ✅ d36fde6 (#968) predictable cancellation at test end: new `TestRuntime` (`Gpui.Scheduler`) owns a test's
+  `TestDispatcher`; `Dispose` drops every pending runnable and timer and from then on drops whatever is queued, from any
+  thread, without running it (a task parked on an outside wake can't resume in the waker's call or on the wrong thread),
+  `Finish()` also reports non-determinism. `GpuiTest`/`GpuiTest.Property` own their scheduler through it (disposed even
+  when the test throws); `TestDispatcher.EndTest`/`DrainTasks` are `[Obsolete]` (Rust removed them).
+  ➖ the dedicated-session half: .NET tasks can't be cancelled from outside, `SpawnDedicated` already returns its task
+  without waiting for the thread, and exceptions already reach the awaiter.
