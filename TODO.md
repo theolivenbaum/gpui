@@ -1508,3 +1508,8 @@ default output stays Rust GPUI's.
 - ✅ 6a3233f quote recent folders in the jump list (#923): no jump list yet (above), but its argument quoting, Rust's
   `encode_arguments`, is ported as `Win32CommandLine.EncodeArguments` and tested (Rust's cases, root-of-drive folders,
   and a round trip through `CommandLineToArgvW`'s rules) for the jump list and `Restart` to use.
+- 🧪 dcda181 no mouse leave for a closed window (#858): Win32 events are recorded and applied after the message; applying
+  now stops once an earlier event closed the window (and `Dispose` drops the rest), so a mouse leave recorded behind the
+  closing click isn't reported for a removed window.
+- ✅ b0a2d07 skip window-control hit testing for closed windows (#969): nothing to change; the port unregisters the HWND
+  and destroys it together in `Dispose`, so no `WM_NCHITTEST` reaches a window GPUI removed.
