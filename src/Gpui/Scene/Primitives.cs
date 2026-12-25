@@ -115,9 +115,15 @@ public struct Shadow : IOrderedPrimitive
     public Bounds<ScaledPixels> ShapeBounds;
     public Corners<ScaledPixels> ShapeCornerRadii;
     public PaddedBool32 Inset;
-    private readonly uint _pad;
+    /// <summary>
+    /// Port-only: an outer shadow that is clipped to outside <see cref="ExcludedBounds"/> rounded by
+    /// <see cref="CornerRadii"/> (CSS: outer box shadows don't show through a translucent box). False: Rust's shadows.
+    /// </summary>
+    public PaddedBool32 ExcludesBox;
     /// <summary>Port-only: where the shadow is placed when painted inside a rotated element (identity otherwise).</summary>
     public RigidTransform Transform;
+    /// <summary>Port-only: the casting element's border box, cut out of the shadow when <see cref="ExcludesBox"/> is set.</summary>
+    public Bounds<ScaledPixels> ExcludedBounds;
 }
 
 [StructLayout(LayoutKind.Sequential)]

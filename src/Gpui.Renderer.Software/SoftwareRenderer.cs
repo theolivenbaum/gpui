@@ -633,6 +633,10 @@ public sealed class SoftwareRenderer
                 {
                     alpha = (1f - alpha) * Shaders.Saturate(0.5f - Shaders.QuadSdf(p, shadow.Bounds, shadow.CornerRadii));
                 }
+                else if (shadow.ExcludesBox)
+                {
+                    alpha *= 1f - Shaders.Saturate(0.5f - Shaders.QuadSdf(p, shadow.ExcludedBounds, shadow.CornerRadii));
+                }
                 alpha *= MaskCoverage(shadow.ContentMask, x, y);
                 if (alpha > 0f)
                 {

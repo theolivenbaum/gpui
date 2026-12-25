@@ -62,6 +62,8 @@ void main() {
     }
     if (shadow.params.y != 0.0) {
         alpha = (1.0 - alpha) * saturate(0.5 - quad_sdf(p, shadow.bounds, shadow.radii));
+    } else if (shadow.params.w != 0.0) {
+        alpha *= 1.0 - saturate(0.5 - quad_sdf(p, shadow.excluded, shadow.radii));
     }
     alpha *= mask_coverage(shadow.clip, floor(gl_FragCoord.xy));
     out_color = premultiplied(shadow.color, alpha);

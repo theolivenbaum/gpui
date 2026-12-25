@@ -155,6 +155,20 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         s.InsertPath(path.Vertices.AsReadOnlySpan(), path.ContourEnds.AsReadOnlySpan(), Background.RepeatingLinearGradient(0, stripes, GradientStopUnits.Pixels), FillRule.NonZero, mask);
     });
 
+    // Port-only: outer shadows cut out of their box (BoxShadowClip.OutsideBorderBox), sharp and blurred, rounded and rotated.
+    [Fact]
+    public void ShadowsExcludingTheirBox() => _compare.AssertMatches(nameof(ShadowsExcludingTheirBox), 200, 120, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(200, 120);
+        s.Insert(new Shadow { Bounds = Rect(16, 16, 50, 40), ContentMask = mask, Color = Rgb(0x000000), ShapeBounds = Rect(16, 16, 50, 40),
+            ExcludesBox = true, ExcludedBounds = Rect(10, 10, 50, 40) });
+        s.Insert(new Shadow { Bounds = Rect(70, 0, 100, 80), ContentMask = mask, Color = Rgba(0x440088cc), BlurRadius = new(6), ShapeBounds = Rect(88, 18, 60, 40),
+            ShapeCornerRadii = Corners<ScaledPixels>.All(new(12)), CornerRadii = Corners<ScaledPixels>.All(new(12)), ExcludesBox = true, ExcludedBounds = Rect(84, 14, 60, 40) });
+        s.Insert(new Shadow { Bounds = Rect(-40, -30, 80, 60), ContentMask = mask, Color = Rgba(0x00000099), BlurRadius = new(4), ShapeBounds = Rect(-26, -16, 56, 36),
+            ShapeCornerRadii = Corners<ScaledPixels>.All(new(6)), CornerRadii = Corners<ScaledPixels>.All(new(6)), ExcludesBox = true, ExcludedBounds = Rect(-30, -20, 56, 36),
+            Transform = new RigidTransform(0.4f, 60, 85) });
+    }, maxDifferingFraction: 0.01);
+
     // Port-only: primitives inside rotated elements (rigid transforms) shade in their own space.
     [Fact]
     public void RigidlyTransformedPrimitives() => _compare.AssertMatches(nameof(RigidlyTransformedPrimitives), 200, 160, (s, atlas) =>

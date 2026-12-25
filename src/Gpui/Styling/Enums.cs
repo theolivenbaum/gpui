@@ -163,7 +163,17 @@ public readonly record struct UnderlineStyle(Pixels Thickness, Hsla? Color, bool
 
 public readonly record struct StrikethroughStyle(Pixels Thickness, Hsla? Color);
 
-public readonly record struct BoxShadow(Hsla Color, Point<Pixels> Offset, Pixels BlurRadius, Pixels SpreadRadius, bool Inset = false);
+public readonly record struct BoxShadow(Hsla Color, Point<Pixels> Offset, Pixels BlurRadius, Pixels SpreadRadius, bool Inset = false,
+    BoxShadowClip Clip = BoxShadowClip.None);
+
+/// <summary>Port-only: where an outer <see cref="BoxShadow"/> is drawn.</summary>
+public enum BoxShadowClip : byte
+{
+    /// <summary>Everywhere, under the box too (Rust GPUI): a translucent box shows its own shadow through it.</summary>
+    None,
+    /// <summary>Only outside the element's border box (CSS): nothing is drawn under the box. Ignored for inset shadows.</summary>
+    OutsideBorderBox,
+}
 
 /// <summary>
 /// Port-only: a CSS-like paint transform of an element and its subtree: <c>translate(Translation) rotate(Rotation)

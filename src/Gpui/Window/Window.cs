@@ -888,6 +888,10 @@ public sealed partial class Window : IDisposable
                 ShapeBounds = shape,
                 ShapeCornerRadii = cornerRadii.Scale(s),
                 Inset = false,
+                // Port-only: cut the casting box out of the shadow (CSS).
+                ExcludesBox = shadow.Clip == BoxShadowClip.OutsideBorderBox,
+                ExcludedBounds = shadow.Clip == BoxShadowClip.OutsideBorderBox ? SnapBounds(bounds) : default,
+                CornerRadii = shadow.Clip == BoxShadowClip.OutsideBorderBox ? cornerRadii.Scale(s) : default,
             });
         }
     }

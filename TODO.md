@@ -248,6 +248,11 @@ default output stays Rust GPUI's.
   wrapping rows get their unwrapped height. Port-only `.MeasureItemAt(UniformListItemMeasure.ListWidth)` measures at the
   rows' width (inside padding and border) in prepaint; inferred sizing still measures at max-content (no width yet).
   Also ported Rust's `.WithWidthFromItem(index)` (clamped to the last item), which the port lacked (`UniformListMeasureTests`).
+- ✅ Outer shadows outside their box: Rust draws an outer shadow's whole blurred shape, under the box too, so a
+  translucent box shows its own shadow. Port-only `new BoxShadow(..., Clip: BoxShadowClip.OutsideBorderBox)` cuts the
+  element's (rounded) border box out of it, antialiased, as CSS: `Shadow.ExcludesBox`/`ExcludedBounds` (radii in the
+  outer shadow's unused `CornerRadii`), software `DrawShadow`, Vulkan `shadow.frag` (`GpuShadow` 9 vec4s, `params.w`)
+  (`ShadowClipTests`, Vulkan `ShadowsExcludingTheirBox`).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)

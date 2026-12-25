@@ -45,8 +45,9 @@ struct Shadow {
     vec4 shape_bounds;
     vec4 shape_radii;
     vec4 radii;
-    vec4 params;        // blur radius, inset (0/1), transformed (0/1), unused
+    vec4 params;        // blur radius, inset (0/1), transformed (0/1), port-only excludes box (0/1)
     vec4 transform;     // port-only rigid transform: cos, sin, tx, ty
+    vec4 excluded;      // port-only: the box cut out of an outer shadow (rounded by radii) when params.w == 1
 };
 
 struct Underline {

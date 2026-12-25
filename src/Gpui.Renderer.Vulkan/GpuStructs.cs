@@ -35,15 +35,18 @@ internal struct GpuQuad
 [StructLayout(LayoutKind.Sequential)]
 internal struct GpuShadow
 {
-    public const int Size = 8 * 16;
+    public const int Size = 9 * 16;
     public Vector4 Bounds;
     public Vector4 Clip;
     public Vector4 Color;
     public Vector4 ShapeBounds;
     public Vector4 ShapeRadii;
     public Vector4 Radii;
+    /// <summary>Blur radius, inset (0/1), transformed (0/1), port-only excludes box (0/1).</summary>
     public Vector4 Params;
     public Vector4 Transform;
+    /// <summary>Port-only: the box cut out of an outer shadow when <c>Params.W</c> is 1 (rounded by <see cref="Radii"/>).</summary>
+    public Vector4 ExcludedBounds;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -270,8 +273,9 @@ internal static class GpuConvert
         gpu.ShapeBounds = Rect(shadow.ShapeBounds);
         gpu.ShapeRadii = Radii(shadow.ShapeCornerRadii);
         gpu.Radii = Radii(shadow.CornerRadii);
-        gpu.Params = new(shadow.BlurRadius.Value, shadow.Inset ? 1 : 0, shadow.Transform.IsIdentity ? 0 : 1, 0);
+        gpu.Params = new(shadow.BlurRadius.Value, shadow.Inset ? 1 : 0, shadow.Transform.IsIdentity ? 0 : 1, shadow.ExcludesBox ? 1 : 0);
         gpu.Transform = Rigid(shadow.Transform);
+        gpu.ExcludedBounds = Rect(shadow.ExcludedBounds);
     }
 
     public static void Write(in Underline underline, ref GpuUnderline gpu)

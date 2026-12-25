@@ -144,6 +144,7 @@ public sealed partial class Window
         float k = (t.ScaleX + t.ScaleY) / 2;
         s.Bounds = ScaleForTransform(t, s.Bounds);
         s.ShapeBounds = ScaleForTransform(t, s.ShapeBounds);
+        s.ExcludedBounds = ScaleForTransform(t, s.ExcludedBounds);
         s.CornerRadii = ScaleRadii(t, s.CornerRadii);
         s.ShapeCornerRadii = ScaleRadii(t, s.ShapeCornerRadii);
         s.BlurRadius = new(s.BlurRadius.Value * k);
