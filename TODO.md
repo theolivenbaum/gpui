@@ -1505,3 +1505,5 @@ default output stays Rust GPUI's.
   `DragOver` (Rust: exact `TypeId`) (`GroupDragOverAppliesToElementsWithoutOtherInteractivity`).
 - ✅ cd1eb2e (#930) glyph sprites (grayscale, subpixel, shadow, transformed) floor the quantized origin instead of
   truncating, so glyphs left of (or above) the window keep their subpixel variant (`GlyphSubpixelPositionTests`).
+- ✅ 16d3468 (#929) `Img` paints with `ObjectFit.Fit(bounds, RenderSize)` (the display size; an SVG's raster is
+  larger), as its layout already did; `GetBounds(Size<DevicePixels>)` stays (`SvgImageObjectFitUsesTheDisplaySize`).

@@ -32,6 +32,22 @@ public sealed class SvgImageRasterTests
     private static IIntoElement Images(RenderImage image, params float[] sizes) =>
         Div().Flex().Children(sizes.Select(s => (IIntoElement)Img(image).W(Px(s)).H(Px(s)).ObjectFit(ObjectFit.Fill)));
 
+    // Upstream 16d3468 (#929): object-fit uses the size an SVG is displayed at (24 px), not its raster (48 px).
+    [Theory]
+    [InlineData(ObjectFit.None, 0f, 1f)]
+    [InlineData(ObjectFit.ScaleDown, 3f, 1f)]
+    [InlineData(ObjectFit.None, 0f, 2f)]
+    [InlineData(ObjectFit.ScaleDown, 3f, 2f)]
+    public void SvgImageObjectFitUsesTheDisplaySize(ObjectFit fit, float origin, float scale)
+    {
+        RenderImage image = TestSvgImage();
+        Assert.Equal(new Size<DevicePixels>(48, 48), image.Size(0));
+        var window = Open(() => Img(image).Size(Px(30)).ObjectFit(fit), scale);
+        window.Refresh();
+        PolychromeSprite sprite = window.Scene.PolychromeSprites.AsSpan()[^1];
+        Assert.Equal(new Bounds<ScaledPixels>(new(new(origin * scale), new(origin * scale)), new(new(24 * scale), new(24 * scale))), sprite.Bounds);
+    }
+
     [Fact]
     public void SvgRasterAveragesColorsByCoverage()
     {
