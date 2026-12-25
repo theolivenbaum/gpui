@@ -236,11 +236,47 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
     {
     }
 
-    /// <summary>Resizes and notifies GPUI, as an OS resize would.</summary>
-    public void Resize(Size<Pixels> size)
+    /// <summary>Simulates the user resizing the window: changes the size and tells GPUI now (Rust's <c>simulate_resize</c>).</summary>
+    public void SimulateResize(Size<Pixels> size)
     {
         _bounds = _bounds with { Size = size };
         Callbacks.Resize?.Invoke(size, ScaleFactor);
+    }
+
+    /// <summary>
+    /// The app asks for a new size (<see cref="Window.Resize"/>): like the native backends, the window changes and GPUI
+    /// hears about it from the foreground executor, not inside the caller's update (upstream f5fe999).
+    /// </summary>
+    public void Resize(Size<Pixels> size) => ChangeBounds(_bounds with { Size = size });
+
+    /// <summary>The app asks to move and resize the window (Rust's <c>set_bounds</c>), notified like <see cref="Resize"/>.</summary>
+    public void SetBounds(Bounds<Pixels> bounds, DisplayId? displayId) => ChangeBounds(bounds);
+
+    private void ChangeBounds(Bounds<Pixels> bounds)
+    {
+        Bounds<Pixels> previous = _bounds;
+        _bounds = bounds;
+        bool sizeChanged = previous.Size != bounds.Size;
+        bool originChanged = previous.Origin != bounds.Origin;
+        if ((!sizeChanged && !originChanged) || Platform is not { } platform)
+        {
+            return;
+        }
+        platform.TestDispatcher.DispatchOnMainThread(new Scheduler.Runnable(_ =>
+        {
+            if (IsClosed)
+            {
+                return;
+            }
+            if (sizeChanged)
+            {
+                Callbacks.Resize?.Invoke(_bounds.Size, ScaleFactor);
+            }
+            else
+            {
+                Callbacks.Moved?.Invoke();
+            }
+        }, null), Scheduler.Priority.Medium);
     }
 
     public void SetCursorStyle(CursorStyle style) => CursorStyle = style;

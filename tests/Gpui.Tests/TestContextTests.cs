@@ -155,7 +155,7 @@ public class TestContextTests
     public void ResizeFromThePlatformReachesTheWindow() => GpuiTest.Run(cx =>
     {
         VisualTestContext visual = cx.AddEmptyWindow();
-        visual.PlatformWindow.Resize(new Size<Pixels>(640, 480));
+        visual.PlatformWindow.SimulateResize(new Size<Pixels>(640, 480));
         Assert.Equal(new Size<Pixels>(640, 480), visual.Update((window, _) => window.ViewportSize));
     });
 
@@ -516,6 +516,29 @@ public class TestContextTests
         quit = () => quitRan;
         return sibling.ApplicationHandle;
     }
+
+    // ---- TestWindow matches the native window cases (upstream f5fe999, #957) ----------------------------------------
+
+    [Fact]
+    public void AppRequestedResizeNotifiesFromTheForegroundExecutor() => GpuiTest.Run(cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        int boundsChanges = 0;
+        using Subscription subscription = visual.Update((window, _) => window.ObserveWindowBounds((_, _) => boundsChanges++));
+        visual.Update((window, _) =>
+        {
+            window.Resize(new Size<Pixels>(300, 200));
+            Assert.Equal(0, boundsChanges);
+        });
+        Assert.Equal(new Size<Pixels>(300, 200), visual.PlatformWindow.Bounds.Size);
+        cx.RunUntilParked();
+        Assert.Equal(1, boundsChanges);
+        Assert.Equal(new Size<Pixels>(300, 200), visual.Update((window, _) => window.ViewportSize));
+
+        visual.Update((window, _) => window.SetBounds(new Bounds<Pixels>(new Point<Pixels>(40, 50), new Size<Pixels>(300, 200))));
+        cx.RunUntilParked();
+        Assert.Equal(2, boundsChanges);
+    });
 
     private sealed class Counter
     {

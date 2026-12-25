@@ -91,7 +91,7 @@ public class AppWindowApiTests
         }));
         cx.RunFrame();
 
-        window.PlatformWindow.Resize(new Size<Pixels>(300, 200));
+        window.PlatformWindow.SimulateResize(new Size<Pixels>(300, 200));
         window.PlatformWindow.Callbacks.Moved!();
         window.PlatformWindow.Callbacks.ActiveStatusChange!(false);
         window.PlatformWindow.Callbacks.AppearanceChanged!();
@@ -265,7 +265,7 @@ public class AppWindowApiTests
     {
         var cx = new TestAppContext(0);
         var window = Open(cx);
-        window.PlatformWindow.Resize(new Size<Pixels>(320, 240));
+        window.PlatformWindow.SimulateResize(new Size<Pixels>(320, 240));
         Assert.Equal(new Size<Pixels>(320, 240), window.Window.Bounds.Size);
         Assert.Equal(WindowBounds.Windowed(window.Window.Bounds), window.Window.WindowBounds);
         Assert.False(window.Window.IsFullscreen);

@@ -1540,3 +1540,9 @@ default output stays Rust GPUI's.
 - ✅ 3a887c8 (#938) ownership coverage: two visual contexts share the app after their parent context is gone (root
   reads work during either window's update, where Rust's borrow rules make the updated window's own read fail), and
   dropping a sibling context doesn't request quit while quitting through its `ApplicationHandle` does.
+- ✅ f5fe999 (#957) `TestWindow` behaves like the native windows for app-requested geometry: `Resize`/`SetBounds`
+  (from `Window.Resize`/`SetBounds`) change the bounds now and notify GPUI from the foreground executor (resize, or
+  moved for an origin-only change), as the backends do; the synchronous user-resize simulation is the new
+  `TestWindow.SimulateResize` (Rust's `simulate_resize`; `VisualTestContext.SimulateResize` uses it). Gap: the shared
+  `gpui_platform/tests/native` cases aren't run against `TestPlatform` (the port's native window tests live per backend
+  in `Gpui.Platform.Linux.Tests`/`Gpui.Platform.Wayland.Tests`).

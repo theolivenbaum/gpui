@@ -498,14 +498,14 @@ public sealed class VisualTestContext : AppContextBase, IWindowContext
     public void SimulateCapslockChange(bool on) => SimulateEvent(new ModifiersChangedEvent(Modifiers.None, new Capslock(on)));
 
     /// <summary>Simulates the user resizing the window (Rust's <c>simulate_resize</c>).</summary>
-    public void SimulateResize(Size<Pixels> size) => PlatformWindow.Resize(size);
+    public void SimulateResize(Size<Pixels> size) => PlatformWindow.SimulateResize(size);
 
     /// <summary>Simulates the window moving to a display with another scale factor, keeping its logical size (Rust's <c>simulate_scale_factor_change</c>).</summary>
     public void SimulateScaleFactorChange(float scaleFactor)
     {
         TestWindow window = PlatformWindow;
         window.ScaleFactor = scaleFactor;
-        window.Resize(window.Bounds.Size);
+        window.SimulateResize(window.Bounds.Size);
     }
 
     /// <summary>Simulates the platform showing or hiding the window (Rust's <c>simulate_visibility_change</c>).</summary>
