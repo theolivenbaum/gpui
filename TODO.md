@@ -1481,3 +1481,6 @@ default output stays Rust GPUI's.
   Left: `Window.DispatchTextInput` still checks the OS for which modifiers block typing.
 - ✅ 1c98be3 desktop-entry hint on notifications (#867): `SetAppIdentity`'s identifier is sent as the `desktop-entry` hint
   (`FreedesktopNotifications.AppId`/`BuildHints`); an empty name falls back to the executable's, as notify-rust does.
+- ✅ 66dc689 latest pointer position for Wayland file drops (#914): the drag state moved into `FileDragState` (Rust's
+  `DragState`), which keeps the position from motion while the file list is still being read; `Entered` and the drop use
+  it. Unit-tested (`FileDragStateTests`), and the Weston drag-and-drop test still passes.
