@@ -96,8 +96,10 @@ public class AppPlatformApiTests
     {
         var cx = new TestAppContext(0);
         await cx.App.WriteCredentials("com.example:host", "user", [1, 2, 3]);
-        Assert.Null(await cx.App.ReadCredentials("com.example:host"));
+        // The test platform keeps credentials in memory per key (upstream 4292f0c).
+        Assert.Equal("user", (await cx.App.ReadCredentials("com.example:host"))?.Username);
         await cx.App.DeleteCredentials("com.example:host");
+        Assert.Null(await cx.App.ReadCredentials("com.example:host"));
         await cx.App.RegisterUrlScheme("myapp");
         await Assert.ThrowsAsync<NotSupportedException>(() => cx.App.WriteCredentialsIfNotExists("k", "u", [1]));
     }

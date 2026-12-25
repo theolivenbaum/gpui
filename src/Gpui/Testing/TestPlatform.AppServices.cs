@@ -1,7 +1,7 @@
 namespace Gpui.Testing;
 
 // App-level platform services on the test platform, as Rust's TestPlatform does them: restarts are recorded,
-// credentials and URL schemes succeed without storing anything, the primary selection is kept in memory and the
+// credentials are kept in memory, URL schemes succeed without storing anything, the primary selection is kept in memory and the
 // cursor hides until the next simulated mouse move.
 public sealed partial class TestPlatform
 {
@@ -17,11 +17,22 @@ public sealed partial class TestPlatform
 
     public void Hide() => HideCalls++;
 
-    public Task WriteCredentials(string key, string username, byte[] password) => Task.CompletedTask;
+    private readonly Dictionary<string, Credentials> _credentials = [];
 
-    public Task<Credentials?> ReadCredentials(string key) => Task.FromResult<Credentials?>(null);
+    /// <summary>Kept in memory per key, so a later read returns it (upstream 4292f0c).</summary>
+    public Task WriteCredentials(string key, string username, byte[] password)
+    {
+        _credentials[key] = new Credentials(username, [.. password]);
+        return Task.CompletedTask;
+    }
 
-    public Task DeleteCredentials(string key) => Task.CompletedTask;
+    public Task<Credentials?> ReadCredentials(string key) => Task.FromResult(_credentials.GetValueOrDefault(key));
+
+    public Task DeleteCredentials(string key)
+    {
+        _credentials.Remove(key);
+        return Task.CompletedTask;
+    }
 
     public Task RegisterUrlScheme(string scheme) => Task.CompletedTask;
 

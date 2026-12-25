@@ -189,7 +189,29 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
 
     public Bounds<Pixels> Bounds => _bounds;
 
-    public WindowBounds WindowBounds => Gpui.WindowBounds.Windowed(_bounds);
+    private bool _maximized = options.Options.WindowBounds?.Kind == WindowBoundsKind.Maximized;
+    private bool _fullscreen = options.Options.WindowBounds?.Kind == WindowBoundsKind.Fullscreen;
+
+    /// <summary>The window's state and its (restore) bounds; maximized and fullscreen are tracked, the size doesn't change.</summary>
+    public WindowBounds WindowBounds =>
+        _fullscreen ? Gpui.WindowBounds.Fullscreen(_bounds) : _maximized ? Gpui.WindowBounds.Maximized(_bounds) : Gpui.WindowBounds.Windowed(_bounds);
+
+    /// <summary>Whether the window is maximized: opened so, or toggled by <see cref="Zoom"/>.</summary>
+    public bool IsMaximized => _maximized;
+
+    /// <summary>Whether the window is fullscreen: opened so, or toggled by <see cref="ToggleFullscreen"/>.</summary>
+    public bool IsFullscreen => _fullscreen;
+
+    /// <summary>How many times the app minimized the window (Rust's <c>minimize_count</c>).</summary>
+    public int MinimizeCount { get; private set; }
+
+    /// <summary>Where the app last opened the native window menu (Rust's <c>window_menu_position</c>).</summary>
+    public Point<Pixels>? WindowMenuPosition { get; private set; }
+
+    public void ShowWindowMenu(Point<Pixels> position) => WindowMenuPosition = position;
+
+    /// <summary>The capslock state from the last simulated modifiers change.</summary>
+    public Capslock Capslock { get; private set; }
 
     public Size<Pixels> ContentSize => _bounds.Size;
 
@@ -224,17 +246,12 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
 
     public void Activate() => IsActive = true;
 
-    public void Minimize()
-    {
-    }
+    public void Minimize() => MinimizeCount++;
 
-    public void Zoom()
-    {
-    }
+    /// <summary>Toggles the maximized state (Rust's test window <c>zoom</c>).</summary>
+    public void Zoom() => _maximized = !_maximized;
 
-    public void ToggleFullscreen()
-    {
-    }
+    public void ToggleFullscreen() => _fullscreen = !_fullscreen;
 
     /// <summary>Simulates the user resizing the window: changes the size and tells GPUI now (Rust's <c>simulate_resize</c>).</summary>
     public void SimulateResize(Size<Pixels> size)
@@ -250,7 +267,14 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
     public void Resize(Size<Pixels> size) => ChangeBounds(_bounds with { Size = size });
 
     /// <summary>The app asks to move and resize the window (Rust's <c>set_bounds</c>), notified like <see cref="Resize"/>.</summary>
-    public void SetBounds(Bounds<Pixels> bounds, DisplayId? displayId) => ChangeBounds(bounds);
+    /// <remarks>Ignored while maximized or fullscreen, as on Windows and X11.</remarks>
+    public void SetBounds(Bounds<Pixels> bounds, DisplayId? displayId)
+    {
+        if (!_maximized && !_fullscreen)
+        {
+            ChangeBounds(bounds);
+        }
+    }
 
     private void ChangeBounds(Bounds<Pixels> bounds)
     {
@@ -375,6 +399,7 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
     /// </remarks>
     public DispatchEventResult SimulateInput(PlatformInput input)
     {
+        TrackInput(input);
         switch (input)
         {
             case MouseMoveEvent:
@@ -388,6 +413,24 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
                 break;
         }
         return Callbacks.Input?.Invoke(input) ?? new DispatchEventResult(true, false);
+    }
+
+    /// <summary>Remembers the pointer and modifier state a native window can query from the OS at any time (Rust's <c>track_input</c>).</summary>
+    private void TrackInput(PlatformInput input)
+    {
+        switch (input)
+        {
+            case MouseEvent mouse:
+                MousePosition = mouse.Position;
+                Modifiers = mouse.Modifiers;
+                break;
+            case ModifiersChangedEvent changed:
+                Modifiers = changed.Modifiers;
+                Capslock = changed.Capslock;
+                break;
+            default:
+                break;
+        }
     }
 
     private void SetHovered(bool hovered)

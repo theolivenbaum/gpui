@@ -1556,3 +1556,12 @@ default output stays Rust GPUI's.
   move and leaves it on `MouseExitEvent`, through `HoverStatusChange` as native windows do (presses and scrolls don't
   hover); `VisualTestContext.SimulateClick` is now a press and release only, like Rust's (it used to move the mouse
   there first; the port's `TestWindowHandle.SimulateClick` still moves first). Key releases were already sent.
+- ⬜ 433c830 (#962) `VisualTestAppContext` on Windows and Linux: not ported — the port has no `VisualTestAppContext`
+  (real native windows on the deterministic scheduler) on any OS yet, nor `visual_test_platform()`; X11/Wayland
+  `render_to_image` belongs to the platform backends. Native rendering is covered by `Gpui.Platform.Linux.Tests` /
+  `Gpui.Platform.Wayland.Tests` instead.
+- ✅ 4292f0c (#963) `TestPlatform`/`TestWindow` track what native backends track: pointer position, modifiers and
+  capslock from simulated input (so resizing or activating no longer resets them), maximized/fullscreen state from the
+  open options (`WindowBounds` reports it; `Zoom` toggles maximized, `ToggleFullscreen` fullscreen; `SetBounds` is
+  ignored while either), `MinimizeCount`, `WindowMenuPosition`, and credentials kept in memory per key. Already there:
+  window move counts, revealed paths, the open-URLs callback.

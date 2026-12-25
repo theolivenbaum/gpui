@@ -578,6 +578,54 @@ public class TestContextTests
         Assert.Equal(["down enter", "up enter", "down space", "up space"], events);
     });
 
+    // ---- TestPlatform tracks input, placement and credentials (upstream 4292f0c, #963) -----------------------------
+
+    [Fact]
+    public void TestWindowRemembersPointerModifiersAndCapslock() => GpuiTest.Run(cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        visual.SimulateMouseMove(new Point<Pixels>(30, 40), null, Modifiers.Shift);
+        visual.SimulateResize(new Size<Pixels>(500, 400));
+        Assert.Equal(new Point<Pixels>(30, 40), visual.PlatformWindow.MousePosition);
+        Assert.Equal(Modifiers.Shift, visual.PlatformWindow.Modifiers);
+        visual.SimulateCapslockChange(true);
+        Assert.True(visual.PlatformWindow.Capslock.On);
+        Assert.Equal(new Point<Pixels>(30, 40), visual.PlatformWindow.MousePosition);
+    });
+
+    [Fact]
+    public void TestWindowTracksMaximizedAndFullscreenState() => GpuiTest.Run(cx =>
+    {
+        var bounds = new Bounds<Pixels>(default, new Size<Pixels>(400, 300));
+        WindowHandle<EmptyView> window = cx.ApplicationHandle.OpenWindow(new WindowOptions { WindowBounds = WindowBounds.Maximized(bounds) }, (_, app) => app.New(() => new EmptyView()));
+        TestWindow platform = cx.Platform.ExpectWindow(window.Id);
+        Assert.Equal(WindowBoundsKind.Maximized, platform.WindowBounds.Kind);
+        platform.SetBounds(new Bounds<Pixels>(default, new Size<Pixels>(10, 10)), null);
+        Assert.Equal(bounds, platform.Bounds); // ignored while maximized
+        cx.App.UpdateWindow(window.Id, (w, _) =>
+        {
+            w.Zoom();
+            w.Minimize();
+            w.ToggleFullscreen();
+            return 0;
+        });
+        Assert.False(platform.IsMaximized);
+        Assert.Equal(WindowBoundsKind.Fullscreen, platform.WindowBounds.Kind);
+        Assert.Equal(1, platform.MinimizeCount);
+    });
+
+    [Fact]
+    public void TestPlatformKeepsCredentialsPerKey() => GpuiTest.Run(async cx =>
+    {
+        await cx.Platform.WriteCredentials("https://a", "ann", [1, 2]);
+        Credentials? read = await cx.Platform.ReadCredentials("https://a");
+        Assert.Equal("ann", read?.Username);
+        Assert.Equal([1, 2], read?.Password);
+        Assert.Null(await cx.Platform.ReadCredentials("https://b"));
+        await cx.Platform.DeleteCredentials("https://a");
+        Assert.Null(await cx.Platform.ReadCredentials("https://a"));
+    });
+
     private sealed class Counter
     {
         public int Value;
