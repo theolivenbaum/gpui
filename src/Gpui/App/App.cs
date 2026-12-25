@@ -593,7 +593,11 @@ public sealed partial class App : AppContextBase
 
     private readonly Dictionary<Type, List<Action<IAction, App>>> _globalActionListeners = [];
 
-    /// <summary>Registers a handler for an action that isn't handled by any focused element.</summary>
+    /// <summary>
+    /// Registers an app-level handler, run at the end of the bubble phase for actions no focused element took (Rust's
+    /// <c>App::on_action</c>). Handlers run newest first; in a window each must call <see cref="Propagate"/> to reach
+    /// the next, without one they run until one calls <see cref="StopPropagation"/>.
+    /// </summary>
     public void OnAction<TAction>(Action<TAction, App> handler) where TAction : IAction
     {
         if (!_globalActionListeners.TryGetValue(typeof(TAction), out List<Action<IAction, App>>? list))
@@ -656,21 +660,72 @@ public sealed partial class App : AppContextBase
         }),
     });
 
-    internal bool DispatchGlobalAction(IAction action)
+    /// <summary>
+    /// Dispatches <paramref name="action"/> to the active window's focused element, or with no active window to the
+    /// app-level handlers (Rust's <c>App::dispatch_action</c>). Without a window every app-level handler runs, newest
+    /// first, until one calls <see cref="StopPropagation"/>.
+    /// </summary>
+    public void DispatchAction(IAction action)
     {
-        if (!_globalActionListeners.TryGetValue(action.GetType(), out List<Action<IAction, App>>? list))
+        if (ActiveWindow is { } window)
         {
-            return false;
+            Updating(() => window.DispatchAction(action));
+            return;
         }
-        Updating(() =>
-        {
-            foreach (Action<IAction, App> listener in list.ToArray())
-            {
-                listener(action, this);
-            }
-        });
-        return true;
+        DispatchGlobalAction(action);
     }
+
+    internal void DispatchGlobalAction(IAction action) => Updating(() =>
+    {
+        bool outer = _propagateEvent;
+        Propagate();
+        DispatchGlobalActionBubble(action, window: null);
+        _propagateEvent = outer;
+    });
+
+    /// <summary>
+    /// Rust's <c>dispatch_global_action_phase</c> for the bubble phase: handlers run newest first. In a window each one
+    /// stops propagation unless it calls <see cref="Propagate"/>; without one they run until one stops it.
+    /// </summary>
+    internal void DispatchGlobalActionBubble(IAction action, Window? window)
+    {
+        if (!_globalActionListeners.TryGetValue(action.GetType(), out List<Action<IAction, App>>? list) || list.Count == 0)
+        {
+            return;
+        }
+        Action<IAction, App>[] listeners = list.ToArray();
+        for (int i = listeners.Length - 1; i >= 0; i--)
+        {
+            if (window is not null)
+            {
+                StopPropagation();
+            }
+            listeners[i](action, this);
+            if (!_propagateEvent)
+            {
+                break;
+            }
+        }
+    }
+
+    private bool _propagateEvent = true;
+
+    /// <summary>Whether the event or action being dispatched still goes on to further listeners.</summary>
+    internal bool IsPropagating => _propagateEvent;
+
+    internal void SetPropagating(bool propagate) => _propagateEvent = propagate;
+
+    /// <summary>
+    /// Stops the event or action being dispatched from reaching further listeners (Rust's <c>stop_propagation</c>):
+    /// mouse listeners below, key and action listeners higher in the tree, later app-level action handlers.
+    /// </summary>
+    public void StopPropagation() => _propagateEvent = false;
+
+    /// <summary>
+    /// Lets the action being handled go on to the next handler (Rust's <c>propagate</c>): bubble-phase action handlers,
+    /// and app-level handlers while a window dispatches, stop propagation unless they call this.
+    /// </summary>
+    public void Propagate() => _propagateEvent = true;
 
     private sealed class RenderThunk<TView> : IViewRenderer where TView : class, IRender<TView>
     {

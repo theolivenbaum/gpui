@@ -281,9 +281,23 @@ public partial class Div : Element, IStyled
         return this;
     }
 
+    /// <summary>
+    /// Handles <typeparamref name="TAction"/> in the bubble phase (Rust's <c>on_action</c>). The handler takes the
+    /// action unless it calls <c>cx.Propagate()</c>, which passes it on to handlers higher in the tree.
+    /// </summary>
     public Div OnAction<TAction>(Action<TAction, Window, App> handler) where TAction : IAction
     {
         (_actionRegistrations ??= []).Add((window, _) => window.OnAction(handler));
+        return this;
+    }
+
+    /// <summary>
+    /// Handles <typeparamref name="TAction"/> in the capture phase, root first, before any bubble handler (Rust's
+    /// <c>capture_action</c>). The action goes on unless the handler calls <c>cx.StopPropagation()</c>.
+    /// </summary>
+    public Div CaptureAction<TAction>(Action<TAction, Window, App> handler) where TAction : IAction
+    {
+        (_actionRegistrations ??= []).Add((window, _) => window.CaptureAction(handler));
         return this;
     }
 

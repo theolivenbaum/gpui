@@ -2,7 +2,6 @@ namespace Gpui;
 
 public sealed partial class Window
 {
-    private bool _propagateEvent;
     private MouseDownEvent? _pendingMouseDown;
     private FocusId? _focusedId;
 
@@ -62,8 +61,17 @@ public sealed partial class Window
         HookWindowServiceCallbacks();
     }
 
-    /// <summary>Stops the current event from reaching further listeners.</summary>
-    public void StopPropagation() => _propagateEvent = false;
+    /// <summary>
+    /// Stops the current event from reaching further listeners: those below (mouse) or higher in the tree (keys,
+    /// actions). The same as <see cref="App.StopPropagation"/> (Rust's <c>cx.stop_propagation()</c>).
+    /// </summary>
+    public void StopPropagation() => _app.StopPropagation();
+
+    /// <summary>
+    /// Lets the action being handled go on to the next handler (Rust's <c>cx.propagate()</c>); bubble-phase action
+    /// handlers stop propagation otherwise. The same as <see cref="App.Propagate"/>.
+    /// </summary>
+    public void Propagate() => _app.Propagate();
 
     private bool _defaultPrevented;
 
@@ -94,7 +102,7 @@ public sealed partial class Window
 
     private DispatchEventResult DispatchEventCore(PlatformInput input)
     {
-        _propagateEvent = true;
+        _app.Propagate();
         _defaultPrevented = false;
         // Track input modality for focus-visible styling and hover suppression (GPUI's `last_input_modality`):
         // hover is suppressed during keyboard modality so keyboard navigation doesn't show hover highlights on the
@@ -144,7 +152,7 @@ public sealed partial class Window
                 // Interceptors run first; stopping propagation there skips bindings, listeners and typing, and
                 // the keystroke isn't observed (Rust's dispatch_keystroke_interceptors).
                 _app.DispatchKeystrokeInterceptors(keyDown.Keystroke, this);
-                if (!_propagateEvent)
+                if (!_app.IsPropagating)
                 {
                     break;
                 }
@@ -163,7 +171,7 @@ public sealed partial class Window
             default:
                 break;
         }
-        return new DispatchEventResult(_propagateEvent, _defaultPrevented);
+        return new DispatchEventResult(_app.IsPropagating, _defaultPrevented);
     }
 
     /// <summary>
@@ -245,7 +253,7 @@ public sealed partial class Window
         try
         {
             Type type = input.GetType();
-            for (int i = 0; i < count && _propagateEvent; i++)
+            for (int i = 0; i < count && _app.IsPropagating; i++)
             {
                 MouseListener listener = snapshot[i];
                 if (listener.EventType.IsAssignableFrom(type))
@@ -253,7 +261,7 @@ public sealed partial class Window
                     listener.Handler(input, DispatchPhase.Capture, this, _app);
                 }
             }
-            for (int i = count - 1; i >= 0 && _propagateEvent; i--)
+            for (int i = count - 1; i >= 0 && _app.IsPropagating; i--)
             {
                 MouseListener listener = snapshot[i];
                 if (listener.EventType.IsAssignableFrom(type))
@@ -391,17 +399,50 @@ public sealed partial class Window
         });
     }
 
-    /// <summary>Registers an action handler on the current dispatch node.</summary>
+    /// <summary>
+    /// Registers a bubble-phase action handler on the current dispatch node (Rust's <c>Interactivity::on_action</c>).
+    /// It stops the action from going further up the tree unless it calls <see cref="Propagate"/>.
+    /// </summary>
     public void OnAction<TAction>(Action<TAction, Window, App> handler) where TAction : IAction
     {
-        DispatchNode node = CurrentDispatchNode();
-        (node.ActionListeners ??= []).Add((typeof(TAction), (action, phase, w, cx) =>
+        OnAction(typeof(TAction), (action, phase, w, cx) =>
         {
             if (phase == DispatchPhase.Bubble)
             {
                 handler((TAction)action, w, cx);
             }
-        }));
+        });
+    }
+
+    /// <summary>
+    /// Registers a capture-phase action handler on the current dispatch node (Rust's
+    /// <c>Interactivity::capture_action</c>): it runs root first, before any bubble handler, and the action goes on
+    /// unless it calls <see cref="StopPropagation"/>.
+    /// </summary>
+    public void CaptureAction<TAction>(Action<TAction, Window, App> handler) where TAction : IAction
+    {
+        OnAction(typeof(TAction), (action, phase, w, cx) =>
+        {
+            if (phase == DispatchPhase.Capture)
+            {
+                handler((TAction)action, w, cx);
+            }
+            else
+            {
+                cx.Propagate();
+            }
+        });
+    }
+
+    /// <summary>
+    /// Registers a listener for actions of <paramref name="actionType"/> on the current dispatch node for both phases
+    /// (Rust's <c>Window::on_action</c>). Propagation stops before each bubble-phase call; the listener calls
+    /// <see cref="Propagate"/> to let the action go on.
+    /// </summary>
+    public void OnAction(Type actionType, Action<IAction, DispatchPhase, Window, App> listener)
+    {
+        DispatchNode node = CurrentDispatchNode();
+        (node.ActionListeners ??= []).Add((actionType, listener));
     }
 
     private List<int> DispatchPath()
@@ -466,7 +507,7 @@ public sealed partial class Window
                 foreach (var listener in listeners.ToArray())
                 {
                     listener(input, DispatchPhase.Capture, this, _app);
-                    if (!_propagateEvent)
+                    if (!_app.IsPropagating)
                     {
                         return;
                     }
@@ -488,7 +529,7 @@ public sealed partial class Window
                 foreach (var listener in listeners.ToArray())
                 {
                     listener(input, DispatchPhase.Bubble, this, _app);
-                    if (!_propagateEvent)
+                    if (!_app.IsPropagating)
                     {
                         return;
                     }
@@ -597,7 +638,7 @@ public sealed partial class Window
         handler.ReplaceTextInRange(null, text, this, _app);
         // The text was typed: report the key as handled so backends that type unhandled keys
         // themselves (X11's handle_input, as in Rust) don't insert it a second time.
-        _propagateEvent = false;
+        _app.StopPropagation();
     }
 
     /// <summary>Drops a half-typed key sequence (e.g. when a menu opens).</summary>
@@ -662,20 +703,41 @@ public sealed partial class Window
             node = frame.DispatchNodes[node].Parent;
         }
         path.Reverse();
-        return DispatchAction(action, path);
+        return DispatchActionPreservingPropagation(action, path);
     }
 
-    /// <summary>Dispatches an action through the focused element's path, then to app-level handlers.</summary>
-    public bool DispatchAction(IAction action) => DispatchAction(action, DispatchPath());
+    /// <summary>
+    /// Dispatches an action through the focused element's path, then to app-level handlers (Rust's
+    /// <c>dispatch_action_on_node</c>). Returns true if a handler stopped propagation, i.e. took the action.
+    /// </summary>
+    /// <remarks>
+    /// Rust's <c>Window::dispatch_action</c> defers the dispatch to the end of the effect cycle; this one runs now,
+    /// so the propagation state of an event being dispatched around it is saved and restored.
+    /// </remarks>
+    public bool DispatchAction(IAction action) => DispatchActionPreservingPropagation(action, DispatchPath());
 
-    /// <summary>Returns true if some handler took the action.</summary>
+    private bool DispatchActionPreservingPropagation(IAction action, List<int> path)
+    {
+        bool outer = _app.IsPropagating;
+        try
+        {
+            return DispatchAction(action, path);
+        }
+        finally
+        {
+            _app.SetPropagating(outer);
+        }
+    }
+
+    /// <summary>Returns true if some handler stopped propagation (took the action).</summary>
     private bool DispatchAction(IAction action, List<int> path)
     {
         WindowProfiler profiler = Profiler;
         profiler.BeginActionHandler(action.GetType().Name);
         try
         {
-            return DispatchActionCore(action, path);
+            DispatchActionCore(action, path);
+            return !_app.IsPropagating;
         }
         finally
         {
@@ -683,43 +745,50 @@ public sealed partial class Window
         }
     }
 
-    private bool DispatchActionCore(IAction action, List<int> path)
+    // Rust's dispatch_action_on_node: global capture (no API registers global capture listeners, so it's empty),
+    // element capture root to focus, element bubble focus to root, global bubble. Each phase stops at the first
+    // listener that leaves propagation stopped.
+    private void DispatchActionCore(IAction action, List<int> path)
     {
-        _propagateEvent = true;
+        _app.Propagate();
         Frame frame = _renderedFrame;
         Type type = action.GetType();
-        foreach (int index in path)
+        for (int i = 0; i < path.Count && _app.IsPropagating; i++)
         {
-            if (frame.DispatchNodes[index].ActionListeners is { } listeners)
+            DispatchActionPhase(frame.DispatchNodes[path[i]], action, type, DispatchPhase.Capture);
+        }
+        for (int i = path.Count - 1; i >= 0 && _app.IsPropagating; i--)
+        {
+            DispatchActionPhase(frame.DispatchNodes[path[i]], action, type, DispatchPhase.Bubble);
+        }
+        if (_app.IsPropagating)
+        {
+            _app.DispatchGlobalActionBubble(action, this);
+        }
+    }
+
+    private void DispatchActionPhase(DispatchNode node, IAction action, Type type, DispatchPhase phase)
+    {
+        if (node.ActionListeners is not { } listeners)
+        {
+            return;
+        }
+        foreach (var (actionType, listener) in listeners.ToArray())
+        {
+            if (actionType != type)
             {
-                foreach (var (actionType, handler) in listeners.ToArray())
-                {
-                    if (actionType == type)
-                    {
-                        handler(action, DispatchPhase.Capture, this, _app);
-                        if (!_propagateEvent)
-                        {
-                            return true;
-                        }
-                    }
-                }
+                continue;
+            }
+            // Rust's invoke_action_handler: a bubble-phase handler consumes the action unless it calls Propagate.
+            if (phase == DispatchPhase.Bubble)
+            {
+                _app.StopPropagation();
+            }
+            listener(action, phase, this, _app);
+            if (!_app.IsPropagating)
+            {
+                return;
             }
         }
-        for (int i = path.Count - 1; i >= 0; i--)
-        {
-            if (frame.DispatchNodes[path[i]].ActionListeners is { } listeners)
-            {
-                foreach (var (actionType, handler) in listeners.ToArray())
-                {
-                    if (actionType == type)
-                    {
-                        handler(action, DispatchPhase.Bubble, this, _app);
-                        // A bubble handler consumes the action.
-                        return true;
-                    }
-                }
-            }
-        }
-        return _app.DispatchGlobalAction(action);
     }
 }

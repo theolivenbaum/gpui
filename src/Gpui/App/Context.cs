@@ -26,6 +26,12 @@ public sealed class Context<T> : AppContextBase where T : class
 
     public EntityId EntityId => WeakEntity.EntityId;
 
+    /// <summary>Lets the action being handled go on to the next handler (Rust's <c>cx.propagate()</c>, <see cref="App.Propagate"/>).</summary>
+    public void Propagate() => _app.Propagate();
+
+    /// <summary>Stops the event or action being dispatched (Rust's <c>cx.stop_propagation()</c>, <see cref="App.StopPropagation"/>).</summary>
+    public void StopPropagation() => _app.StopPropagation();
+
     /// <summary>Marks this entity as changed so observers run and windows that render it redraw.</summary>
     public void Notify() => _app.NotifyCore(EntityId);
 

@@ -707,6 +707,19 @@ default output stays Rust GPUI's.
   Linux `AppServicesTests` (fake keyring on a private bus, restart script) and `OpenboxTests.WindowStack...`.
   Deviation: an interceptor that stops propagation in Rust still runs the first key listener (it checks after calling);
   the port runs none.
+  ✅ Action propagation as Rust (reported by Tesserae: an `OnAction` handler could not pass its action on). The flag lives
+  on `App` like Rust's `propagate_event`: `App.Propagate()`/`StopPropagation()` (also on `Context<T>` and `Window`).
+  `Window.DispatchAction` is `dispatch_action_on_node`: element capture root to focus (`Div.CaptureAction`/
+  `Window.CaptureAction`, Rust's `capture_action`: goes on unless stopped, propagates in the bubble phase), element bubble
+  focus to root (propagation stops before each `OnAction` handler, which calls `Propagate()` to pass it up), then the
+  app-level `App.OnAction` handlers newest first, each stopping unless it propagates; `Window.OnAction(Type, listener)` is
+  Rust's raw two-phase `on_action`. New `App.DispatchAction` (Rust's): the active window, else every app-level handler
+  newest first until one stops. A key binding whose action propagated tries the next binding, then key listeners and typing
+  (Rust's `dispatch_key_event`); a handled binding now reports the key event as not propagating. Before, global handlers all
+  ran oldest first. Deviation: Rust's `Window::dispatch_action` defers to the end of the effect cycle; the port's runs now
+  and restores the propagation state of an event dispatched around it (`ActionPropagationTests`, mutation-checked).
+  Remaining key-dispatch differences: the port runs capture-phase key listeners before bindings (Rust: bindings, then
+  both phases), and observes keystrokes even when a key listener stopped propagation.
   ✅ Window (`Window.Platform.cs`, `Platform.WindowServices.cs`): `Visibility`/`IsVisible` + `ObserveWindowVisibility`
   (also on `Context`; only changes are reported), `ObserveWindowDisplay` (also on `Context`), `SetWindowEdited`,
   `SetAppId`, `BackgroundAppearance`/`SetBackgroundAppearance`, `ShowCharacterPalette`, `InnerWindowBounds`, `Insets`
