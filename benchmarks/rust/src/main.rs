@@ -4,7 +4,7 @@ use std::{borrow::Cow, sync::Arc, time::{Duration, Instant}};
 
 use gpui::{
     div, prelude::*, px, rgb, size, Context, Entity, Font, StyleRefinement, FontRun, GlyphId, IntoElement, PlatformTextSystem,
-    Render, RenderGlyphParams, Window, TestAppContext, TestDispatcher, point,
+    Render, RenderGlyphParams, Window, TestAppContext, point,
 };
 use gpui_renderer_wgpu::CosmicTextSystem;
 
@@ -189,14 +189,15 @@ impl Render for CachedLabels {
 }
 
 fn frame_bench<V: Render + 'static>(name: &str, text_system: Arc<dyn PlatformTextSystem>, make: impl FnOnce() -> V + 'static) {
-    let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
-    cx.disable_accessibility();
+    let mut cx = TestAppContext::builder().with_seed(0).with_text_system(text_system).build();
+    cx.update(|cx| cx.disable_accessibility());
     let window = cx.add_window(move |_, _| make());
     let view = window.root(&mut cx).unwrap();
     cx.run_until_parked();
     bench(name, || {
-        // Notifying the root view makes the test app redraw it synchronously, as in the C# port.
+        // Notifying the root view schedules a frame; the next display tick draws it (as in the C# port).
         cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
+        assert!(cx.run_frame(), "notify scheduled no frame");
     });
 }
 
@@ -247,8 +248,8 @@ fn main() {
     frame_bench("frame/boxes_1000", text.clone(), || Boxes { count: 1000 });
     frame_bench("frame/labels_200", text.clone(), || Labels { count: 200 });
     {
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text.clone());
-        cx.disable_accessibility();
+        let mut cx = TestAppContext::builder().with_seed(0).with_text_system(text.clone()).build();
+        cx.update(|cx| cx.disable_accessibility());
         let window = cx.add_window(|_, cx| CachedLabels {
             rows: (0..200).map(|index| cx.new(|_| LabelRow { index })).collect(),
         });
@@ -256,6 +257,7 @@ fn main() {
         cx.run_until_parked();
         bench("frame/labels_200_cached", || {
             cx.update(|cx| view.update(cx, |_, cx| cx.notify()));
+            assert!(cx.run_frame(), "notify scheduled no frame");
         });
     }
     let _ = size(px(1.), px(1.));

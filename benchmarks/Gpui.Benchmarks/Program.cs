@@ -227,8 +227,12 @@ void FrameBench<TView>(string name, Func<TView> make) where TView : class, IRend
     var cx = new TestAppContext(0, text);
     var window = cx.OpenWindow((_, app) => app.New(make), new Size<Pixels>(1920, 1080));
     Entity<TView> view = window.RootView;
-    // Notifying the root view makes the test app redraw it synchronously, as in Rust.
-    Bench(name, () => cx.Update(app => view.Update(app, (_, vcx) => vcx.Notify())));
+    // Notifying the root view schedules a frame; the next display tick draws it (as in Rust).
+    Bench(name, () =>
+    {
+        cx.Update(app => view.Update(app, (_, vcx) => vcx.Notify()));
+        if (!cx.RunFrame()) throw new InvalidOperationException("notify scheduled no frame");
+    });
 }
 
 FrameBench("frame/boxes_1000", () => new Boxes(1000));
@@ -239,7 +243,11 @@ FrameBench("frame/labels_200", () => new Labels(200));
     var cx = new TestAppContext(0, text);
     var window = cx.OpenWindow((_, app) => app.New(() => new CachedLabels(app, 200)), new Size<Pixels>(1920, 1080));
     Entity<CachedLabels> view = window.RootView;
-    Bench("frame/labels_200_cached", () => cx.Update(app => view.Update(app, (_, vcx) => vcx.Notify())));
+    Bench("frame/labels_200_cached", () =>
+    {
+        cx.Update(app => view.Update(app, (_, vcx) => vcx.Notify()));
+        if (!cx.RunFrame()) throw new InvalidOperationException("notify scheduled no frame");
+    });
 }
 
 // ---- Port-only: CPU rasterization of a frame (no Rust counterpart; GPUI renders on the GPU) ----
