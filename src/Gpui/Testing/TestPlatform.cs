@@ -54,6 +54,17 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
 
     internal void Unregister(TestWindow window) => _openWindows.Remove(window);
 
+    /// <summary>Delivers one tick to each window with a scheduled frame (Rust's <c>dispatch_pending_frames</c>); returns whether any ran.</summary>
+    public bool DispatchPendingFrames()
+    {
+        bool delivered = false;
+        foreach (TestWindow window in _openWindows.ToArray())
+        {
+            delivered |= window.SimulateScheduledFrame();
+        }
+        return delivered;
+    }
+
     /// <summary>Makes each window's headless renderer as it opens (see <see cref="TestAppBuilder.WithRendererFactory"/>).</summary>
     public Func<TestWindowRenderer?>? RendererFactory { get; set; }
 
@@ -234,7 +245,39 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
 
     public void SetCursorStyle(CursorStyle style) => CursorStyle = style;
 
-    public void RequestFrame() => FrameRequests++;
+    /// <summary>Asks for a display tick, as GPUI does when the window is dirty; the test delivers it (<see cref="SimulateScheduledFrame"/>).</summary>
+    public void RequestFrame()
+    {
+        FrameRequests++;
+        FrameScheduled = true;
+    }
+
+    /// <summary>Whether a display tick is pending, even if no redraw is needed (Rust's <c>frame_scheduled</c>).</summary>
+    public bool FrameScheduled { get; private set; }
+
+    /// <summary>
+    /// Delivers a platform tick even without a pending request (Rust's <c>simulate_frame_request</c>). Default options
+    /// exercise normal pacing. Returns whether the frame callback ran, not whether it drew. Call between updates.
+    /// </summary>
+    public bool SimulateFrameRequest(RequestFrameOptions options)
+    {
+        if (Callbacks.RequestFrame is not { } callback || IsClosed)
+        {
+            return false;
+        }
+        FrameScheduled = false;
+        callback(options);
+        return true;
+    }
+
+    /// <summary>
+    /// Delivers one pending tick, bypassing only the inactive-window interval (Rust's <c>simulate_scheduled_frame</c>).
+    /// Returns whether a tick was delivered. Doesn't run queued tasks or advance virtual time.
+    /// </summary>
+    public bool SimulateScheduledFrame() => FrameScheduled && SimulateFrameRequest(new RequestFrameOptions { BypassInactiveThrottling = true });
+
+    /// <summary>Redraws and presents now, even without a pending request (Rust's <c>force_frame</c>).</summary>
+    public void ForceFrame() => SimulateFrameRequest(new RequestFrameOptions { ForceRender = true, RequirePresentation = true });
 
     public int WindowMoves { get; private set; }
 

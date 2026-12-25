@@ -81,6 +81,7 @@ public class WindowTests
         var cx = new TestAppContext(0);
         var window = cx.OpenWindow((_, app) => app.New(() => new CounterView()));
         cx.Update(app => app.BindKeys(KeyBinding.Create("ctrl-i", new Increment(), "Counter")));
+        cx.RunFrame();
 
         // Not focused: the context doesn't match, nothing happens.
         window.SimulateKeystrokes("ctrl-i");
@@ -203,9 +204,11 @@ public class WindowTests
         var window = cx.OpenWindow((_, app) => app.New(() => new CounterView()));
         Entity<CounterView> other = cx.New(() => new CounterView());
         cx.Update(app => other.Update(app, (_, ocx) => ocx.Notify()));
+        cx.RunFrame();
         Assert.False(window.Window.IsDirty);
         int frames = window.Window.FrameCount;
         cx.Update(app => window.RootView.Update(app, (_, vcx) => vcx.Notify()));
+        cx.RunFrame();
         Assert.True(window.Window.FrameCount > frames); // Test apps redraw synchronously.
     }
 }

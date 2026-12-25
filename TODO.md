@@ -1519,3 +1519,14 @@ default output stays Rust GPUI's.
   `SimulateVisibilityChange`, `SimulateClose` (asks only, via new `TestWindow.SimulateShouldClose`) and `WindowTitle`.
   ➖ `TestApp`/`TestAppWindow`/`HeadlessAppContext` never existed in the port; the port's `TestWindowHandle` (its
   `TestAppWindow` analogue) stays as a convenience.
+- ✅ 31cacde (#926) simulated display ticks are separate from task draining: test apps no longer draw while effects
+  flush (the port's `IsTest` draw is gone); windows only schedule a frame, as on every platform. Opening a window draws
+  its root once (`App.OpenWindowCore`, Rust's `open_window_sync`; this applies to every platform). New
+  `cx.RunFrame()` (one tick to each scheduled window, no task draining), `RunUntilParkedWithFrame()`,
+  `TestPlatform.DispatchPendingFrames`, `TestWindow.FrameScheduled`/`SimulateFrameRequest`/`SimulateScheduledFrame`/
+  `ForceFrame`; `RequestFrameOptions.BypassInactiveThrottling`/`RequirePresentation` (no backend throttles inactive
+  windows yet, so nothing reads them). `VisualTestContext.SimulateEvent` delivers a pending frame before the input;
+  `RunUntilParked` (both contexts) only drains tasks; `AddWindowView`/`AddEmptyWindow` no longer drain; action and
+  keystroke helpers redraw a dirty window first; `CaptureScreenshot` delivers the pending frame. Port-only, opt-in:
+  `cx.FrameDelivery = TestFrameDelivery.AfterEveryUpdate` restores drawing after every update, and the port's
+  `TestWindowHandle` input helpers end with a frame (`RunFrame()` there too). ~30 repo tests now drive frames explicitly.

@@ -494,7 +494,10 @@ public class FeatureTests
         RenderImage image = view.PreviewImage!;
         int created = view.PreviewImagesCreated;
         int version = image.PixelVersion(0);
-        window.SimulateKeystrokes("right right right");
+        // One sequence per key: keystroke helpers present once after the whole sequence.
+        window.SimulateKeystrokes("right");
+        window.SimulateKeystrokes("right");
+        window.SimulateKeystrokes("right");
         Assert.Same(image, view.PreviewImage);
         Assert.Equal(created, view.PreviewImagesCreated);
         Assert.Equal(version + 3, image.PixelVersion(0));
@@ -505,6 +508,7 @@ public class FeatureTests
         for (int i = 0; i < 12; i++)
         {
             window.RootView.Update(cx.App, (v, c) => v.Seek(v.Playhead + 0.1, c));
+            cx.RunFrame();
             long before = GC.GetAllocatedBytesForCurrentThread();
             view.UpdatePreviewImage(w, h, null);
             if (i >= 2)

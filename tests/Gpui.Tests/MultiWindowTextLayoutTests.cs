@@ -72,6 +72,7 @@ public class MultiWindowTextLayoutTests
 
         // Rendering the first label again finds its layout still cached.
         cx.Update(app => first.RootView.Read(app).Label.Update(app, (_, lcx) => lcx.Notify()));
+        cx.RunFrame();
         Assert.Equal(2, Label(first).Renders);
         Assert.Equal(1, text.Layouts["first window"]);
         Assert.Equal(1, text.Layouts["second window"]);
@@ -88,12 +89,14 @@ public class MultiWindowTextLayoutTests
             view.Text = "other";
             vcx.Notify();
         }));
+        cx.RunFrame();
         NotifyRoot(cx, window);
         cx.Update(app => window.RootView.Update(app, (view, vcx) =>
         {
             view.Text = "transient";
             vcx.Notify();
         }));
+        cx.RunFrame();
         Assert.Equal(2, text.Layouts["transient"]);
     }
 }

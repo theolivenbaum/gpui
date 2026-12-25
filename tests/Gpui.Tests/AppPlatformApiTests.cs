@@ -43,12 +43,14 @@ public class AppPlatformApiTests
             app.SetRestartArguments(["--reopen"]);
             app.Restart();
         });
+        cx.RunFrame();
         Assert.Equal(["restart"], order);
         Assert.Equal("/opt/app/bin/app", cx.Platform.Restarts[0].BinaryPath);
         Assert.Equal(["--reopen"], cx.Platform.Restarts[0].Arguments);
 
         // Rust takes the path and arguments: the next restart uses the defaults again.
         cx.Update(app => app.Restart());
+        cx.RunFrame();
         Assert.Null(cx.Platform.Restarts[1].BinaryPath);
         Assert.Empty(cx.Platform.Restarts[1].Arguments);
     }
@@ -74,6 +76,7 @@ public class AppPlatformApiTests
         NewRestartObserver(cx, () => calls += 10);
         cx.App.CollectReleasedEntities();
         cx.Update(app => app.Restart());
+        cx.RunFrame();
         Assert.Equal(1, calls);
         GC.KeepAlive(kept);
     }
@@ -131,6 +134,7 @@ public class AppPlatformApiTests
         var cx = new TestAppContext(0);
         var window = Open(cx);
         cx.Update(app => app.BindKeys(KeyBinding.Create("ctrl-p", new Ping(), "Counter")));
+        cx.RunFrame();
 
         cx.App.CursorHideMode = CursorHideMode.OnTyping;
         window.SimulateKeystrokes("ctrl-p");
@@ -148,6 +152,7 @@ public class AppPlatformApiTests
         var cx = new TestAppContext(0);
         var window = Open(cx);
         cx.Update(app => app.BindKeys(KeyBinding.Create("ctrl-p", new Ping(), "Counter")));
+        cx.RunFrame();
         var intercepted = new List<(string Key, IAction? Action)>();
         var observed = new List<string>();
         bool consume = true;
@@ -182,17 +187,20 @@ public class AppPlatformApiTests
         var cx = new TestAppContext(0);
         var window = Open(cx);
         cx.Update(app => app.BindKeys(KeyBinding.Create("ctrl-p", new Ping())));
-        window.Visual.RunUntilParked();
+        cx.RunFrame();
+        window.Visual.RunUntilParkedWithFrame();
         int renders = cx.Update(app => window.RootView.Read(app).Renders);
 
         cx.Update(app => app.ClearKeyBindings());
-        window.Visual.RunUntilParked();
+        cx.RunFrame();
+        window.Visual.RunUntilParkedWithFrame();
         Assert.Empty(cx.App.Keymap.Bindings);
         Assert.True(cx.Update(app => window.RootView.Read(app).Renders) > renders);
 
         renders = cx.Update(app => window.RootView.Read(app).Renders);
         cx.Update(app => app.BindKeys(KeyBinding.Create("ctrl-p", new Ping())));
-        window.Visual.RunUntilParked();
+        cx.RunFrame();
+        window.Visual.RunUntilParkedWithFrame();
         Assert.True(cx.Update(app => window.RootView.Read(app).Renders) > renders);
     }
 
@@ -257,6 +265,7 @@ public class AppPlatformApiTests
         Assert.Equal([window.Window.Id], released);
 
         cx.Update(_ => window.Window.Close());
+        cx.RunFrame();
         NewObservedInWindow(cx, window.Window, released);
         cx.App.CollectReleasedEntities();
         Assert.Single(released);
@@ -277,6 +286,7 @@ public class AppPlatformApiTests
         var window = Open(cx);
         ObserveNewRelease(cx, window.Window, window.RootView);
         cx.App.CollectReleasedEntities();
+        cx.RunFrame();
         Assert.Equal(7, cx.Update(app => window.RootView.Read(app).Pings));
     }
 

@@ -165,6 +165,15 @@ public readonly record struct RequestFrameOptions
     /// recreated it with an empty atlas, so reused output would point at sprites that no longer exist.
     /// </summary>
     public bool ForceRender { get; init; }
+
+    /// <summary>
+    /// Deliver the frame even to an inactive window that a platform would otherwise throttle (Rust's
+    /// <c>bypass_inactive_throttling</c>); the test platform's scheduled ticks set it. Off for ordinary pacing.
+    /// </summary>
+    public bool BypassInactiveThrottling { get; init; }
+
+    /// <summary>Present the frame even if nothing was redrawn (Rust's <c>require_presentation</c>).</summary>
+    public bool RequirePresentation { get; init; }
 }
 
 /// <summary>Callbacks a platform window invokes. All are called on the main thread.</summary>

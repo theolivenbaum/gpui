@@ -177,7 +177,39 @@ public sealed class TestAppContext : AppContextBase
             }
         });
 
+    /// <summary>Drains ready tasks, without delivering display ticks or advancing time (Rust's <c>run_until_parked</c>).</summary>
     public void RunUntilParked() => Scheduler.RunUntilParked();
+
+    /// <summary>
+    /// Delivers one display tick to each window of this app with a scheduled frame (Rust's <c>run_frame</c>). Returns
+    /// whether any tick was delivered. It doesn't run queued tasks or advance time; follow-up frames wait for another
+    /// tick. For one window use <see cref="TestWindow.SimulateScheduledFrame"/>.
+    /// </summary>
+    public bool RunFrame() => Platform.DispatchPendingFrames();
+
+    /// <summary>Drains ready tasks, delivers one display tick, then drains the tasks it started (Rust's <c>run_until_parked_with_frame</c>).</summary>
+    public void RunUntilParkedWithFrame()
+    {
+        RunUntilParked();
+        if (RunFrame())
+        {
+            RunUntilParked();
+        }
+    }
+
+    /// <summary>
+    /// When simulated windows draw (port-only setting). <see cref="TestFrameDelivery.Scheduled"/>, the default as in
+    /// Rust, draws only when a display tick is delivered (<see cref="RunFrame"/>, input helpers, opening a window).
+    /// </summary>
+    public TestFrameDelivery FrameDelivery
+    {
+        get => App.DrawDirtyWindowsOnFlush ? TestFrameDelivery.AfterEveryUpdate : TestFrameDelivery.Scheduled;
+        set => App.DrawDirtyWindowsOnFlush = value switch
+        {
+            TestFrameDelivery.Scheduled => false,
+            TestFrameDelivery.AfterEveryUpdate => true,
+        };
+    }
 
     public void AdvanceClock(TimeSpan duration) => Scheduler.AdvanceClock(duration);
 
@@ -232,9 +264,8 @@ public sealed class TestAppContext : AppContextBase
     {
         WindowHandle<TView> handle = AddWindow(build);
         Entity<TView> view = handle.RootView(App);
-        var cx = VisualTestContext.FromWindow(handle, this);
-        cx.RunUntilParked();
-        return (view, cx);
+        // As in Rust since 31cacde, this neither drains tasks nor delivers a frame: opening drew the root.
+        return (view, VisualTestContext.FromWindow(handle, this));
     }
 
     /// <summary>Opens a window that renders nothing and returns a <see cref="VisualTestContext"/> for it (Rust's <c>add_empty_window</c>).</summary>
@@ -270,6 +301,12 @@ public sealed class TestAppContext : AppContextBase
     /// </summary>
     public void DispatchKeystroke(WindowId window, Keystroke keystroke)
     {
+        // Key dispatch resolves the focused handler from the last frame, so a dirty window is redrawn first (Rust's
+        // dispatch_key_event calls draw_if_dirty).
+        if (App.GetWindow(window) is { } target)
+        {
+            App.Updating(() => DrawIfDirty(target));
+        }
         Platform.ExpectWindow(window).SimulateInput(new KeyDownEvent(keystroke));
         Platform.Window(window)?.SimulateInput(new KeyUpEvent(keystroke));
     }
@@ -294,20 +331,31 @@ public sealed class TestAppContext : AppContextBase
     /// </summary>
     public BgraImage CaptureScreenshot(WindowId window)
     {
-        if (App.GetWindow(window) is { IsDirty: true } dirty)
-        {
-            dirty.Draw();
-        }
+        Platform.Window(window)?.SimulateScheduledFrame();
         return App.UpdateWindow(window, (w, _) => w.RenderToImage());
     }
 
     private static WindowOptions TestWindowOptions(Bounds<Pixels> bounds) => new() { WindowBounds = WindowBounds.Windowed(bounds) };
 
     /// <summary>Dispatches <paramref name="action"/> to the focused element of a window and runs until parked (Rust's <c>dispatch_action</c>).</summary>
+    /// <remarks>A dirty window is redrawn first, without a display tick, so the focused handler is current.</remarks>
     public void DispatchAction(WindowId window, IAction action)
     {
-        App.UpdateWindow(window, (w, _) => w.DispatchAction(action));
+        App.UpdateWindow(window, (w, _) =>
+        {
+            DrawIfDirty(w);
+            w.DispatchAction(action);
+            return 0;
+        });
         RunUntilParked();
+    }
+
+    internal static void DrawIfDirty(Window window)
+    {
+        if (window.IsDirty)
+        {
+            window.Draw();
+        }
     }
 }
 
@@ -373,14 +421,16 @@ public sealed class VisualTestContext : AppContextBase, IWindowContext
     /// <summary>Reads an entity, e.g. to assert on it (Rust's <c>read_entity</c> returning <c>()</c>).</summary>
     public void ReadEntity<T>(Entity<T> entity, Action<T, App> read) where T : class => read(entity.Read(this), App);
 
-    /// <summary>Runs queued work until none is runnable, then draws if anything invalidated the window.</summary>
-    public void RunUntilParked()
-    {
-        Cx.RunUntilParked();
-        DrawIfDirty();
-    }
+    /// <summary>Drains ready tasks of every app on the scheduler, without a display tick (Rust's <c>run_until_parked</c>).</summary>
+    public void RunUntilParked() => Cx.RunUntilParked();
 
-    /// <summary>Draws if anything invalidated the window.</summary>
+    /// <inheritdoc cref="TestAppContext.RunFrame"/>
+    public bool RunFrame() => Cx.RunFrame();
+
+    /// <inheritdoc cref="TestAppContext.RunUntilParkedWithFrame"/>
+    public void RunUntilParkedWithFrame() => Cx.RunUntilParkedWithFrame();
+
+    /// <summary>Draws if anything invalidated the window, without a display tick (port helper).</summary>
     public void DrawIfDirty()
     {
         if (App.GetWindow(WindowId) is { IsDirty: true } window)
@@ -390,11 +440,7 @@ public sealed class VisualTestContext : AppContextBase, IWindowContext
     }
 
     /// <summary>Dispatches <paramref name="action"/> to the focused element and runs until parked (Rust's <c>dispatch_action</c>).</summary>
-    public void DispatchAction(IAction action)
-    {
-        Cx.DispatchAction(WindowId, action);
-        DrawIfDirty();
-    }
+    public void DispatchAction(IAction action) => Cx.DispatchAction(WindowId, action);
 
     /// <summary>Sends an input event through the platform window, then runs until parked (Rust's <c>simulate_event</c>).</summary>
     /// <remarks>
@@ -410,6 +456,8 @@ public sealed class VisualTestContext : AppContextBase, IWindowContext
     {
         // An earlier event may have closed the window (a key down that closes it is followed by its key up): then
         // nothing receives this one.
+        // A pending frame is delivered first so hit testing uses the latest layout (the frame callback may close it).
+        Cx.Platform.Window(WindowId)?.SimulateScheduledFrame();
         Cx.Platform.Window(WindowId)?.SimulateInput(input);
         RunUntilParked();
     }
@@ -435,21 +483,13 @@ public sealed class VisualTestContext : AppContextBase, IWindowContext
     /// Types a whitespace-separated sequence of keystrokes such as <c>"secondary-k left"</c>, pressing and releasing each,
     /// then runs until parked (Rust's <c>simulate_keystrokes</c>): ready tasks run after the sequence, not between keys.
     /// </summary>
-    public void SimulateKeystrokes(string keystrokes)
-    {
-        Cx.SimulateKeystrokes(WindowId, keystrokes);
-        DrawIfDirty();
-    }
+    public void SimulateKeystrokes(string keystrokes) => Cx.SimulateKeystrokes(WindowId, keystrokes);
 
     /// <summary>
     /// Types literal <paramref name="text"/>, one key press and release per character carrying that character, then runs
     /// until parked (Rust's <c>simulate_input</c>).
     /// </summary>
-    public void SimulateInput(string text)
-    {
-        Cx.SimulateInput(WindowId, text);
-        DrawIfDirty();
-    }
+    public void SimulateInput(string text) => Cx.SimulateInput(WindowId, text);
 
     /// <summary>Sends a modifiers change (Rust's <c>simulate_modifiers_change</c>).</summary>
     public void SimulateModifiersChange(Modifiers modifiers) => SimulateEvent(new ModifiersChangedEvent(modifiers, new Capslock(false)));
@@ -505,46 +545,74 @@ public sealed class TestWindowHandle<TView>(TestAppContext cx, WindowHandle<TVie
     public void Refresh()
     {
         Window.Refresh();
-        Visual.RunUntilParked();
+        Visual.RunUntilParkedWithFrame();
     }
 
-    public void SimulateInput(PlatformInput input) => Visual.SimulateEvent(input);
+    // Unlike VisualTestContext (Rust's semantics: input runs until parked without a tick), this port-only handle
+    // presents what the input changed: each helper ends with a display tick, so Scene shows the result.
 
-    public void SimulateMouseMove(Point<Pixels> position) => Visual.SimulateMouseMove(position);
+    public void SimulateInput(PlatformInput input) => Present(() => Visual.SimulateEvent(input));
 
-    public void SimulateClick(Point<Pixels> position, Modifiers modifiers = Modifiers.None) => Visual.SimulateClick(position, modifiers);
+    public void SimulateMouseMove(Point<Pixels> position) => Present(() => Visual.SimulateMouseMove(position));
 
-    public void SimulateKeystrokes(string keystrokes) => Visual.SimulateKeystrokes(keystrokes);
+    public void SimulateClick(Point<Pixels> position, Modifiers modifiers = Modifiers.None) => Present(() => Visual.SimulateClick(position, modifiers));
+
+    public void SimulateKeystrokes(string keystrokes) => Present(() => Visual.SimulateKeystrokes(keystrokes));
 
     /// <summary>
-    /// Types <paramref name="text"/> one character at a time, as key downs carrying the character
-    /// (Rust's <c>simulate_input</c>).
+    /// Types literal <paramref name="text"/>, one keystroke per character (Rust's <c>simulate_input</c>), then presents.
     /// </summary>
-    public void SimulateInput(string text) => Visual.SimulateInput(text);
+    public void SimulateInput(string text) => Present(() => Visual.SimulateInput(text));
 
-    public void SimulateScroll(Point<Pixels> position, Point<Pixels> delta) => Visual.SimulateScroll(position, delta);
+    public void SimulateScroll(Point<Pixels> position, Point<Pixels> delta) => Present(() => Visual.SimulateScroll(position, delta));
+
+    /// <summary>Delivers the pending frame and the tasks it starts (<see cref="TestAppContext.RunUntilParkedWithFrame"/>).</summary>
+    public void RunFrame() => Visual.RunUntilParkedWithFrame();
+
+    private void Present(Action input)
+    {
+        input();
+        Visual.RunUntilParkedWithFrame();
+    }
 
     /// <summary>Connects assistive technology and draws the frame that sends the first full tree.</summary>
     public void SimulateA11yActivation()
     {
         PlatformWindow.SimulateA11yActivation();
-        Visual.RunUntilParked();
+        Visual.RunUntilParkedWithFrame();
     }
 
     /// <summary>Disconnects assistive technology and draws the next frame.</summary>
     public void SimulateA11yDeactivation()
     {
         PlatformWindow.SimulateA11yDeactivation();
-        Visual.RunUntilParked();
+        Visual.RunUntilParkedWithFrame();
     }
 
     /// <summary>Requests an accessible action, runs it on the foreground executor and draws what it changed.</summary>
     public void SimulateA11yAction(A11yNodeId target, AccessibleAction action, A11yActionData? data = null)
     {
         PlatformWindow.SimulateA11yAction(new A11yActionRequest(target, action, data));
-        Visual.RunUntilParked();
+        Visual.RunUntilParkedWithFrame();
     }
 
     /// <summary>The last accessibility tree update the window sent.</summary>
     public TestA11yUpdate? LastA11yUpdate => PlatformWindow.A11yUpdates.Count > 0 ? PlatformWindow.A11yUpdates[^1] : null;
+}
+
+/// <summary>When simulated windows draw (port-only <see cref="TestAppContext.FrameDelivery"/>).</summary>
+public enum TestFrameDelivery : byte
+{
+    /// <summary>
+    /// As in Rust (since upstream 31cacde): updates only schedule frames; a window draws when it opens and when a tick is
+    /// delivered (<see cref="TestAppContext.RunFrame"/>, <see cref="TestAppContext.RunUntilParkedWithFrame"/>, before simulated
+    /// input, and when action/keystroke helpers redraw a dirty window).
+    /// </summary>
+    Scheduled,
+
+    /// <summary>
+    /// Port-only, opt-in: dirty windows also draw whenever effects settle, so an assertion right after an update sees
+    /// the new frame (GPUI's test mode before 31cacde; kept as a migration aid for older tests).
+    /// </summary>
+    AfterEveryUpdate,
 }

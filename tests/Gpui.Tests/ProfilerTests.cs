@@ -425,7 +425,7 @@ public sealed class ProfilerTests : IDisposable
         vcx.Window.Invalidate();
         cx.Scheduler.AdvanceClock(Ms(5));
         vcx.Window.Invalidate();
-        vcx.RunUntilParked();
+        vcx.RunUntilParkedWithFrame();
         List<FrameEvent> drawn = frames.CollectUnseen();
         FrameTiming frame = drawn.OfType<FrameEvent.Draw>().Last(e => e.WindowId == id).Timing;
         Assert.Equal(firstNotify, frame.DirtyAt);

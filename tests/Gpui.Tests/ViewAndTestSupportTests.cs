@@ -81,6 +81,7 @@ public class ViewAndTestSupportTests
             t.Value = "A";
             tcx.Notify();
         });
+        cx.RunFrame();
         Assert.True(window.PlatformWindow.DrawCount > drawsBefore, "notifying the view's entity redraws its window");
         Assert.Contains("state of a sees A", host.Log);
         Assert.Contains("state of b sees b", host.Log);
@@ -156,6 +157,7 @@ public class ViewAndTestSupportTests
             t.Value = "c";
             tcx.Notify();
         });
+        cx.RunFrame();
         Assert.True(window.PlatformWindow.DrawCount > drawsBefore, "the keyed view re-renders when its state notifies");
     }
 
@@ -186,12 +188,15 @@ public class ViewAndTestSupportTests
         });
         FocusHandle handle = view.Read(vcx).Handle;
         vcx.Update((window, _) => window.Focus(handle));
+        vcx.RunFrame();
         Assert.Equal(["focus"], view.Read(vcx).Log);
         vcx.Update((window, _) => window.Blur());
+        vcx.RunFrame();
         Assert.Equal(["focus", "blur"], view.Read(vcx).Log);
 
         view.Read(vcx).Focus!.Dispose();
         vcx.Update((window, _) => window.Focus(handle));
+        vcx.RunFrame();
         Assert.Equal(["focus", "blur"], view.Read(vcx).Log);
     }
 
@@ -203,11 +208,13 @@ public class ViewAndTestSupportTests
         FocusHandle handle = view.ReadWith(vcx, (v, _) => v.Handle);
         Assert.False(vcx.Update((window, _) => handle.IsFocused(window)));
         vcx.Update((window, app) => handle.DispatchAction(new Ping(), window, app));
+        vcx.RunFrame();
         Assert.Equal(1, view.ReadWith(vcx, (v, _) => v.Pings));
 
         // A handle that wasn't rendered dispatches nothing.
         var unrendered = new FocusHandle();
         vcx.Update((window, app) => unrendered.DispatchAction(new Ping(), window, app));
+        vcx.RunFrame();
         Assert.Equal(1, view.ReadWith(vcx, (v, _) => v.Pings));
     }
 

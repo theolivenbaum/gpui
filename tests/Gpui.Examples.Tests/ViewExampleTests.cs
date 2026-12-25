@@ -57,6 +57,8 @@ public class ViewExampleTests
             FocusHandle focusHandle = a.Read(app).FocusHandle;
             window.Focus(focusHandle);
         });
+        // Focus listeners run after the frame that moved the focus.
+        cx.RunUntilParkedWithFrame();
 
         return (a, aValue, bValue, cx);
     }
@@ -182,6 +184,7 @@ public class ViewExampleTests
         // Typing resets the blink: shown now, hidden a full interval later (the old loop is retired).
         testCx.AdvanceClock(TimeSpan.FromMilliseconds(300));
         cx.SimulateInput("a");
+        cx.RunFrame();
         Assert.True(Visible());
         Assert.Equal(1, CursorQuads());
         testCx.AdvanceClock(TimeSpan.FromMilliseconds(300));
@@ -197,6 +200,7 @@ public class ViewExampleTests
         Entity<Editor> b = cx.ReadEntity(cx.Window.RootView.Entity.Downcast<Harness>(), (h, _) => h.B);
 
         cx.Update((window, app) => window.Focus(b.Read(app).FocusHandle));
+        cx.RunUntilParkedWithFrame();
         Assert.False(cx.ReadEntity(a, (e, _) => e.CursorVisible));
         Assert.True(cx.ReadEntity(b, (e, _) => e.CursorVisible));
         for (int i = 0; i < 4; i++)

@@ -137,8 +137,9 @@ public sealed class ExplorerViewTests : IDisposable
         window.DrawIfDirty();
         Assert.Empty(SelectedNames(View(cx, window)));
 
-        window.Visual.SimulateEvent(new MouseDownEvent(MouseButton.Left, RowPoint(cx, window, 0), Modifiers.None, ClickCount: 2));
-        window.Visual.SimulateEvent(new MouseUpEvent(MouseButton.Left, RowPoint(cx, window, 0), Modifiers.None, ClickCount: 2));
+        Point<Pixels> firstRow = RowPoint(cx, window, 0);
+        window.Visual.SimulateEvent(new MouseDownEvent(MouseButton.Left, firstRow, Modifiers.None, ClickCount: 2));
+        window.Visual.SimulateEvent(new MouseUpEvent(MouseButton.Left, firstRow, Modifiers.None, ClickCount: 2));
         Settle(cx, window);
         Assert.EndsWith("Projects", View(cx, window).CurrentPath, StringComparison.Ordinal);
     }

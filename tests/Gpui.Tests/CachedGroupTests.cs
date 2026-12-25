@@ -105,6 +105,7 @@ public class CachedGroupTests
             p.HasGroup = true;
             pcx.Notify();
         }));
+        cx.RunFrame();
         window.DrawIfDirty();
         Assert.Equal(1, Unrelated().Renders);
         int childRenders = Child().Renders;
@@ -112,6 +113,7 @@ public class CachedGroupTests
 
         // 2. The parent renders again (new group hitbox): the child is still reused.
         cx.Update(app => parent.Update(app, (_, pcx) => pcx.Notify()));
+        cx.RunFrame();
         window.DrawIfDirty();
         Assert.Equal(1, Unrelated().Renders);
         Assert.Equal(childRenders, Child().Renders);
@@ -130,6 +132,7 @@ public class CachedGroupTests
             root.CacheParent = false;
             rcx.Notify();
         }));
+        cx.RunFrame();
         window.DrawIfDirty();
         window.SimulateMouseMove(new Point<Pixels>(30, 30));
         Assert.Equal(Blue, ChildColor(window));
@@ -178,6 +181,7 @@ public class CachedGroupTests
         Assert.Equal(Red, ChildColor(window));
         // The parent renders again with a new group hitbox; the child is reused.
         cx.Update(app => parent.Update(app, (_, pcx) => pcx.Notify()));
+        cx.RunFrame();
         window.DrawIfDirty();
 
         // Still inside the group, now off the occluder: hovered, though the containment didn't change.
@@ -213,6 +217,7 @@ public class CachedGroupTests
             p.WithOccluder = true;
             pcx.Notify();
         }));
+        cx.RunFrame();
         window.DrawIfDirty();
         Assert.Equal(Red, ChildColor(window));
     }

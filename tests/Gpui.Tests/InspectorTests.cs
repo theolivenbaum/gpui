@@ -141,7 +141,7 @@ public class InspectorTests
         Assert.Equal(1, clicks);
 
         window.ToggleInspector();
-        vcx.RunUntilParked();
+        vcx.RunUntilParkedWithFrame();
         Assert.True(window.IsInspectorPicking);
         Assert.Equal(ViewCacheBypass.Inspector, window.ViewCacheBypass & ViewCacheBypass.Inspector);
 
@@ -160,7 +160,7 @@ public class InspectorTests
         Assert.Equal(hovered, window.Inspector!.Value.Read(cx).ActiveElementId);
         // Selecting the hovered element changes nothing it draws, so (as in GPUI) the highlight goes with the next frame.
         window.Refresh();
-        vcx.RunUntilParked();
+        vcx.RunUntilParkedWithFrame();
         Assert.Equal(ViewCacheBypass.None, window.ViewCacheBypass & ViewCacheBypass.Inspector);
         Assert.DoesNotContain(vcx.Window.RenderedScene.Quads.AsSpan().ToArray(), q => q.Background.SolidColor == highlight);
 
@@ -170,7 +170,7 @@ public class InspectorTests
         // Picking again: hitboxes exist only while picking.
         window.Inspector!.Value.Update(cx, (inspector, _) => inspector.StartPicking());
         window.Refresh();
-        vcx.RunUntilParked();
+        vcx.RunUntilParkedWithFrame();
         Assert.NotEmpty(window.InspectorHitboxes!);
     }
 
@@ -203,7 +203,7 @@ public class InspectorTests
                 .Child(Div().Size(Px(50)))));
         Window window = vcx.Window;
         window.ToggleInspector();
-        vcx.RunUntilParked();
+        vcx.RunUntilParkedWithFrame();
         var position = new Point<Pixels>(10, 10);
         vcx.SimulateMouseMove(position);
         Assert.Equal(50, ActiveWidth());
@@ -232,6 +232,7 @@ public class InspectorTests
             app.RegisterInspectorElement<DivInspectorState>((_, _) => (id, state, _, _) =>
                 Div().Size(Px(state.Bounds.Size.Width.Value)).H(Px(3)).Bg(Rgb(0x00ff00)));
         });
+        cx.RunFrame();
         Bounds<Pixels> rootBounds = default;
         var (_, vcx) = Open(cx, (_, _) => Div().SizeFull().Child(Canvas((bounds, _, _) => rootBounds = bounds).SizeFull()));
         Window window = vcx.Window;
@@ -239,7 +240,7 @@ public class InspectorTests
         Assert.Equal(full, rootBounds.Size.Width);
 
         window.ToggleInspector();
-        vcx.RunUntilParked();
+        vcx.RunUntilParkedWithFrame();
         Pixels strip = window.RemSize * 30;
         Assert.Equal((full - strip).Value, rootBounds.Size.Width.Value);
         Quad panel = vcx.Window.RenderedScene.Quads.AsSpan().ToArray().Single(q => q.Background.SolidColor == Rgb(0x222222));
@@ -249,7 +250,7 @@ public class InspectorTests
         // Selecting the root div shows its state through the registered renderer.
         vcx.SimulateClick(new Point<Pixels>(10, 10));
         window.Refresh();
-        vcx.RunUntilParked();
+        vcx.RunUntilParkedWithFrame();
         Quad state = vcx.Window.RenderedScene.Quads.AsSpan().ToArray().Single(q => q.Background.SolidColor == Rgb(0x00ff00));
         Assert.Equal((full - strip).Value, state.Bounds.Size.Width.Value);
         DivInspectorState divState = window.Inspector!.Value.Read(cx).ActiveElementState<DivInspectorState>()!;

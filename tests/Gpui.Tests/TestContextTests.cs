@@ -389,6 +389,64 @@ public class TestContextTests
         Assert.NotNull(cx.Platform.Window(window));
     });
 
+    // ---- Simulated display ticks are separate from task draining (upstream 31cacde, #926) -------------------------
+
+    [Fact]
+    public void UpdatesScheduleFramesAndRunFrameDeliversThem() => GpuiTest.Run(cx =>
+    {
+        WindowHandle<CounterView> window = cx.AddWindow<CounterView>((_, _) => new CounterView());
+        TestWindow platform = cx.Platform.ExpectWindow(window.Id);
+        Assert.Equal(1, platform.DrawCount); // opening draws the root
+        Assert.False(cx.RunFrame());
+
+        window.Update(cx, (_, _, vcx) => vcx.Notify());
+        Assert.Equal(1, platform.DrawCount);
+        Assert.True(platform.FrameScheduled);
+        Assert.True(cx.RunFrame());
+        Assert.Equal(2, platform.DrawCount);
+        Assert.False(platform.FrameScheduled);
+        Assert.False(cx.RunFrame());
+    });
+
+    [Fact]
+    public void RunFrameDoesNotDrainTasksButRunUntilParkedWithFrameDoes() => GpuiTest.Run(cx =>
+    {
+        WindowHandle<CounterView> window = cx.AddWindow<CounterView>((_, _) => new CounterView());
+        TestWindow platform = cx.Platform.ExpectWindow(window.Id);
+        bool ran = false;
+        _ = cx.ForegroundExecutor.Spawn(() =>
+        {
+            ran = true;
+            window.Update(cx, (_, _, vcx) => vcx.Notify());
+            return Task.CompletedTask;
+        });
+        Assert.False(cx.RunFrame());
+        Assert.False(ran);
+        cx.RunUntilParkedWithFrame();
+        Assert.True(ran);
+        Assert.Equal(2, platform.DrawCount);
+    });
+
+    [Fact]
+    public void SimulatedInputDeliversThePendingFrameFirst() => GpuiTest.Run(cx =>
+    {
+        WindowHandle<CounterView> window = cx.AddWindow<CounterView>((_, _) => new CounterView());
+        var visual = VisualTestContext.FromWindow(window, cx);
+        window.Update(cx, (_, _, vcx) => vcx.Notify());
+        visual.SimulateMouseMove(new Point<Pixels>(5, 5));
+        Assert.Equal(2, visual.PlatformWindow.DrawCount);
+    });
+
+    [Fact]
+    public void AfterEveryUpdateIsAnOptInPortExtension() => GpuiTest.Run(cx =>
+    {
+        Assert.Equal(TestFrameDelivery.Scheduled, cx.FrameDelivery);
+        cx.FrameDelivery = TestFrameDelivery.AfterEveryUpdate;
+        WindowHandle<CounterView> window = cx.AddWindow<CounterView>((_, _) => new CounterView());
+        window.Update(cx, (_, _, vcx) => vcx.Notify());
+        Assert.Equal(2, cx.Platform.ExpectWindow(window.Id).DrawCount);
+    });
+
     private sealed class Counter
     {
         public int Value;

@@ -32,10 +32,12 @@ public class AppWindowApiTests
         Subscription subscription = cx.App.OnWindowClosed((app, id) => closed.Add((id, app.Windows.Count)));
 
         cx.Update(_ => first.Window.Close());
+        cx.RunFrame();
         Assert.Equal([(first.Window.Id, 1)], closed);
 
         subscription.Dispose();
         cx.Update(_ => second.Window.Close());
+        cx.RunFrame();
         Assert.Single(closed);
     }
 
@@ -70,6 +72,7 @@ public class AppWindowApiTests
         cx.New(() => new EmptyView());
         var window = Open(cx);
         cx.Update(app => app.UpdateWindow(window.Window.Id, (_, a) => a.New(() => new Model { Value = 2 })));
+        cx.RunFrame();
         Assert.Equal([(1, false), (2, true)], seen);
     }
 
@@ -86,6 +89,7 @@ public class AppWindowApiTests
             vcx.ObserveWindowActivation(window.Window, (_, w, _) => log.Add($"active {w.IsActive}")).Detach();
             vcx.ObserveWindowAppearance(window.Window, (_, _, _) => log.Add("appearance")).Detach();
         }));
+        cx.RunFrame();
 
         window.PlatformWindow.Resize(new Size<Pixels>(300, 200));
         window.PlatformWindow.Callbacks.Moved!();
@@ -209,6 +213,7 @@ public class AppWindowApiTests
         var window = cx.OpenWindow((_, app) => app.New(() => new StateView()));
         Entity<Model> first = cx.Update(app => window.RootView.Read(app).Last!.Value);
         cx.Update(app => first.Update(app, (m, _) => m.Value = 8));
+        cx.RunFrame();
         window.Refresh();
         Entity<Model> again = cx.Update(app => window.RootView.Read(app).Last!.Value);
         Assert.Equal(first, again);
@@ -220,11 +225,13 @@ public class AppWindowApiTests
             v.Show = false;
             vcx.Notify();
         }));
+        cx.RunFrame();
         cx.Update(app => window.RootView.Update(app, (v, vcx) =>
         {
             v.Show = true;
             vcx.Notify();
         }));
+        cx.RunFrame();
         Entity<Model> fresh = cx.Update(app => window.RootView.Read(app).Last!.Value);
         Assert.NotEqual(first, fresh);
         Assert.Equal(7, cx.Update(app => fresh.Read(app).Value));
@@ -238,6 +245,7 @@ public class AppWindowApiTests
         int frames = window.Window.FrameCount;
         Entity<Model> state = cx.Update(app => window.RootView.Read(app).Last!.Value);
         cx.Update(app => state.Update(app, (_, scx) => scx.Notify()));
+        cx.RunFrame();
         Assert.Equal(frames + 1, window.Window.FrameCount);
     }
 
@@ -272,6 +280,7 @@ public class AppWindowApiTests
         var cx = new TestAppContext(0);
         var global = new AGlobal();
         cx.Update(app => app.SetGlobal(global));
+        cx.RunFrame();
         Assert.Same(global, cx.Update(app => app.RemoveGlobal<AGlobal>()));
         Assert.False(cx.Update(app => app.HasGlobal<AGlobal>()));
         Assert.Null(cx.Update(app => app.RemoveGlobal<AGlobal>()));
@@ -308,6 +317,7 @@ public class AppWindowApiTests
             v.InnerPreventsDefault = true;
             vcx.Notify();
         }));
+        cx.RunFrame();
         window.DrawIfDirty();
         window.SimulateClick(new Point<Pixels>(5, 5));
         Assert.Null(window.Window.FocusedId);
@@ -356,10 +366,13 @@ public class AppWindowApiTests
         }));
         Entity<MovableView> entity = first.RootView;
         cx.Update(app => entity.Update(app, (_, vcx) => vcx.Emit(new Moved())));
+        cx.RunFrame();
 
         var second = cx.OpenWindow((_, _) => entity);
         cx.Update(_ => first.Window.Close());
+        cx.RunFrame();
         cx.Update(app => entity.Update(app, (_, vcx) => vcx.Emit(new Moved())));
+        cx.RunFrame();
 
         Assert.Equal([first.Window.Id, second.Window.Id], cx.Update(app => entity.Read(app).HandledIn));
         bool ran = cx.Update(app => entity.Downgrade(app).UpdateIn(app, (_, w, _) => Assert.Equal(second.Window.Id, w.Id)));

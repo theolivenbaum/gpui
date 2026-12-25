@@ -41,12 +41,15 @@ public class AccessedEntityTests
         }
     }
 
-    private static void Bump(TestAppContext cx, Entity<Counter> counter) =>
+    private static void Bump(TestAppContext cx, Entity<Counter> counter)
+    {
         cx.Update(app => counter.Update(app, (c, ccx) =>
         {
             c.Value++;
             ccx.Notify();
         }));
+        cx.RunFrame();
+    }
 
     [Fact]
     public void ViewReadingAnUnobservedModelRendersAgainWhenItNotifies()
@@ -86,6 +89,7 @@ public class AccessedEntityTests
         Entity<Counter> other = cx.New(() => new Counter());
         var window = cx.OpenWindow((_, app) => app.New(() => new ReaderView { Counter = counter }));
         cx.Update(app => other.Read(app));
+        cx.RunFrame();
         int frames = window.Window.FrameCount;
 
         Bump(cx, other);
@@ -108,6 +112,7 @@ public class AccessedEntityTests
         for (int i = 0; i < 2; i++)
         {
             cx.Update(app => window.RootView.Update(app, (_, vcx) => vcx.Notify()));
+            cx.RunFrame();
         }
         Assert.Equal(1, Reader().Renders);
         int frames = window.Window.FrameCount;
@@ -124,6 +129,7 @@ public class AccessedEntityTests
             host.Cache = false;
             vcx.Notify();
         }));
+        cx.RunFrame();
         Bump(cx, counter);
         Assert.Equal(2, Reader().Seen);
     }
@@ -157,6 +163,7 @@ public class AccessedEntityTests
             view.Counter = second;
             vcx.Notify();
         }));
+        cx.RunFrame();
         int frames = window.Window.FrameCount;
 
         Bump(cx, first);

@@ -313,8 +313,9 @@ public sealed partial class App : AppContextBase
                     continue;
                 }
 
-                // Test apps draw synchronously so assertions see the result of an update.
-                if (IsTest)
+                // Port-only opt-in (TestFrameDelivery.AfterEveryUpdate): draw dirty windows as effects settle, as GPUI's
+                // test mode did before upstream 31cacde. By default windows only schedule a frame, as on every platform.
+                if (DrawDirtyWindowsOnFlush)
                 {
                     foreach (Window window in _windows.Values.ToArray())
                     {
@@ -458,6 +459,8 @@ public sealed partial class App : AppContextBase
             Entity<TView> root = buildRootView(window, this);
             window.SetRootView(new AnyView(root.ToAny(), RenderThunk<TView>.Instance));
             window.Invalidate();
+            // Draw once before returning (Rust's open_window_sync), so a new window always has a rendered frame.
+            window.Draw();
             return new WindowHandle<TView>(id);
         });
         return Task.FromResult(handle);
@@ -502,6 +505,9 @@ public sealed partial class App : AppContextBase
 
     /// <summary>Whether the app is running its quit handlers (Rust's quitting phase: <see cref="AppAccessError.Quitting"/>).</summary>
     internal bool RunningQuitHandlers { get; private set; }
+
+    /// <summary>Whether flushing effects draws dirty windows synchronously (see <c>TestFrameDelivery.AfterEveryUpdate</c>).</summary>
+    internal bool DrawDirtyWindowsOnFlush { get; set; }
 
     /// <summary>How many effects are queued (for tests: zero between updates).</summary>
     internal int PendingEffectCount => _pendingEffects.Count;

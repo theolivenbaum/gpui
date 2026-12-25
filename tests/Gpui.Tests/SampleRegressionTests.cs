@@ -162,7 +162,7 @@ public class SampleRegressionTests
         window.SimulateClick(new Point<Pixels>(10, 10));
         Assert.False(window.RootView.ReadWith(cx, (v, _) => v.Finished));
         cx.AdvanceClock(TimeSpan.FromMilliseconds(1));
-        window.Visual.RunUntilParked();
+        window.Visual.RunUntilParkedWithFrame();
         Assert.True(window.RootView.ReadWith(cx, (v, _) => v.Finished));
         int chunks = window.RootView.ReadWith(cx, (v, _) => v.ChunksDone);
         Assert.InRange(chunks, 10, 12);
@@ -179,7 +179,7 @@ public class SampleRegressionTests
         window.PlatformWindow.SimulateInput(new MouseDownEvent(MouseButton.Left, new Point<Pixels>(10, 10), Modifiers.None));
         window.PlatformWindow.SimulateInput(new MouseUpEvent(MouseButton.Left, new Point<Pixels>(10, 10), Modifiers.None));
         Assert.False(window.RootView.ReadWith(cx, (v, _) => v.Finished));
-        window.Visual.RunUntilParked();
+        window.Visual.RunUntilParkedWithFrame();
         Assert.True(window.RootView.ReadWith(cx, (v, _) => v.Finished));
         Assert.Equal(0, window.RootView.ReadWith(cx, (v, _) => v.ChunksDone));
     }
@@ -307,7 +307,7 @@ public class SampleRegressionTests
         var window = cx.OpenWindow((_, app) => app.New(() => new FocusWithinView(app, container)));
         FocusWithinView view = window.RootView.Read(cx.App);
         window.Visual.Update((w, _) => view.Field.Focus(w));
-        window.Visual.RunUntilParked();
+        window.Visual.RunUntilParkedWithFrame();
         Assert.True(window.Visual.Update((w, _) => view.List.ContainsFocused(w)));
         Assert.True(view.SeenInRender[^1]);
         if (container == "prepaint")
@@ -341,7 +341,9 @@ public class SampleRegressionTests
             v.Field.Focus(w);
             c.Notify();
         }));
-        window.Visual.RunUntilParked();
+        // One frame renders the field and dispatches the focus-in; the focus-in's notify is drawn by a follow-up frame.
+        window.Visual.RunUntilParkedWithFrame();
+        window.Visual.RunUntilParkedWithFrame();
         Assert.Equal(1, focusIns);
         Assert.True(window.Visual.Update((w, _) => view.List.ContainsFocused(w)));
         Assert.Equal([false, false, true], view.SeenInRender);

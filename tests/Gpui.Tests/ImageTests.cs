@@ -56,6 +56,7 @@ public class ImageTests
         if (assets is not null)
         {
             cx.Update(app => app.SetAssetSource(assets));
+            cx.RunFrame();
         }
         var renderer = new SoftwareRenderer { ClearColor = 0xFFFFFFFF };
         TestWindowHandle<FuncView> window = cx.OpenWindow((_, app) => app.New(() => new FuncView(render)), new Size<Pixels>(size, size));
@@ -150,12 +151,13 @@ public class ImageTests
         assets.Files["images/red.png"] = Png(6, 4, 0xFFFF0000);
         var cx = new TestAppContext(0);
         cx.Update(app => app.SetAssetSource(assets));
+        cx.RunFrame();
         var renderer = new SoftwareRenderer();
         var window = cx.OpenWindow((_, app) => app.New(() => new FuncView(() => Div().Child(Img("images/red.png")))), new Size<Pixels>(100, 100));
         window.PlatformWindow.SpriteAtlas = renderer.Atlas;
         Assert.Equal(0, window.Scene.PolychromeSprites.Count); // the first frame doesn't wait for the decode
         int frames = window.Window.FrameCount;
-        cx.RunUntilParked();
+        cx.RunUntilParkedWithFrame();
         Assert.True(window.Window.FrameCount > frames); // the load notified the view, which redrew
         PolychromeSprite sprite = Assert.Single(window.Scene.PolychromeSprites.AsSpan().ToArray());
         Assert.Equal(6, sprite.Bounds.Size.Width.Value);
@@ -354,6 +356,7 @@ public class ImageTests
         cx.RunUntilParked();
         window.DrawIfDirty();
         cx.Update(app => source.RemoveAsset(app));
+        cx.RunFrame();
         window.Refresh();
         cx.RunUntilParked();
         window.DrawIfDirty();
