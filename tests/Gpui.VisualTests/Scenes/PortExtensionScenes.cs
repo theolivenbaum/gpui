@@ -95,4 +95,40 @@ public static class PortExtensionScenes
                         .Child(Div().Flex().FlexCol().Gap1().Child(Letters(TextWidthRounding.Snapped)).Child(Letters(TextWidthRounding.Fractional))));
             };
         }).WithVariants(Variants.LightInterface);
+    public static SceneSpec PortExtensions3() => SceneSpec.Elements(
+        "port_extensions_3",
+        "Third round of port-only features. Top row, wrapping in 90 px boxes: \"Supercalifragilistic word\" broken mid-word (GPUI) and overflowing its box whole (CSS overflow-wrap: normal); \"auto\u00adma\u00adtion\" text with soft hyphens in 56 px boxes, invisible at the break (GPUI) and shown as a hyphen (CSS); and (default, UAX #14 as Rust) \"--tss-sidebar-label-fade\" broken after its hyphens. Middle row: a 30 px circle with an 8 px spread ring, a rounded square (GPUI) then a circle (CSS radii grown by the spread); a 4 px-radius square with a 12 px spread, nearly square corners (GPUI) then larger rounded ones (CSS); two icon-only buttons with aspect-ratio 1 around a 24 × 10 icon, the first 18 px tall (Taffy) and the second square. Bottom row: a 240 px track with a bar of calc(100% - 40px) and a marker at left calc(50% - 6px), top calc(100% - 6px), centred on the bottom edge; a label translated (-50%, 0) from the middle of a 160 px box, centred over a tick; and a box translated (50%, 25%) of its size from its dashed-outline layout position.",
+        1100, 330,
+        (palette, _) => (_, _) =>
+        {
+            Div Box(float width) => Div().W(Px(width)).TextSize(Px(12)).TextColor(palette.Text).Bg(palette.Selection).Border1().BorderColor(palette.Border);
+            Div Ring(float size, float radius, float spread, BoxShadowCorners corners) => Div().Size(Px(size)).Rounded(Px(radius)).Bg(palette.Accent)
+                .Shadow(new BoxShadow(((Hsla)Rgb(0xe67e22)).Opacity(0.8f), default, Px(0), Px(spread), Corners: corners));
+            Div Button(AspectRatioTransfer transfer) => Div().Flex().ItemsCenter().JustifyCenter().P(Px(4)).Rounded(Px(4)).Bg(palette.Surface).Border1().BorderColor(palette.Border)
+                .AspectRatio(1).AspectRatioTransfer(transfer).Child(Div().W(Px(24)).H(Px(10)).Rounded(Px(2)).Bg(palette.Accent));
+            return SceneRoot(palette, "port_extensions_3")
+                .Child(Div().Flex().Gap4().ItemsStart()
+                    .Child(Box(90).Child("Supercalifragilistic word"))
+                    .Child(Box(90).OverflowWrap(OverflowWrap.Normal).Child("Supercalifragilistic word"))
+                    .Child(Box(56).Child("auto\u00adma\u00adtion auto\u00adma\u00adtion"))
+                    .Child(Box(56).SoftHyphens(SoftHyphens.ShownAtBreaks).Child("auto\u00adma\u00adtion auto\u00adma\u00adtion"))
+                    .Child(Box(110).Child("--tss-sidebar-label-fade")))
+                .Child(Div().Flex().Gap(Px(36)).ItemsCenter().Px(Px(12)).H(Px(70))
+                    .Child(Ring(30, 15, 8, BoxShadowCorners.BoxRadii))
+                    .Child(Ring(30, 15, 8, BoxShadowCorners.Spread))
+                    .Child(Ring(30, 4, 12, BoxShadowCorners.BoxRadii))
+                    .Child(Ring(30, 4, 12, BoxShadowCorners.Spread))
+                    .Child(Div().Flex().Gap4().ItemsStart().Child(Button(AspectRatioTransfer.DefiniteSizes)).Child(Button(AspectRatioTransfer.AnySize))))
+                .Child(Div().Flex().Gap(Px(24)).ItemsStart()
+                    .Child(Div().Relative().W(Px(240)).H(Px(30)).Bg(palette.Surface).Border1().BorderColor(palette.Border)
+                        .Child(Div().W(Length.Calc(1f, Px(-40))).H(Px(10)).Bg(palette.Accent))
+                        .Child(Div().Absolute().Left(Length.Calc(0.5f, Px(-6))).Top(Length.Calc(1f, Px(-6))).Size(Px(12)).RoundedFull().Bg(Rgb(0xe74c3c))))
+                    .Child(Div().Relative().W(Px(160)).H(Px(40)).Bg(palette.Surface).Border1().BorderColor(palette.Border)
+                        .Child(Div().Absolute().Left(Length.Relative(0.5f)).Top(Px(0)).W(Px(1)).H(Px(10)).Bg(palette.Tick))
+                        .Child(Div().Absolute().Left(Length.Relative(0.5f)).Top(Px(12)).TranslatePercent(-0.5f, 0).Px2().Rounded(Px(3)).Bg(palette.Accent)
+                            .TextSize(Px(11)).TextColor(palette.AccentText).Child("centred")))
+                    .Child(Div().Relative().W(Px(120)).H(Px(60))
+                        .Child(Div().Absolute().Left(Px(10)).Top(Px(10)).W(Px(40)).H(Px(20)).Border1().BorderDashed().BorderColor(palette.Tick))
+                        .Child(Div().Absolute().Left(Px(10)).Top(Px(10)).W(Px(40)).H(Px(20)).Bg(palette.Accent).TranslatePercent(0.5f, 0.25f))));
+        }).WithVariants(Variants.LightInterface);
 }

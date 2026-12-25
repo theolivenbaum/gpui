@@ -307,6 +307,10 @@ default output stays Rust GPUI's.
   a line whose rows break after a soft hyphen is reshaped (once, when shaped; cached) with those as hyphen-minus, so
   the row ends with a hyphen and is that much wider; `WrappedLine.Text` keeps the soft hyphens. Wraps are chosen
   without the hyphen's width, so it can overhang by its width (`SoftHyphenTests`).
+- ✅ Visual test `port_extensions_3` (references at 1x/1.5x, software and Vulkan): `OverflowWrap` anywhere vs normal,
+  soft hyphens invisible vs shown at breaks, UAX #14 breaks after hyphens (default), shadow rings with box vs grown
+  radii, icon-only aspect-ratio buttons (Taffy vs `AnySize`), a `calc(100% - 40px)` bar with a calc-placed marker, and
+  percentage translations. Existing references are unchanged (also `text_scripts` with the CJK font).
 - ⬜ Mask images (CSS `mask-image`, e.g. a gradient fading a scroll area's edge): not done. The scene has no
   offscreen layers to composite a subtree through a mask, so it would have to be a per-primitive alpha factor carried
   with the content mask (e.g. feathered content-mask edges: `ContentMask` + 4 fade widths, one more vec4 in every GPU

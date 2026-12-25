@@ -40,6 +40,7 @@ public static class Catalog
         // Port-only (no Rust original): features added for CSS-parity consumers.
         PortExtensionScenes.PortExtensions(),
         PortExtensionScenes.PortExtensions2(),
+        PortExtensionScenes.PortExtensions3(),
     ];
 
     /// <summary>The scale factors the committed references cover.</summary>
