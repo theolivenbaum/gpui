@@ -120,19 +120,35 @@ public sealed unsafe class MacPlatform : IPlatform
 
     internal void Forget(MacWindow window) => _windows.Remove(window);
 
-    public void WriteToClipboard(ClipboardItem item)
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item)
     {
-        nint pasteboard = ObjC.Send(ObjC.Class("NSPasteboard"), "generalPasteboard");
+        if (Pasteboard(kind) is not { } pasteboard || pasteboard == 0)
+        {
+            return;
+        }
         ObjC.Send(pasteboard, "clearContents");
         ObjC.Send(pasteboard, "setString:forType:", ObjC.NSString(item.Text), ObjC.NSString("public.utf8-plain-text"));
     }
 
-    public ClipboardItem? ReadFromClipboard()
+    public ClipboardItem? ReadClipboard(ClipboardKind kind)
     {
-        nint pasteboard = ObjC.Send(ObjC.Class("NSPasteboard"), "generalPasteboard");
+        if (Pasteboard(kind) is not { } pasteboard || pasteboard == 0)
+        {
+            return null;
+        }
         string? text = ObjC.ToManagedString(ObjC.Send(pasteboard, "stringForType:", ObjC.NSString("public.utf8-plain-text")));
         return text is null ? null : new ClipboardItem(text);
     }
+
+    /// <summary>The general pasteboard, or the find pasteboard (<c>NSPasteboardNameFind</c>); macOS has no primary selection.</summary>
+    private static nint? Pasteboard(ClipboardKind kind) => kind switch
+    {
+        ClipboardKind.Standard => ObjC.Send(ObjC.Class("NSPasteboard"), "generalPasteboard"),
+        ClipboardKind.Find => ObjC.AppKitString("NSPasteboardNameFind") is not 0 and var name
+            ? ObjC.Send(ObjC.Class("NSPasteboard"), "pasteboardWithName:", name)
+            : null,
+        ClipboardKind.Primary => null,
+    };
 
     public void OpenUrl(string url)
     {

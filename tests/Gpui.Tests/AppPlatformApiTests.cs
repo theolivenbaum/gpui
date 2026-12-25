@@ -82,10 +82,44 @@ public class AppPlatformApiTests
     public void PrimarySelectionIsSeparateFromTheClipboard()
     {
         var cx = new TestAppContext(0);
-        cx.App.WriteToClipboard(new ClipboardItem("clipboard"));
+        cx.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("clipboard"));
+        cx.App.WriteClipboard(ClipboardKind.Primary, new ClipboardItem("primary"));
+        Assert.Equal("primary", cx.App.ReadClipboard(ClipboardKind.Primary)?.Text);
+        Assert.Equal("clipboard", cx.App.ReadClipboard(ClipboardKind.Standard)?.Text);
+    }
+
+    // Port of Rust's clipboard_kinds_are_independent (103068c).
+    [Fact]
+    public async Task ClipboardKindsAreIndependent()
+    {
+        var cx = new TestAppContext(0);
+        ClipboardKind[] kinds = [ClipboardKind.Standard, ClipboardKind.Primary, ClipboardKind.Find];
+        static ClipboardItem Item(ClipboardKind kind) => new(kind.ToString());
+        foreach (ClipboardKind kind in kinds)
+        {
+            Assert.Null(cx.App.ReadClipboard(kind));
+            cx.App.WriteClipboard(kind, Item(kind));
+        }
+        foreach (ClipboardKind kind in kinds)
+        {
+            Assert.Equal(Item(kind), cx.App.ReadClipboard(kind));
+            Assert.Equal(Item(kind), await cx.App.ReadClipboardAsync(kind));
+        }
+    }
+
+    // Port of Rust's deprecated_clipboard_methods_select_their_kind (103068c).
+    [Fact]
+    public void DeprecatedClipboardMethodsSelectTheirKind()
+    {
+        var cx = new TestAppContext(0);
+#pragma warning disable CS0618 // checks the obsolete clipboard aliases
+        cx.App.WriteToClipboard(new ClipboardItem("standard"));
         cx.App.WriteToPrimary(new ClipboardItem("primary"));
+        Assert.Equal("primary", cx.App.ReadClipboard(ClipboardKind.Primary)?.Text);
         Assert.Equal("primary", cx.App.ReadFromPrimary()?.Text);
-        Assert.Equal("clipboard", cx.App.ReadFromClipboard()?.Text);
+        Assert.Equal("standard", cx.App.ReadClipboard(ClipboardKind.Standard)?.Text);
+        Assert.Equal("standard", cx.App.ReadFromClipboard()?.Text);
+#pragma warning restore CS0618
     }
 
     [Fact]

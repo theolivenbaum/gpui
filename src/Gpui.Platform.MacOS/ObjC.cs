@@ -139,6 +139,19 @@ internal static unsafe partial class ObjC
         }
     }
 
+    private static readonly Lazy<nint> s_appKit = new(() => NativeLibrary.Load("/System/Library/Frameworks/AppKit.framework/AppKit"));
+
+    /// <summary>The value of an AppKit <c>NSString *</c> constant such as <c>NSPasteboardNameFind</c>, or 0 if AppKit doesn't export it.</summary>
+    public static nint AppKitString(string symbol)
+    {
+        if (!NativeLibrary.TryGetExport(s_appKit.Value, symbol, out nint address))
+        {
+            return 0;
+        }
+        // SAFETY: the export is a global `NSString *const`, valid for the life of the process.
+        return *(nint*)address;
+    }
+
     public static string? ToManagedString(nint nsString)
     {
         if (nsString == 0)

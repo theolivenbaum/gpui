@@ -86,14 +86,6 @@ public partial interface IPlatform
     {
     }
 
-    /// <summary>Reads the primary selection (Rust's <c>read_from_primary</c>; Linux only).</summary>
-    ClipboardItem? ReadFromPrimary() => null;
-
-    /// <summary>Writes the primary selection (Rust's <c>write_to_primary</c>; Linux only).</summary>
-    void WriteToPrimary(ClipboardItem item)
-    {
-    }
-
     /// <summary>Hides the pointer over the hovered window until the mouse moves (Rust's <c>hide_cursor_until_mouse_moves</c>).</summary>
     void HideCursorUntilMouseMoves()
     {

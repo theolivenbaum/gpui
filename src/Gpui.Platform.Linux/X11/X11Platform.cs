@@ -1478,19 +1478,29 @@ public sealed unsafe class X11Platform : IPlatform, IDisposable
 
     // ---- Clipboard, URLs, dialogs --------------------------------------------------------------
 
-    /// <summary>Owns the CLIPBOARD selection with <paramref name="item"/>.</summary>
-    public void WriteToClipboard(ClipboardItem item) => Clipboard.Write(X11Selection.Clipboard, item);
+    /// <summary>
+    /// Owns CLIPBOARD (<see cref="ClipboardKind.Standard"/>) or PRIMARY (<see cref="ClipboardKind.Primary"/>, middle-click
+    /// paste) with <paramref name="item"/>. X11 has no find pasteboard.
+    /// </summary>
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item)
+    {
+        if (Selection(kind) is { } selection)
+        {
+            Clipboard.Write(selection, item);
+        }
+    }
 
-    /// <summary>Reads CLIPBOARD, pumping only selection traffic while it waits (at most a few seconds).</summary>
-    public ClipboardItem? ReadFromClipboard() => Clipboard.Read(X11Selection.Clipboard);
+    /// <summary>Reads CLIPBOARD or PRIMARY, pumping only selection traffic while it waits (at most a few seconds).</summary>
+    public ClipboardItem? ReadClipboard(ClipboardKind kind) => Selection(kind) is { } selection ? Clipboard.Read(selection) : null;
+
+    private static X11Selection? Selection(ClipboardKind kind) => kind switch
+    {
+        ClipboardKind.Standard => X11Selection.Clipboard,
+        ClipboardKind.Primary => X11Selection.Primary,
+        ClipboardKind.Find => null,
+    };
 
     public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => Clipboard.ImagePreferences = preferences;
-
-    /// <summary>Owns the PRIMARY selection (middle-click paste) with <paramref name="item"/>.</summary>
-    public void WriteToPrimary(ClipboardItem item) => Clipboard.Write(X11Selection.Primary, item);
-
-    /// <summary>Reads the PRIMARY selection.</summary>
-    public ClipboardItem? ReadFromPrimary() => Clipboard.Read(X11Selection.Primary);
 
     /// <summary>Opens <paramref name="url"/> with xdg-open, else the portal's OpenURI (as Rust does); never blocks.</summary>
     public void OpenUrl(string url)

@@ -5,7 +5,8 @@ namespace Gpui.Testing;
 /// <summary>A deterministic in-memory platform for tests: no OS windows, a fake text system, a virtual clock.</summary>
 public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTextSystem? textSystem = null) : IPlatform
 {
-    private ClipboardItem? _clipboard;
+    // One entry per clipboard, as Rust's TestPlatform keys them by ClipboardKind (every kind exists here).
+    private readonly Dictionary<ClipboardKind, ClipboardItem> _clipboards = [];
 
     public TestDispatcher TestDispatcher { get; } = dispatcher;
 
@@ -58,9 +59,9 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
 
     public WindowAppearance WindowAppearance => WindowAppearance.Light;
 
-    public void WriteToClipboard(ClipboardItem item) => _clipboard = item;
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item) => _clipboards[kind] = item;
 
-    public ClipboardItem? ReadFromClipboard() => _clipboard;
+    public ClipboardItem? ReadClipboard(ClipboardKind kind) => _clipboards.GetValueOrDefault(kind);
 
     public void OpenUrl(string url) => OpenedUrls.Add(url);
 

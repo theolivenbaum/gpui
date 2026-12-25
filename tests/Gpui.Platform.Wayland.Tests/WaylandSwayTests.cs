@@ -114,10 +114,10 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
         RunUntil(platform, () => platform.SelectionSerial != 0);
 
         const string primary = "primary from GPUI ✓", clipboard = "clipboard from GPUI";
-        platform.WriteToPrimary(new ClipboardItem(primary));
-        platform.WriteToClipboard(new ClipboardItem(clipboard));
+        platform.WriteClipboard(ClipboardKind.Primary, new ClipboardItem(primary));
+        platform.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(clipboard));
         Assert.True(platform.Clipboard.OwnsPrimary);
-        Assert.Equal(primary, platform.ReadFromPrimary()?.Text);
+        Assert.Equal(primary, platform.ReadClipboard(ClipboardKind.Primary)?.Text);
 
         var (exit, output) = RunUntilCompleted(platform, () => sway.RunToolAsync("wl-paste", ["--primary", "--no-newline"]));
         Assert.True(exit == 0, output);
@@ -141,7 +141,7 @@ public sealed class WaylandSwayTests(SwayFixture sway) : IClassFixture<SwayFixtu
         Assert.Equal(0, exit);
         RunUntil(platform, () => !platform.Clipboard.OwnsPrimary && platform.Clipboard.PrimaryMimeTypes.Count > 0, describe: sway.ReadLog);
         Assert.Contains("text/plain;charset=utf-8", platform.Clipboard.PrimaryMimeTypes);
-        Assert.Equal(text, platform.ReadFromPrimary()?.Text);
+        Assert.Equal(text, platform.ReadClipboard(ClipboardKind.Primary)?.Text);
     }
 
     [Fact]

@@ -77,10 +77,10 @@ public class InputTests
         (TestAppContext cx, TestWindowHandle<InputExample> window, Entity<TextInput> input) = Open();
         window.SimulateInput("abc");
         window.SimulateKeystrokes("secondary-a secondary-c");
-        Assert.Equal("abc", cx.App.ReadFromClipboard()?.Text);
+        Assert.Equal("abc", cx.App.ReadClipboard(ClipboardKind.Standard)?.Text);
         window.SimulateKeystrokes("secondary-x");
         Assert.Equal("", State(cx, input).Content);
-        cx.Update(app => app.WriteToClipboard(new ClipboardItem("x\ny")));
+        cx.Update(app => app.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("x\ny")));
         window.SimulateKeystrokes("secondary-v secondary-v");
         Assert.Equal("x yx y", State(cx, input).Content);
     }

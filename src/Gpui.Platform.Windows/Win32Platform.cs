@@ -132,7 +132,27 @@ public sealed unsafe class Win32Platform : IPlatform
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options) =>
         options.Options.Kind == WindowKind.AnchoredPopup ? throw new Gpui.Popup.PopupNotSupportedException() : new Win32Window(this, options);
 
-    public void WriteToClipboard(ClipboardItem item)
+    /// <summary>Windows has only the standard clipboard: writes to the others are ignored.</summary>
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item)
+    {
+        switch (kind)
+        {
+            case ClipboardKind.Standard:
+                WriteStandardClipboard(item);
+                break;
+            case ClipboardKind.Primary:
+            case ClipboardKind.Find:
+                break;
+        }
+    }
+
+    public ClipboardItem? ReadClipboard(ClipboardKind kind) => kind switch
+    {
+        ClipboardKind.Standard => ReadStandardClipboard(),
+        ClipboardKind.Primary or ClipboardKind.Find => null,
+    };
+
+    private static void WriteStandardClipboard(ClipboardItem item)
     {
         if (!User32.OpenClipboard(0))
         {
@@ -164,7 +184,7 @@ public sealed unsafe class Win32Platform : IPlatform
         }
     }
 
-    public ClipboardItem? ReadFromClipboard()
+    private static ClipboardItem? ReadStandardClipboard()
     {
         if (!User32.OpenClipboard(0))
         {

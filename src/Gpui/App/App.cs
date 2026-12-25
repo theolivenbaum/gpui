@@ -509,9 +509,26 @@ public sealed partial class App : AppContextBase
 
     public IPlatformDisplay? PrimaryDisplay => PlatformCore.PrimaryDisplay;
 
-    public void WriteToClipboard(ClipboardItem item) => PlatformCore.WriteToClipboard(item);
+    /// <summary>Reads data from the given clipboard (Rust's <c>read_clipboard</c>).</summary>
+    public ClipboardItem? ReadClipboard(ClipboardKind kind) => PlatformCore.ReadClipboard(kind);
 
-    public ClipboardItem? ReadFromClipboard() => PlatformCore.ReadFromClipboard();
+    /// <summary>
+    /// Reads data from the given clipboard, completing once the contents are available (Rust's
+    /// <c>read_clipboard_async</c>). Prefer it in code that can await: platforms whose clipboard access is asynchronous
+    /// can only answer here.
+    /// </summary>
+    public Task<ClipboardItem?> ReadClipboardAsync(ClipboardKind kind) => PlatformCore.ReadClipboardAsync(kind);
+
+    /// <summary>Writes data to the given clipboard (Rust's <c>write_clipboard</c>).</summary>
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item) => PlatformCore.WriteClipboard(kind, item);
+
+    /// <summary>Writes data to the standard clipboard.</summary>
+    [Obsolete("Use WriteClipboard(ClipboardKind.Standard, item).")]
+    public void WriteToClipboard(ClipboardItem item) => WriteClipboard(ClipboardKind.Standard, item);
+
+    /// <summary>Reads data from the standard clipboard.</summary>
+    [Obsolete("Use ReadClipboard(ClipboardKind.Standard).")]
+    public ClipboardItem? ReadFromClipboard() => ReadClipboard(ClipboardKind.Standard);
 
     /// <summary>Ranks the image formats clipboard reads prefer when a source offers several (Rust's <c>set_clipboard_image_preferences</c>).</summary>
     public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => PlatformCore.SetClipboardImagePreferences(preferences);

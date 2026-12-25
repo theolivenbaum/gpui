@@ -368,9 +368,11 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
 
     public WindowAppearance WindowAppearance => Current.WindowAppearance;
 
-    public void WriteToClipboard(ClipboardItem item) => Current.WriteToClipboard(item);
+    public void WriteClipboard(ClipboardKind kind, ClipboardItem item) => Current.WriteClipboard(kind, item);
 
-    public ClipboardItem? ReadFromClipboard() => Current.ReadFromClipboard();
+    public ClipboardItem? ReadClipboard(ClipboardKind kind) => Current.ReadClipboard(kind);
+
+    public Task<ClipboardItem?> ReadClipboardAsync(ClipboardKind kind) => Current.ReadClipboardAsync(kind);
 
     /// <summary>Kept across connections, as Rust's <c>LinuxPlatform</c> keeps them.</summary>
     public void SetClipboardImagePreferences(ClipboardImagePreferences preferences)
@@ -471,10 +473,6 @@ public sealed class LinuxPlatform : IPlatform, IDisposable
         _openUrls = callback;
         _connection?.OnOpenUrls(callback);
     }
-
-    public ClipboardItem? ReadFromPrimary() => Current.ReadFromPrimary();
-
-    public void WriteToPrimary(ClipboardItem item) => Current.WriteToPrimary(item);
 
     public void HideCursorUntilMouseMoves() => _connection?.HideCursorUntilMouseMoves();
 

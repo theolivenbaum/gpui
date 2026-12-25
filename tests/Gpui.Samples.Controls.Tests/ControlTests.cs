@@ -147,7 +147,7 @@ public class ControlTests
 
         // Select all, copy, and type over the selection.
         window.SimulateKeystrokes("secondary-a secondary-c");
-        Assert.Equal("Hello wor", cx.App.ReadFromClipboard()?.Text);
+        Assert.Equal("Hello wor", cx.App.ReadClipboard(ClipboardKind.Standard)?.Text);
         window.SimulateInput("Bye");
         Assert.Equal("Bye", f.Read(cx.App).Content);
         window.SimulateKeystrokes("secondary-v");

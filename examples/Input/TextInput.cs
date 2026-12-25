@@ -126,7 +126,7 @@ public sealed class TextInput : IRender<TextInput>, IEntityInputHandler<TextInpu
 
     private void OnPaste(Window window, Context<TextInput> cx)
     {
-        if (cx.App.ReadFromClipboard() is { } item)
+        if (cx.App.ReadClipboard(ClipboardKind.Standard) is { } item)
         {
             ReplaceTextInRange(null, item.Text.Replace("\n", " ", StringComparison.Ordinal), window, cx);
         }
@@ -136,7 +136,7 @@ public sealed class TextInput : IRender<TextInput>, IEntityInputHandler<TextInpu
     {
         if (!IsEmpty(SelectedRange))
         {
-            cx.App.WriteToClipboard(new ClipboardItem(Content[SelectedRange]));
+            cx.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(Content[SelectedRange]));
         }
     }
 
@@ -144,7 +144,7 @@ public sealed class TextInput : IRender<TextInput>, IEntityInputHandler<TextInpu
     {
         if (!IsEmpty(SelectedRange))
         {
-            cx.App.WriteToClipboard(new ClipboardItem(Content[SelectedRange]));
+            cx.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(Content[SelectedRange]));
             ReplaceTextInRange(null, "", window, cx);
         }
     }

@@ -207,7 +207,7 @@ public sealed class CodeEditor : IRender<CodeEditor>, IEntityInputHandler<CodeEd
     {
         if (Buffer.HasSelection)
         {
-            cx.App.WriteToClipboard(new ClipboardItem(Buffer.SelectedText));
+            cx.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(Buffer.SelectedText));
         }
     }
 
@@ -215,7 +215,7 @@ public sealed class CodeEditor : IRender<CodeEditor>, IEntityInputHandler<CodeEd
     {
         if (Buffer.HasSelection)
         {
-            cx.App.WriteToClipboard(new ClipboardItem(Buffer.SelectedText));
+            cx.App.WriteClipboard(ClipboardKind.Standard, new ClipboardItem(Buffer.SelectedText));
             Buffer.Insert("");
             Edited(cx);
         }
@@ -223,7 +223,7 @@ public sealed class CodeEditor : IRender<CodeEditor>, IEntityInputHandler<CodeEd
 
     private void OnPaste(Context<CodeEditor> cx)
     {
-        if (cx.App.ReadFromClipboard() is { } item)
+        if (cx.App.ReadClipboard(ClipboardKind.Standard) is { } item)
         {
             Buffer.Insert(Mode == EditorMode.SingleLine ? item.Text.ReplaceLineEndings(" ") : item.Text);
             Edited(cx);

@@ -254,7 +254,7 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
             return;
         }
         _clipboard = pixels;
-        cx.App.WriteToClipboard(ClipboardItem.FromImage(new Image(GpuiImageFormat.Png, ImageCodec.EncodePng(pixels))));
+        cx.App.WriteClipboard(ClipboardKind.Standard, ClipboardItem.FromImage(new Image(GpuiImageFormat.Png, ImageCodec.EncodePng(pixels))));
         ShowNotice($"{(cut ? "Cut" : "Copied")} {pixels.Width} × {pixels.Height} px", cx);
         AfterEdit(window, cx);
     }
@@ -262,7 +262,7 @@ public sealed partial class PaintWindow : IRender<PaintWindow>
     public void Paste(Window window, Context<PaintWindow> cx)
     {
         Bitmap? pixels = null;
-        ClipboardItem? item = cx.App.ReadFromClipboard();
+        ClipboardItem? item = cx.App.ReadClipboard(ClipboardKind.Standard);
         if (item?.Image is { } image)
         {
             pixels = ImageCodec.Decode(image.Bytes);

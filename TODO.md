@@ -1467,3 +1467,7 @@ default output stays Rust GPUI's.
 ## Upstream sync (edf25d5 → 9b5c8f9)
 
 - 🟡 Porting the 72 upstream commits; per-commit status is recorded here as each lands.
+- ✅ 103068c `ClipboardKind` (#965): `IPlatform.ReadClipboard/WriteClipboard/ReadClipboardAsync(ClipboardKind)` replace the
+  per-clipboard methods; `App.ReadClipboard/ReadClipboardAsync/WriteClipboard`, with the old `App` methods `[Obsolete]`.
+  Every kind exists on every OS (C# has no per-target variants); a backend without one reads null and ignores writes.
+  macOS gains the find pasteboard (🧪).
