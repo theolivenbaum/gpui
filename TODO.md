@@ -1542,10 +1542,16 @@ default output stays Rust GPUI's.
   ✅ Since the upstream sync of 9b5c8f9 (test apps draw only on display ticks) the `frame/*` benchmarks timed only the
   notify (~0.1 µs). Both sides now deliver the frame after the notify (`cx.RunFrame()` / `cx.run_frame()`, asserted),
   and the Rust side builds against 9b5c8f9's `TestAppContext::builder()`.
-  ⬜ Since then text frames are slower relative to Rust: `labels_200` 1.03× → 1.17×, `labels_200_cached` 0.94× → 1.11×
-  (`boxes_1000` 0.88×; layout and shaping unchanged relative to Rust). Both sides ran ~20% faster on that machine run,
-  Rust's text frames more so (828 → 669 µs vs the port's 854 → 786 µs). Find whether an upstream 9b5c8f9 change sped
-  Rust's frames (port it) or the port's frame delivery costs more than its old synchronous draw.
+  ✅ Since then text frames were slower relative to Rust (`labels_200` 1.03× → 1.17×, `labels_200_cached` 0.94× →
+  1.11×). Not the upstream sync (Rust's frames moved exactly with the machine; frame delivery on display ticks measured
+  no difference) but the port-only extensions merged before it: bisected over 9463df0..7465af1, larger primitives and
+  styles with object references (gradient stops in `Background`, fills in `MonochromeSprite`) cost prologue zeroing,
+  per-frame clearing of the scene's lists and write barriers. Fixed (`[module: SkipLocalsInit]` in `Gpui`, scene
+  lists reset without clearing, `SpriteFillId`, reference fields refined only when set, a lock-free test clock for the
+  profiler, smaller glyph-path items; benchmarks/README.md "Frames after the port-only extensions"): `labels_200`
+  0.94×, `labels_200_cached` 0.89×, `boxes_1000` 0.80× Rust. ⬜ `boxes_1000` is still ~15% above 9463df0: `Quad` is
+  256 bytes (160 before the extensions) and `Style` 888 bytes with a dozen references; moving the port-only fields
+  out of line would recover it (an API change).
 - ⏸ Benchmarks in CI (disabled with the workflow): the `benchmarks` job of `dotnet.yml.disabled` runs the C# side (`SKIP_RUST=1 RUNS=3 benchmarks/run.sh`)
   on ubuntu-24.04 with lavapipe, writes the table to the job summary and uploads the JSON lines as `benchmarks`.
   Validated here: the same command and the YAML. Not yet run on GitHub. ⬜ Regression tracking across commits

@@ -19,32 +19,33 @@ binaries print layout results instead, to check they compute the same thing.
 
 ## Results
 
-Linux container, 4 vCPU Intel Xeon @ 2.10 GHz, rustc 1.100.0, .NET 11.0.100-rc.3. Lower is better;
+Linux container, 4 vCPU Intel Xeon @ 2.30 GHz, rustc 1.100.0, .NET 11.0.100-rc.3. Lower is better;
 **C# / Rust < 1 means the port is faster.** Full run (`RUNS=5 ./run.sh`) against upstream GPUI 9b5c8f9 with
-HarfBuzz.Net 26.12.9903. Since that upstream sync, test apps draw only on display ticks, so both sides' `frame/*`
-benchmarks now deliver the frame after the notify (`RunFrame()` / `run_frame()`); before this fix they timed only the
-notify. The machine ran about 20% faster than for the previous table on both sides (layout, shaping); text frames
-moved further on the Rust side than on the port's (`labels_200` 1.03× → 1.17×, `labels_200_cached` 0.94× → 1.11×),
-for a reason not yet found (TODO.md). Lines are shaped word by word between UAX #14 break opportunities, as GPUI's cosmic-text path
-does (`ShapeSpan::build`).
+HarfBuzz.Net 26.12.9903, on a container shared with other jobs (load average 3–5: per-run medians spread widely, e.g. `frame/labels_200`
+586–915 µs in C# and 660–773 µs in Rust; the table has the medians of medians, as `Compare.cs` reports). Both sides' `frame/*`
+benchmarks deliver the frame after the notify (`RunFrame()` / `run_frame()`): since the upstream sync, test apps draw
+only on display ticks. Text frames had fallen to 1.1–1.2× Rust; the port-only extensions had made the scene's
+primitives and styles larger and given them object references (see "Frames after the port-only extensions" below).
+Lines are shaped word by word between UAX #14 break opportunities, as GPUI's cosmic-text path does
+(`ShapeSpan::build`).
 
 | Benchmark | Rust GPUI | C# port | C# / Rust | C# alloc/op |
 |---|---:|---:|---:|---:|
-| `frame/boxes_1000` | 1.01 ms | 879.9 µs | 0.88× | 312 B |
-| `frame/labels_200` | 668.7 µs | 785.6 µs | 1.17× | 9.7 KB |
-| `frame/labels_200_cached` | 237.3 µs | 263.7 µs | 1.11× | 1.9 KB |
-| `layout/flex_grid_100x10` | 465.5 µs | 425.1 µs | 0.91× | 0 B |
-| `layout/nested_wrap_d5_b4` | 5.66 ms | 5.60 ms | 0.99× | 0 B |
-| `port_only/software_render_labels_1280x800` | — | 690.5 µs | — | 0 B |
-| `port_only/software_render_labels_1280x800_parallel` | — | 385.9 µs | — | 120 B |
-| `port_only/software_render_paths_1280x800` | — | 7.59 ms | — | 0 B |
-| `port_only/software_render_paths_1280x800_parallel` | — | 2.05 ms | — | 120 B |
-| `port_only/vulkan_render_labels_1280x800` | — | 2.40 ms | — | 0 B |
-| `port_only/vulkan_render_panels_1280x800` | — | 5.62 ms | — | 0 B |
-| `port_only/vulkan_render_paths_1280x800` | — | 22.42 ms | — | 0 B |
-| `text/layout_line_code_ligatures` | 46.3 µs | 48.6 µs | 1.05× | 8.1 KB |
-| `text/layout_line_latin_80` | 21.1 µs | 19.1 µs | 0.90× | 7.2 KB |
-| `text/rasterize_glyph_16px_2x` | 5.3 µs | 4.6 µs | 0.87× | 456 B |
+| `frame/boxes_1000` | 1.03 ms | 821.3 µs | 0.80× | 312 B |
+| `frame/labels_200` | 670.0 µs | 632.2 µs | 0.94× | 9.5 KB |
+| `frame/labels_200_cached` | 247.5 µs | 219.1 µs | 0.89× | 1.7 KB |
+| `layout/flex_grid_100x10` | 477.3 µs | 442.6 µs | 0.93× | 0 B |
+| `layout/nested_wrap_d5_b4` | 6.85 ms | 5.74 ms | 0.84× | 0 B |
+| `port_only/software_render_labels_1280x800` | — | 700.8 µs | — | 0 B |
+| `port_only/software_render_labels_1280x800_parallel` | — | 312.2 µs | — | 120 B |
+| `port_only/software_render_paths_1280x800` | — | 7.43 ms | — | 0 B |
+| `port_only/software_render_paths_1280x800_parallel` | — | 2.49 ms | — | 120 B |
+| `port_only/vulkan_render_labels_1280x800` | — | 2.38 ms | — | 0 B |
+| `port_only/vulkan_render_panels_1280x800` | — | 5.50 ms | — | 0 B |
+| `port_only/vulkan_render_paths_1280x800` | — | 27.66 ms | — | 0 B |
+| `text/layout_line_code_ligatures` | 47.4 µs | 48.6 µs | 1.03× | 8.1 KB |
+| `text/layout_line_latin_80` | 22.0 µs | 19.8 µs | 0.90× | 7.2 KB |
+| `text/rasterize_glyph_16px_2x` | 6.5 µs | 4.8 µs | 0.74× | 456 B |
 
 ### What each benchmark measures
 
@@ -65,6 +66,57 @@ does (`ShapeSpan::build`).
 | `port_only/software_render_paths_1280x800_parallel` | C# only: the same path frame with parallel bands |
 | `port_only/vulkan_render_paths_1280x800` | C# only: the same path frame on the Vulkan renderer (lavapipe here), including readback |
 | `port_only/vulkan_render_panels_1280x800` | C# only: three nested full-window panels and 1,500 opaque 60×18 rows on the Vulkan renderer (lavapipe here), including readback: overdraw of opaque rectangles |
+
+## Frames after the port-only extensions
+
+The previous table (before the upstream sync, frames drawn synchronously on notify) had `frame/labels_200` at 1.03×
+and `labels_200_cached` at 0.94× Rust; after the sync and the frame-delivery fix they read 1.17× and 1.11×. Between
+the two runs the container got ~20% faster: Rust's frames moved by exactly that (`labels_200` 828 → 669 µs,
+`boxes_1000` 1.25 → 1.01 ms, like layout 579 → 466 µs and shaping 27 → 21 µs), the port's frames hardly at all
+(`labels_200` 854 → 786 µs, `boxes_1000` 884 → 880 µs). Upstream edf25d5..9b5c8f9 has no change on the paint or
+text path (test-infrastructure commits, #928 and #930, which the port has).
+
+Bisecting the C# side over the commits between the two tables, interleaved on one machine (`frame/labels_200` /
+`frame/boxes_1000`, µs; the median over 3 processes of each one's fastest batch):
+
+| Commit | labels | boxes | |
+|---|---:|---:|---|
+| 9463df0 (before the extensions) | 705 | 691 | |
+| 712efbe per-side border colors | 713 | 744 | `Quad` +72 bytes, `Style` +80 |
+| 31f1bc5 multi-stop gradients | 718 | 815 | `Background` holds a stop-table reference (in every quad and style) |
+| 54f6872 letter-spacing, text shadow | 743 | 832 | larger glyph keys and text styles |
+| 4763d69 background-clip: text | 771 | 927 | `MonochromeSprite` holds a fill reference |
+| 382fbc8 → aaeabf7 (frames on display ticks) | 778 → 768 | 868 → 875 | frame delivery: no difference |
+| 7465af1 | 789 | 863 | |
+
+What it cost, and the fixes (output unchanged: visual references, pixel parity and the full suite):
+
+- **Prologue zeroing.** Methods holding large primitive locals cleared them on every call (`Window.InsertQuad`
+  zeroed 960 bytes of stack per quad). `Gpui` now has `[module: SkipLocalsInit]`, as `Gpui.Layout` does. The
+  largest single gain: `labels_200` ~785 → ~680 µs.
+- **Clearing scene lists.** `PooledList.Clear` clears the buffer when the element type holds references, and every
+  primitive is in three lists (operation log, layer staging, sorted output): megabytes per frame with 10k glyphs.
+  `Scene.Clear` now only resets the counts (`ClearRetainingReferences`); what stays reachable until overwritten are
+  small immutable gradient tables and filters.
+- **References in sprites.** `MonochromeSprite.Fill` is a `SpriteFillId` into the root scene's fills
+  (`Scene.AddSpriteFill`/`SpriteFillOf`; a replayed sprite registers its fill again), so copying a sprite takes no
+  write barrier. `Style.Refine` stores reference-holding fields only when the refinement sets them (a dozen write
+  barriers per element and phase), and `TextStyle` boxes its `TextFill` (a ~100-byte background in every resolved
+  text style).
+- **Smaller things on the glyph path:** the foreground pass skips the decoration-span walk when no run has an
+  underline or strikethrough, the subpixel-mode check inlines its cached case, glyph variants use native float
+  conversions (the values are in range; NaN maps to 0 either way), and cached views replay unfilled sprites by
+  reference.
+- **Profiler clock.** The window profiler reads the dispatcher clock twice per view phase (GPUI's
+  `begin_view`/`end_view`, compiled out of the Rust benchmark, which doesn't enable the `profiler` feature); the test
+  dispatcher took a lock for each read, ~4% of a frame of 200 cached views. It reads with a volatile load now.
+
+Interleaved, 7465af1 against the final commit (fastest batch of 3–5 processes): `labels_200` 785 → ~600 µs,
+`labels_200_cached` 262 → 213 µs, `boxes_1000` 880 → 795 µs. Still above 9463df0 in `boxes_1000`: `Quad` is 256
+bytes (160 before the extensions) and `Style` 888 bytes with a dozen references (664 and two before);
+moving the port-only fields out of line would recover more, at the cost of an API change. Ruled out by measurement:
+the display-tick frame delivery (`RunFrame`), today's text opt-ins (CSS line breaking, font variations, CSS
+baselines: no time difference, +80 B/frame from the larger `TextStyle`), and any upstream speed-up.
 
 ## calc() lengths and aspect-ratio transfer (0.1.0-local.4)
 
@@ -223,7 +275,7 @@ fixed since by painting lines in layers, see above).
 
 ## Reading the results
 
-- **Whole frames:** all three are on par with Rust (0.84–1.04× unloaded, 0.89–1.10× in the loaded run above). Both sides assign draw orders through
+- **Whole frames:** all three are faster than Rust (0.80–0.94× in the run above). Both sides assign draw orders through
   the same bounds tree and paint text lines as layers; both frame benchmarks are allocation-light in C#
   (≈0.4–10 KB per frame) thanks to per-frame element pooling, which mirrors Rust's element arena.
 - **Text shaping** is now like for like: both sides run bidi analysis (UAX #9), script
