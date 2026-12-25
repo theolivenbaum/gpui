@@ -20,6 +20,8 @@ public struct Style
     public SizeOf<Length> MinSize;
     public SizeOf<Length> MaxSize;
     public float? AspectRatio;
+    /// <summary>Port-only: which sizes a flex or grid container's aspect ratio transfers (Rust's definite sizes only by default).</summary>
+    public AspectRatioTransfer AspectRatioTransfer;
     public Edges<Length> Margin;
     public Edges<DefiniteLength> Padding;
     public Edges<AbsoluteLength> BorderWidths;
@@ -162,6 +164,7 @@ public struct Style
         MinSize = new(refinement.MinWidth ?? MinSize.Width, refinement.MinHeight ?? MinSize.Height);
         MaxSize = new(refinement.MaxWidth ?? MaxSize.Width, refinement.MaxHeight ?? MaxSize.Height);
         AspectRatio = refinement.AspectRatio ?? AspectRatio;
+        AspectRatioTransfer = refinement.AspectRatioTransfer ?? AspectRatioTransfer;
         Margin = new(refinement.MarginTop ?? Margin.Top, refinement.MarginRight ?? Margin.Right, refinement.MarginBottom ?? Margin.Bottom, refinement.MarginLeft ?? Margin.Left);
         Padding = new(refinement.PaddingTop ?? Padding.Top, refinement.PaddingRight ?? Padding.Right, refinement.PaddingBottom ?? Padding.Bottom, refinement.PaddingLeft ?? Padding.Left);
         BorderWidths = new(refinement.BorderTop ?? BorderWidths.Top, refinement.BorderRight ?? BorderWidths.Right, refinement.BorderBottom ?? BorderWidths.Bottom, refinement.BorderLeft ?? BorderWidths.Left);
@@ -256,6 +259,7 @@ public sealed class StyleRefinement : IStyled
     public Length? MinWidth, MinHeight;
     public Length? MaxWidth, MaxHeight;
     public float? AspectRatio;
+    public AspectRatioTransfer? AspectRatioTransfer;
     public Length? MarginTop, MarginRight, MarginBottom, MarginLeft;
     public DefiniteLength? PaddingTop, PaddingRight, PaddingBottom, PaddingLeft;
     public AbsoluteLength? BorderTop, BorderRight, BorderBottom, BorderLeft;
@@ -319,6 +323,7 @@ public sealed class StyleRefinement : IStyled
         MaxWidth = null;
         MaxHeight = null;
         AspectRatio = null;
+        AspectRatioTransfer = null;
         MarginTop = null;
         MarginRight = null;
         MarginBottom = null;
@@ -394,6 +399,7 @@ public sealed class StyleRefinement : IStyled
         MaxWidth = other.MaxWidth ?? MaxWidth;
         MaxHeight = other.MaxHeight ?? MaxHeight;
         AspectRatio = other.AspectRatio ?? AspectRatio;
+        AspectRatioTransfer = other.AspectRatioTransfer ?? AspectRatioTransfer;
         MarginTop = other.MarginTop ?? MarginTop;
         MarginRight = other.MarginRight ?? MarginRight;
         MarginBottom = other.MarginBottom ?? MarginBottom;

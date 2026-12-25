@@ -288,6 +288,15 @@ default output stays Rust GPUI's.
 - ✅ Percentage translations: `ElementTransform.TranslationFractionX/Y` (`.TranslatePercent(-0.5f, 0.1f)` = CSS
   `translate(-50%, 10%)`), fractions of the element's own bounds added to the pixel `Translation` in `ToMatrix`; paint
   only, like the other transforms (`CalcLengthTests.PercentTranslation*`).
+- ✅ Aspect ratio of content-sized flex/grid containers: Taffy 0.16.1 (so Rust GPUI) applies `aspect-ratio` to flex and
+  grid containers only through their own definite sizes (checked against the crate: a row/column flex or grid box with
+  ratio 2 around a 100 × 20 leaf and 5 px padding is 110 × 30; only block containers transfer a known size), where
+  Chromium makes it 110 × 55. Port-only `Style.AspectRatioTransfer = AspectRatioTransfer.AnySize`
+  (`.AspectRatioTransfer(AspectRatioTransfer.AnySize)`; layout `LayoutStyle.AspectRatioTransfer`): a flex or grid
+  container that knows one size (from its parent, or, knowing neither, its content's width measured first) gets the
+  other through the ratio, at least its content size there (CSS's automatic minimum), clamped by min/max, then lays out
+  with both known (`LayoutTree.ComputeWithTransferredAspectRatio`; up to two extra sizing passes for such boxes only).
+  Taffy's fixtures are unchanged (`LayoutTreeTests.*AspectRatio*`, `AspectRatioTransferTests`).
 - ⬜ Mask images (CSS `mask-image`, e.g. a gradient fading a scroll area's edge): not done. The scene has no
   offscreen layers to composite a subtree through a mask, so it would have to be a per-primitive alpha factor carried
   with the content mask (e.g. feathered content-mask edges: `ContentMask` + 4 fade widths, one more vec4 in every GPU

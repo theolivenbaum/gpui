@@ -111,6 +111,60 @@ public sealed partial class LayoutTree
     }
 
     /// <summary>The size given by a min-size that is at least the max-size, per axis.</summary>
+    private bool TransfersAnySize(NodeId node, in LayoutInput inputs)
+    {
+        ref readonly var style = ref StyleOf(node);
+        return style.AspectRatioTransfer == AspectRatioTransfer.AnySize && style.AspectRatio is not null && inputs.RunMode != RunMode.PerformHiddenLayout;
+    }
+
+    /// <summary>
+    /// Port-only (<see cref="AspectRatioTransfer.AnySize"/>): a flex or grid container that knows its size in only one
+    /// axis (from its parent, its style or, when it knows neither, its content's width) gets the other through its
+    /// aspect ratio, at least as large as its content needs there and clamped by its min/max sizes, before laying out
+    /// as Taffy does with both sizes known.
+    /// </summary>
+    private LayoutOutput ComputeWithTransferredAspectRatio(NodeId node, in LayoutInput inputs, Func<LayoutTree, NodeId, LayoutInput, LayoutOutput> compute)
+    {
+        ref readonly var style = ref StyleOf(node);
+        float ratio = style.AspectRatio!.Value;
+        var parentSize = inputs.ParentSize;
+        var paddingBorderSum = style.Padding.ResolveOrZero(parentSize.Width).SumAxes().Add(style.Border.ResolveOrZero(parentSize.Width).SumAxes());
+        var boxSizingAdjustment = style.BoxSizing == BoxSizing.ContentBox ? paddingBorderSum : default;
+        var minSize = style.MinSize.MaybeResolve(parentSize).MaybeApplyAspectRatio(ratio).MaybeAdd(boxSizingAdjustment);
+        var maxSize = style.MaxSize.MaybeResolve(parentSize).MaybeApplyAspectRatio(ratio).MaybeAdd(boxSizingAdjustment);
+        // Style sizes count only for the box's own inherent size; a parent measuring its content passes them as known.
+        var known = inputs.SizingMode == SizingMode.InherentSize
+            ? inputs.KnownDimensions.Or(style.Size.MaybeResolve(parentSize).MaybeApplyAspectRatio(ratio).MaybeAdd(boxSizingAdjustment).MaybeClamp(minSize, maxSize))
+            : inputs.KnownDimensions;
+        if (known.Width is not null && known.Height is not null)
+        {
+            return compute(this, node, inputs);
+        }
+
+        // Sizing passes must not leave out-of-flow candidates behind for the final pass.
+        var oofMark = _oofCount;
+        if (known.Width is null && known.Height is null)
+        {
+            var width = compute(this, node, inputs with { RunMode = RunMode.ComputeSize, Axis = RequestedAxis.Horizontal, KnownDimensions = known }).Size.Width;
+            _oofCount = oofMark;
+            known = known with { Width = width };
+        }
+        var content = compute(this, node, inputs with { RunMode = RunMode.ComputeSize, Axis = RequestedAxis.Both, KnownDimensions = known }).Size;
+        _oofCount = oofMark;
+        var definite = inputs.KnownDimensionsAreDefinite;
+        if (known.Width is { } w)
+        {
+            known = known with { Height = LayoutMath.Max(w / ratio, content.Height).MaybeClamp(minSize.Height, maxSize.Height).MaybeMax(paddingBorderSum.Height) };
+            definite = definite with { Height = true };
+        }
+        else
+        {
+            known = known with { Width = LayoutMath.Max(known.Height!.Value * ratio, content.Width).MaybeClamp(minSize.Width, maxSize.Width).MaybeMax(paddingBorderSum.Width) };
+            definite = definite with { Width = true };
+        }
+        return compute(this, node, inputs with { KnownDimensions = known, KnownDimensionsAreDefinite = definite });
+    }
+
     private static Size<float?> MinMaxDefiniteSize(Size<float?> min, Size<float?> max) => new(
         min.Width is { } minW && max.Width is { } maxW && maxW <= minW ? minW : null,
         min.Height is { } minH && max.Height is { } maxH && maxH <= minH ? minH : null);
@@ -194,8 +248,12 @@ public sealed partial class LayoutTree
         {
             (Display.None, _) => ComputeHiddenLayout(node),
             (Display.Block, true) => ComputeBlockLayout(node, inputs, inheritedBlockContext),
-            (Display.Flex, true) => ComputeFlexboxLayout(node, inputs),
-            (Display.Grid, true) => ComputeGridLayout(node, inputs),
+            (Display.Flex, true) => TransfersAnySize(node, inputs)
+                ? ComputeWithTransferredAspectRatio(node, inputs, static (tree, n, i) => tree.ComputeFlexboxLayout(n, i))
+                : ComputeFlexboxLayout(node, inputs),
+            (Display.Grid, true) => TransfersAnySize(node, inputs)
+                ? ComputeWithTransferredAspectRatio(node, inputs, static (tree, n, i) => tree.ComputeGridLayout(n, i))
+                : ComputeGridLayout(node, inputs),
             (Display.Block or Display.Flex or Display.Grid, false) => ComputeLeafLayout(node, inputs),
             _ => throw new InvalidOperationException("invalid display"),
         };

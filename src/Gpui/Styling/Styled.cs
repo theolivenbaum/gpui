@@ -98,6 +98,11 @@ public static partial class StyledExtensions
     public static T ContentStretch<T>(this T s) where T : IStyled { s.Style.AlignContent = AlignContent.Stretch; return s; }
     public static T AspectRatio<T>(this T s, float ratio) where T : IStyled { s.Style.AspectRatio = ratio; return s; }
     public static T AspectSquare<T>(this T s) where T : IStyled { s.Style.AspectRatio = 1; return s; }
+    /// <summary>
+    /// Port-only: which sizes a flex or grid container's aspect ratio transfers; <see cref="Gpui.AspectRatioTransfer.AnySize"/>
+    /// also takes a width (or height) from its content or parent, as CSS does.
+    /// </summary>
+    public static T AspectRatioTransfer<T>(this T s, AspectRatioTransfer transfer) where T : IStyled { s.Style.AspectRatioTransfer = transfer; return s; }
 
     // Grid
     /// <summary>Sets <paramref name="columns"/> equal columns that may shrink to 0 (<c>repeat(n, minmax(0, 1fr))</c>).</summary>

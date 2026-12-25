@@ -34,6 +34,21 @@ public enum Position : byte
     Sticky,
 }
 
+/// <summary>Port-only: which sizes a flex or grid container's <see cref="Style.AspectRatio"/> transfers to the other axis.</summary>
+public enum AspectRatioTransfer : byte
+{
+    /// <summary>
+    /// Only its own definite sizes (Rust GPUI, as Taffy): a flex or grid box whose width comes from its content or its
+    /// parent keeps its content height.
+    /// </summary>
+    DefiniteSizes,
+    /// <summary>
+    /// Also a size it gets from its parent or its content (CSS, as Chromium): an icon-only <c>inline-flex</c> button with
+    /// <c>aspect-ratio: 1</c> is as tall as its content makes it wide, or taller if its content needs it.
+    /// </summary>
+    AnySize,
+}
+
 public enum FlexDirection : byte
 {
     Row,

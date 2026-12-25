@@ -47,6 +47,22 @@ public enum BoxSizing : byte
     ContentBox,
 }
 
+/// <summary>Port-only: which sizes a flex or grid container's <see cref="LayoutStyle.AspectRatio"/> transfers.</summary>
+public enum AspectRatioTransfer : byte
+{
+    /// <summary>
+    /// Only its own definite sizes (Taffy, so Rust GPUI): a container whose size comes from its parent or its content
+    /// keeps its content size in the other axis.
+    /// </summary>
+    DefiniteSizes,
+    /// <summary>
+    /// Also a size it gets in one axis from its parent or its content (CSS Sizing 4, as Chromium): the other axis
+    /// follows through the ratio, at least as large as its content needs (CSS's automatic minimum size), clamped by
+    /// min/max sizes. Block containers already transfer a known size in Taffy.
+    /// </summary>
+    AnySize,
+}
+
 /// <summary>The main axis of a flex container. Port of <c>taffy::style::FlexDirection</c>.</summary>
 // AxisHelpers reads bit 0 as the axis (column) and bit 1 as the direction (reverse): keep the values.
 public enum FlexDirection : byte
@@ -155,6 +171,8 @@ public struct LayoutStyle : IEquatable<LayoutStyle>
     public Size<Dimension> MaxSize { get; set; } = new(Dimension.Auto, Dimension.Auto);
     /// <summary>Width divided by height, or null for none.</summary>
     public float? AspectRatio { get; set; }
+    /// <summary>Port-only: which sizes a flex or grid container's aspect ratio transfers (Taffy's by default).</summary>
+    public AspectRatioTransfer AspectRatioTransfer { get; set; }
     public Rect<LengthPercentageAuto> Margin { get; set; }
     public Rect<LengthPercentage> Padding { get; set; }
     public Rect<LengthPercentage> Border { get; set; }
@@ -237,6 +255,7 @@ public struct LayoutStyle : IEquatable<LayoutStyle>
             && MinSize == other.MinSize
             && MaxSize == other.MaxSize
             && Nullable.Equals(AspectRatio, other.AspectRatio)
+            && AspectRatioTransfer == other.AspectRatioTransfer
             && Margin == other.Margin
             && Padding == other.Padding
             && Border == other.Border
@@ -276,6 +295,7 @@ public struct LayoutStyle : IEquatable<LayoutStyle>
         hash.Add(MinSize);
         hash.Add(MaxSize);
         hash.Add(AspectRatio);
+        hash.Add(AspectRatioTransfer);
         hash.Add(Margin);
         hash.Add(Padding);
         hash.Add(Border);

@@ -483,6 +483,7 @@ public sealed class LayoutEngine
         private readonly SizeOf<Length> _minSize = style.MinSize;
         private readonly SizeOf<Length> _maxSize = style.MaxSize;
         private readonly float? _aspectRatio = style.AspectRatio;
+        private readonly AspectRatioTransfer _aspectRatioTransfer = style.AspectRatioTransfer;
         private readonly Edges<Length> _margin = style.Margin;
         private readonly Edges<DefiniteLength> _padding = style.Padding;
         private readonly Edges<AbsoluteLength> _borderWidths = style.BorderWidths;
@@ -521,6 +522,7 @@ public sealed class LayoutEngine
             && _minSize == style.MinSize
             && _maxSize == style.MaxSize
             && Nullable.Equals(_aspectRatio, style.AspectRatio)
+            && _aspectRatioTransfer == style.AspectRatioTransfer
             && _margin == style.Margin
             && _padding == style.Padding
             && _borderWidths == style.BorderWidths
@@ -653,6 +655,11 @@ public sealed class LayoutEngine
         s.MinSize = new L.Size<L.Dimension>(ToDimension(style.MinSize.Width, units), ToDimension(style.MinSize.Height, units));
         s.MaxSize = new L.Size<L.Dimension>(ToDimension(style.MaxSize.Width, units), ToDimension(style.MaxSize.Height, units));
         s.AspectRatio = style.AspectRatio;
+        s.AspectRatioTransfer = style.AspectRatioTransfer switch
+        {
+            AspectRatioTransfer.DefiniteSizes => L.AspectRatioTransfer.DefiniteSizes,
+            AspectRatioTransfer.AnySize => L.AspectRatioTransfer.AnySize,
+        };
         s.Margin = new L.Rect<L.LengthPercentageAuto>(ToLpa(style.Margin.Left, units), ToLpa(style.Margin.Right, units), ToLpa(style.Margin.Top, units), ToLpa(style.Margin.Bottom, units));
         s.Padding = new L.Rect<L.LengthPercentage>(ToLp(style.Padding.Left, units), ToLp(style.Padding.Right, units), ToLp(style.Padding.Top, units), ToLp(style.Padding.Bottom, units));
         s.Border = new L.Rect<L.LengthPercentage>(

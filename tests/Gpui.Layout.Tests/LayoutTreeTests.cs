@@ -520,4 +520,58 @@ public sealed class LayoutTreeTests
         Dimension converted = LengthPercentage.Calc(0.5f, 3f);
         Assert.Equal(Dimension.Calc(0.5f, 3f), converted);
     }
+    // A flex (or grid) container with aspect-ratio 2 whose width comes from its content (a 100 × 20 leaf plus 5 px of
+    // padding), as Taffy 0.16.1 lays it out (checked against the crate): the ratio is ignored, 110 × 30. Port-only
+    // AspectRatioTransfer.AnySize transfers the content-based width as CSS (Chromium) does: 110 × 55.
+    private static Size<float> ContentSizedRatioBox(Display display, FlexDirection parentDirection, AspectRatioTransfer transfer, float leafHeight = 20)
+    {
+        var tree = new LayoutTree();
+        var leaf = tree.NewLeaf(Fixed(100, leafHeight));
+        var five = LengthPercentage.Length(5);
+        var box = tree.NewWithChildren(new LayoutStyle
+        {
+            Display = display,
+            AspectRatio = 2,
+            AspectRatioTransfer = transfer,
+            Padding = new Rect<LengthPercentage>(five, five, five, five),
+        }, [leaf]);
+        var root = tree.NewWithChildren(new LayoutStyle
+        {
+            FlexDirection = parentDirection,
+            AlignItems = AlignItems.FlexStart,
+            Size = new Size<Dimension>(Dimension.Length(500), Dimension.Length(500)),
+        }, [box]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        return tree.GetLayout(box).Size;
+    }
+
+    [Theory]
+    [InlineData(Display.Flex, FlexDirection.Row)]
+    [InlineData(Display.Flex, FlexDirection.Column)]
+    [InlineData(Display.Grid, FlexDirection.Row)]
+    public void TaffyIgnoresTheAspectRatioOfContentSizedContainers(Display display, FlexDirection direction) =>
+        Assert.Equal(new Size<float>(110, 30), ContentSizedRatioBox(display, direction, AspectRatioTransfer.DefiniteSizes));
+
+    [Theory]
+    [InlineData(Display.Flex, FlexDirection.Row)]
+    [InlineData(Display.Flex, FlexDirection.Column)]
+    [InlineData(Display.Grid, FlexDirection.Row)]
+    [InlineData(Display.Grid, FlexDirection.Column)]
+    public void AnySizeTransfersAContentBasedWidthThroughTheRatio(Display display, FlexDirection direction) =>
+        Assert.Equal(new Size<float>(110, 55), ContentSizedRatioBox(display, direction, AspectRatioTransfer.AnySize));
+
+    [Fact]
+    public void TransferredHeightIsAMinimumForTallerContent() =>
+        // CSS's automatic minimum size: content taller than the ratio height (55) keeps the box tall enough.
+        Assert.Equal(new Size<float>(110, 90), ContentSizedRatioBox(Display.Flex, FlexDirection.Row, AspectRatioTransfer.AnySize, leafHeight: 80));
+
+    [Fact]
+    public void AnySizeTransfersAtTheRootToo()
+    {
+        var tree = new LayoutTree();
+        var leaf = tree.NewLeaf(Fixed(100, 20));
+        var root = tree.NewWithChildren(new LayoutStyle { AspectRatio = 0.5f, AspectRatioTransfer = AspectRatioTransfer.AnySize }, [leaf]);
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+        Assert.Equal(new Size<float>(100, 200), tree.GetLayout(root).Size);
+    }
 }
