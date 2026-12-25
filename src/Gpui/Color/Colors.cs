@@ -265,6 +265,71 @@ public enum RadialGradientExtent : uint
     FarthestSide = 3,
 }
 
+/// <summary>Port-only: what a stop table's positions measure.</summary>
+public enum GradientStopUnits : byte
+{
+    /// <summary>Fractions of the gradient line (linear) or of the ending shape's radius (radial): CSS percentages.</summary>
+    Fraction,
+    /// <summary>Logical pixels along the gradient line (linear) or the ending shape's horizontal radius (radial): CSS lengths.</summary>
+    Pixels,
+}
+
+/// <summary>Port-only: how a tiled gradient repeats (CSS <c>background-repeat</c>).</summary>
+public enum BackgroundRepeat : byte
+{
+    /// <summary>Tiles in both directions.</summary>
+    Repeat,
+    /// <summary>Tiles horizontally only (one row of tiles).</summary>
+    RepeatX,
+    /// <summary>Tiles vertically only (one column of tiles).</summary>
+    RepeatY,
+    /// <summary>One tile; the rest of the box is transparent.</summary>
+    NoRepeat,
+}
+
+/// <summary>
+/// Port-only: CSS <c>background-size</c>/<c>background-position</c>/<c>background-repeat</c> for a gradient. The
+/// gradient is painted into a tile of <paramref name="Width"/> × <paramref name="Height"/> (pixels, or fractions of the
+/// painted box), whose first copy sits at (<paramref name="X"/>, <paramref name="Y"/>) from the box's origin: pixels, or
+/// fractions as CSS percentages (<c>(box - tile) × fraction</c>). Rems are not supported (convert to pixels).
+/// </summary>
+public readonly record struct GradientTile(DefiniteLength Width, DefiniteLength Height, DefiniteLength X = default, DefiniteLength Y = default,
+    BackgroundRepeat Repeat = BackgroundRepeat.Repeat)
+{
+    /// <summary>The tile's bounds for a box at device scale <paramref name="scale"/> (box and result in device pixels).</summary>
+    public Bounds<ScaledPixels> Resolve(in Bounds<ScaledPixels> box, float scale)
+    {
+        float bw = box.Size.Width.Value, bh = box.Size.Height.Value;
+        float w = MathF.Max(Size(Width, bw, scale), 1e-3f), h = MathF.Max(Size(Height, bh, scale), 1e-3f);
+        float x = Position(X, bw - w, scale), y = Position(Y, bh - h, scale);
+        return new Bounds<ScaledPixels>(new Point<ScaledPixels>(new ScaledPixels(box.Origin.X.Value + x), new ScaledPixels(box.Origin.Y.Value + y)),
+            new Size<ScaledPixels>(new ScaledPixels(w), new ScaledPixels(h)));
+    }
+
+    private static float Size(DefiniteLength length, float box, float scale) => length.Kind switch
+    {
+        DefiniteLengthKind.Absolute => Pixels(length.Absolute) * scale,
+        DefiniteLengthKind.Fraction => length.FractionValue * box,
+    };
+
+    private static float Position(DefiniteLength length, float free, float scale) => length.Kind switch
+    {
+        DefiniteLengthKind.Absolute => Pixels(length.Absolute) * scale,
+        DefiniteLengthKind.Fraction => length.FractionValue * free,
+    };
+
+    private static float Pixels(AbsoluteLength length) => length.Kind switch
+    {
+        AbsoluteLengthKind.Pixels => length.Value,
+        AbsoluteLengthKind.Rems => throw new InvalidOperationException("Gradient tiles take pixels or fractions, not rems."),
+    };
+
+    internal void Validate()
+    {
+        _ = Size(Width, 0, 1) + Size(Height, 0, 1) + Position(X, 0, 1) + Position(Y, 0, 1);
+    }
+}
+
 /// <summary>
 /// Port-only: the stop table of a CSS-style gradient (any number of stops, interpolated premultiplied, as CSS does),
 /// and a radial gradient's geometry. Immutable; shared by every copy of its <see cref="Background"/>.
@@ -276,13 +341,89 @@ public sealed class GradientStops : IEquatable<GradientStops>
 
     private readonly LinearColorStop[] _stops;
 
-    internal GradientStops(LinearColorStop[] stops, RadialGradientShape shape, RadialGradientExtent extent, float centerX, float centerY)
+    internal GradientStops(LinearColorStop[] stops, RadialGradientShape shape, RadialGradientExtent extent, float centerX, float centerY,
+        bool repeating = false, GradientStopUnits units = GradientStopUnits.Fraction, GradientTile? tile = null)
     {
         _stops = stops;
         Shape = shape;
         Extent = extent;
         CenterX = centerX;
         CenterY = centerY;
+        Repeating = repeating;
+        Units = units;
+        Tile = tile;
+    }
+
+    /// <summary>Port-only: a <c>repeating-*-gradient</c>: the stops repeat with the period of the last minus the first position.</summary>
+    public bool Repeating { get; }
+
+    /// <summary>Port-only: what the stop positions measure.</summary>
+    public GradientStopUnits Units { get; }
+
+    /// <summary>Port-only: the tile the gradient is painted into (null: the whole painted bounds, as before).</summary>
+    public GradientTile? Tile { get; }
+
+    /// <summary>Whether painting needs the device scale (pixel stops or a tile).</summary>
+    internal bool UsesDeviceLengths => Units == GradientStopUnits.Pixels || Tile is not null;
+
+    internal GradientStops WithTile(GradientTile? tile) => new(_stops, Shape, Extent, CenterX, CenterY, Repeating, Units, tile);
+
+    /// <summary>
+    /// Port-only: the shader-side encoding of <see cref="Repeating"/>, <see cref="Units"/> and the tile's repeat mode
+    /// (bit 0 repeating, bit 1 pixel units, bits 2-4 repeat mode + 1, 0 = no tile), as an exact float.
+    /// </summary>
+    public float ShaderFlags => (Repeating ? 1 : 0) | (Units == GradientStopUnits.Pixels ? 2 : 0) | (Tile is { } t ? ((int)t.Repeat + 1) << 2 : 0);
+
+    /// <summary>
+    /// Port-only: applies the tile and the repetition to a point, as the shaders do: returns the bounds the gradient
+    /// is evaluated in and the point within them, or false when the point is outside a non-repeating tile.
+    /// </summary>
+    public bool MapToTile(in Bounds<ScaledPixels> bounds, float scale, ref float x, ref float y, out Bounds<ScaledPixels> gradientBounds)
+    {
+        gradientBounds = bounds;
+        if (Tile is not { } tile)
+        {
+            return true;
+        }
+        gradientBounds = tile.Resolve(bounds, scale);
+        return WrapToTile(gradientBounds, tile.Repeat, ref x, ref y);
+    }
+
+    internal static bool WrapToTile(in Bounds<ScaledPixels> tile, BackgroundRepeat repeat, ref float x, ref float y)
+    {
+        float ox = tile.Origin.X.Value, oy = tile.Origin.Y.Value, w = tile.Size.Width.Value, h = tile.Size.Height.Value;
+        float cx = MathF.Floor((x - ox) / w), cy = MathF.Floor((y - oy) / h);
+        bool repeatX = repeat is BackgroundRepeat.Repeat or BackgroundRepeat.RepeatX;
+        bool repeatY = repeat is BackgroundRepeat.Repeat or BackgroundRepeat.RepeatY;
+        if ((!repeatX && cx != 0) || (!repeatY && cy != 0))
+        {
+            return false;
+        }
+        x -= cx * w;
+        y -= cy * h;
+        return true;
+    }
+
+    /// <summary>
+    /// Port-only: turns a progress along the gradient (fraction of its line or radius) into stop units and wraps it for
+    /// a repeating gradient. <paramref name="lineLength"/> is the line's (or radius's) length in device pixels.
+    /// </summary>
+    public float StopProgress(float progress, float lineLength, float scale)
+    {
+        if (Units == GradientStopUnits.Pixels)
+        {
+            progress *= lineLength / scale;
+        }
+        if (Repeating)
+        {
+            float first = _stops[0].Percentage, period = _stops[^1].Percentage - first;
+            if (period > 0)
+            {
+                float r = (progress - first) / period;
+                progress = first + ((r - MathF.Floor(r)) * period);
+            }
+        }
+        return progress;
     }
 
     /// <summary>The stops, with CSS's fix-ups applied: positions (fractions of the gradient line) never decrease.</summary>
@@ -411,6 +552,7 @@ public sealed class GradientStops : IEquatable<GradientStops>
     public bool Equals(GradientStops? other) =>
         other is not null && (ReferenceEquals(this, other)
             || (Shape == other.Shape && Extent == other.Extent && CenterX.Equals(other.CenterX) && CenterY.Equals(other.CenterY)
+                && Repeating == other.Repeating && Units == other.Units && Tile == other.Tile
                 && _stops.AsSpan().SequenceEqual(other._stops)));
 
     public override bool Equals(object? obj) => Equals(obj as GradientStops);
@@ -422,6 +564,9 @@ public sealed class GradientStops : IEquatable<GradientStops>
         hash.Add(Extent);
         hash.Add(CenterX);
         hash.Add(CenterY);
+        hash.Add(Repeating);
+        hash.Add(Units);
+        hash.Add(Tile);
         foreach (LinearColorStop stop in _stops)
         {
             hash.Add(stop);
@@ -456,7 +601,80 @@ public struct Background : IEquatable<Background>
     public ColorStops2 Colors;
     /// <summary>Port-only: how much <see cref="Opacity"/> faded the <see cref="Gradient"/>'s stops (0: not at all).</summary>
     private float _gradientFade;
+    /// <summary>Port-only: device pixels per logical pixel for pixel stops and tiles (0 until painted: 1).</summary>
+    private float _deviceScale;
     private GradientStops? _gradient;
+
+    /// <summary>Port-only: the device scale the window painted this background at (1 before painting).</summary>
+    public readonly float DeviceScale => _deviceScale == 0 ? 1 : _deviceScale;
+
+    /// <summary>
+    /// Port-only: records the device scale for gradients with pixel stops or a tile (the window does this when it paints);
+    /// other backgrounds are returned unchanged.
+    /// </summary>
+    public readonly Background AtDeviceScale(float scale)
+    {
+        if (_gradient is not { UsesDeviceLengths: true })
+        {
+            return this;
+        }
+        Background copy = this;
+        copy._deviceScale = scale;
+        return copy;
+    }
+
+    /// <summary>
+    /// Port-only: paints this stop-table gradient into tiles (CSS <c>background-size</c>/<c>-position</c>/<c>-repeat</c>).
+    /// Allocates a new stop table: build tiled backgrounds once, not per frame.
+    /// </summary>
+    public readonly Background WithTile(GradientTile tile)
+    {
+        if (_gradient is null)
+        {
+            throw new InvalidOperationException("Only stop-table gradients (Background.LinearGradient with a span of stops, RadialGradient) can be tiled.");
+        }
+        tile.Validate();
+        Background copy = this;
+        copy._gradient = _gradient.WithTile(tile);
+        return copy;
+    }
+
+    /// <summary>
+    /// Port-only: a CSS linear gradient whose stop positions are <paramref name="units"/> (see
+    /// <see cref="LinearGradient(float, ReadOnlySpan{LinearColorStop})"/>). With pixels, give every position.
+    /// </summary>
+    public static Background LinearGradient(float angle, ReadOnlySpan<LinearColorStop> stops, GradientStopUnits units) =>
+        StopTableLinear(angle, stops, repeating: false, units);
+
+    /// <summary>
+    /// Port-only: CSS <c>repeating-linear-gradient()</c>: the stops repeat every (last - first) position, e.g. stripes
+    /// <c>RepeatingLinearGradient(45, [new(black, 0), new(black, 2), new(clear, 2), new(clear, 6)], GradientStopUnits.Pixels)</c>.
+    /// </summary>
+    public static Background RepeatingLinearGradient(float angle, ReadOnlySpan<LinearColorStop> stops, GradientStopUnits units = GradientStopUnits.Fraction) =>
+        StopTableLinear(angle, stops, repeating: true, units);
+
+    /// <summary>Port-only: CSS <c>repeating-radial-gradient()</c> (see <see cref="RadialGradient"/>).</summary>
+    public static Background RepeatingRadialGradient(RadialGradientShape shape, RadialGradientExtent extent, ReadOnlySpan<LinearColorStop> stops,
+        float centerX = 0.5f, float centerY = 0.5f, GradientStopUnits units = GradientStopUnits.Fraction)
+    {
+        Background background = RadialGradient(shape, extent, stops, centerX, centerY);
+        background._gradient = new GradientStops(background._gradient!.Stops.ToArray(), shape, extent, centerX, centerY, repeating: true, units);
+        return background;
+    }
+
+    private static Background StopTableLinear(float angle, ReadOnlySpan<LinearColorStop> stops, bool repeating, GradientStopUnits units)
+    {
+        LinearColorStop[] normalized = GradientStops.Normalize(stops);
+        var background = new Background
+        {
+            Tag = BackgroundTag.LinearGradient,
+            GradientAngleOrPatternHeight = angle,
+            _gradient = new GradientStops(normalized, RadialGradientShape.Ellipse, RadialGradientExtent.FarthestCorner, 0.5f, 0.5f, repeating, units),
+        };
+        background.Colors[0] = normalized[0];
+        background.Colors[1] = normalized[^1];
+        return background;
+    }
 
     /// <summary>
     /// Port-only: the stop table of a CSS-style gradient (<see cref="LinearGradient(float, ReadOnlySpan{LinearColorStop})"/>
@@ -593,11 +811,12 @@ public struct Background : IEquatable<Background>
         && Colors[0] == other.Colors[0]
         && Colors[1] == other.Colors[1]
         && _gradientFade.Equals(other._gradientFade)
+        && _deviceScale.Equals(other._deviceScale)
         && Equals(_gradient, other._gradient);
 
     public override readonly bool Equals(object? obj) => obj is Background other && Equals(other);
 
-    public override readonly int GetHashCode() => HashCode.Combine(Tag, ColorSpace, SolidColor, GradientAngleOrPatternHeight, Colors[0], Colors[1], _gradientFade, _gradient);
+    public override readonly int GetHashCode() => HashCode.Combine(HashCode.Combine(Tag, ColorSpace, SolidColor, GradientAngleOrPatternHeight, Colors[0], Colors[1], _gradientFade, _gradient), _deviceScale);
 
     public static bool operator ==(Background left, Background right) => left.Equals(right);
 

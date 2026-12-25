@@ -317,14 +317,46 @@ vec4 dithered(vec4 color, uint color_space, vec2 position) {
 vec4 background_color(vec4 color0, vec4 color1, vec4 params, uint tag, uint color_space, vec4 bounds, vec2 position, uvec2 stops) {
     vec4 color = color0;
     if (stops.y > 0u) {
+        // Port-only repetition, units and tile (GpuConvert.AppendGradientStops, GradientStops.MapToTile/StopProgress).
+        vec4 g0 = gradient_stops[stops.x * 2u + 1u];
+        vec4 g1 = gradient_stops[(stops.x + 1u) * 2u + 1u];
+        uint gflags = uint(g0.y);
+        float scale = g0.z;
+        vec2 local = position;
+        vec4 area = bounds;
+        uint repeat_mode = gflags >> 2;
+        if (repeat_mode != 0u) {
+            area = vec4(g0.w, g1.y, g1.z, g1.w);
+            vec2 cell = floor((position - area.xy) / area.zw);
+            bool repeat_x = repeat_mode == 1u || repeat_mode == 2u;
+            bool repeat_y = repeat_mode == 1u || repeat_mode == 3u;
+            if ((!repeat_x && cell.x != 0.0) || (!repeat_y && cell.y != 0.0)) {
+                return vec4(0.0);
+            }
+            local = position - cell * area.zw;
+        }
         float progress;
+        float line_length;
         if (tag == BG_RADIAL_GRADIENT) {
-            progress = length((position - params.xy) / params.zw);
+            progress = length((local - params.xy) / params.zw);
+            line_length = params.z;
         } else {
             float radians = (fmod_t(params.x, 360.0) - 90.0) * (PI / 180.0);
             vec2 direction = vec2(cos(radians), sin(radians));
-            float extent = dot(abs(direction), bounds.zw);
-            progress = extent > 0.0 ? 0.5 + dot(position - (bounds.xy + bounds.zw * 0.5), direction) / extent : 0.0;
+            float extent = dot(abs(direction), area.zw);
+            progress = extent > 0.0 ? 0.5 + dot(local - (area.xy + area.zw * 0.5), direction) / extent : 0.0;
+            line_length = extent;
+        }
+        if ((gflags & 2u) != 0u) {
+            progress *= line_length / scale;
+        }
+        if ((gflags & 1u) != 0u) {
+            float first = gradient_stops[stops.x * 2u + 1u].x;
+            float period = gradient_stops[(stops.x + stops.y - 1u) * 2u + 1u].x - first;
+            if (period > 0.0) {
+                float r = (progress - first) / period;
+                progress = first + (r - floor(r)) * period;
+            }
         }
         return dithered(stop_table_color(stops.x, stops.y, progress), color_space, position);
     }

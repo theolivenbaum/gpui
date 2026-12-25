@@ -166,10 +166,12 @@ internal static class GpuConvert
         {
             case BackgroundTag.RadialGradient when background.Gradient is { } gradient:
             {
-                float w = bounds.Size.Width.Value, h = bounds.Size.Height.Value;
+                // A tiled gradient's geometry is its first tile's.
+                Bounds<ScaledPixels> area = gradient.Tile is { } tile ? tile.Resolve(bounds, background.DeviceScale) : bounds;
+                float w = area.Size.Width.Value, h = area.Size.Height.Value;
                 float cx = gradient.CenterX * w, cy = gradient.CenterY * h;
                 (float rx, float ry) = gradient.Radii(w, h, cx, cy);
-                return new(bounds.Origin.X.Value + cx, bounds.Origin.Y.Value + cy, rx, ry);
+                return new(area.Origin.X.Value + cx, area.Origin.Y.Value + cy, rx, ry);
             }
             case BackgroundTag.PatternSlash:
             {
@@ -195,7 +197,10 @@ internal static class GpuConvert
     /// Port-only: appends a stop-table gradient's stops (prepared color, position) to <paramref name="stops"/> and
     /// returns (first stop, stop count), or (0, 0) for GPUI's own backgrounds.
     /// </summary>
-    public static (uint First, uint Count) AppendGradientStops(in Background background, Gpui.Util.Pooling.PooledList<Vector4>? stops)
+    /// The second vector of the first two stops carries the port-only repetition, units and tile:
+    /// stop 0 (position, <see cref="GradientStops.ShaderFlags"/>, device scale, tile x), stop 1 (position, tile y, tile
+    /// width, tile height), the tile in device pixels.
+    public static (uint First, uint Count) AppendGradientStops(in Background background, in Bounds<ScaledPixels> bounds, Gpui.Util.Pooling.PooledList<Vector4>? stops)
     {
         if (background.Gradient is not { } gradient || stops is null)
         {
@@ -203,6 +208,9 @@ internal static class GpuConvert
         }
         uint first = (uint)(stops.Count / 2);
         float opacity = background.GradientOpacity;
+        float scale = background.DeviceScale;
+        Bounds<ScaledPixels> tile = gradient.Tile is { } t ? t.Resolve(bounds, scale) : bounds;
+        int index = 0;
         foreach (LinearColorStop stop in gradient.Stops)
         {
             Vector4 c = Color(stop.Color);
@@ -212,7 +220,13 @@ internal static class GpuConvert
                 c = LinearToOklab(SrgbToLinear(c));
             }
             stops.Add(c);
-            stops.Add(new Vector4(stop.Percentage, 0, 0, 0));
+            stops.Add(index switch
+            {
+                0 => new Vector4(stop.Percentage, gradient.ShaderFlags, scale, tile.Origin.X.Value),
+                1 => new Vector4(stop.Percentage, tile.Origin.Y.Value, tile.Size.Width.Value, tile.Size.Height.Value),
+                _ => new Vector4(stop.Percentage, 0, 0, 0),
+            });
+            index++;
         }
         return (first, (uint)gradient.Stops.Length);
     }
@@ -235,7 +249,7 @@ internal static class GpuConvert
         gpu.BorderWidths = new(w.Top.Value, w.Right.Value, w.Bottom.Value, w.Left.Value);
         gpu.BackgroundParams = BackgroundParams(quad.Background, quad.Bounds);
         gpu.Flags = new((uint)quad.Background.Tag, (uint)quad.Background.ColorSpace, (uint)quad.BorderStyle, 0);
-        (uint firstStop, uint stopCount) = AppendGradientStops(quad.Background, gradientStops);
+        (uint firstStop, uint stopCount) = AppendGradientStops(quad.Background, quad.Bounds, gradientStops);
         gpu.Extra = new(0, firstStop, stopCount, quad.Transform.IsIdentity ? 0u : 1u);
         gpu.Transform = Rigid(quad.Transform);
         if (quad.BorderColors is { } sides)
@@ -305,7 +319,7 @@ internal static class GpuConvert
         gpu.BackgroundParams = BackgroundParams(path.Color, path.Bounds);
         gpu.Flags = new((uint)path.Color.Tag, (uint)path.Color.ColorSpace, (uint)path.FillRule, 0);
         gpu.Bands = bands;
-        (uint firstStop, uint stopCount) = AppendGradientStops(path.Color, gradientStops);
+        (uint firstStop, uint stopCount) = AppendGradientStops(path.Color, path.Bounds, gradientStops);
         gpu.Extra = new(0, firstStop, stopCount, 0);
     }
 

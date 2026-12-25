@@ -130,6 +130,31 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         s.InsertPath(path.Vertices.AsReadOnlySpan(), path.ContourEnds.AsReadOnlySpan(), Background.LinearGradient(180, rainbow), FillRule.NonZero, mask);
     });
 
+    // Port-only: repeating gradients, pixel stops and tiles (CSS repeating-*-gradient, background-size/-position/-repeat).
+    [Fact]
+    public void RepeatingAndTiledGradients() => _compare.AssertMatches(nameof(RepeatingAndTiledGradients), 220, 140, (s, _) =>
+    {
+        ContentMask<ScaledPixels> mask = Mask(220, 140);
+        LinearColorStop[] stripes = [new(Rgb(0x223344), 0), new(Rgb(0x223344), 3), new(Rgba(0xffcc0080), 3), new(Rgba(0xffcc0080), 8)];
+        s.Insert(new Quad { Bounds = Rect(4, 4, 100, 40), ContentMask = mask, Background = Background.RepeatingLinearGradient(45, stripes, GradientStopUnits.Pixels).AtDeviceScale(1.5f) });
+        s.Insert(new Quad { Bounds = Rect(110, 4, 100, 40), ContentMask = mask, CornerRadii = Corners<ScaledPixels>.All(new(10)),
+            Background = Background.RepeatingLinearGradient(90, [new(Rgb(0xff0000), 0), new(Rgb(0x0000ff), 0.1f), new(Rgb(0xff0000), 0.2f)]) });
+        Background half = Background.LinearGradient(180, [new(Rgb(0x00aa00), 0), new(Rgb(0x00aa00), 0.5f), new(Hsla.TransparentBlack, 0.5f), new(Hsla.TransparentBlack, 1)]);
+        s.Insert(new Quad { Bounds = Rect(4, 50, 100, 40), ContentMask = mask, Background = half.WithTile(new GradientTile(Px(100), Px(12), Y: Px(3))) });
+        s.Insert(new Quad { Bounds = Rect(110, 50, 100, 40), ContentMask = mask,
+            Background = half.WithTile(new GradientTile(Px(20), Px(20), X: DefiniteLength.Fraction(0.5f), Y: DefiniteLength.Fraction(0.5f), Repeat: BackgroundRepeat.NoRepeat)) });
+        s.Insert(new Quad { Bounds = Rect(4, 96, 100, 40), ContentMask = mask,
+            Background = Background.RepeatingRadialGradient(RadialGradientShape.Circle, RadialGradientExtent.ClosestSide,
+                [new(Rgb(0xffffff), 0), new(Rgb(0x8800ff), 4), new(Rgb(0xffffff), 8)], 0.5f, 0.5f, GradientStopUnits.Pixels)
+                .WithTile(new GradientTile(Px(40), Px(40), Repeat: BackgroundRepeat.RepeatX)) });
+        using var path = new PathBuilder();
+        path.MoveTo(new Point<Pixels>(120, 136));
+        path.LineTo(new Point<Pixels>(160, 96));
+        path.LineTo(new Point<Pixels>(200, 136));
+        path.Close();
+        s.InsertPath(path.Vertices.AsReadOnlySpan(), path.ContourEnds.AsReadOnlySpan(), Background.RepeatingLinearGradient(0, stripes, GradientStopUnits.Pixels), FillRule.NonZero, mask);
+    });
+
     // Port-only: primitives inside rotated elements (rigid transforms) shade in their own space.
     [Fact]
     public void RigidlyTransformedPrimitives() => _compare.AssertMatches(nameof(RigidlyTransformedPrimitives), 200, 160, (s, atlas) =>

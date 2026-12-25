@@ -183,7 +183,7 @@ default output stays Rust GPUI's.
   and keep GPUI's dithering and Oklab option; GPUI's two-stop gradient is untouched (`Background.Gradient` null).
   `Opacity` fades a stop table without allocating (`GradientOpacity`). Software renders from pooled stop colors;
   Vulkan adds storage binding 8 (`gradient_stops`, two vec4 per stop) and `extra.yz` on quads and paths
-  (`GradientStopTests`, Vulkan `StopTableGradients`). Not done: repeating gradients, conic gradients, explicit radial sizes.
+  (`GradientStopTests`, Vulkan `StopTableGradients`). Not done: conic gradients, explicit radial sizes.
 - ✅ Letter-spacing: `TextStyle.LetterSpacing` (`.LetterSpacing(Px(n))`), carried by `TextRun.LetterSpacing` and
   `FontRun.LetterSpacing` (runs with different spacing don't merge; part of the line cache key). `TextSystem.LayoutLine`
   adds it after every cluster, the last included (Chromium), so widths, wrapping, `XForIndex` and `ClosestIndexForX`
@@ -235,6 +235,15 @@ default output stays Rust GPUI's.
   content box (no limit inside a scroll container's own content). Sticky children prepaint and paint after their in-flow
   siblings (CSS paints positioned boxes later), so they cover and hit-test above content scrolling under them. Only
   `Div` reads it; percent insets resolve against the scrollport (`StickyPositionTests`).
+- ✅ Repeating gradients and gradient tiles: `Background.RepeatingLinearGradient(angle, stops, units)`,
+  `Background.RepeatingRadialGradient(...)`, `Background.LinearGradient(angle, stops, GradientStopUnits.Pixels)` (stop
+  positions in logical px along the gradient line / horizontal radius, CSS lengths), and `background.WithTile(new
+  GradientTile(width, height, x, y, BackgroundRepeat))` (CSS `background-size`/`-position`/`-repeat`; px or fractions,
+  percent positions as CSS's `(box - tile) × p`). Stored on the immutable `GradientStops` (`Repeating`, `Units`, `Tile`);
+  `Background.AtDeviceScale` (called by `Window.PaintQuad`/`PaintPath`, a no-op for other backgrounds) records the scale
+  for pixel lengths. Software `Shaders.BackgroundColor` via `GradientStops.MapToTile`/`StopProgress`; Vulkan packs the
+  flags, scale and device-pixel tile into the spare lanes of the first two stop entries (`common.glsl`). Pixel lengths
+  don't follow a div's scale transform (`RepeatingGradientTests`, Vulkan `RepeatingAndTiledGradients`).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)

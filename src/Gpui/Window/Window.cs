@@ -846,7 +846,7 @@ public sealed partial class Window : IDisposable
             BorderStyle = quad.BorderStyle,
             Bounds = bounds,
             ContentMask = ScaledContentMask(),
-            Background = quad.Background.Opacity(opacity),
+            Background = quad.Background.Opacity(opacity).AtDeviceScale(ScaleFactor),
             BorderColor = quad.BorderColor.Opacity(opacity),
             CornerRadii = SnapCornerRadii(quad.CornerRadii, quad.Bounds.Size, bounds.Size),
             BorderWidths = SnapBorderWidths(quad.BorderWidths),
@@ -1137,7 +1137,7 @@ public sealed partial class Window : IDisposable
         {
             scaled[i] = System.Numerics.Vector2.Transform(source[i], transform);
         }
-        InsertPath(scaled, path.ContourEnds.AsReadOnlySpan(), color.Opacity(ElementOpacity), path.FillRule, ScaledContentMask());
+        InsertPath(scaled, path.ContourEnds.AsReadOnlySpan(), color.Opacity(ElementOpacity).AtDeviceScale(ScaleFactor), path.FillRule, ScaledContentMask());
     }
 
     // Subpixel text (Rust's `can_use_subpixel_rendering`, read once per frame, and the mode resolved per font and size).

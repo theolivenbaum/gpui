@@ -157,10 +157,12 @@ internal static class Shaders
             Vector4 radial = default;
             if (background.Tag == BackgroundTag.RadialGradient)
             {
-                float w = bounds.Size.Width.Value, h = bounds.Size.Height.Value;
+                // A tiled gradient's geometry is its first tile's.
+                Bounds<ScaledPixels> area = gradient.Tile is { } tile ? tile.Resolve(bounds, background.DeviceScale) : bounds;
+                float w = area.Size.Width.Value, h = area.Size.Height.Value;
                 float cx = gradient.CenterX * w, cy = gradient.CenterY * h;
                 (float rx, float ry) = gradient.Radii(w, h, cx, cy);
-                radial = new Vector4(bounds.Origin.X.Value + cx, bounds.Origin.Y.Value + cy, rx, ry);
+                radial = new Vector4(area.Origin.X.Value + cx, area.Origin.Y.Value + cy, rx, ry);
             }
             return new(colors[0], colors[stops.Length - 1], colors, radial);
         }
@@ -214,12 +216,14 @@ internal static class Shaders
     }
 
     /// <summary>A point's progress along a linear gradient's line (0 at its start, 1 at its end), as GPUI computes it.</summary>
-    private static float LinearProgress(float angle, in Bounds<ScaledPixels> bounds, Vector2 position)
+    private static float LinearProgress(float angle, in Bounds<ScaledPixels> bounds, Vector2 position) => LinearProgress(angle, bounds, position, out _);
+
+    private static float LinearProgress(float angle, in Bounds<ScaledPixels> bounds, Vector2 position, out float extent)
     {
         float radians = ((angle % 360f) - 90f) * (MathF.PI / 180f);
         var direction = new Vector2(MathF.Cos(radians), MathF.Sin(radians));
         var size = new Vector2(bounds.Size.Width.Value, bounds.Size.Height.Value);
-        float extent = Vector2.Dot(Vector2.Abs(direction), size);
+        extent = Vector2.Dot(Vector2.Abs(direction), size);
         if (extent <= 0f)
         {
             return 0f;
@@ -243,16 +247,25 @@ internal static class Shaders
         ColorF color = prepared.Color0;
         if (background.Gradient is { } gradient && prepared.Stops is { } stopColors)
         {
-            float progress;
+            float progress, length;
+            // Port-only tiles: the gradient is evaluated in the tile, at the point's position within its tile.
+            float x = position.X, y = position.Y;
+            if (!gradient.MapToTile(bounds, background.DeviceScale, ref x, ref y, out Bounds<ScaledPixels> area))
+            {
+                return default;
+            }
+            var local = new Vector2(x, y);
             if (background.Tag == BackgroundTag.RadialGradient)
             {
                 Vector4 r = prepared.Radial;
-                progress = ((position - new Vector2(r.X, r.Y)) / new Vector2(r.Z, r.W)).Length();
+                progress = ((local - new Vector2(r.X, r.Y)) / new Vector2(r.Z, r.W)).Length();
+                length = r.Z;
             }
             else
             {
-                progress = LinearProgress(background.GradientAngleOrPatternHeight, bounds, position);
+                progress = LinearProgress(background.GradientAngleOrPatternHeight, area, local, out length);
             }
+            progress = gradient.StopProgress(progress, length, background.DeviceScale);
             return Dithered(StopTableColor(gradient.Stops, stopColors, progress), background.ColorSpace, position);
         }
         switch (background.Tag)
