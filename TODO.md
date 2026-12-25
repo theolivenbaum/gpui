@@ -1552,3 +1552,7 @@ default output stays Rust GPUI's.
   `HeadlessWindowsDrawResizeShapeTextAndQuit` added. Gaps: headless windows always report `Light` (Rust reports the
   platform appearance), there's no `inactive_frame_interval` pacing, and Windows has no `RequestWindowing(Headless)` opt-in
   (`Application.Create(PlatformKind.Headless)` is the port's way).
+- ✅ 0eaaee3 (#961) simulated hover and key releases: `TestWindow.SimulateInput` hovers the window on the first mouse
+  move and leaves it on `MouseExitEvent`, through `HoverStatusChange` as native windows do (presses and scrolls don't
+  hover); `VisualTestContext.SimulateClick` is now a press and release only, like Rust's (it used to move the mouse
+  there first; the port's `TestWindowHandle.SimulateClick` still moves first). Key releases were already sent.

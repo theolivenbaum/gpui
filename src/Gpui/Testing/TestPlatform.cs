@@ -368,13 +368,36 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
     public void SetInputHandler(IPlatformInputHandler? handler) => InputHandler = handler;
 
     /// <summary>Delivers input as the OS would.</summary>
+    /// <remarks>
+    /// The first mouse move hovers the window and a <see cref="MouseExitEvent"/> leaves it, through the same callback as
+    /// on native platforms (upstream 0eaaee3); presses and scrolls don't, as a native window is entered by moving the
+    /// pointer. Moving into a second window doesn't leave the first: send the exit.
+    /// </remarks>
     public DispatchEventResult SimulateInput(PlatformInput input)
     {
-        if (input is MouseMoveEvent)
+        switch (input)
         {
-            Platform?.RestoreCursorVisibility();
+            case MouseMoveEvent:
+                SetHovered(true);
+                Platform?.RestoreCursorVisibility();
+                break;
+            case MouseExitEvent:
+                SetHovered(false);
+                break;
+            default:
+                break;
         }
         return Callbacks.Input?.Invoke(input) ?? new DispatchEventResult(true, false);
+    }
+
+    private void SetHovered(bool hovered)
+    {
+        if (IsHovered == hovered)
+        {
+            return;
+        }
+        IsHovered = hovered;
+        Callbacks.HoverStatusChange?.Invoke(hovered);
     }
 
     /// <summary>Whether the window closed; a closed window is no longer found through <see cref="TestPlatform.Window(WindowId)"/>.</summary>

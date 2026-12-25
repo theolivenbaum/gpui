@@ -540,6 +540,44 @@ public class TestContextTests
         Assert.Equal(2, boundsChanges);
     });
 
+    // ---- Simulated window hover and key releases (upstream 0eaaee3, #961) ----------------------------------------
+
+    [Fact]
+    public void TheFirstMouseMoveHoversTheWindowAndAnExitLeavesIt() => GpuiTest.Run(cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        int hoverChanges = 0;
+        visual.PlatformWindow.Callbacks.HoverStatusChange += _ => hoverChanges++;
+        visual.SimulateClick(new Point<Pixels>(5, 5));
+        visual.SimulateScroll(new Point<Pixels>(5, 5), new Point<Pixels>(0, 10));
+        Assert.False(visual.Window.IsHovered);
+        visual.SimulateMouseMove(new Point<Pixels>(5, 5));
+        visual.SimulateMouseMove(new Point<Pixels>(6, 6));
+        Assert.True(visual.Window.IsHovered);
+        visual.SimulateEvent(new MouseExitEvent(new Point<Pixels>(-1, -1), null, Modifiers.None));
+        Assert.False(visual.Window.IsHovered);
+        Assert.Equal(2, hoverChanges);
+    });
+
+    [Fact]
+    public void KeystrokesPressAndReleaseEachKey() => GpuiTest.Run(cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        var events = new List<string>();
+        visual.PlatformWindow.Callbacks.Input += input =>
+        {
+            events.Add(input switch
+            {
+                KeyDownEvent down => "down " + down.Keystroke.Key,
+                KeyUpEvent up => "up " + up.Keystroke.Key,
+                _ => input.GetType().Name,
+            });
+            return new DispatchEventResult(true, false);
+        };
+        visual.SimulateKeystrokes("enter space");
+        Assert.Equal(["down enter", "up enter", "down space", "up space"], events);
+    });
+
     private sealed class Counter
     {
         public int Value;

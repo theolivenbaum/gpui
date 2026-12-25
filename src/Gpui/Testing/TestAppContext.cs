@@ -471,10 +471,12 @@ public sealed class VisualTestContext : AppContextBase, IWindowContext
     public void SimulateMouseUp(Point<Pixels> position, MouseButton button = MouseButton.Left, Modifiers modifiers = Modifiers.None) =>
         SimulateEvent(new MouseUpEvent(button, position, modifiers));
 
-    /// <summary>Moves the mouse to <paramref name="position"/> and clicks there.</summary>
+    /// <summary>
+    /// A primary click at <paramref name="position"/>: a press and a release, without moving the mouse there first (Rust's
+    /// <c>simulate_click</c>), so it doesn't hover the window either. Use <see cref="SimulateMouseMove"/> first to hover.
+    /// </summary>
     public void SimulateClick(Point<Pixels> position, Modifiers modifiers = Modifiers.None)
     {
-        SimulateMouseMove(position, null, modifiers);
         SimulateMouseDown(position, MouseButton.Left, modifiers);
         SimulateMouseUp(position, MouseButton.Left, modifiers);
     }
@@ -555,7 +557,12 @@ public sealed class TestWindowHandle<TView>(TestAppContext cx, WindowHandle<TVie
 
     public void SimulateMouseMove(Point<Pixels> position) => Present(() => Visual.SimulateMouseMove(position));
 
-    public void SimulateClick(Point<Pixels> position, Modifiers modifiers = Modifiers.None) => Present(() => Visual.SimulateClick(position, modifiers));
+    /// <summary>Moves the mouse to <paramref name="position"/> (hovering the window) and clicks there, then presents (port helper).</summary>
+    public void SimulateClick(Point<Pixels> position, Modifiers modifiers = Modifiers.None) => Present(() =>
+    {
+        Visual.SimulateMouseMove(position, null, modifiers);
+        Visual.SimulateClick(position, modifiers);
+    });
 
     public void SimulateKeystrokes(string keystrokes) => Present(() => Visual.SimulateKeystrokes(keystrokes));
 
