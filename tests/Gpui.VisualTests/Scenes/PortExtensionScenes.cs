@@ -131,4 +131,44 @@ public static class PortExtensionScenes
                         .Child(Div().Absolute().Left(Px(10)).Top(Px(10)).W(Px(40)).H(Px(20)).Border1().BorderDashed().BorderColor(palette.Tick))
                         .Child(Div().Absolute().Left(Px(10)).Top(Px(10)).W(Px(40)).H(Px(20)).Bg(palette.Accent).TranslatePercent(0.5f, 0.25f))));
         }).WithVariants(Variants.LightInterface);
+
+    public static SceneSpec PortExtensions4() => SceneSpec.Elements(
+        "port_extensions_4",
+        "Fourth round of port-only features. Top row, wrapping text that overflows instead of breaking words (CSS overflow-wrap: normal): \"mount/removal back/forward\" in 56 px boxes, broken after the slashes at UAX #14 opportunities (GPUI), then whole words overflowing with LineBreakRules.Css (Chromium); \"random 5-10 seconds\" in 64 px boxes, 5-10 kept together (GPUI, UAX #14 LB25), then broken after the hyphen (Chromium); and a \"List view\" label with fractional text width stretched in a content-sized column, on one line (it used to wrap \"view\" because the box got its width back a few ulps short). Middle rows, Zeitung Serif \"Hamburgefonstiv\" at 9, 13, 20 and 36 px: first with opsz at its default 20 (GPUI), then with FontOpticalSizing.Auto (opsz = the size: wider and looser at 9 and 13 px, the same at 20 px, tighter with finer serifs at 36 px), then at 13 px with FontVariations opsz 60 and opsz 8. Bottom row, three lines of Literata 14 px with a 1.4 line height (fractional) over 1 px rules at Chromium's baselines (15, 34.59, 54.19 px from the top): with GPUI's centred metrics the glyphs stand a pixel low, over the rules; with BaselineMetrics.Css they stand on them.",
+        1100, 400,
+        (palette, _) => (_, _) =>
+        {
+            Div Box(float width) => Div().W(Px(width)).TextSize(Px(12)).TextColor(palette.Text).Bg(palette.Selection).Border1().BorderColor(palette.Border)
+                .OverflowWrap(OverflowWrap.Normal);
+            Div Specimen(float size, FontOpticalSizing sizing, params (string Tag, float Value)[] variations)
+            {
+                Div text = Div().FontFamily("Zeitung Serif").TextSize(Px(size)).TextColor(palette.Text).FontOpticalSizing(sizing).Child("Hamburgefonstiv");
+                return variations.Length > 0 ? text.FontVariations(variations) : text;
+            }
+            Div Specimens(FontOpticalSizing sizing) => Div().Flex().Gap4().ItemsBaseline()
+                .Child(Specimen(9, sizing)).Child(Specimen(13, sizing)).Child(Specimen(20, sizing)).Child(Specimen(36, sizing));
+            Div Baselines(BaselineMetrics metrics)
+            {
+                Div block = Div().Relative().W(Px(150)).Bg(palette.Surface);
+                foreach (float baseline in new[] { 15f, 34.59375f, 54.1875f })
+                {
+                    block = block.Child(Div().Absolute().Left(Px(0)).Top(Px(baseline)).W(Px(150)).H(Px(1)).Bg(Rgb(0xe74c3c)));
+                }
+                return block.Child(Div().FontFamily("Literata").TextSize(Px(14)).LineHeight(DefiniteLength.Fraction(1.4f)).FractionalLineHeight()
+                    .BaselineMetrics(metrics).TextColor(palette.Text).Child("Baseline Hxg\nHamburg xyz\nTypography"));
+            }
+            return SceneRoot(palette, "port_extensions_4")
+                .Child(Div().Flex().Gap(Px(56)).ItemsStart()
+                    .Child(Box(56).Child("mount/removal back/forward"))
+                    .Child(Box(56).LineBreakRules(LineBreakRules.Css).Child("mount/removal back/forward"))
+                    .Child(Box(64).Child("random 5-10 seconds"))
+                    .Child(Box(64).LineBreakRules(LineBreakRules.Css).Child("random 5-10 seconds"))
+                    .Child(Div().Flex().FlexCol().ItemsStart().Child(Div().Flex().FlexCol()
+                        .Child(Div().Px(Px(8)).Border1().BorderColor(palette.Border).Bg(palette.Selection).TextColor(palette.Text).TextSize(Px(12.75f))
+                            .FractionalTextWidth().Child("List view")))))
+                .Child(Specimens(FontOpticalSizing.None))
+                .Child(Specimens(FontOpticalSizing.Auto))
+                .Child(Div().Flex().Gap4().ItemsBaseline().Child(Specimen(13, FontOpticalSizing.Auto, ("opsz", 60))).Child(Specimen(13, FontOpticalSizing.Auto, ("opsz", 8))))
+                .Child(Div().Flex().Gap4().ItemsStart().Child(Baselines(BaselineMetrics.Exact)).Child(Baselines(BaselineMetrics.Css)));
+        }).WithVariants(Variants.LightInterface);
 }

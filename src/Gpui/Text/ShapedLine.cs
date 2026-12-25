@@ -114,7 +114,12 @@ public sealed class WrappedLine(string text, LineLayout layout, int[] wrapIndice
         TextAlign.Right => alignWidth is { } w ? w - row.Width : Pixels.Zero,
     };
 
-    public void Paint(Point<Pixels> origin, Pixels lineHeight, TextAlign align, Pixels? alignWidth, Window window)
+    /// <summary>
+    /// Paints the rows from <paramref name="origin"/> down, one per <paramref name="lineHeight"/>. Port-only
+    /// <paramref name="baseline"/>: the baseline's offset from each row's top (<see cref="BaselineMetrics.Css"/>), instead
+    /// of the shaped ascent and descent centred in the line height.
+    /// </summary>
+    public void Paint(Point<Pixels> origin, Pixels lineHeight, TextAlign align, Pixels? alignWidth, Window window, Pixels? baseline = null)
     {
         // Rust's `paint_line_background` and `paint_line`: each pass paints every row in one layer.
         LineLayout[] rows = Rows;
@@ -127,7 +132,14 @@ public sealed class WrappedLine(string text, LineLayout layout, int[] wrapIndice
                 {
                     LineLayout row = rows[i];
                     var rowOrigin = new Point<Pixels>(origin.X + AlignOffset(row, align, alignWidth), origin.Y + (lineHeight * i));
-                    TextPainter.PaintRange(window, row, Decorations, rowOrigin, lineHeight, row.Start, row.Length, pass);
+                    if (baseline is { } offset)
+                    {
+                        TextPainter.PaintRangeAt(window, row, Decorations, rowOrigin, lineHeight, rowOrigin.Y + offset, row.Start, row.Length, pass);
+                    }
+                    else
+                    {
+                        TextPainter.PaintRange(window, row, Decorations, rowOrigin, lineHeight, row.Start, row.Length, pass);
+                    }
                 }
             }
             finally
@@ -573,13 +585,21 @@ internal static class TextPainter
 
     /// <summary>
     /// Paints glyphs whose cluster index is in [start, end). <paramref name="origin"/> is where x = 0
-    /// of the layout is painted.
+    /// of the layout is painted; the ascent and descent are centred in <paramref name="lineHeight"/>.
     /// </summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static void PaintRange(Window window, LineLayout layout, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, int start, int end, TextPaintPass pass)
     {
         Pixels padding = (lineHeight - layout.Ascent - layout.Descent) / 2f;
-        Pixels baseline = origin.Y + padding + layout.Ascent;
+        PaintRangeAt(window, layout, decorations, origin, lineHeight, origin.Y + padding + layout.Ascent, start, end, pass);
+    }
 
+    /// <summary>
+    /// <see cref="PaintRange"/> on the given <paramref name="baseline"/> (port-only <see cref="BaselineMetrics.Css"/>
+    /// places it itself).
+    /// </summary>
+    public static void PaintRangeAt(Window window, LineLayout layout, DecorationRun[] decorations, Point<Pixels> origin, Pixels lineHeight, Pixels baseline, int start, int end, TextPaintPass pass)
+    {
         if (pass == TextPaintPass.Shadow)
         {
             PaintShadows(window, layout, decorations, origin, baseline, start, end);

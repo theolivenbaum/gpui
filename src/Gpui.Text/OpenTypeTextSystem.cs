@@ -28,7 +28,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     // The font's fallback families, tried in order before the collection-wide fallback (Rust's
     // `user_fallback_chain`). Keyed by the primary face, so the last chain requested for it wins.
     private readonly Dictionary<FontId, string[]> _fallbackChains = [];
-    private readonly Dictionary<(FontFace, float), FontFace> _instances = [];
+    private readonly Dictionary<(FontFace, VariationKey), FontFace> _instances = [];
     private readonly Dictionary<(FontId, uint), bool> _colorGlyphs = [];
     private readonly Dictionary<(FontId, char, char), bool> _punctuationLigatures = [];
 
@@ -124,7 +124,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             {
                 throw new InvalidOperationException("No fonts are available. Install fonts or call TextSystem.AddFonts.");
             }
-            FontId id = IdFor(Instance(face, font.Weight.Value), ToFeatures(font.Features));
+            FontId id = IdFor(Instance(face, font), ToFeatures(font.Features));
             RecordFallbackChain(id, font.Fallbacks);
             return id;
         }
@@ -146,7 +146,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             {
                 return null;
             }
-            FontId id = IdFor(Instance(face, font.Weight.Value), ToFeatures(font.Features));
+            FontId id = IdFor(Instance(face, font), ToFeatures(font.Features));
             if (font.Fallbacks is not null)
             {
                 RecordFallbackChain(id, font.Fallbacks);
@@ -214,32 +214,88 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     /// <summary>
     /// The instance of a variable face for the requested weight; the face itself when it is not variable or has
     /// no wght axis. Only wght is set, as GPUI's cosmic-text system does (<c>coords_of</c>): an italic request
-    /// does not move ital or slnt. Instances are cached, so equal requests share a FontId.
+    /// does not move ital or slnt. Port-only: <see cref="Font.OpticalSizing"/> sets opsz to <see cref="Font.OpticalSize"/>,
+    /// then <see cref="Font.Variations"/> set any axis (CSS <c>font-variation-settings</c> wins over both), clamped to the
+    /// axis range. Instances are cached, so equal requests share a FontId (and atlas tiles).
     /// </summary>
-    private FontFace Instance(FontFace face, float weight)
+    private FontFace Instance(FontFace face, Font font)
     {
         if (!face.IsVariable)
         {
             return face;
         }
-        if (_instances.TryGetValue((face, weight), out FontFace? cached))
+        IReadOnlyList<VariationAxis> axes = face.VariationAxes;
+        float[] values = new float[axes.Count];
+        bool any = false;
+        for (int i = 0; i < axes.Count; i++)
+        {
+            VariationAxis axis = axes[i];
+            float value = float.NaN;
+            if (axis.Tag == WghtTag)
+            {
+                value = font.Weight.Value;
+            }
+            if (axis.Tag == OpszTag && font.OpticalSizing == FontOpticalSizing.Auto && font.OpticalSize is { } opticalSize)
+            {
+                value = opticalSize;
+            }
+            if (font.Variations is { } requested)
+            {
+                foreach ((string tag, float explicitValue) in requested.Settings)
+                {
+                    if (OT.Tag.Create(tag) == axis.Tag)
+                    {
+                        value = explicitValue;
+                    }
+                }
+            }
+            values[i] = float.IsNaN(value) ? float.NaN : Math.Clamp(value, axis.Min, axis.Max);
+            any |= !float.IsNaN(value);
+        }
+        if (!any)
+        {
+            return face;
+        }
+        var key = new VariationKey(values);
+        if (_instances.TryGetValue((face, key), out FontFace? cached))
         {
             return cached;
         }
-        var variations = new List<Variation>(1);
-        foreach (VariationAxis axis in face.VariationAxes)
+        var variations = new List<Variation>(axes.Count);
+        for (int i = 0; i < axes.Count; i++)
         {
-            if (axis.Tag == WghtTag)
+            if (!float.IsNaN(values[i]))
             {
-                variations.Add(new Variation(axis.Tag, Math.Clamp(weight, axis.Min, axis.Max)));
+                variations.Add(new Variation(axes[i].Tag, values[i]));
             }
         }
         FontFace instance = face.WithVariations(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(variations));
-        _instances[(face, weight)] = instance;
+        _instances[(face, key)] = instance;
         return instance;
     }
 
+    /// <summary>The axis values of an instance (NaN = the axis isn't set), compared by value.</summary>
+    private readonly struct VariationKey(float[] values) : IEquatable<VariationKey>
+    {
+        private readonly float[] _values = values;
+
+        public bool Equals(VariationKey other) => _values.AsSpan().SequenceEqual(other._values);
+
+        public override bool Equals(object? obj) => obj is VariationKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            foreach (float value in _values)
+            {
+                hash.Add(value);
+            }
+            return hash.ToHashCode();
+        }
+    }
+
     private static readonly Tag WghtTag = Tag.Create('w', 'g', 'h', 't');
+    private static readonly Tag OpszTag = Tag.Create('o', 'p', 's', 'z');
 
     /// <summary>True when the glyph paints in color (COLR, sbix or CBDT); cached per font and glyph.</summary>
     private bool IsColorGlyph(FontId font, Gpui.GlyphId glyph)

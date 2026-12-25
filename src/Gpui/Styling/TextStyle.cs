@@ -6,8 +6,94 @@ public sealed record FontFeatures(IReadOnlyList<(string Tag, uint Value)> Settin
     public static readonly FontFeatures Default = new([]);
 }
 
+/// <summary>
+/// Port-only: variable font axis values, as CSS <c>font-variation-settings</c> (e.g. <c>("opsz", 14), ("wght", 450)</c>):
+/// four-character OpenType axis tags. Applied after the weight's <c>wght</c> and automatic optical sizing, so they win
+/// over both; axes the font lacks are ignored and values are clamped to the axis range. Compared by value.
+/// </summary>
+public sealed class FontVariations : IEquatable<FontVariations>
+{
+    public FontVariations(IReadOnlyList<(string Tag, float Value)> settings)
+    {
+        foreach ((string tag, _) in settings)
+        {
+            if (tag.Length != 4)
+            {
+                throw new ArgumentException($"Axis tag '{tag}' is not four characters.", nameof(settings));
+            }
+        }
+        Settings = settings;
+    }
+
+    public IReadOnlyList<(string Tag, float Value)> Settings { get; }
+
+    /// <summary>The value set for <paramref name="tag"/> (the last one wins, as in CSS), or null.</summary>
+    public float? ValueOf(string tag)
+    {
+        float? value = null;
+        foreach ((string t, float v) in Settings)
+        {
+            if (t == tag)
+            {
+                value = v;
+            }
+        }
+        return value;
+    }
+
+    public bool Equals(FontVariations? other)
+    {
+        if (other is null || other.Settings.Count != Settings.Count)
+        {
+            return false;
+        }
+        for (int i = 0; i < Settings.Count; i++)
+        {
+            if (Settings[i].Tag != other.Settings[i].Tag || BitConverter.SingleToInt32Bits(Settings[i].Value) != BitConverter.SingleToInt32Bits(other.Settings[i].Value))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public override bool Equals(object? obj) => obj is FontVariations other && Equals(other);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        foreach ((string tag, float value) in Settings)
+        {
+            hash.Add(tag);
+            hash.Add(value);
+        }
+        return hash.ToHashCode();
+    }
+
+    public static bool operator ==(FontVariations? a, FontVariations? b) => a is null ? b is null : a.Equals(b);
+
+    public static bool operator !=(FontVariations? a, FontVariations? b) => !(a == b);
+}
+
+/// <summary>Port-only: whether a variable font's optical size axis follows the font size, as CSS <c>font-optical-sizing</c>.</summary>
+public enum FontOpticalSizing : byte
+{
+    /// <summary>GPUI's behavior (Rust sets only <c>wght</c>): <c>opsz</c> stays at the font's default (CSS <c>none</c>).</summary>
+    None,
+
+    /// <summary>CSS <c>auto</c>, Chromium's default: <c>opsz</c> is the font size in CSS (logical) pixels.</summary>
+    Auto,
+}
+
 /// <summary>A font request: family, features, weight and style.</summary>
-public readonly record struct Font(string Family, FontFeatures Features, FontWeight Weight, FontStyle Style, IReadOnlyList<string>? Fallbacks = null)
+/// <param name="Variations">Port-only: variable font axis values (CSS <c>font-variation-settings</c>), or null.</param>
+/// <param name="OpticalSizing">Port-only: <see cref="FontOpticalSizing.Auto"/> sets <c>opsz</c> to the font size.</param>
+/// <param name="OpticalSize">
+/// Port-only: the <c>opsz</c> value <see cref="FontOpticalSizing.Auto"/> resolves to; <see cref="TextSystem"/> fills it in
+/// from the font size of the text it shapes. Ignored with <see cref="FontOpticalSizing.None"/>.
+/// </param>
+public readonly record struct Font(string Family, FontFeatures Features, FontWeight Weight, FontStyle Style, IReadOnlyList<string>? Fallbacks = null,
+    FontVariations? Variations = null, FontOpticalSizing OpticalSizing = FontOpticalSizing.None, float? OpticalSize = null)
 {
     public static Font Create(string family) => new(family, FontFeatures.Default, FontWeight.Normal, FontStyle.Normal);
 
@@ -64,6 +150,42 @@ public enum OverflowWrap : byte
     Normal,
 }
 
+/// <summary>Port-only: where wrapping text may break lines.</summary>
+public enum LineBreakRules : byte
+{
+    /// <summary>
+    /// GPUI's behavior: UAX #14 line break opportunities (Rust wraps at ICU's UAX #14 segmenter's breaks): after spaces,
+    /// hyphens (not before a digit) and slashes, between ideographs.
+    /// </summary>
+    Unicode,
+
+    /// <summary>
+    /// Chromium's CSS line breaking (<c>word-break: normal; line-break: auto</c>): printable ASCII pairs break only
+    /// after <c>-</c> and <c>?</c> and before <c>( [ { &lt;</c> (so not after <c>/</c> in <c>back/forward</c>), a hyphen
+    /// breaks before a digit when a letter or digit precedes it (<c>5-|10</c>), and elsewhere UAX #14 decides.
+    /// </summary>
+    Css,
+}
+
+/// <summary>Port-only: where a line's baseline sits in its line box.</summary>
+public enum BaselineMetrics : byte
+{
+    /// <summary>
+    /// GPUI's behavior: the shaped line's ascent and descent (the largest of its fonts', fractional) are centred in the
+    /// line height, so the baseline is <c>(lineHeight - ascent - descent) / 2 + ascent</c>.
+    /// </summary>
+    Exact,
+
+    /// <summary>
+    /// Chromium's (Blink's <c>FontMetrics</c> and <c>CalculateLeadingSpace</c>, on Linux): the element's primary font's
+    /// ascent and descent are rounded to whole pixels, the line height is a 64th-of-a-pixel layout unit (a multiple of the
+    /// font size truncated, a length rounded), and the half-leading above the text is floored to a whole pixel, so the
+    /// baseline is <c>floor((lineHeight - (A + D)) / 2) + A</c>, in CSS pixels (Chromium lays out the same at any device
+    /// scale factor) and painted rounded half up. See <see cref="TextSystem.CssFontMetrics"/> for CSS <c>line-height: normal</c>.
+    /// </summary>
+    Css,
+}
+
 /// <summary>Port-only: how soft hyphens (U+00AD), which are line break opportunities, are drawn.</summary>
 public enum SoftHyphens : byte
 {
@@ -87,6 +209,10 @@ public sealed record TextStyle
     public string FontFamily { get; init; } = SystemUiFont;
     public FontFeatures FontFeatures { get; init; } = FontFeatures.Default;
     public IReadOnlyList<string>? FontFallbacks { get; init; }
+    /// <summary>Port-only: variable font axis values (CSS <c>font-variation-settings</c>); null sets only <c>wght</c> (GPUI).</summary>
+    public FontVariations? FontVariations { get; init; }
+    /// <summary>Port-only: whether <c>opsz</c> follows the font size (CSS <c>font-optical-sizing: auto</c>) or not (GPUI, the default).</summary>
+    public FontOpticalSizing FontOpticalSizing { get; init; } = FontOpticalSizing.None;
     public AbsoluteLength FontSize { get; init; } = new Rems(1f);
     public DefiniteLength LineHeight { get; init; } = DefiniteLength.Fraction(1.618034f);
     /// <summary>Port-only: whether line heights are snapped (GPUI, the default) or kept fractional (CSS).</summary>
@@ -112,13 +238,17 @@ public sealed record TextStyle
     public OverflowWrap OverflowWrap { get; init; } = OverflowWrap.Anywhere;
     /// <summary>Port-only: whether a row broken at a soft hyphen shows a hyphen (CSS) or not (GPUI, the default).</summary>
     public SoftHyphens SoftHyphens { get; init; } = SoftHyphens.Invisible;
+    /// <summary>Port-only: where lines may break: UAX #14 (GPUI, the default) or as Chromium (<see cref="LineBreakRules.Css"/>).</summary>
+    public LineBreakRules LineBreakRules { get; init; } = LineBreakRules.Unicode;
+    /// <summary>Port-only: where baselines sit in line boxes: GPUI's centred metrics (the default) or Chromium's rounded ones.</summary>
+    public BaselineMetrics BaselineMetrics { get; init; } = BaselineMetrics.Exact;
     public TextOverflow? TextOverflow { get; init; }
     public TextAlign TextAlign { get; init; } = TextAlign.Left;
     public int? LineClamp { get; init; }
 
     public static readonly TextStyle Default = new();
 
-    public Font Font => new(FontFamily, FontFeatures, FontWeight, FontStyle, FontFallbacks);
+    public Font Font => new(FontFamily, FontFeatures, FontWeight, FontStyle, FontFallbacks, FontVariations, FontOpticalSizing);
 
     public Pixels LineHeightInPixels(Pixels remSize) => LineHeightRounding switch
     {
@@ -140,6 +270,8 @@ public sealed record TextStyle
             FontFamily = refinement.FontFamily ?? FontFamily,
             FontFeatures = refinement.FontFeatures ?? FontFeatures,
             FontFallbacks = refinement.FontFallbacks ?? FontFallbacks,
+            FontVariations = refinement.FontVariations ?? FontVariations,
+            FontOpticalSizing = refinement.FontOpticalSizing ?? FontOpticalSizing,
             FontSize = refinement.FontSize ?? FontSize,
             LineHeight = refinement.LineHeight ?? LineHeight,
             LineHeightRounding = refinement.LineHeightRounding ?? LineHeightRounding,
@@ -155,6 +287,8 @@ public sealed record TextStyle
             WhiteSpace = refinement.WhiteSpace ?? WhiteSpace,
             OverflowWrap = refinement.OverflowWrap ?? OverflowWrap,
             SoftHyphens = refinement.SoftHyphens ?? SoftHyphens,
+            LineBreakRules = refinement.LineBreakRules ?? LineBreakRules,
+            BaselineMetrics = refinement.BaselineMetrics ?? BaselineMetrics,
             TextOverflow = refinement.TextOverflow ?? TextOverflow,
             TextAlign = refinement.TextAlign ?? TextAlign,
             LineClamp = refinement.LineClamp ?? LineClamp,
@@ -169,6 +303,10 @@ public sealed class TextStyleRefinement
     public string? FontFamily;
     public FontFeatures? FontFeatures;
     public IReadOnlyList<string>? FontFallbacks;
+    /// <summary>Port-only: see <see cref="TextStyle.FontVariations"/>.</summary>
+    public FontVariations? FontVariations;
+    /// <summary>Port-only: see <see cref="TextStyle.FontOpticalSizing"/>.</summary>
+    public FontOpticalSizing? FontOpticalSizing;
     public AbsoluteLength? FontSize;
     public DefiniteLength? LineHeight;
     public LineHeightRounding? LineHeightRounding;
@@ -190,14 +328,18 @@ public sealed class TextStyleRefinement
     public OverflowWrap? OverflowWrap;
     /// <summary>Port-only: see <see cref="TextStyle.SoftHyphens"/>.</summary>
     public SoftHyphens? SoftHyphens;
+    /// <summary>Port-only: see <see cref="TextStyle.LineBreakRules"/>.</summary>
+    public LineBreakRules? LineBreakRules;
+    /// <summary>Port-only: see <see cref="TextStyle.BaselineMetrics"/>.</summary>
+    public BaselineMetrics? BaselineMetrics;
     public TextOverflow? TextOverflow;
     public TextAlign? TextAlign;
     public int? LineClamp;
 
     public bool IsEmpty =>
-        Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontSize is null
+        Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontVariations is null && FontOpticalSizing is null && FontSize is null
         && LineHeight is null && LineHeightRounding is null && WidthRounding is null && FontWeight is null && FontStyle is null && LetterSpacing is null && TextShadows is null && TextFill is null && BackgroundColor is null && Underline is null
-        && Strikethrough is null && WhiteSpace is null && OverflowWrap is null && SoftHyphens is null && TextOverflow is null && TextAlign is null && LineClamp is null;
+        && Strikethrough is null && WhiteSpace is null && OverflowWrap is null && SoftHyphens is null && LineBreakRules is null && BaselineMetrics is null && TextOverflow is null && TextAlign is null && LineClamp is null;
 
     /// <summary>Applies <paramref name="other"/>'s set fields on top of this one.</summary>
     public void Refine(TextStyleRefinement other)
@@ -206,6 +348,8 @@ public sealed class TextStyleRefinement
         FontFamily = other.FontFamily ?? FontFamily;
         FontFeatures = other.FontFeatures ?? FontFeatures;
         FontFallbacks = other.FontFallbacks ?? FontFallbacks;
+        FontVariations = other.FontVariations ?? FontVariations;
+        FontOpticalSizing = other.FontOpticalSizing ?? FontOpticalSizing;
         FontSize = other.FontSize ?? FontSize;
         LineHeight = other.LineHeight ?? LineHeight;
         LineHeightRounding = other.LineHeightRounding ?? LineHeightRounding;
@@ -221,6 +365,8 @@ public sealed class TextStyleRefinement
         WhiteSpace = other.WhiteSpace ?? WhiteSpace;
         OverflowWrap = other.OverflowWrap ?? OverflowWrap;
         SoftHyphens = other.SoftHyphens ?? SoftHyphens;
+        LineBreakRules = other.LineBreakRules ?? LineBreakRules;
+        BaselineMetrics = other.BaselineMetrics ?? BaselineMetrics;
         TextOverflow = other.TextOverflow ?? TextOverflow;
         TextAlign = other.TextAlign ?? TextAlign;
         LineClamp = other.LineClamp ?? LineClamp;
