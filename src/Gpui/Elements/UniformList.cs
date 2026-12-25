@@ -97,6 +97,18 @@ public sealed class UniformListScrollHandle
 /// A vertically scrolling list whose items all have the height of the first item. Only the
 /// visible items are rendered, so it handles millions of rows.
 /// </summary>
+/// <summary>Port-only: the width a <see cref="UniformList"/> measures its row height at.</summary>
+public enum UniformListItemMeasure : byte
+{
+    /// <summary>The item's max-content width (Rust GPUI): wrapping content is measured unwrapped.</summary>
+    MaxContent,
+    /// <summary>
+    /// The list's own width inside its padding and border, as rows are laid out: rows of wrapping content (cards in
+    /// a flex-wrap row, wrapped text) get the height they wrap to.
+    /// </summary>
+    ListWidth,
+}
+
 public sealed class UniformList : Element, IStyled
 {
     private readonly ElementId _id;
@@ -107,6 +119,8 @@ public sealed class UniformList : Element, IStyled
     private readonly List<(Element Element, int Index)> _items = [];
     private Hitbox? _hitbox;
     private UniformListScrollHandle? _state;
+    private int _itemToMeasure;
+    private UniformListItemMeasure _measure;
 
     public UniformList(ElementId id, int itemCount, Func<Range, Window, App, IEnumerable<IIntoElement>> renderItems)
     {
@@ -123,6 +137,23 @@ public sealed class UniformList : Element, IStyled
     public UniformList TrackScroll(UniformListScrollHandle handle)
     {
         _handle = handle;
+        return this;
+    }
+
+    /// <summary>Measures the row height (and inferred width) from item <paramref name="itemIndex"/> instead of item 0 (Rust's <c>with_width_from_item</c>).</summary>
+    public UniformList WithWidthFromItem(int? itemIndex)
+    {
+        _itemToMeasure = Math.Max(itemIndex ?? 0, 0);
+        return this;
+    }
+
+    /// <summary>
+    /// Port-only: the width the measured item is laid out at to find the row height. The default,
+    /// <see cref="UniformListItemMeasure.MaxContent"/>, is Rust GPUI's.
+    /// </summary>
+    public UniformList MeasureItemAt(UniformListItemMeasure measure)
+    {
+        _measure = measure;
         return this;
     }
 
@@ -155,7 +186,8 @@ public sealed class UniformList : Element, IStyled
         {
             return default;
         }
-        Element probe = _renderItems(new Range(0, 1), window, cx).First().IntoElement();
+        int index = Math.Min(_itemToMeasure, _itemCount - 1);
+        Element probe = _renderItems(new Range(index, index + 1), window, cx).First().IntoElement();
         AvailableSpace w = width is { } definite ? AvailableSpace.Definite(definite) : availableSpace.Width;
         return probe.LayoutAsRoot(new SizeOf<AvailableSpace>(w, AvailableSpace.MinContent), window, cx);
     }
@@ -178,8 +210,13 @@ public sealed class UniformList : Element, IStyled
         Bounds<Pixels> padded = Bounds<Pixels>.FromCorners(
             bounds.Origin + new Point<Pixels>(style.BorderWidths.Left.ToPixels(rem) + padding.Left, style.BorderWidths.Top.ToPixels(rem) + padding.Top),
             bounds.BottomRight - new Point<Pixels>(style.BorderWidths.Right.ToPixels(rem) + padding.Right, style.BorderWidths.Bottom.ToPixels(rem) + padding.Bottom));
-        // The first item's height, measured at max-content width, defines every row.
-        Size<Pixels> item = MeasureItem(null, new SizeOf<AvailableSpace>(AvailableSpace.MaxContent, AvailableSpace.MinContent), window, cx);
+        // The measured item's height defines every row: at max-content width (Rust), or port-only at the rows' width.
+        Pixels? measureWidth = _measure switch
+        {
+            UniformListItemMeasure.MaxContent => null,
+            UniformListItemMeasure.ListWidth => padded.Size.Width,
+        };
+        Size<Pixels> item = MeasureItem(measureWidth, new SizeOf<AvailableSpace>(AvailableSpace.MaxContent, AvailableSpace.MinContent), window, cx);
         state.ItemHeight = Pixels.Max(item.Height, new Pixels(1));
         state.ViewportHeight = padded.Size.Height;
         state.ApplyDeferredScroll();

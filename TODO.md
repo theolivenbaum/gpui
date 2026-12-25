@@ -244,6 +244,10 @@ default output stays Rust GPUI's.
   for pixel lengths. Software `Shaders.BackgroundColor` via `GradientStops.MapToTile`/`StopProgress`; Vulkan packs the
   flags, scale and device-pixel tile into the spare lanes of the first two stop entries (`common.glsl`). Pixel lengths
   don't follow a div's scale transform (`RepeatingGradientTests`, Vulkan `RepeatingAndTiledGradients`).
+- ✅ UniformList measurement: Rust measures the item (`with_width_from_item`, default item 0) at max-content width, so
+  wrapping rows get their unwrapped height. Port-only `.MeasureItemAt(UniformListItemMeasure.ListWidth)` measures at the
+  rows' width (inside padding and border) in prepaint; inferred sizing still measures at max-content (no width yet).
+  Also ported Rust's `.WithWidthFromItem(index)` (clamped to the last item), which the port lacked (`UniformListMeasureTests`).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)
