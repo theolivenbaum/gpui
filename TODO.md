@@ -1491,3 +1491,6 @@ default output stays Rust GPUI's.
 - ✅ 19c545e swapped angle brackets on non-Latin layouts (#940): Wayland's copy of `guess_ascii` had them swapped (X11's
   didn't); both backends now share `UsKeyboardLayout.GuessAscii`. Tests: shift+comma/period on `ru` (xkb and X11Keys),
   and every guessed key against the `us` layout.
+- ✅ 80d8fa0 fractional X11 scroll deltas at large positions (#836): already right in the port (libXi hands valuators
+  over as doubles and the delta was taken in double); the subtraction is now `X11XInput2.AxisDelta`, with Rust's
+  regression test ported.

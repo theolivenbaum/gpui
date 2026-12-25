@@ -107,3 +107,23 @@ public sealed class X11PreeditTests
         Assert.Equal(["replace-and-mark", "replace-and-mark"], field.Edits);
     }
 }
+
+/// <summary>Smooth-scroll deltas from XInput 2 valuators; needs no X server.</summary>
+[SupportedOSPlatform("linux")]
+public sealed class X11ScrollValuatorTests
+{
+    // Port of Rust's fractional_scroll_at_large_valuator_positions (80d8fa0): an eighth of an increment per event at a
+    // position of 2^21, where a float steps by 0.25.
+    [Fact]
+    public void FractionalScrollAtLargeValuatorPositions()
+    {
+        const float multiplier = X11XInput2.ScrollLines; // increment 1
+        static double Position(int step) => (1 << 21) + (step / 8.0);
+        Assert.Null(X11XInput2.AxisDelta(null, Position(0), multiplier));
+        for (int step = 1; step <= 8; step++)
+        {
+            Assert.Equal(-X11XInput2.ScrollLines / 8, X11XInput2.AxisDelta(Position(step - 1), Position(step), multiplier));
+        }
+        Assert.Equal(X11XInput2.ScrollLines / 8, X11XInput2.AxisDelta(Position(8), Position(7), multiplier));
+    }
+}

@@ -321,9 +321,18 @@ internal sealed unsafe class X11XInput2
                 }
             }
             double value = evt->ValuatorValues[index];
-            float? delta = LastValue is { } last ? (float)(last - value) * Multiplier : null;
+            float? delta = AxisDelta(LastValue, value, Multiplier);
             LastValue = value;
             return delta;
         }
     }
+
+    /// <summary>
+    /// The scroll from valuator position <paramref name="last"/> to <paramref name="value"/>, in lines. XInput reports
+    /// cumulative 32.32 fixed-point positions (libXi hands them over as doubles, which hold them exactly): subtract
+    /// before narrowing, since a float can't tell small wheel movements apart once the position is large (Rust's
+    /// <c>fp3232_bits</c> fix).
+    /// </summary>
+    internal static float? AxisDelta(double? last, double value, float multiplier) =>
+        last is { } previous ? (float)(previous - value) * multiplier : null;
 }
