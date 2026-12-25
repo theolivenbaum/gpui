@@ -71,6 +71,12 @@ public enum MeasuredSizeSnapping : byte
     /// still rounds up, so text laid out in its own snapped bounds never wraps its last word.
     /// </summary>
     FractionalHeight,
+
+    /// <summary>Port-only: the width is kept as measured (the height rounds up).</summary>
+    FractionalWidth,
+
+    /// <summary>Port-only: both sides are kept as measured.</summary>
+    Fractional,
 }
 
 /// <summary>
@@ -403,6 +409,13 @@ public sealed class LayoutEngine
         return new Bounds<Pixels>(new Point<Pixels>(left / scaleFactor, top / scaleFactor), new Size<Pixels>((right - left) / scaleFactor, (bottom - top) / scaleFactor));
     }
 
+    /// <summary>Port-only: the node's border-box origin without device-pixel snapping, in logical pixels.</summary>
+    public Point<Pixels> UnsnappedOrigin(LayoutId id, float scaleFactor)
+    {
+        (float x, float y, _, _) = OuterLayout(id);
+        return new Point<Pixels>(x / scaleFactor, y / scaleFactor);
+    }
+
     /// <summary>The node's padding, each edge snapped like its bounds (Rust's <c>LayoutEngine::snapped_padding</c>).</summary>
     public Edges<Pixels> Padding(LayoutId id, float scaleFactor)
     {
@@ -582,6 +595,8 @@ public sealed class LayoutEngine
             {
                 MeasuredSizeSnapping.DevicePixels => new L.Size<float>(knownDimensions.Width ?? SnapMeasured(size.Width.Value, scale), knownDimensions.Height ?? SnapMeasured(size.Height.Value, scale)),
                 MeasuredSizeSnapping.FractionalHeight => new L.Size<float>(knownDimensions.Width ?? SnapMeasured(size.Width.Value, scale), knownDimensions.Height ?? (MathF.Max(size.Height.Value, 0) * scale)),
+                MeasuredSizeSnapping.FractionalWidth => new L.Size<float>(knownDimensions.Width ?? (MathF.Max(size.Width.Value, 0) * scale), knownDimensions.Height ?? SnapMeasured(size.Height.Value, scale)),
+                MeasuredSizeSnapping.Fractional => new L.Size<float>(knownDimensions.Width ?? (MathF.Max(size.Width.Value, 0) * scale), knownDimensions.Height ?? (MathF.Max(size.Height.Value, 0) * scale)),
             };
         }
 

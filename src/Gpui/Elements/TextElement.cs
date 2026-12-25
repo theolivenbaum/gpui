@@ -241,11 +241,16 @@ public sealed class TextElement : Element, IKeyedMeasurable
     }
 
     /// <summary>Port-only: fractional line heights enter layout unsnapped, like CSS line boxes.</summary>
-    public MeasuredSizeSnapping MeasuredSizeSnapping => _style?.LineHeightRounding switch
+    public MeasuredSizeSnapping MeasuredSizeSnapping => (_style?.LineHeightRounding, _style?.WidthRounding) switch
     {
-        LineHeightRounding.Fractional => MeasuredSizeSnapping.FractionalHeight,
-        LineHeightRounding.Snapped or null => MeasuredSizeSnapping.DevicePixels,
+        (LineHeightRounding.Fractional, TextWidthRounding.Fractional) => MeasuredSizeSnapping.Fractional,
+        (LineHeightRounding.Fractional, TextWidthRounding.Snapped or null) => MeasuredSizeSnapping.FractionalHeight,
+        (LineHeightRounding.Snapped or null, TextWidthRounding.Fractional) => MeasuredSizeSnapping.FractionalWidth,
+        (LineHeightRounding.Snapped or null, TextWidthRounding.Snapped or null) => MeasuredSizeSnapping.DevicePixels,
     };
+
+    /// <summary>Port-only: how far the unsnapped layout origin is from the snapped bounds (fractional text widths only).</summary>
+    private Point<Pixels> _fractionalOffset;
 
     /// <summary>The first line's baseline (Rust's <c>first_baseline</c>: the unwrapped layout's baseline offset).</summary>
     public Pixels? FirstBaseline => _lines is [{ } first, ..]
@@ -329,6 +334,11 @@ public sealed class TextElement : Element, IKeyedMeasurable
 
     protected override void Prepaint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
+        _fractionalOffset = _style!.WidthRounding switch
+        {
+            TextWidthRounding.Snapped => default,
+            TextWidthRounding.Fractional => window.UnsnappedLayoutOrigin(LayoutId) - bounds.Origin,
+        };
         // Paint the lines of the final layout measurement, as Rust does: the snapped bounds can be a
         // fraction of a pixel narrower than the width they were wrapped at.
         if (_final.Lines is { } finalLines)
@@ -350,7 +360,7 @@ public sealed class TextElement : Element, IKeyedMeasurable
             return;
         }
         TextStyle style = _style!;
-        Point<Pixels> origin = bounds.Origin;
+        Point<Pixels> origin = bounds.Origin + _fractionalOffset;
         int painted = 0;
         // Port-only: background-clip: text over this element's bounds.
         bool filled = style.TextFill is { } fill && window.PushTextFill(fill, bounds);

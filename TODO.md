@@ -260,6 +260,14 @@ default output stays Rust GPUI's.
   `DrawFilledMonochrome` evaluates the background per pixel; Vulkan appends a fill record (bounds, colors, params, stop
   range) plus its stops to the gradient stop buffer and `mono_sprite.frag` reads it through `translation.w`. Not filled:
   transformed glyphs (solid), emoji, decorations, text shadows (`TextFillTests`, Vulkan `FilledMonochromeSprites`).
+- ✅ Fractional text widths: the drift of word-by-word text came from the layout engine rounding each measured text
+  width up to whole device pixels (`SnapMeasured`), not from box positions (each edge is rounded from absolute unsnapped
+  coordinates, so position errors don't accumulate). Port-only `TextWidthRounding.Fractional` on `TextStyle`
+  (`.FractionalTextWidth()`, `.TextWidthRounding(...)`): the text leaf reports `MeasuredSizeSnapping.FractionalWidth`
+  (or `Fractional` with fractional line heights; new enum values) and paints its lines at the unsnapped layout origin
+  (`Window.UnsnappedLayoutOrigin`, `LayoutEngine.UnsnappedOrigin`), so glyphs land on their quarter-pixel variants as in
+  Chromium; bounds and hit testing stay snapped, and the final measurement's lines are painted, so nothing rewraps
+  (`FractionalTextWidthTests`).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)

@@ -557,6 +557,12 @@ public sealed partial class Window : IDisposable
         return bounds with { Origin = bounds.Origin + PixelSnapPoint(ElementOffset) };
     }
 
+    /// <summary>
+    /// Port-only: a laid-out element's origin without device-pixel snapping (its layout position plus the current
+    /// element offset), for content placed at fractional positions such as <see cref="TextWidthRounding.Fractional"/> text.
+    /// </summary>
+    public Point<Pixels> UnsnappedLayoutOrigin(LayoutId id) => LayoutEngine.UnsnappedOrigin(id, ScaleFactor) + ElementOffset;
+
     /// <summary>The resolved padding of a laid-out element (Rust's <c>Window::element_padding</c> for the element being prepainted).</summary>
     public Edges<Pixels> LayoutPadding(LayoutId id) => LayoutEngine.Padding(id, ScaleFactor);
 

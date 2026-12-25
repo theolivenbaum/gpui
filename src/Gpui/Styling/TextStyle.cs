@@ -31,6 +31,23 @@ public enum LineHeightRounding : byte
     Fractional,
 }
 
+/// <summary>
+/// Port-only: how a text element's width enters layout and where its glyphs are painted. Rust GPUI rounds measured
+/// widths up to whole device pixels and paints at the element's snapped origin (<see cref="Snapped"/>), so a row of
+/// text boxes (word-by-word layout, monospace cells) drifts by up to a pixel per box against a browser.
+/// </summary>
+public enum TextWidthRounding : byte
+{
+    /// <summary>GPUI's behavior.</summary>
+    Snapped,
+
+    /// <summary>
+    /// CSS-like: the measured width enters layout unrounded, and glyphs are painted at the element's unsnapped layout
+    /// position (subpixel glyph variants place them); bounds and hit testing stay snapped.
+    /// </summary>
+    Fractional,
+}
+
 /// <summary>The fully resolved text style of an element.</summary>
 public sealed record TextStyle
 {
@@ -45,6 +62,8 @@ public sealed record TextStyle
     public DefiniteLength LineHeight { get; init; } = DefiniteLength.Fraction(1.618034f);
     /// <summary>Port-only: whether line heights are snapped (GPUI, the default) or kept fractional (CSS).</summary>
     public LineHeightRounding LineHeightRounding { get; init; } = LineHeightRounding.Snapped;
+    /// <summary>Port-only: whether text widths and glyph origins snap (GPUI, the default) or stay fractional (CSS).</summary>
+    public TextWidthRounding WidthRounding { get; init; } = TextWidthRounding.Snapped;
     public FontWeight FontWeight { get; init; } = FontWeight.Normal;
     public FontStyle FontStyle { get; init; } = FontStyle.Normal;
     /// <summary>Port-only: extra space after every cluster (CSS <c>letter-spacing</c>); measurement and carets include it.</summary>
@@ -91,6 +110,7 @@ public sealed record TextStyle
             FontSize = refinement.FontSize ?? FontSize,
             LineHeight = refinement.LineHeight ?? LineHeight,
             LineHeightRounding = refinement.LineHeightRounding ?? LineHeightRounding,
+            WidthRounding = refinement.WidthRounding ?? WidthRounding,
             FontWeight = refinement.FontWeight ?? FontWeight,
             FontStyle = refinement.FontStyle ?? FontStyle,
             LetterSpacing = refinement.LetterSpacing ?? LetterSpacing,
@@ -117,6 +137,8 @@ public sealed class TextStyleRefinement
     public AbsoluteLength? FontSize;
     public DefiniteLength? LineHeight;
     public LineHeightRounding? LineHeightRounding;
+    /// <summary>Port-only: see <see cref="TextStyle.WidthRounding"/>.</summary>
+    public TextWidthRounding? WidthRounding;
     public FontWeight? FontWeight;
     public FontStyle? FontStyle;
     /// <summary>Port-only: CSS <c>letter-spacing</c>.</summary>
@@ -135,7 +157,7 @@ public sealed class TextStyleRefinement
 
     public bool IsEmpty =>
         Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontSize is null
-        && LineHeight is null && LineHeightRounding is null && FontWeight is null && FontStyle is null && LetterSpacing is null && TextShadows is null && TextFill is null && BackgroundColor is null && Underline is null
+        && LineHeight is null && LineHeightRounding is null && WidthRounding is null && FontWeight is null && FontStyle is null && LetterSpacing is null && TextShadows is null && TextFill is null && BackgroundColor is null && Underline is null
         && Strikethrough is null && WhiteSpace is null && TextOverflow is null && TextAlign is null && LineClamp is null;
 
     /// <summary>Applies <paramref name="other"/>'s set fields on top of this one.</summary>
@@ -148,6 +170,7 @@ public sealed class TextStyleRefinement
         FontSize = other.FontSize ?? FontSize;
         LineHeight = other.LineHeight ?? LineHeight;
         LineHeightRounding = other.LineHeightRounding ?? LineHeightRounding;
+        WidthRounding = other.WidthRounding ?? WidthRounding;
         FontWeight = other.FontWeight ?? FontWeight;
         FontStyle = other.FontStyle ?? FontStyle;
         LetterSpacing = other.LetterSpacing ?? LetterSpacing;
