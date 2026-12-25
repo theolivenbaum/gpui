@@ -73,6 +73,24 @@ public class AppWindowApiTests
         Assert.Equal([(1, false), (2, true)], seen);
     }
 
+    // Upstream 3b72814 (#890): a window that closes before the creation is delivered gives observers null.
+    [Fact]
+    public void EntityCreationSurvivesWindowCloseBeforeDelivery()
+    {
+        var cx = new TestAppContext(0);
+        var window = Open(cx);
+        var seen = new List<bool>();
+        cx.App.ObserveNew<Model>((_, w, _) => seen.Add(w is null)).Detach();
+        Entity<Model> model = cx.Update(app => app.UpdateWindow(window.Window.Id, (_, a) =>
+        {
+            Entity<Model> created = a.New(() => new Model { Value = 1 });
+            window.PlatformWindow.Callbacks.Close!();
+            return created;
+        }));
+        Assert.Equal([true], seen);
+        Assert.False(cx.App.WithWindow(model.EntityId, (_, _) => { }));
+    }
+
     [Fact]
     public void WindowObserversSeeBoundsActivationAndAppearanceChanges()
     {

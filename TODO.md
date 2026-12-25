@@ -1470,3 +1470,6 @@ default output stays Rust GPUI's.
 - ➖ 0ca3173 (#840) release notes only (linear gradient stops listed under breaking changes); nothing to port.
 - ✅ 660c7d3 (#846) `Units.Degrees/Gradians/Turns` (+ `Radians` arithmetic); `Percentage`/`Units.Percentage` are
   `[Obsolete]` (use `Turns`) (`AngleTests`).
+- ✅ 3b72814 (#890) the port has no `reserve_entity`/`insert_entity` (so no skipped creation effect); ported the other
+  half: a creation window that closed before `ObserveNew` delivery reaches observers as null and isn't seeded as the
+  entity's current window (`EntityCreationSurvivesWindowCloseBeforeDelivery`).

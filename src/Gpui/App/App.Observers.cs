@@ -99,7 +99,7 @@ public sealed partial class App
 
     private void NotifyEntityCreated<T>(Entity<T> entity) where T : class
     {
-        Window? window = DrawingWindow ?? (_windowUpdateStack.Count > 0 ? _windowUpdateStack[^1] : null);
+        Window? window = OpenWindowOrNull(DrawingWindow ?? (_windowUpdateStack.Count > 0 ? _windowUpdateStack[^1] : null));
         if (window is not null)
         {
             // Seeded from the creation context so `WithWindow` works before the entity is drawn.
@@ -112,12 +112,17 @@ public sealed partial class App
         var observers = list.ToArray();
         DeferCore(app =>
         {
+            // A creation window that closed before delivery reaches observers as null (upstream #890).
+            Window? creationWindow = app.OpenWindowOrNull(window);
             foreach ((_, Action<object, Window?, App> callback) in observers)
             {
-                callback(entity, window, app);
+                callback(entity, creationWindow, app);
             }
         });
     }
+
+    private Window? OpenWindowOrNull(Window? window) =>
+        window is not null && ReferenceEquals(GetWindow(window.Id), window) ? window : null;
 
     /// <summary>Removes the global of type <typeparamref name="TGlobal"/> and returns it, or null if none was set.</summary>
     public TGlobal? RemoveGlobal<TGlobal>() where TGlobal : class, IGlobal =>
