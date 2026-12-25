@@ -97,6 +97,8 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
     private VkSwapchainKHR _swapchain;
     private VkExtent2D _extent;
     private VkFormat _format;
+    /// <summary>Whether the swapchain images can be copied from (port-only backdrop filters need it).</summary>
+    private bool _copyable;
     private VkImage[] _images = [];
     private VkImageView[] _views = [];
     private VkFramebuffer[] _framebuffers = [];
@@ -329,7 +331,7 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         }
 
         _scene.SubpixelLayoutIsBgr = SubpixelLayoutIsBgr;
-        _scene.Record(frame, scene, _framebuffers[index], _extent.Width, _extent.Height, ClearColor);
+        _scene.Record(frame, scene, _framebuffers[index], _extent.Width, _extent.Height, ClearColor, _copyable ? _images[index] : default);
         VkSemaphore finished = _renderFinished[index];
         _scene.Submit(frame, frame.ImageAcquired, VkPipelineStageFlags.ColorAttachmentOutput, finished);
 
@@ -399,6 +401,8 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
             : (caps.SupportedCompositeAlpha & VkConst.CompositeAlphaPreMultiplied) != 0 ? VkConst.CompositeAlphaPreMultiplied
             : VkConst.CompositeAlphaPostMultiplied;
         VkSwapchainKHR old = _swapchain;
+        bool copyable = (caps.SupportedUsageFlags & VkImageUsageFlags.TransferSrc) != 0;
+        _copyable = copyable;
         var info = new VkSwapchainCreateInfoKhr
         {
             SType = VkStructureType.SwapchainCreateInfoKhr,
@@ -408,7 +412,8 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
             ImageColorSpace = surfaceFormat.ColorSpace,
             ImageExtent = extent,
             ImageArrayLayers = 1,
-            ImageUsage = VkImageUsageFlags.ColorAttachment,
+            // Port-only backdrop filters copy from the image they draw into, where the surface allows it.
+            ImageUsage = VkImageUsageFlags.ColorAttachment | (copyable ? VkImageUsageFlags.TransferSrc : 0),
             ImageSharingMode = VkConst.SharingModeExclusive,
             PreTransform = (caps.SupportedTransforms & VkConst.SurfaceTransformIdentity) != 0 ? VkConst.SurfaceTransformIdentity : caps.CurrentTransform,
             CompositeAlpha = compositeAlpha,

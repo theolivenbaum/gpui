@@ -218,6 +218,12 @@ public static partial class StyledExtensions
     public static T BackgroundImage<T>(this T s, ImageSource image) where T : IStyled { s.Style.BackgroundLayers = [BackgroundLayer.FromImage(image)]; return s; }
     /// <summary>Port-only: CSS <c>border-image</c>, drawn instead of the border once its image has loaded.</summary>
     public static T BorderImage<T>(this T s, BorderImage borderImage) where T : IStyled { s.Style.BorderImage = borderImage; return s; }
+    /// <summary>Port-only: CSS <c>filter</c> (the element and its subtree drawn offscreen and filtered).</summary>
+    public static T Filter<T>(this T s, ElementFilter filter) where T : IStyled { s.Style.Filter = filter; return s; }
+    /// <summary>Port-only: CSS <c>filter</c> from its functions (allocates: prefer building the <see cref="ElementFilter"/> once).</summary>
+    public static T Filter<T>(this T s, params ReadOnlySpan<FilterFunction> functions) where T : IStyled { s.Style.Filter = ElementFilter.Of(functions); return s; }
+    /// <summary>Port-only: CSS <c>backdrop-filter</c> (what's drawn behind the border box is filtered, inside its rounded corners).</summary>
+    public static T BackdropFilter<T>(this T s, ElementFilter filter) where T : IStyled { s.Style.BackdropFilter = filter; return s; }
     public static T Cursor<T>(this T s, CursorStyle cursor) where T : IStyled { s.Style.MouseCursor = cursor; return s; }
     public static T CursorDefault<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.Arrow);
     public static T CursorPointer<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.PointingHand);

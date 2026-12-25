@@ -51,6 +51,10 @@ public struct Style
     public BackgroundLayer[]? BackgroundLayers;
     /// <summary>Port-only: CSS <c>border-image</c>, drawn instead of the border once its image has loaded.</summary>
     public BorderImage? BorderImage;
+    /// <summary>Port-only: CSS <c>filter</c>: the element and its subtree are drawn offscreen and filtered.</summary>
+    public ElementFilter? Filter;
+    /// <summary>Port-only: CSS <c>backdrop-filter</c>: what's drawn behind the border box is filtered first.</summary>
+    public ElementFilter? BackdropFilter;
     /// <summary>The grid columns of this element, roughly Tailwind's <c>grid-cols-&lt;n&gt;</c>.</summary>
     public GridTemplate? GridCols;
     /// <summary>The grid rows of this element, roughly Tailwind's <c>grid-rows-&lt;n&gt;</c>.</summary>
@@ -208,6 +212,8 @@ public struct Style
         Transform = refinement.Transform ?? Transform;
         BackgroundLayers = refinement.BackgroundLayers ?? BackgroundLayers;
         BorderImage = refinement.BorderImage ?? BorderImage;
+        Filter = refinement.Filter ?? Filter;
+        BackdropFilter = refinement.BackdropFilter ?? BackdropFilter;
         GridCols = refinement.GridCols ?? GridCols;
         GridRows = refinement.GridRows ?? GridRows;
         GridLocation = refinement.GridLocation ?? GridLocation;
@@ -294,6 +300,10 @@ public sealed class StyleRefinement : IStyled
     public BackgroundLayer[]? BackgroundLayers;
     /// <summary>Port-only: see <see cref="Style.BorderImage"/>.</summary>
     public BorderImage? BorderImage;
+    /// <summary>Port-only: see <see cref="Style.Filter"/>.</summary>
+    public ElementFilter? Filter;
+    /// <summary>Port-only: see <see cref="Style.BackdropFilter"/>.</summary>
+    public ElementFilter? BackdropFilter;
     public GridTemplate? GridCols;
     public GridTemplate? GridRows;
     public GridLocation? GridLocation;
@@ -374,6 +384,8 @@ public sealed class StyleRefinement : IStyled
         Transform = null;
         BackgroundLayers = null;
         BorderImage = null;
+        Filter = null;
+        BackdropFilter = null;
         GridCols = null;
         GridRows = null;
         GridLocation = null;
@@ -452,6 +464,8 @@ public sealed class StyleRefinement : IStyled
         Transform = other.Transform ?? Transform;
         BackgroundLayers = other.BackgroundLayers ?? BackgroundLayers;
         BorderImage = other.BorderImage ?? BorderImage;
+        Filter = other.Filter ?? Filter;
+        BackdropFilter = other.BackdropFilter ?? BackdropFilter;
         GridCols = other.GridCols ?? GridCols;
         GridRows = other.GridRows ?? GridRows;
         GridLocation = other.GridLocation ?? GridLocation;

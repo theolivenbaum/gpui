@@ -119,6 +119,41 @@ public sealed class ChromiumParityTests(ITestOutputHelper output)
             }));
     }
 
+    private static readonly Background Rainbow = Background.LinearGradient(90,
+        [new LinearColorStop(Rgb(0xee3333), 0), new LinearColorStop(Rgb(0xffcc33), 0.5f), new LinearColorStop(Rgb(0x3366cc), 1)]);
+
+    private static IIntoElement Filters()
+    {
+        FilterFunction[][] cells =
+        [
+            [FilterFunction.Blur(Px(4))], [FilterFunction.Grayscale(1)], [FilterFunction.Sepia(0.8f)], [FilterFunction.Saturate(3)],
+            [FilterFunction.HueRotate(90)], [FilterFunction.Invert(0.75f)], [FilterFunction.Brightness(1.6f)], [FilterFunction.Contrast(0.4f)],
+            [FilterFunction.Opacity(0.5f)], [FilterFunction.DropShadow(new Point<Pixels>(4, 5), Px(3), Rgba(0x00002899))],
+            [FilterFunction.Grayscale(0.5f), FilterFunction.Blur(Px(2)), FilterFunction.Brightness(1.2f)],
+            [FilterFunction.DropShadow(default, Px(0), Rgb(0x000000)), FilterFunction.Blur(Px(1))],
+        ];
+        return Div().Size(Px(410)).Bg(Rgb(0xffffff)).Children(cells.Select((functions, i) => (IIntoElement)Box(10 + ((i % 4) * 100), 10 + ((i / 4) * 90), 70, 60)
+            .Rounded(Px(12)).BorderW(Px(3)).BorderColor(Rgb(0x11aa55)).Bg(Rainbow).Filter(ElementFilter.Of(functions))
+            .Child(Box(14, 12, 36, 26).Rounded(Px(13)).Bg(Rgba(0x7828c8b3)))));
+    }
+
+    private static IIntoElement BackdropFilters()
+    {
+        Background stripes = Background.RepeatingLinearGradient(90,
+            [new LinearColorStop(Rgb(0xee3333), 0), new LinearColorStop(Rgb(0xee3333), 10), new LinearColorStop(Rgb(0xffcc33), 10), new LinearColorStop(Rgb(0xffcc33), 20),
+                new LinearColorStop(Rgb(0x3366cc), 20), new LinearColorStop(Rgb(0x3366cc), 30)], GradientStopUnits.Pixels);
+        ElementFilter[] filters =
+        [
+            ElementFilter.Of(FilterFunction.Blur(Px(6))), ElementFilter.Of(FilterFunction.Grayscale(1)),
+            ElementFilter.Of(FilterFunction.Blur(Px(4)), FilterFunction.Saturate(1.9f), FilterFunction.Brightness(1.04f)), ElementFilter.Of(FilterFunction.Invert(1)),
+        ];
+        return Div().Size(Px(420)).Bg(Rgb(0xffffff))
+            .Child(Box(0, 0, 420, 130).Bg(stripes))
+            .Child(Box(0, 55, 420, 20).Bg(Rgb(0x111111)))
+            .Children(filters.Select((filter, i) => (IIntoElement)Box(20 + (i * 100), 25, 80, 80).Rounded(Px(16)).BorderW(Px(1)).BorderColor(Rgba(0xffffff99))
+                .Bg(Rgba(0xffffff26)).BackdropFilter(filter)));
+    }
+
     public static TheoryData<string> Cases => [.. s_cases.Keys];
 
     private static readonly Dictionary<string, (Func<IIntoElement> Build, int Tolerance, double MaxShare)> s_cases = new()
@@ -126,6 +161,8 @@ public sealed class ChromiumParityTests(ITestOutputHelper output)
         ["bg-images"] = (BackgroundImages, 24, 0.01),
         // `space` with sub-pixel gaps (the bottom left box) places its tiles differently from Chromium: ~3% of the page.
         ["border-image"] = (BorderImages, 24, 0.045),
+        ["filters"] = (Filters, 24, 0.01),
+        ["backdrop-filters"] = (BackdropFilters, 24, 0.01),
     };
 
     [Theory]

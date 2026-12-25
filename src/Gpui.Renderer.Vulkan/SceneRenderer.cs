@@ -44,6 +44,7 @@ internal sealed unsafe class FrameResources : IDisposable
             new GrowableBuffer(device, storage, 256 * 16),
             new GrowableBuffer(device, storage, 64 * GpuPathBand.Size),
             new GrowableBuffer(device, storage, 16 * 2 * 16),
+            new GrowableBuffer(device, storage, 256),
         ];
         Staging = new GrowableBuffer(device, VkBufferUsageFlags.TransferSrc, 64 * 1024);
         DescriptorsStale = true;
@@ -92,7 +93,7 @@ internal sealed unsafe class FrameResources : IDisposable
 /// persistently mapped buffers, flushes atlas uploads, then draws each batch in paint order with
 /// its kind's pipeline. Shared by the offscreen and swapchain targets.
 /// </summary>
-internal sealed unsafe class SceneRenderer : IDisposable
+internal sealed unsafe partial class SceneRenderer : IDisposable
 {
     public const int FramesInFlight = 2;
 
@@ -200,13 +201,15 @@ internal sealed unsafe class SceneRenderer : IDisposable
         frame.Wait();
         return frame;
     }
-
     /// <summary>
     /// Uploads <paramref name="scene"/> and records the whole pass into the frame's command buffer
     /// (begun here, left open so the caller can append readback or presentation barriers).
+    /// <paramref name="targetImage"/> is the image behind <paramref name="framebuffer"/>, which port-only backdrop
+    /// filters copy from (they are skipped without it; the image needs TRANSFER_SRC usage).
     /// </summary>
-    public void Record(FrameResources frame, Scene scene, VkFramebuffer framebuffer, uint width, uint height, uint clearColor)
+    public void Record(FrameResources frame, Scene scene, VkFramebuffer framebuffer, uint width, uint height, uint clearColor, VkImage targetImage = default)
     {
+        PlanEffects(scene, width, height);
         Upload(frame, scene, width, height);
         VkDeviceApi api = _device.Api;
         VkCommandBuffer cmd = frame.CommandBuffer;
@@ -216,6 +219,10 @@ internal sealed unsafe class SceneRenderer : IDisposable
         api.BeginCommandBuffer(cmd, &begin).Check("vkBeginCommandBuffer");
 
         Atlas.FlushUploads(cmd, frame.Staging);
+        if (_frameHasEffects)
+        {
+            RecordEffectLayers(frame, width, height);
+        }
 
         // clearColor is premultiplied 0xAARRGGBB, like Framebuffer pixels.
         VkClearValue* clear = stackalloc VkClearValue[2];
@@ -239,37 +246,67 @@ internal sealed unsafe class SceneRenderer : IDisposable
             PClearValues = clear,
         };
         api.CmdBeginRenderPass(cmd, &passBegin, VkConst.SubpassContentsInline);
+        BeginScenePass(cmd, frame, width, height, new VkRect2D { Extent = new VkExtent2D { Width = width, Height = height } });
+
+        // The opaque pass: fully covered pixels of opaque rectangles, front to back, with their depth.
+        if (_opaqueQuads > 0)
+        {
+            api.CmdBindPipeline(cmd, VkConst.PipelineBindPointGraphics, Pipelines.OpaqueQuad);
+            api.CmdDraw(cmd, 4, (uint)scene.Quads.Count, 0, 0);
+        }
+        OpaqueQuadsDrawn = _opaqueQuads;
+        var target = new PassTarget(PassTargetKind.Main, framebuffer, targetImage, width, height);
+        RecordBatches(frame, 0, target, startBound: _opaqueQuads > 0 ? Pipelines.OpaqueQuad : default);
+        api.CmdEndRenderPass(cmd);
+    }
+
+    /// <summary>Sets the viewport, scissor, globals and instance set every scene pipeline expects.</summary>
+    private void BeginScenePass(VkCommandBuffer cmd, FrameResources frame, uint width, uint height, VkRect2D scissor)
+    {
+        VkDeviceApi api = _device.Api;
         var viewport = new VkViewport { Width = width, Height = height, MaxDepth = 1 };
-        var scissor = new VkRect2D { Extent = new VkExtent2D { Width = width, Height = height } };
         api.CmdSetViewport(cmd, 0, 1, &viewport);
         api.CmdSetScissor(cmd, 0, 1, &scissor);
-        int quadCount = scene.Quads.Count;
-        float depthScale = DepthScale(quadCount);
-        var globals = new GpuGlobals(width, height, SubpixelLayoutIsBgr) { DepthScale = depthScale, QuadCount = (uint)quadCount };
+        // Quads of every scene share the buffer (and so the depth range): the scale covers them all.
+        int quadCount = _totalQuads;
+        var globals = new GpuGlobals(width, height, SubpixelLayoutIsBgr) { DepthScale = DepthScale(quadCount), QuadCount = (uint)quadCount };
         const VkShaderStageFlags stages = VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment;
         api.CmdPushConstants(cmd, Pipelines.Layout, stages, 0, (uint)sizeof(GpuGlobals), &globals);
         VkDescriptorSet instanceSet = frame.InstanceSet;
         api.CmdBindDescriptorSets(cmd, VkConst.PipelineBindPointGraphics, Pipelines.Layout, 0, 1, &instanceSet, 0, null);
+    }
 
-        // The opaque pass: fully covered pixels of opaque rectangles, front to back, with their depth.
-        VkPipeline bound = default;
-        if (_opaqueQuads > 0)
-        {
-            api.CmdBindPipeline(cmd, VkConst.PipelineBindPointGraphics, Pipelines.OpaqueQuad);
-            bound = Pipelines.OpaqueQuad;
-            api.CmdDraw(cmd, 4, (uint)quadCount, 0, 0);
-        }
-        OpaqueQuadsDrawn = _opaqueQuads;
+    private enum PassTargetKind : byte
+    {
+        /// <summary>The frame's target (the window or the offscreen image).</summary>
+        Main,
+        /// <summary>Port-only: an effect layer's content image.</summary>
+        Content,
+    }
 
+    /// <summary>Where a scene's batches are being drawn: what a backdrop filter must end, copy from and resume.</summary>
+    private readonly record struct PassTarget(PassTargetKind Kind, VkFramebuffer Framebuffer, VkImage Image, uint Width, uint Height);
+
+    /// <summary>Draws scene <paramref name="sceneIndex"/>'s batches in paint order inside the current render pass.</summary>
+    private void RecordBatches(FrameResources frame, int sceneIndex, PassTarget target, VkPipeline startBound = default)
+    {
+        VkDeviceApi api = _device.Api;
+        VkCommandBuffer cmd = frame.CommandBuffer;
+        Scene scene = _scenes[sceneIndex];
+        SceneOffsets offsets = _offsets[sceneIndex];
+        const VkShaderStageFlags stages = VkShaderStageFlags.Vertex | VkShaderStageFlags.Fragment;
+        // Only the root scene draws with the opaque pass's depth.
+        int lastOpaque = sceneIndex == 0 ? _lastOpaqueQuad : -1;
+        float depthScale = DepthScale(_totalQuads);
+        VkPipeline bound = startBound;
         int quadCursor = 0;
         float pushedDepth = 0;
         AtlasTextureId? boundTexture = null;
-        uint subpixelBase = (uint)scene.MonochromeSprites.Count;
         foreach (PrimitiveBatch batch in scene.Batches())
         {
             // Only an opaque rectangle painted later (index ≥ the quads painted before the batch) can cover a batch.
             int cursor = batch.Kind == PrimitiveKind.Quad ? batch.Start : quadCursor;
-            VkPipeline pipeline = (cursor <= _lastOpaqueQuad ? Pipelines.Occludable : Pipelines.Unoccluded).For(batch.Kind);
+            VkPipeline pipeline = (cursor <= lastOpaque ? Pipelines.Occludable : Pipelines.Unoccluded).For(batch.Kind);
             uint first = (uint)batch.Start;
             switch (batch.Kind)
             {
@@ -287,15 +324,53 @@ internal sealed unsafe class SceneRenderer : IDisposable
                         api.CmdBindDescriptorSets(cmd, VkConst.PipelineBindPointGraphics, Pipelines.Layout, 1, 1, &set, 0, null);
                         boundTexture = batch.TextureId;
                     }
-                    if (batch.Kind == PrimitiveKind.SubpixelSprite)
+                    first += batch.Kind switch
                     {
-                        first += subpixelBase;
-                    }
+                        PrimitiveKind.MonochromeSprite => (uint)offsets.Mono,
+                        PrimitiveKind.SubpixelSprite => (uint)offsets.Subpixel,
+                        _ => (uint)offsets.Poly,
+                    };
                     break;
+                case PrimitiveKind.Effect:
+                {
+                    if (!BindEffectResults(cmd))
+                    {
+                        continue;
+                    }
+                    boundTexture = null;
+                    first += (uint)offsets.Effect;
+                    break;
+                }
+                case PrimitiveKind.Backdrop:
+                {
+                    // Port-only: each backdrop ends the pass, filters a copy of what's drawn, and resumes.
+                    for (int i = batch.Start; i < batch.Start + batch.Count; i++)
+                    {
+                        if (!RecordBackdrop(frame, sceneIndex, i, target))
+                        {
+                            continue;
+                        }
+                        bound = default;
+                        pushedDepth = 0;
+                        BindEffectResults(cmd);
+                        api.CmdBindPipeline(cmd, VkConst.PipelineBindPointGraphics, Pipelines.Unoccluded.PolySprite);
+                        bound = Pipelines.Unoccluded.PolySprite;
+                        api.CmdDraw(cmd, 4, 1, 0, (uint)(offsets.Backdrop + i));
+                    }
+                    boundTexture = null;
+                    continue;
+                }
                 case PrimitiveKind.Shadow:
                 case PrimitiveKind.Quad:
                 case PrimitiveKind.Path:
                 case PrimitiveKind.Underline:
+                    first += batch.Kind switch
+                    {
+                        PrimitiveKind.Quad => (uint)offsets.Quad,
+                        PrimitiveKind.Shadow => (uint)offsets.Shadow,
+                        PrimitiveKind.Path => (uint)offsets.Path,
+                        _ => (uint)offsets.Underline,
+                    };
                     break;
             }
             if (pipeline != bound)
@@ -320,7 +395,192 @@ internal sealed unsafe class SceneRenderer : IDisposable
             }
             api.CmdDraw(cmd, 4, (uint)batch.Count, 0, first);
         }
-        api.CmdEndRenderPass(cmd);
+    }
+
+    /// <summary>Where each scene's instances start in the frame's buffers (scene 0 is the root, then effect layers).</summary>
+    private struct SceneOffsets
+    {
+        public int Quad, Shadow, Underline, Mono, Subpixel, Poly, Effect, Backdrop, Path;
+    }
+
+    // The scenes of the frame being recorded: the root, then each effect layer's content (layer i is scene i + 1).
+    private readonly List<Scene> _scenes = [];
+    private SceneOffsets[] _offsets = new SceneOffsets[1];
+    private int _totalQuads;
+
+    private void Upload(FrameResources frame, Scene root, uint viewportWidth, uint viewportHeight)
+    {
+        _scenes.Clear();
+        _scenes.Add(root);
+        foreach (EffectLayer layer in root.EffectLayers)
+        {
+            _scenes.Add(layer.Content);
+        }
+        if (_offsets.Length < _scenes.Count)
+        {
+            _offsets = new SceneOffsets[Math.Max(_scenes.Count, _offsets.Length * 2)];
+        }
+        int quads = 0, shadows = 0, underlines = 0, mono = 0, poly = 0, paths = 0;
+        for (int s = 0; s < _scenes.Count; s++)
+        {
+            Scene scene = _scenes[s];
+            ref SceneOffsets o = ref _offsets[s];
+            o.Quad = quads;
+            o.Shadow = shadows;
+            o.Underline = underlines;
+            o.Mono = mono;
+            o.Subpixel = mono + scene.MonochromeSprites.Count;
+            o.Poly = poly;
+            o.Effect = poly + scene.PolychromeSprites.Count;
+            o.Backdrop = o.Effect + scene.Effects.Count;
+            o.Path = paths;
+            quads += scene.Quads.Count;
+            shadows += scene.Shadows.Count;
+            underlines += scene.Underlines.Count;
+            mono += scene.MonochromeSprites.Count + scene.SubpixelSprites.Count;
+            poly += scene.PolychromeSprites.Count + scene.Effects.Count + scene.Backdrops.Count;
+            paths += scene.Paths.Count;
+        }
+
+        _totalQuads = quads;
+        GrowableBuffer[] buffers = frame.Buffers;
+        // Paths: edges (x0, y0, x1, y1) binned into row bands, closing every contour.
+        _binning.Clear();
+        _pathBands.Clear();
+        _pathBands.EnsureCapacity(paths);
+        foreach (Scene scene in _scenes)
+        {
+            ReadOnlySpan<Vector2> allVertices = scene.PathVertices.AsReadOnlySpan();
+            ReadOnlySpan<int> allContours = scene.PathContourEnds.AsReadOnlySpan();
+            foreach (ref readonly PaintedPath path in scene.Paths.AsReadOnlySpan())
+            {
+                (int row0, int rowCount) = PathBinning.Rows(path.Bounds, path.ContentMask, viewportHeight);
+                (int firstBand, int bandCount, int bandHeight) = _binning.Bin(allVertices.Slice(path.VertexStart, path.VertexCount), allContours.Slice(path.ContourStart, path.ContourCount), row0, rowCount);
+                _pathBands.Add(new((uint)firstBand, (uint)bandCount, (uint)row0, (uint)bandHeight));
+            }
+        }
+
+        bool replaced = false;
+        replaced |= buffers[(int)InstanceBinding.Quads].Ensure((ulong)quads * GpuQuad.Size);
+        replaced |= buffers[(int)InstanceBinding.Shadows].Ensure((ulong)shadows * GpuShadow.Size);
+        replaced |= buffers[(int)InstanceBinding.Underlines].Ensure((ulong)underlines * GpuUnderline.Size);
+        replaced |= buffers[(int)InstanceBinding.MonoSprites].Ensure((ulong)mono * GpuMonoSprite.Size);
+        replaced |= buffers[(int)InstanceBinding.PolySprites].Ensure((ulong)poly * GpuPolySprite.Size);
+        replaced |= buffers[(int)InstanceBinding.Paths].Ensure((ulong)paths * GpuPath.Size);
+        replaced |= buffers[(int)InstanceBinding.PathEdges].Ensure((ulong)_binning.Edges.Count * 16);
+        replaced |= buffers[(int)InstanceBinding.PathBands].Ensure((ulong)_binning.Bands.Count * GpuPathBand.Size);
+        replaced |= buffers[(int)InstanceBinding.FilterParams].Ensure((ulong)_filterParams.Count * sizeof(float));
+        // Port-only gradient stop tables: two vectors per stop, collected while the quads and paths convert.
+        int stopCount = 0;
+        foreach (Scene scene in _scenes)
+        {
+            foreach (ref readonly Quad q in scene.Quads.AsReadOnlySpan())
+            {
+                stopCount += GpuConvert.GradientStopCount(q.Background);
+            }
+            foreach (ref readonly PaintedPath p in scene.Paths.AsReadOnlySpan())
+            {
+                stopCount += GpuConvert.GradientStopCount(p.Color);
+            }
+            // Port-only sprite fills (text with background-clip: text): one record per run of sprites sharing a fill.
+            SpriteFill? lastFill = null;
+            foreach (ref readonly MonochromeSprite m in scene.MonochromeSprites.AsReadOnlySpan())
+            {
+                if (m.Fill is { } fill && !ReferenceEquals(fill, lastFill))
+                {
+                    stopCount += GpuConvert.SpriteFillVectors(fill) / 2;
+                    lastFill = fill;
+                }
+            }
+        }
+        _gradientStops.Clear();
+        _gradientStops.EnsureCapacity(stopCount * 2);
+        replaced |= buffers[(int)InstanceBinding.GradientStops].Ensure((ulong)stopCount * 2 * 16);
+        if (replaced || frame.DescriptorsStale)
+        {
+            frame.DescriptorsStale = false;
+            WriteDescriptors(frame);
+        }
+
+        Span<GpuQuad> gpuQuads = buffers[(int)InstanceBinding.Quads].Current.AsSpan<GpuQuad>(quads);
+        Span<GpuShadow> gpuShadows = buffers[(int)InstanceBinding.Shadows].Current.AsSpan<GpuShadow>(shadows);
+        Span<GpuUnderline> gpuUnderlines = buffers[(int)InstanceBinding.Underlines].Current.AsSpan<GpuUnderline>(underlines);
+        Span<GpuMonoSprite> gpuMono = buffers[(int)InstanceBinding.MonoSprites].Current.AsSpan<GpuMonoSprite>(mono);
+        Span<GpuPolySprite> gpuPoly = buffers[(int)InstanceBinding.PolySprites].Current.AsSpan<GpuPolySprite>(poly);
+        Span<GpuPath> gpuPaths = buffers[(int)InstanceBinding.Paths].Current.AsSpan<GpuPath>(paths);
+        int opaque = 0, lastOpaque = -1;
+        for (int s = 0; s < _scenes.Count; s++)
+        {
+            Scene scene = _scenes[s];
+            SceneOffsets o = _offsets[s];
+            ReadOnlySpan<Quad> sceneQuads = scene.Quads.AsReadOnlySpan();
+            for (int i = 0; i < sceneQuads.Length; i++)
+            {
+                // Converted on the stack: the instance buffer may be write-combined, too slow to read back.
+                GpuQuad quad = default;
+                GpuConvert.Write(sceneQuads[i], ref quad, _gradientStops);
+                // Only the root scene has an opaque pass, and none when effects reorder what's drawn.
+                if (s == 0 && !_frameHasEffects && IsOpaqueRectangle(quad, viewportWidth, viewportHeight))
+                {
+                    opaque++;
+                    lastOpaque = i;
+                }
+                gpuQuads[o.Quad + i] = quad;
+            }
+            ReadOnlySpan<Shadow> sceneShadows = scene.Shadows.AsReadOnlySpan();
+            for (int i = 0; i < sceneShadows.Length; i++)
+            {
+                GpuConvert.Write(sceneShadows[i], ref gpuShadows[o.Shadow + i]);
+            }
+            ReadOnlySpan<Underline> sceneUnderlines = scene.Underlines.AsReadOnlySpan();
+            for (int i = 0; i < sceneUnderlines.Length; i++)
+            {
+                GpuConvert.Write(sceneUnderlines[i], ref gpuUnderlines[o.Underline + i]);
+            }
+            ReadOnlySpan<MonochromeSprite> sceneMono = scene.MonochromeSprites.AsReadOnlySpan();
+            SpriteFill? writtenFill = null;
+            float fillRecord = 0;
+            for (int i = 0; i < sceneMono.Length; i++)
+            {
+                ref readonly MonochromeSprite m = ref sceneMono[i];
+                ref GpuMonoSprite g = ref gpuMono[o.Mono + i];
+                GpuConvert.Write(m.Bounds, m.ContentMask, m.Color, m.Tile, m.Transformation, ref g);
+                if (m.Fill is { } fill)
+                {
+                    if (!ReferenceEquals(fill, writtenFill))
+                    {
+                        fillRecord = GpuConvert.AppendSpriteFill(fill, _gradientStops);
+                        writtenFill = fill;
+                    }
+                    g.Translation.W = fillRecord;
+                }
+            }
+            // Subpixel sprites follow the monochrome ones in the same buffer and draw with the same
+            // pipeline: like the software renderer, coverage is grayscale until LCD AA lands.
+            ReadOnlySpan<SubpixelSprite> sceneSubpixel = scene.SubpixelSprites.AsReadOnlySpan();
+            for (int i = 0; i < sceneSubpixel.Length; i++)
+            {
+                ref readonly SubpixelSprite m = ref sceneSubpixel[i];
+                GpuConvert.Write(m.Bounds, m.ContentMask, m.Color, m.Tile, m.Transformation, ref gpuMono[o.Subpixel + i]);
+            }
+            ReadOnlySpan<PolychromeSprite> scenePoly = scene.PolychromeSprites.AsReadOnlySpan();
+            for (int i = 0; i < scenePoly.Length; i++)
+            {
+                GpuConvert.Write(scenePoly[i], ref gpuPoly[o.Poly + i]);
+            }
+            WriteEffectSprites(s, gpuPoly);
+            ReadOnlySpan<PaintedPath> scenePaths = scene.Paths.AsReadOnlySpan();
+            for (int p = 0; p < scenePaths.Length; p++)
+            {
+                GpuConvert.Write(scenePaths[p], _pathBands[o.Path + p], ref gpuPaths[o.Path + p], _gradientStops);
+            }
+        }
+        _opaqueQuads = opaque;
+        _lastOpaqueQuad = lastOpaque;
+        _gradientStops.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.GradientStops].Current.AsSpan<Vector4>(_gradientStops.Count));
+        _filterParams.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.FilterParams].Current.AsSpan<float>(_filterParams.Count));
+        _binning.Edges.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.PathEdges].Current.AsSpan<Vector4>(_binning.Edges.Count));
+        _binning.Bands.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.PathBands].Current.AsSpan<GpuPathBand>(_binning.Bands.Count));
     }
 
     /// <summary>Ends the command buffer and submits it with the frame's fence.</summary>
@@ -344,136 +604,6 @@ internal sealed unsafe class SceneRenderer : IDisposable
             PSignalSemaphores = &signal,
         };
         _device.Submit(info, fence);
-    }
-
-    private void Upload(FrameResources frame, Scene scene, uint viewportWidth, uint viewportHeight)
-    {
-        GrowableBuffer[] buffers = frame.Buffers;
-        int monoCount = scene.MonochromeSprites.Count + scene.SubpixelSprites.Count;
-
-        // Paths: edges (x0, y0, x1, y1) binned into row bands, closing every contour.
-        ReadOnlySpan<PaintedPath> scenePaths = scene.Paths.AsReadOnlySpan();
-        ReadOnlySpan<Vector2> allVertices = scene.PathVertices.AsReadOnlySpan();
-        ReadOnlySpan<int> allContours = scene.PathContourEnds.AsReadOnlySpan();
-        _binning.Clear();
-        _pathBands.Clear();
-        _pathBands.EnsureCapacity(scenePaths.Length);
-        for (int p = 0; p < scenePaths.Length; p++)
-        {
-            ref readonly PaintedPath path = ref scenePaths[p];
-            (int row0, int rowCount) = PathBinning.Rows(path.Bounds, path.ContentMask, viewportHeight);
-            (int firstBand, int bandCount, int bandHeight) = _binning.Bin(allVertices.Slice(path.VertexStart, path.VertexCount), allContours.Slice(path.ContourStart, path.ContourCount), row0, rowCount);
-            _pathBands.Add(new((uint)firstBand, (uint)bandCount, (uint)row0, (uint)bandHeight));
-        }
-
-        bool replaced = false;
-        replaced |= buffers[(int)InstanceBinding.Quads].Ensure((ulong)scene.Quads.Count * GpuQuad.Size);
-        replaced |= buffers[(int)InstanceBinding.Shadows].Ensure((ulong)scene.Shadows.Count * GpuShadow.Size);
-        replaced |= buffers[(int)InstanceBinding.Underlines].Ensure((ulong)scene.Underlines.Count * GpuUnderline.Size);
-        replaced |= buffers[(int)InstanceBinding.MonoSprites].Ensure((ulong)monoCount * GpuMonoSprite.Size);
-        replaced |= buffers[(int)InstanceBinding.PolySprites].Ensure((ulong)scene.PolychromeSprites.Count * GpuPolySprite.Size);
-        replaced |= buffers[(int)InstanceBinding.Paths].Ensure((ulong)scene.Paths.Count * GpuPath.Size);
-        replaced |= buffers[(int)InstanceBinding.PathEdges].Ensure((ulong)_binning.Edges.Count * 16);
-        replaced |= buffers[(int)InstanceBinding.PathBands].Ensure((ulong)_binning.Bands.Count * GpuPathBand.Size);
-        // Port-only gradient stop tables: two vectors per stop, collected while the quads and paths convert.
-        int stopCount = 0;
-        foreach (ref readonly Quad q in scene.Quads.AsReadOnlySpan())
-        {
-            stopCount += GpuConvert.GradientStopCount(q.Background);
-        }
-        foreach (ref readonly PaintedPath p in scenePaths)
-        {
-            stopCount += GpuConvert.GradientStopCount(p.Color);
-        }
-        // Port-only sprite fills (text with background-clip: text): one record per run of sprites sharing a fill.
-        SpriteFill? lastFill = null;
-        foreach (ref readonly MonochromeSprite m in scene.MonochromeSprites.AsReadOnlySpan())
-        {
-            if (m.Fill is { } fill && !ReferenceEquals(fill, lastFill))
-            {
-                stopCount += GpuConvert.SpriteFillVectors(fill) / 2;
-                lastFill = fill;
-            }
-        }
-        _gradientStops.Clear();
-        _gradientStops.EnsureCapacity(stopCount * 2);
-        replaced |= buffers[(int)InstanceBinding.GradientStops].Ensure((ulong)stopCount * 2 * 16);
-        if (replaced || frame.DescriptorsStale)
-        {
-            frame.DescriptorsStale = false;
-            WriteDescriptors(frame);
-        }
-
-        Span<GpuQuad> quads = buffers[(int)InstanceBinding.Quads].Current.AsSpan<GpuQuad>(scene.Quads.Count);
-        ReadOnlySpan<Quad> sceneQuads = scene.Quads.AsReadOnlySpan();
-        int opaque = 0, lastOpaque = -1;
-        for (int i = 0; i < quads.Length; i++)
-        {
-            // Converted on the stack: the instance buffer may be write-combined, too slow to read back.
-            GpuQuad quad = default;
-            GpuConvert.Write(sceneQuads[i], ref quad, _gradientStops);
-            if (IsOpaqueRectangle(quad, viewportWidth, viewportHeight))
-            {
-                opaque++;
-                lastOpaque = i;
-            }
-            quads[i] = quad;
-        }
-        _opaqueQuads = opaque;
-        _lastOpaqueQuad = lastOpaque;
-        Span<GpuShadow> shadows = buffers[(int)InstanceBinding.Shadows].Current.AsSpan<GpuShadow>(scene.Shadows.Count);
-        ReadOnlySpan<Shadow> sceneShadows = scene.Shadows.AsReadOnlySpan();
-        for (int i = 0; i < shadows.Length; i++)
-        {
-            GpuConvert.Write(sceneShadows[i], ref shadows[i]);
-        }
-        Span<GpuUnderline> underlines = buffers[(int)InstanceBinding.Underlines].Current.AsSpan<GpuUnderline>(scene.Underlines.Count);
-        ReadOnlySpan<Underline> sceneUnderlines = scene.Underlines.AsReadOnlySpan();
-        for (int i = 0; i < underlines.Length; i++)
-        {
-            GpuConvert.Write(sceneUnderlines[i], ref underlines[i]);
-        }
-        Span<GpuMonoSprite> mono = buffers[(int)InstanceBinding.MonoSprites].Current.AsSpan<GpuMonoSprite>(monoCount);
-        ReadOnlySpan<MonochromeSprite> sceneMono = scene.MonochromeSprites.AsReadOnlySpan();
-        SpriteFill? writtenFill = null;
-        float fillRecord = 0;
-        for (int i = 0; i < sceneMono.Length; i++)
-        {
-            ref readonly MonochromeSprite s = ref sceneMono[i];
-            GpuConvert.Write(s.Bounds, s.ContentMask, s.Color, s.Tile, s.Transformation, ref mono[i]);
-            if (s.Fill is { } fill)
-            {
-                if (!ReferenceEquals(fill, writtenFill))
-                {
-                    fillRecord = GpuConvert.AppendSpriteFill(fill, _gradientStops);
-                    writtenFill = fill;
-                }
-                mono[i].Translation.W = fillRecord;
-            }
-        }
-        // Subpixel sprites follow the monochrome ones in the same buffer and draw with the same
-        // pipeline: like the software renderer, coverage is grayscale until LCD AA lands.
-        ReadOnlySpan<SubpixelSprite> sceneSubpixel = scene.SubpixelSprites.AsReadOnlySpan();
-        for (int i = 0; i < sceneSubpixel.Length; i++)
-        {
-            ref readonly SubpixelSprite s = ref sceneSubpixel[i];
-            GpuConvert.Write(s.Bounds, s.ContentMask, s.Color, s.Tile, s.Transformation, ref mono[sceneMono.Length + i]);
-        }
-        Span<GpuPolySprite> poly = buffers[(int)InstanceBinding.PolySprites].Current.AsSpan<GpuPolySprite>(scene.PolychromeSprites.Count);
-        ReadOnlySpan<PolychromeSprite> scenePoly = scene.PolychromeSprites.AsReadOnlySpan();
-        for (int i = 0; i < poly.Length; i++)
-        {
-            GpuConvert.Write(scenePoly[i], ref poly[i]);
-        }
-
-        Span<GpuPath> paths = buffers[(int)InstanceBinding.Paths].Current.AsSpan<GpuPath>(scene.Paths.Count);
-        for (int p = 0; p < paths.Length; p++)
-        {
-            GpuConvert.Write(scenePaths[p], _pathBands[p], ref paths[p], _gradientStops);
-        }
-        _gradientStops.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.GradientStops].Current.AsSpan<Vector4>(_gradientStops.Count));
-        _binning.Edges.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.PathEdges].Current.AsSpan<Vector4>(_binning.Edges.Count));
-        _binning.Bands.AsReadOnlySpan().CopyTo(buffers[(int)InstanceBinding.PathBands].Current.AsSpan<GpuPathBand>(_binning.Bands.Count));
     }
 
     private static void WriteDescriptors(FrameResources frame)
@@ -509,6 +639,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
     public void Dispose()
     {
         _device.WaitIdle();
+        _effects?.Dispose();
         foreach (FrameResources frame in _frames)
         {
             frame.Dispose();

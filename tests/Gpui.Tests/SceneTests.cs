@@ -53,6 +53,8 @@ public class SceneTests
                 PrimitiveKind.MonochromeSprite => "monochrome sprites",
                 PrimitiveKind.SubpixelSprite => "subpixel sprites",
                 PrimitiveKind.PolychromeSprite => "polychrome sprites",
+                PrimitiveKind.Effect => "effects",
+                PrimitiveKind.Backdrop => "backdrops",
             };
             labels.Add($"{kind} ({batch.Count})");
         }
@@ -270,6 +272,7 @@ public class SceneTests
                         PrimitiveKind.MonochromeSprite => (int)scene.MonochromeSprites[i].Color.H,
                         PrimitiveKind.SubpixelSprite => (int)scene.SubpixelSprites[i].Color.H,
                         PrimitiveKind.PolychromeSprite => (int)scene.PolychromeSprites[i].Opacity,
+                        PrimitiveKind.Effect or PrimitiveKind.Backdrop => throw new InvalidOperationException("not generated"),
                     };
                     drawn[paintIndex] = position++;
                 }

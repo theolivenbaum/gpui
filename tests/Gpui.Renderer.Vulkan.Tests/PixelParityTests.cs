@@ -365,6 +365,62 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
             Bounds = Rect(110, 70, 80, 60), ContentMask = mask, Opacity = 1, Tiling = new(110, 70, 8, 6, 8, 6, SpriteTilingFlags.RepeatY) });
     });
 
+    private static Background RedToBlue => Background.LinearGradient(90, [new LinearColorStop(Rgb(0xee3333), 0), new LinearColorStop(Rgb(0xffcc33), 0.5f), new LinearColorStop(Rgb(0x3366cc), 1)]);
+
+    // Port-only: effect layers (CSS filter) with every filter function, nested layers and a layer clipped by its mask.
+    [Fact]
+    public void FilteredEffectLayers() => _compare.AssertMatches(nameof(FilteredEffectLayers), 260, 180, (s, atlas) =>
+    {
+        ContentMask<ScaledPixels> all = Mask(260, 180);
+        AtlasTile tile = atlas.GetOrInsertWith(AtlasKey.ForImage(1, 0), _ => Checker(16, 12))!.Value;
+        ElementFilter[] filters =
+        [
+            ElementFilter.Of(FilterFunction.Blur(Px(3))), ElementFilter.Of(FilterFunction.Grayscale(), FilterFunction.Contrast(1.4f)),
+            ElementFilter.Of(FilterFunction.Sepia(0.7f), FilterFunction.HueRotate(140), FilterFunction.Saturate(2)),
+            ElementFilter.Of(FilterFunction.Invert(0.8f), FilterFunction.Brightness(1.3f), FilterFunction.Opacity(0.7f)),
+            ElementFilter.Of(FilterFunction.DropShadow(new Point<Pixels>(3, 4), Px(2.5f), Rgba(0x10104099))),
+            ElementFilter.Of(FilterFunction.Blur(Px(1.5f)), FilterFunction.DropShadow(new Point<Pixels>(-2, 2), Px(0), Rgb(0x009900))),
+        ];
+        for (int i = 0; i < filters.Length; i++)
+        {
+            float x = 10 + ((i % 3) * 84), y = 10 + ((i / 3) * 80);
+            ContentMask<ScaledPixels> mask = i == 5 ? Mask(50, 40, x + 10, y + 5) : all;
+            s.PushEffect(new EffectParams(filters[i], 1, mask));
+            s.Insert(new Quad { Bounds = Rect(x, y, 60, 50), ContentMask = mask, Background = RedToBlue, CornerRadii = Corners<ScaledPixels>.All(new(10)),
+                BorderWidths = Edges<ScaledPixels>.All(new(3)), BorderColor = Rgb(0x11aa55) });
+            s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(x + 14, y + 12, 32, 24), ContentMask = mask, Opacity = 0.8f });
+            if (i == 2)
+            {
+                // A nested layer.
+                s.PushEffect(new EffectParams(ElementFilter.Of(FilterFunction.Blur(Px(2))), 1, all));
+                s.Insert(new Quad { Bounds = Rect(x + 40, y + 30, 16, 16), ContentMask = all, Background = Rgb(0x000000) });
+                s.PopEffect();
+            }
+            s.PopEffect();
+        }
+    });
+
+    // Port-only: backdrop filters (blurs mirror at the box edges) in the root and inside an effect layer.
+    [Fact]
+    public void BackdropFilters() => _compare.AssertMatches(nameof(BackdropFilters), 260, 140, (s, _) =>
+    {
+        ContentMask<ScaledPixels> all = Mask(260, 140);
+        s.Insert(new Quad { Bounds = Rect(0, 0, 260, 140), ContentMask = all, Background = Background.RepeatingLinearGradient(60,
+            [new LinearColorStop(Rgb(0xee3333), 0), new LinearColorStop(Rgb(0xee3333), 8), new LinearColorStop(Rgb(0xffcc33), 8), new LinearColorStop(Rgb(0xffcc33), 16),
+                new LinearColorStop(Rgb(0x3366cc), 16), new LinearColorStop(Rgb(0x3366cc), 24)], GradientStopUnits.Pixels) });
+        s.Insert(new BackdropFilter { Bounds = Rect(10, 10, 70, 70), CornerRadii = Corners<ScaledPixels>.All(new(14)), ContentMask = all,
+            Filter = ElementFilter.Of(FilterFunction.Blur(Px(5))), Scale = 1 });
+        s.Insert(new Quad { Bounds = Rect(10, 10, 70, 70), ContentMask = all, Background = Rgba(0xffffff33), CornerRadii = Corners<ScaledPixels>.All(new(14)) });
+        s.Insert(new BackdropFilter { Bounds = Rect(95, 10, 70, 70), ContentMask = Mask(60, 50, 100, 20), Filter = ElementFilter.Of(FilterFunction.Grayscale(), FilterFunction.Blur(Px(2))), Scale = 1 });
+        // Inside a layer: the backdrop is the layer's own drawing.
+        s.PushEffect(new EffectParams(ElementFilter.Of(FilterFunction.Opacity(0.9f)), 1, all));
+        s.Insert(new Quad { Bounds = Rect(180, 10, 70, 120), ContentMask = all, Background = RedToBlue });
+        s.Insert(new BackdropFilter { Bounds = Rect(190, 40, 50, 50), ContentMask = all, Filter = ElementFilter.Of(FilterFunction.Invert(), FilterFunction.Blur(Px(3))), Scale = 1 });
+        s.PopEffect();
+        // Painted after: unfiltered.
+        s.Insert(new Quad { Bounds = Rect(30, 95, 120, 30), ContentMask = all, Background = Rgb(0x222222) });
+    });
+
     [Fact]
     public void MonochromeSpritesFromAtlas() => _compare.AssertMatches(nameof(MonochromeSpritesFromAtlas), 96, 64, (s, atlas) =>
     {

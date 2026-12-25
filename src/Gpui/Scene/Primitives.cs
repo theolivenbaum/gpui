@@ -381,4 +381,70 @@ public enum PrimitiveKind : byte
     MonochromeSprite,
     SubpixelSprite,
     PolychromeSprite,
+    /// <summary>Port-only: an effect layer's filtered content composited into its parent (<see cref="EffectComposite"/>).</summary>
+    Effect,
+    /// <summary>Port-only: a filter applied to what's already drawn behind a box (<see cref="BackdropFilter"/>).</summary>
+    Backdrop,
+}
+
+/// <summary>
+/// Port-only: draws effect layer <see cref="Layer"/> (an index into the root scene's <see cref="Scene.EffectLayers"/>):
+/// its content scene rendered offscreen, filtered and composited over what's below within <see cref="Bounds"/> (the
+/// layer's output bounds, whole device pixels) and <see cref="ContentMask"/>.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct EffectComposite : IOrderedPrimitive
+{
+    public DrawOrder Order;
+
+    DrawOrder IOrderedPrimitive.Order { readonly get => Order; set => Order = value; }
+
+    public int Layer;
+    public Bounds<ScaledPixels> Bounds;
+    public ContentMask<ScaledPixels> ContentMask;
+}
+
+/// <summary>
+/// Port-only: CSS <c>backdrop-filter</c>. When drawn, the pixels already drawn inside <see cref="Bounds"/> are filtered
+/// by <see cref="Filter"/> (lengths × <see cref="Scale"/>; blurs mirror at the bounds' edges) and drawn back over
+/// themselves inside <see cref="Bounds"/> rounded by <see cref="CornerRadii"/> and <see cref="ContentMask"/>.
+/// </summary>
+public struct BackdropFilter : IOrderedPrimitive
+{
+    public DrawOrder Order;
+
+    DrawOrder IOrderedPrimitive.Order { readonly get => Order; set => Order = value; }
+
+    public Bounds<ScaledPixels> Bounds;
+    public Corners<ScaledPixels> CornerRadii;
+    public ContentMask<ScaledPixels> ContentMask;
+    public ElementFilter Filter;
+    public float Scale;
+}
+
+/// <summary>Port-only: what <see cref="Scene.PushEffect"/> opens: the filter and the clip of the layer's output.</summary>
+public readonly record struct EffectParams(ElementFilter? Filter, float Scale, ContentMask<ScaledPixels> ContentMask);
+
+/// <summary>
+/// Port-only: an offscreen layer of a scene (CSS <c>filter</c>): primitives painted while it is open go to
+/// <see cref="Content"/>; renderers draw that offscreen, apply <see cref="Filter"/> and composite the result where the
+/// parent scene's <see cref="EffectComposite"/> says. Reused from frame to frame.
+/// </summary>
+public sealed class EffectLayer
+{
+    internal EffectLayer(Scene root) => Content = new Scene(root);
+
+    /// <summary>The layer's primitives (sorted by <see cref="Scene.Finish"/> like any scene).</summary>
+    public Scene Content { get; }
+
+    public ElementFilter? Filter { get; internal set; }
+
+    /// <summary>Device pixels per logical pixel for the filter's lengths.</summary>
+    public float Scale { get; internal set; }
+
+    /// <summary>The filtered output's bounds (whole device pixels, clipped to the layer's mask); empty when nothing shows.</summary>
+    public Bounds<ScaledPixels> Bounds { get; internal set; }
+
+    /// <summary>The clip the layer was opened under, which its output is drawn within.</summary>
+    public ContentMask<ScaledPixels> ContentMask { get; internal set; }
 }

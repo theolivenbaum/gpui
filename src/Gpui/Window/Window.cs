@@ -314,6 +314,7 @@ public sealed partial class Window : IDisposable
         _textStyleStack.Clear();
         _opacityStack.Clear();
         _paintTransformStack.Clear();
+        _effectDepth = 0;
         _groupHitboxes.Clear();
         _prepaintGroups.Clear();
         _imageCacheStack.Clear();
@@ -462,6 +463,7 @@ public sealed partial class Window : IDisposable
         ContentMask<Pixels>[] savedMasks = [.. _contentMaskStack];
         PaintTransformState[] savedTransforms = [.. _paintTransformStack];
         _paintTransformStack.Clear();
+        _effectDepth = 0;
         _elementIdStack.Clear();
         _elementIdStack.AddRange(idStack);
         _textStyleStack.Clear();
@@ -480,6 +482,7 @@ public sealed partial class Window : IDisposable
             _contentMaskStack.Clear();
             _contentMaskStack.AddRange(savedMasks);
             _paintTransformStack.Clear();
+            _effectDepth = 0;
             _paintTransformStack.AddRange(savedTransforms);
         }
     }

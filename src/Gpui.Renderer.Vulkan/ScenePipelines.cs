@@ -45,6 +45,8 @@ internal enum InstanceBinding : uint
     PathBands = 7,
     /// <summary>Port-only: CSS gradient stop tables.</summary>
     GradientStops = 8,
+    /// <summary>Port-only: Gaussian weights and color matrices of the filter passes (CSS filter, backdrop-filter).</summary>
+    FilterParams = 9,
 }
 
 /// <summary>
@@ -63,7 +65,7 @@ internal enum InstanceBinding : uint
 /// </summary>
 internal sealed unsafe class ScenePipelines : IDisposable
 {
-    public const int InstanceBindingCount = 9;
+    public const int InstanceBindingCount = 10;
 
     /// <summary>The depth buffer's format: D32_SFLOAT can be a depth attachment on every Vulkan implementation that matters.</summary>
     public const VkFormat DepthFormat = VkFormat.D32Sfloat;
@@ -74,6 +76,7 @@ internal sealed unsafe class ScenePipelines : IDisposable
     {
         _device = device;
         Format = format;
+        FinalLayout = finalLayout;
         VkDeviceApi api = device.Api;
 
         // Set 0: instance storage buffers.
@@ -137,6 +140,9 @@ internal sealed unsafe class ScenePipelines : IDisposable
 
     public VkFormat Format { get; }
 
+    /// <summary>The layout the main pass leaves the target in.</summary>
+    public VkImageLayout FinalLayout { get; }
+
     public VkDescriptorSetLayout InstanceSetLayout { get; }
 
     public VkPipelineLayout Layout { get; }
@@ -165,7 +171,14 @@ internal sealed unsafe class ScenePipelines : IDisposable
     /// <summary>Writes the fully covered pixels of opaque rectangles, with their depth (see the class summary).</summary>
     public VkPipeline OpaqueQuad { get; }
 
-    private VkRenderPass CreateRenderPass(VkFormat format, VkImageLayout finalLayout, bool clearDepth)
+    private VkRenderPass CreateRenderPass(VkFormat format, VkImageLayout finalLayout, bool clearDepth) =>
+        CreateRenderPass(format, VkImageLayout.Undefined, finalLayout, VkConst.AttachmentLoadOpClear, clearDepth);
+
+    /// <summary>
+    /// A render pass compatible with <see cref="RenderPass"/> (same attachments and dependencies), with its own color
+    /// layouts and load op: port-only effect passes draw scene pipelines into other images and resume the main pass.
+    /// </summary>
+    internal VkRenderPass CreateRenderPass(VkFormat format, VkImageLayout initialLayout, VkImageLayout finalLayout, uint colorLoadOp, bool clearDepth)
     {
         VkAttachmentDescription* attachments = stackalloc VkAttachmentDescription[2]
         {
@@ -173,11 +186,11 @@ internal sealed unsafe class ScenePipelines : IDisposable
             {
                 Format = format,
                 Samples = VkConst.SampleCount1,
-                LoadOp = VkConst.AttachmentLoadOpClear,
+                LoadOp = colorLoadOp,
                 StoreOp = VkConst.AttachmentStoreOpStore,
                 StencilLoadOp = VkConst.AttachmentLoadOpDontCare,
                 StencilStoreOp = VkConst.AttachmentStoreOpDontCare,
-                InitialLayout = VkImageLayout.Undefined,
+                InitialLayout = initialLayout,
                 FinalLayout = finalLayout,
             },
             // Depth only lives for the pass: cleared at the start, never stored.
@@ -269,7 +282,12 @@ internal sealed unsafe class ScenePipelines : IDisposable
         }
     }
 
-    private VkPipeline Create(ReadOnlySpan<byte> vertex, ReadOnlySpan<byte> fragment, PipelineBlend blendMode, DepthTest depth)
+    /// <summary>
+    /// Creates a pipeline drawing an instanced 4-vertex strip, for <see cref="RenderPass"/> and <see cref="Layout"/> unless
+    /// others are given (port-only filter passes).
+    /// </summary>
+    internal VkPipeline Create(ReadOnlySpan<byte> vertex, ReadOnlySpan<byte> fragment, PipelineBlend blendMode, DepthTest depth,
+        VkPipelineLayout layout = default, VkRenderPass renderPass = default)
     {
         VkDeviceApi api = _device.Api;
         VkShaderModule vs = CreateModule(vertex);
@@ -354,8 +372,8 @@ internal sealed unsafe class ScenePipelines : IDisposable
                 PDepthStencilState = &depthStencil,
                 PColorBlendState = &blend,
                 PDynamicState = &dynamic,
-                Layout = Layout,
-                RenderPass = RenderPass,
+                Layout = layout.IsNull ? Layout : layout,
+                RenderPass = renderPass.IsNull ? RenderPass : renderPass,
                 BasePipelineIndex = -1,
             };
             VkPipeline pipeline;
@@ -416,7 +434,8 @@ internal sealed record KindPipelines(VkPipeline Shadow, VkPipeline Quad, VkPipel
         PrimitiveKind.Underline => Underline,
         PrimitiveKind.MonochromeSprite => MonoSprite,
         PrimitiveKind.SubpixelSprite => SubpixelSprite ?? MonoSprite,
-        PrimitiveKind.PolychromeSprite => PolySprite,
+        // Port-only: effect and backdrop results are composited as image sprites.
+        PrimitiveKind.PolychromeSprite or PrimitiveKind.Effect or PrimitiveKind.Backdrop => PolySprite,
     };
 
     public unsafe void Destroy(VulkanDevice device)

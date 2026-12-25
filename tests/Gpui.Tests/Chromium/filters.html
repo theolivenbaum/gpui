@@ -1,0 +1,22 @@
+<!-- size: 410x280 scale: 1 -->
+<!-- Port-only CSS filter (ChromiumParityTests.Filters): one element per filter function list, each a rounded box with a
+     gradient, a border and a translucent child. -->
+<html><head><style>
+body { margin: 0; background: #fff; }
+div { position: absolute; box-sizing: border-box; }
+.c { width: 70px; height: 60px; border-radius: 12px; border: 3px solid #1a5; background: linear-gradient(90deg, #e33, #fc3 50%, #36c) border-box; }
+.k { left: 14px; top: 12px; width: 36px; height: 26px; border-radius: 13px; background: rgba(120, 40, 200, 0.7); }
+</style></head><body>
+<div class="c" style="left:10px;top:10px;filter:blur(4px)"><div class="k"></div></div>
+<div class="c" style="left:110px;top:10px;filter:grayscale(1)"><div class="k"></div></div>
+<div class="c" style="left:210px;top:10px;filter:sepia(0.8)"><div class="k"></div></div>
+<div class="c" style="left:310px;top:10px;filter:saturate(3)"><div class="k"></div></div>
+<div class="c" style="left:10px;top:100px;filter:hue-rotate(90deg)"><div class="k"></div></div>
+<div class="c" style="left:110px;top:100px;filter:invert(0.75)"><div class="k"></div></div>
+<div class="c" style="left:210px;top:100px;filter:brightness(1.6)"><div class="k"></div></div>
+<div class="c" style="left:310px;top:100px;filter:contrast(0.4)"><div class="k"></div></div>
+<div class="c" style="left:10px;top:190px;filter:opacity(0.5)"><div class="k"></div></div>
+<div class="c" style="left:110px;top:190px;filter:drop-shadow(4px 5px 3px rgba(0,0,40,0.6))"><div class="k"></div></div>
+<div class="c" style="left:210px;top:190px;filter:grayscale(0.5) blur(2px) brightness(1.2)"><div class="k"></div></div>
+<div class="c" style="left:310px;top:190px;filter:drop-shadow(0 0 0 #000) blur(1px)"><div class="k"></div></div>
+</body></html>

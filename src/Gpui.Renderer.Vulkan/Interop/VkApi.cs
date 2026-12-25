@@ -207,6 +207,8 @@ internal sealed unsafe class VkDeviceApi
     public readonly delegate* unmanaged<VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint, VkBufferImageCopy*, void> CmdCopyBufferToImage;
     public readonly delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkBuffer, uint, VkBufferImageCopy*, void> CmdCopyImageToBuffer;
     public readonly delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkClearColorValue*, uint, VkImageSubresourceRange*, void> CmdClearColorImage;
+    public readonly delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint, VkImageCopy*, void> CmdCopyImage;
+    public readonly delegate* unmanaged<VkCommandBuffer, uint, VkClearAttachment*, uint, VkClearRect*, void> CmdClearAttachments;
     public readonly delegate* unmanaged<VkCommandBuffer, VkPipelineStageFlags, VkPipelineStageFlags, uint, uint, VkMemoryBarrier*, uint, void*, uint, VkImageMemoryBarrier*, void> CmdPipelineBarrier;
     public readonly delegate* unmanaged<VkDevice, VkSwapchainCreateInfoKhr*, void*, VkSwapchainKHR*, VkResult> CreateSwapchainKhr;
     public readonly delegate* unmanaged<VkDevice, VkSwapchainKHR, void*, void> DestroySwapchainKhr;
@@ -291,6 +293,8 @@ internal sealed unsafe class VkDeviceApi
         CmdCopyBufferToImage = (delegate* unmanaged<VkCommandBuffer, VkBuffer, VkImage, VkImageLayout, uint, VkBufferImageCopy*, void>)Load("vkCmdCopyBufferToImage");
         CmdCopyImageToBuffer = (delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkBuffer, uint, VkBufferImageCopy*, void>)Load("vkCmdCopyImageToBuffer");
         CmdClearColorImage = (delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkClearColorValue*, uint, VkImageSubresourceRange*, void>)Load("vkCmdClearColorImage");
+        CmdCopyImage = (delegate* unmanaged<VkCommandBuffer, VkImage, VkImageLayout, VkImage, VkImageLayout, uint, VkImageCopy*, void>)Load("vkCmdCopyImage");
+        CmdClearAttachments = (delegate* unmanaged<VkCommandBuffer, uint, VkClearAttachment*, uint, VkClearRect*, void>)Load("vkCmdClearAttachments");
         CmdPipelineBarrier = (delegate* unmanaged<VkCommandBuffer, VkPipelineStageFlags, VkPipelineStageFlags, uint, uint, VkMemoryBarrier*, uint, void*, uint, VkImageMemoryBarrier*, void>)Load("vkCmdPipelineBarrier");
         CreateSwapchainKhr = (delegate* unmanaged<VkDevice, VkSwapchainCreateInfoKhr*, void*, VkSwapchainKHR*, VkResult>)Load("vkCreateSwapchainKHR", required: false);
         DestroySwapchainKhr = (delegate* unmanaged<VkDevice, VkSwapchainKHR, void*, void>)Load("vkDestroySwapchainKHR", required: false);

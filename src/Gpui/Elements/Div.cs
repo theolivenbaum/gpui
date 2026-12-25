@@ -810,6 +810,7 @@ public partial class Div : Element, IStyled
         }
         bool pushedOpacity = window.PushElementOpacity(_style.Opacity);
         bool pushedTransform = false;
+        bool pushedEffect = false;
         try
         {
             if (_hitbox is { } hitbox)
@@ -831,6 +832,13 @@ public partial class Div : Element, IStyled
             }
             // Port-only: CSS-like transforms paint the element and its subtree transformed (hitboxes stay put).
             pushedTransform = _style.Transform is { IsIdentity: false } transform && window.PushPaintTransform(transform.ToMatrix(bounds));
+            if (_style.BackdropFilter is { } backdrop)
+            {
+                // Port-only CSS backdrop-filter: under everything the element paints, read from its parent's drawing.
+                window.PaintBackdropFilter(bounds, Radii(bounds, window), backdrop);
+            }
+            // Port-only CSS filter: the element (shadows, background, children, border) drawn offscreen and filtered.
+            pushedEffect = _style.Filter is { } filter && window.PushEffect(filter);
             PaintBackground(bounds, window, out Corners<Pixels> radii);
             ContentMask<Pixels>? mask = _style.OverflowMask(bounds, window.RemSize);
             bool pushedMask = window.PushContentMask(mask);
@@ -871,6 +879,10 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            if (pushedEffect)
+            {
+                window.PopEffect();
+            }
             if (pushedTransform)
             {
                 window.PopPaintTransform();
@@ -908,9 +920,7 @@ public partial class Div : Element, IStyled
             window.PaintQuad(PaintQuad.Outline(bounds, Hsla.Red));
         }
         Pixels rem = window.RemSize;
-        Corners<AbsoluteLength> r = style.CornerRadii;
-        radii = new Corners<Pixels>(r.TopLeft.ToPixels(rem), r.TopRight.ToPixels(rem), r.BottomRight.ToPixels(rem), r.BottomLeft.ToPixels(rem))
-            .ClampRadiiForQuadSize(bounds.Size);
+        radii = Radii(bounds, window);
         if (style.BoxShadow is { Length: > 0 } shadows)
         {
             window.PaintDropShadows(bounds, radii, shadows);
@@ -928,6 +938,14 @@ public partial class Div : Element, IStyled
         {
             window.PaintInsetShadows(bounds, radii, inset);
         }
+    }
+
+    private Corners<Pixels> Radii(Bounds<Pixels> bounds, Window window)
+    {
+        Pixels rem = window.RemSize;
+        Corners<AbsoluteLength> r = _style.CornerRadii;
+        return new Corners<Pixels>(r.TopLeft.ToPixels(rem), r.TopRight.ToPixels(rem), r.BottomRight.ToPixels(rem), r.BottomLeft.ToPixels(rem))
+            .ClampRadiiForQuadSize(bounds.Size);
     }
 
     private Edges<Pixels> BorderWidthsInPixels(Pixels rem)

@@ -84,24 +84,207 @@ public sealed class SoftwareRenderer
 
     public void Draw(Scene scene, Framebuffer target)
     {
-        int height = target.Height;
-        if (target.Width == 0 || height == 0)
+        if (target.Width == 0 || target.Height == 0)
         {
             return;
         }
+        if (scene.Root == scene && scene.EffectLayers.Count > 0)
+        {
+            DrawEffectLayers(scene, target);
+        }
+        DrawRows(scene, target, 0, target.Height);
+    }
+
+    /// <summary>Draws the bands covering rows [rowStart, rowEnd), clearing them first.</summary>
+    private void DrawRows(Scene scene, Framebuffer target, int rowStart, int rowEnd)
+    {
+        int height = target.Height;
         int bandHeight = _bandHeight;
         int bandCount = (height + bandHeight - 1) / bandHeight;
+        int firstBand = rowStart / bandHeight, endBand = ((rowEnd - 1) / bandHeight) + 1;
         Prepare(scene, target, bandHeight, bandCount);
-        int threads = Math.Min(MaxParallelism, bandCount);
-        if (Executor is null || threads < 2 || (long)target.Width * height < MinParallelPixels)
+        if (scene.Backdrops.Count == 0)
         {
-            for (int band = 0; band < bandCount; band++)
+            DrawBands(scene, target, firstBand, endBand, clear: true);
+            return;
+        }
+        // Port-only backdrop filters read everything drawn before them, across bands: draw the primitives before each
+        // one, filter, and go on with the rest.
+        int start = 0;
+        bool clear = true;
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (_items[i].Kind != PrimitiveKind.Backdrop)
+            {
+                continue;
+            }
+            BinBands(start, i, bandHeight, bandCount);
+            DrawBands(scene, target, firstBand, endBand, clear);
+            clear = false;
+            ApplyBackdrop(scene.Backdrops[_items[i].Index], target);
+            start = i + 1;
+        }
+        BinBands(start, _items.Count, bandHeight, bandCount);
+        DrawBands(scene, target, firstBand, endBand, clear);
+    }
+
+    private void DrawBands(Scene scene, Framebuffer target, int firstBand, int endBand, bool clear)
+    {
+        _clearBands = clear;
+        int threads = Math.Min(MaxParallelism, endBand - firstBand);
+        if (Executor is null || threads < 2 || firstBand != 0 || (long)target.Width * target.Height < MinParallelPixels)
+        {
+            for (int band = firstBand; band < endBand; band++)
             {
                 DrawBand(scene, target, band, _scratch);
             }
             return;
         }
-        DrawParallel(scene, target, bandCount, threads - 1, Executor);
+        DrawParallel(scene, target, endBand, threads - 1, Executor);
+    }
+
+    // Port-only effect layers (CSS filter): each layer's filtered content, in pixel rectangles of the target.
+    private readonly List<(uint[]? Pixels, int X, int Y, int Width, int Height)> _effectResults = [];
+    private SoftwareRenderer? _layerRenderer;
+    private Framebuffer? _layerTarget;
+    private bool _clearBands = true;
+
+    /// <summary>
+    /// Renders every effect layer of the frame offscreen (innermost first, so a layer's content can composite its
+    /// nested layers), filters it, and keeps the result for its <see cref="EffectComposite"/>.
+    /// </summary>
+    private void DrawEffectLayers(Scene root, Framebuffer target)
+    {
+        ReturnEffectResults();
+        IReadOnlyList<EffectLayer> layers = root.EffectLayers;
+        for (int i = 0; i < layers.Count; i++)
+        {
+            _effectResults.Add((null, 0, 0, 0, 0));
+        }
+        _layerRenderer ??= new SoftwareRenderer(Atlas) { ClearColor = 0, BandHeight = BandHeight };
+        _layerRenderer.SubpixelLayoutIsBgr = SubpixelLayoutIsBgr;
+        _layerRenderer.SharedResults = _effectResults;
+        _layerTarget ??= new Framebuffer();
+        _layerTarget.Resize(target.Width, target.Height);
+        for (int i = layers.Count - 1; i >= 0; i--)
+        {
+            EffectLayer layer = layers[i];
+            Bounds<ScaledPixels> b = layer.Bounds;
+            int x0 = Math.Max(0, (int)b.Left.Value), y0 = Math.Max(0, (int)b.Top.Value);
+            int x1 = Math.Min(target.Width, (int)b.Right.Value), y1 = Math.Min(target.Height, (int)b.Bottom.Value);
+            if (x1 <= x0 || y1 <= y0)
+            {
+                continue;
+            }
+            _layerRenderer.DrawRows(layer.Content, _layerTarget, y0, y1);
+            int w = x1 - x0, h = y1 - y0;
+            uint[] pixels = System.Buffers.ArrayPool<uint>.Shared.Rent(w * h);
+            for (int y = 0; y < h; y++)
+            {
+                _layerTarget.Row(y0 + y).Slice(x0, w).CopyTo(pixels.AsSpan(y * w, w));
+            }
+            if (layer.Filter is { } filter)
+            {
+                Filters.Apply(pixels, w, h, filter, layer.Scale, FilterEdge.Transparent);
+            }
+            _effectResults[i] = (pixels, x0, y0, w, h);
+        }
+    }
+
+    private void ReturnEffectResults()
+    {
+        foreach ((uint[]? pixels, _, _, _, _) in _effectResults)
+        {
+            if (pixels is not null)
+            {
+                System.Buffers.ArrayPool<uint>.Shared.Return(pixels);
+            }
+        }
+        _effectResults.Clear();
+    }
+
+    /// <summary>The effect results a layer renderer reads (its root renderer's).</summary>
+    private List<(uint[]? Pixels, int X, int Y, int Width, int Height)>? SharedResults { get; set; }
+
+    /// <summary>Composites an effect layer's result over the target within its bounds and content mask.</summary>
+    private void DrawEffect(in EffectComposite effect, Framebuffer target, RowSpan rows)
+    {
+        List<(uint[]? Pixels, int X, int Y, int Width, int Height)> results = SharedResults ?? _effectResults;
+        if ((uint)effect.Layer >= (uint)results.Count || results[effect.Layer] is not { Pixels: { } pixels } result)
+        {
+            return;
+        }
+        if (!PixelRect(effect.Bounds, effect.ContentMask, target, rows, out int x0, out int y0, out int x1, out int y1))
+        {
+            return;
+        }
+        x0 = Math.Max(x0, result.X);
+        y0 = Math.Max(y0, result.Y);
+        x1 = Math.Min(x1, result.X + result.Width);
+        y1 = Math.Min(y1, result.Y + result.Height);
+        for (int y = y0; y < y1; y++)
+        {
+            Span<uint> row = target.Row(y);
+            int source = ((y - result.Y) * result.Width) - result.X;
+            for (int x = x0; x < x1; x++)
+            {
+                uint src = pixels[source + x];
+                float factor = MaskCoverage(effect.ContentMask, x, y);
+                if (factor < 1f)
+                {
+                    src = Scale(src, factor);
+                }
+                row[x] = Blend.Over(src, row[x]);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Port-only CSS backdrop-filter: filters the target's pixels inside the backdrop's bounds (blurs mirror at its
+    /// edges) and draws the result over them inside its rounded bounds and content mask.
+    /// </summary>
+    private static void ApplyBackdrop(in BackdropFilter backdrop, Framebuffer target)
+    {
+        if (!PixelRect(backdrop.Bounds, backdrop.ContentMask, target, out int x0, out int y0, out int x1, out int y1))
+        {
+            return;
+        }
+        // The filter reads the whole (on-screen) backdrop box, not only the clipped part.
+        int bx0 = Math.Max(0, (int)MathF.Floor(backdrop.Bounds.Left.Value)), by0 = Math.Max(0, (int)MathF.Floor(backdrop.Bounds.Top.Value));
+        int bx1 = Math.Min(target.Width, (int)MathF.Ceiling(backdrop.Bounds.Right.Value)), by1 = Math.Min(target.Height, (int)MathF.Ceiling(backdrop.Bounds.Bottom.Value));
+        int w = bx1 - bx0, h = by1 - by0;
+        uint[] pixels = System.Buffers.ArrayPool<uint>.Shared.Rent(w * h);
+        try
+        {
+            for (int y = 0; y < h; y++)
+            {
+                target.Row(by0 + y).Slice(bx0, w).CopyTo(pixels.AsSpan(y * w, w));
+            }
+            Filters.Apply(pixels, w, h, backdrop.Filter, backdrop.Scale, FilterEdge.Mirror);
+            bool rounded = backdrop.CornerRadii != default;
+            for (int y = y0; y < y1; y++)
+            {
+                Span<uint> row = target.Row(y);
+                for (int x = x0; x < x1; x++)
+                {
+                    uint src = pixels[((y - by0) * w) + (x - bx0)];
+                    float factor = MaskCoverage(backdrop.ContentMask, x, y);
+                    if (rounded)
+                    {
+                        factor *= Shaders.Saturate(0.5f - Shaders.QuadSdf(new Vector2(x + 0.5f, y + 0.5f), backdrop.Bounds, backdrop.CornerRadii));
+                    }
+                    if (factor < 1f)
+                    {
+                        src = Scale(src, factor);
+                    }
+                    row[x] = Blend.Over(src, row[x]);
+                }
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<uint>.Shared.Return(pixels);
+        }
     }
 
     /// <summary>Lists the primitives in paint order with their rows, bins them per band, and bins large paths' edges.</summary>
@@ -145,6 +328,12 @@ public sealed class SoftwareRenderer
                     case PrimitiveKind.PolychromeSprite:
                         visible = Rows(scene.PolychromeSprites[i].Transform.TransformBounds(scene.PolychromeSprites[i].Bounds), scene.PolychromeSprites[i].ContentMask, target, out y0, out y1);
                         break;
+                    case PrimitiveKind.Effect:
+                        visible = Rows(scene.Effects[i].Bounds, scene.Effects[i].ContentMask, target, out y0, out y1);
+                        break;
+                    case PrimitiveKind.Backdrop:
+                        visible = Rows(scene.Backdrops[i].Bounds, scene.Backdrops[i].ContentMask, target, out y0, out y1);
+                        break;
                     default:
                         visible = false;
                         y0 = y1 = 0;
@@ -163,7 +352,12 @@ public sealed class SoftwareRenderer
             }
         }
 
-        // Counting sort of the items into bands, keeping paint order within each band.
+        BinBands(0, _items.Count, bandHeight, bandCount);
+    }
+
+    /// <summary>Counting sort of items [from, to) into bands, keeping paint order within each band.</summary>
+    private void BinBands(int from, int to, int bandHeight, int bandCount)
+    {
         _bandStarts.Clear();
         _bandStarts.EnsureCapacity(bandCount + 1);
         for (int b = 0; b <= bandCount; b++)
@@ -171,7 +365,7 @@ public sealed class SoftwareRenderer
             _bandStarts.Add(0);
         }
         Span<int> starts = _bandStarts.AsSpan();
-        ReadOnlySpan<DrawItem> items = _items.AsReadOnlySpan();
+        ReadOnlySpan<DrawItem> items = _items.AsReadOnlySpan()[from..to];
         foreach (DrawItem item in items)
         {
             for (int b = item.Y0 / bandHeight; b <= (item.Y1 - 1) / bandHeight; b++)
@@ -197,7 +391,7 @@ public sealed class SoftwareRenderer
         {
             for (int b = items[i].Y0 / bandHeight; b <= (items[i].Y1 - 1) / bandHeight; b++)
             {
-                bandItems[cursor[b]++] = i;
+                bandItems[cursor[b]++] = from + i;
             }
         }
     }
@@ -296,7 +490,10 @@ public sealed class SoftwareRenderer
     {
         int bandHeight = _bandHeight;
         var rows = new RowSpan(band * bandHeight, Math.Min(target.Height, (band + 1) * bandHeight), band);
-        target.Pixels.Slice(rows.Start * target.Width, (rows.End - rows.Start) * target.Width).Fill(ClearColor);
+        if (_clearBands)
+        {
+            target.Pixels.Slice(rows.Start * target.Width, (rows.End - rows.Start) * target.Width).Fill(ClearColor);
+        }
         ReadOnlySpan<DrawItem> items = _items.AsReadOnlySpan();
         ReadOnlySpan<int> bandItems = _bandItems.AsReadOnlySpan()[_bandStarts[band].._bandStarts[band + 1]];
         foreach (int index in bandItems)
@@ -325,6 +522,12 @@ public sealed class SoftwareRenderer
                     break;
                 case PrimitiveKind.PolychromeSprite:
                     DrawPolychrome(scene.PolychromeSprites[i], target, rows);
+                    break;
+                case PrimitiveKind.Effect:
+                    DrawEffect(scene.Effects[i], target, rows);
+                    break;
+                case PrimitiveKind.Backdrop:
+                    // Applied between bands (DrawRows).
                     break;
             }
         }

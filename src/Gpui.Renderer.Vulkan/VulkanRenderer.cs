@@ -83,7 +83,7 @@ public sealed unsafe class VulkanRenderer : IDisposable
         FrameResources frame = _scene.BeginFrame();
         EnsureTarget(width, height);
         _scene.SubpixelLayoutIsBgr = SubpixelLayoutIsBgr;
-        _scene.Record(frame, scene, _framebuffer, width, height, ClearColor);
+        _scene.Record(frame, scene, _framebuffer, width, height, ClearColor, _target!.Image);
 
         VkDeviceApi api = Device.Api;
         VkCommandBuffer cmd = frame.CommandBuffer;

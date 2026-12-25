@@ -1099,6 +1099,32 @@ public unsafe struct VkGraphicsPipelineCreateInfo
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public struct VkImageCopy
+{
+    public VkImageSubresourceLayers SrcSubresource;
+    public VkOffset3D SrcOffset;
+    public VkImageSubresourceLayers DstSubresource;
+    public VkOffset3D DstOffset;
+    public VkExtent3D Extent;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VkClearAttachment
+{
+    public uint AspectMask;
+    public uint ColorAttachment;
+    public VkClearValue ClearValue;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct VkClearRect
+{
+    public VkRect2D Rect;
+    public uint BaseArrayLayer;
+    public uint LayerCount;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public struct VkBufferImageCopy
 {
     public ulong BufferOffset;

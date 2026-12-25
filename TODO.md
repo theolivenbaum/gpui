@@ -367,6 +367,36 @@ default output stays Rust GPUI's.
   3.9% of pixels beyond ±24, all but ~0.6% in the `space` box: with sub-pixel gaps Chromium places spaced tiles differently
   (it draws the middle without gaps); Graustufe's edge and stretch/round/repeat/auto widths/outsets match. Not supported:
   gradient sources (only images) (`BorderImageTests`).
+- ✅ CSS `filter` and `backdrop-filter`: `Style.Filter`/`Style.BackdropFilter` (`.Filter(ElementFilter)`, `.Filter(params
+  FilterFunction[])`, `.BackdropFilter(ElementFilter)`), `ElementFilter.Of(FilterFunction.Blur(Px(r)), Brightness(a), Contrast(a),
+  Grayscale(a), Saturate(a), Sepia(a), HueRotate(deg), Invert(a), Opacity(a), DropShadow(offset, blur, color))` (immutable, applied in
+  order). Scene layer API: `Scene.PushEffect(new EffectParams(filter, scale, contentMask))`/`PopEffect()` (also
+  `Window.PushEffect(filter)`/`PopEffect()` for custom elements) send every primitive painted meanwhile to the layer's own
+  `Scene` (`Scene.EffectLayers[i].Content`, owned and pooled by the root scene, nested layers included); the paint operation log
+  still records them in the root, so cached views replay effects like any range (`Scene.Replay` re-opens the layers; nothing
+  new in the reuse key). Popping inserts one `EffectComposite` (new `PrimitiveKind.Effect`) with the layer's output bounds
+  (content bounds grown by `ElementFilter.Outset`: 3σ per blur, drop-shadow offsets; whole pixels; clipped to the mask at push)
+  into the bounds tree, so later overlapping primitives get later draw orders. `Window.PaintBackdropFilter(bounds, radii,
+  filter)` inserts a `BackdropFilter` (`PrimitiveKind.Backdrop`, shares orders only with what it's drawn after). `Div` paints
+  the backdrop first, then pushes the filter around shadows, background, children and border. Renderers: every effect layer is
+  drawn offscreen (innermost first), filtered and kept for its composite; a backdrop filters a copy of what's drawn inside its box
+  (blurs mirror at the box edges, as Chromium) and draws it over itself inside the rounded box. Blurs are separable Gaussians
+  (σ = radius × scale, taps ±⌈3σ⌉, `ElementFilter.GaussianWeights`, 8-bit between passes); color functions are Filter Effects
+  matrices over unpremultiplied sRGB, clamped after each (consecutive ones in one pass); drop shadows blur the offset, colored
+  alpha (whole device-pixel offsets) under the image. Software (`Filters.cs`): layers render into a full-size scratch target,
+  backdrops split the band pass at each backdrop. Vulkan (`SceneRenderer.Effects.cs`): one instance upload for the root and every
+  layer's scene; a content image (+ depth, render passes compatible with the main one), three scratch images and a shelf-packed
+  results image composited by the image-sprite pipeline; filter passes `filter_blur/matrix/shadow/over/copy.frag` (per-frame
+  weights and matrices at storage binding 9) do the software arithmetic, so the two renderers match exactly on lavapipe; a
+  backdrop ends the pass, copies the target (`vkCmdCopyImage`; swapchains get TRANSFER_SRC usage where the surface allows, else
+  backdrops are skipped) and resumes it. The opaque-rectangle pass is off in frames with effects. Chromium parity
+  (`Chromium/filters.html`, 12 filter lists on a rounded box with a border and a translucent child: 0.45% of pixels beyond ±24,
+  mean 0.54 levels; `Chromium/backdrop-filters.html`, blur/grayscale/glass/invert over stripes: 0.06%, mean 0.83); blur alone
+  matches Chromium's profile within ±2 levels at σ 5 and 12 (Chromium uses a true Gaussian). Limits: filters work in window
+  space (a rotated element's drop shadow offset isn't rotated), only on-screen pixels are filtered (a blur near the window edge
+  doesn't see content beyond it), a backdrop inside a rotated element covers its bounding box without corners, no `url()`
+  (SVG) filters, effect layers allocate offscreen memory (software: one full-size scratch; Vulkan: 4 viewport-size images and the
+  results image) (`FilterTests`, Vulkan `FilteredEffectLayers`, `BackdropFilters`).
 
 ### To do (roughly in priority order)
 - ✅ **Bounds tree** for draw orders (`scene/bounds_tree.rs` → `Scene/BoundsTree.cs`): paged R-tree with SoA

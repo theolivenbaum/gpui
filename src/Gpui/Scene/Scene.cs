@@ -40,6 +40,16 @@ public sealed class Scene
     private readonly PooledList<MonochromeSprite> _layerMonochromeSprites = new();
     private readonly PooledList<SubpixelSprite> _layerSubpixelSprites = new();
     private readonly PooledList<PolychromeSprite> _layerPolychromeSprites = new();
+    private readonly PooledList<EffectComposite> _layerEffects = new();
+    private readonly PooledList<BackdropFilter> _layerBackdrops = new();
+
+    // Port-only effect layers (CSS filter). The root scene owns every layer of the frame, nested ones included; while
+    // one is open, primitives go to its content scene (`Target`), but every paint operation is still logged here.
+    private readonly Scene? _root;
+    private readonly List<EffectLayer> _effectLayers = [];
+    private readonly Stack<EffectLayer> _effectLayerPool = new();
+    private readonly PooledList<int> _effectStack = new();
+    private Bounds<ScaledPixels> _contentBounds;
 
     // The paint operation log (GPUI's `paint_operations`): every primitive and layer change in
     // paint order, append-only, so a range recorded by a cached view can be replayed into the
@@ -53,6 +63,24 @@ public sealed class Scene
     private readonly PooledList<MonochromeSprite> _opMonochromeSprites = new();
     private readonly PooledList<SubpixelSprite> _opSubpixelSprites = new();
     private readonly PooledList<PolychromeSprite> _opPolychromeSprites = new();
+    private readonly PooledList<BackdropFilter> _opBackdrops = new();
+    private readonly PooledList<EffectParams> _opEffects = new();
+
+    public Scene()
+    {
+    }
+
+    /// <summary>An effect layer's content scene, owned by <paramref name="root"/>.</summary>
+    internal Scene(Scene root) => _root = root;
+
+    /// <summary>Port-only: the scene owning this one's effect layers: itself, or the root of an effect layer's content.</summary>
+    public Scene Root => _root ?? this;
+
+    /// <summary>Port-only: every effect layer opened this frame (<see cref="EffectComposite.Layer"/> indexes it); root scenes only.</summary>
+    public IReadOnlyList<EffectLayer> EffectLayers => _effectLayers;
+
+    /// <summary>Where primitives go: the innermost open effect layer's content, or this scene.</summary>
+    private Scene Target => _effectStack.Count == 0 ? this : _effectLayers[_effectStack[_effectStack.Count - 1]].Content;
 
     private enum PaintOperationKind : byte
     {
@@ -65,6 +93,9 @@ public sealed class Scene
         PolychromeSprite,
         PushLayer,
         PopLayer,
+        Backdrop,
+        PushEffect,
+        PopEffect,
     }
 
     /// <summary>A layer being recorded. Its primitives are runs of <see cref="_layerPrimitives"/>.</summary>
@@ -93,6 +124,12 @@ public sealed class Scene
     public PooledList<SubpixelSprite> SubpixelSprites { get; } = new();
     public PooledList<PolychromeSprite> PolychromeSprites { get; } = new();
 
+    /// <summary>Port-only: effect layer composites (CSS <c>filter</c>).</summary>
+    public PooledList<EffectComposite> Effects { get; } = new();
+
+    /// <summary>Port-only: backdrop filters (CSS <c>backdrop-filter</c>).</summary>
+    public PooledList<BackdropFilter> Backdrops { get; } = new();
+
     /// <summary>Where native views show this frame, in paint order (Rust's <c>native_views</c>); renderers don't draw them.</summary>
     public List<PaintNativeView> NativeViews { get; } = [];
 
@@ -103,7 +140,8 @@ public sealed class Scene
     public PooledList<int> PathContourEnds { get; } = new();
 
     public int Count =>
-        Shadows.Count + Quads.Count + Paths.Count + Underlines.Count + MonochromeSprites.Count + SubpixelSprites.Count + PolychromeSprites.Count;
+        Shadows.Count + Quads.Count + Paths.Count + Underlines.Count + MonochromeSprites.Count + SubpixelSprites.Count + PolychromeSprites.Count
+        + Effects.Count + Backdrops.Count;
 
     /// <summary>How many paint operations were recorded: a position to replay from (GPUI's <c>Scene::len</c>).</summary>
     public int PaintOperationCount => _operations.Count;
@@ -118,6 +156,16 @@ public sealed class Scene
         _opMonochromeSprites.Clear();
         _opSubpixelSprites.Clear();
         _opPolychromeSprites.Clear();
+        _opBackdrops.Clear();
+        _opEffects.Clear();
+        foreach (EffectLayer layer in _effectLayers)
+        {
+            layer.Content.Clear();
+            _effectLayerPool.Push(layer);
+        }
+        _effectLayers.Clear();
+        _effectStack.Clear();
+        _contentBounds = default;
         _primitiveBounds.Clear();
         _layerStack.Clear();
         _layers.Clear();
@@ -131,6 +179,8 @@ public sealed class Scene
         MonochromeSprites.Clear();
         SubpixelSprites.Clear();
         PolychromeSprites.Clear();
+        Effects.Clear();
+        Backdrops.Clear();
         NativeViews.Clear();
         PathVertices.Clear();
         PathContourEnds.Clear();
@@ -145,6 +195,8 @@ public sealed class Scene
         _layerMonochromeSprites.Clear();
         _layerSubpixelSprites.Clear();
         _layerPolychromeSprites.Clear();
+        _layerEffects.Clear();
+        _layerBackdrops.Clear();
     }
 
     /// <summary>
@@ -162,19 +214,27 @@ public sealed class Scene
         PrimitiveKind.MonochromeSprite => PrimitiveKind.Underline,
         PrimitiveKind.SubpixelSprite => PrimitiveKind.MonochromeSprite,
         PrimitiveKind.PolychromeSprite => PrimitiveKind.SubpixelSprite,
+        // Port-only: drawn after whatever they overlap at the same order (they read or cover it as a whole).
+        PrimitiveKind.Effect => PrimitiveKind.PolychromeSprite,
+        PrimitiveKind.Backdrop => PrimitiveKind.Effect,
         PrimitiveKind.Shadow or PrimitiveKind.Quad or PrimitiveKind.Path or PrimitiveKind.Underline => kind,
     };
 
     public void PushLayer()
     {
         _operations.Add((PaintOperationKind.PushLayer, 0));
+        Target.PushLayerCore();
+    }
+
+    private void PushLayerCore()
+    {
         _layerStack.Add(_layers.Count);
         _layers.Add(new Layer
         {
             Bounds = default,
             MaxKind = PrimitiveKind.Shadow,
             // GPUI starts at its greatest kind (`NativeView`); every recorded primitive lowers it.
-            MaxSharedKind = PrimitiveKind.PolychromeSprite,
+            MaxSharedKind = PrimitiveKind.Backdrop,
             FirstRun = -1,
             LastRun = -1,
         });
@@ -182,11 +242,17 @@ public sealed class Scene
 
     public void PopLayer()
     {
-        if (_layerStack.Count == 0)
+        Scene target = Target;
+        if (target._layerStack.Count == 0)
         {
             throw new InvalidOperationException("Unbalanced scene layers.");
         }
         _operations.Add((PaintOperationKind.PopLayer, 0));
+        target.PopLayerCore();
+    }
+
+    private void PopLayerCore()
+    {
         _layerStack.RemoveLast();
         if (_layerStack.Count == 0)
         {
@@ -222,6 +288,8 @@ public sealed class Scene
                     case PrimitiveKind.MonochromeSprite: Push(MonochromeSprites, _layerMonochromeSprites[index], order); break;
                     case PrimitiveKind.SubpixelSprite: Push(SubpixelSprites, _layerSubpixelSprites[index], order); break;
                     case PrimitiveKind.PolychromeSprite: Push(PolychromeSprites, _layerPolychromeSprites[index], order); break;
+                    case PrimitiveKind.Effect: Push(Effects, _layerEffects[index], order); break;
+                    case PrimitiveKind.Backdrop: Push(Backdrops, _layerBackdrops[index], order); break;
                 }
             }
         }
@@ -242,6 +310,10 @@ public sealed class Scene
     private void InsertPrimitive<T>(in T primitive, PrimitiveKind kind, in Bounds<ScaledPixels> clippedBounds, PooledList<T> list, PooledList<T> staging)
         where T : struct, IOrderedPrimitive
     {
+        if (_root is not null)
+        {
+            _contentBounds = Join(_contentBounds, clippedBounds);
+        }
         if (_layerStack.Count > 0)
         {
             ref Layer layer = ref _layers[_layerStack[_layerStack.Count - 1]];
@@ -348,7 +420,8 @@ public sealed class Scene
         if (TryClip(shadow.Bounds, shadow.Transform, shadow.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opShadows, shadow, PaintOperationKind.Shadow);
-            InsertPrimitive(shadow, PrimitiveKind.Shadow, clipped, Shadows, _layerShadows);
+            Scene target = Target;
+            target.InsertPrimitive(shadow, PrimitiveKind.Shadow, clipped, target.Shadows, target._layerShadows);
         }
     }
 
@@ -357,7 +430,8 @@ public sealed class Scene
         if (TryClip(quad.Bounds, quad.Transform, quad.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opQuads, quad, PaintOperationKind.Quad);
-            InsertPrimitive(quad, PrimitiveKind.Quad, clipped, Quads, _layerQuads);
+            Scene target = Target;
+            target.InsertPrimitive(quad, PrimitiveKind.Quad, clipped, target.Quads, target._layerQuads);
         }
     }
 
@@ -366,7 +440,8 @@ public sealed class Scene
         if (TryClip(underline.Bounds, underline.Transform, underline.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opUnderlines, underline, PaintOperationKind.Underline);
-            InsertPrimitive(underline, PrimitiveKind.Underline, clipped, Underlines, _layerUnderlines);
+            Scene target = Target;
+            target.InsertPrimitive(underline, PrimitiveKind.Underline, clipped, target.Underlines, target._layerUnderlines);
         }
     }
 
@@ -375,7 +450,8 @@ public sealed class Scene
         if (TryClip(sprite.Bounds, sprite.Transformation, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opMonochromeSprites, sprite, PaintOperationKind.MonochromeSprite);
-            InsertPrimitive(sprite, PrimitiveKind.MonochromeSprite, clipped, MonochromeSprites, _layerMonochromeSprites);
+            Scene target = Target;
+            target.InsertPrimitive(sprite, PrimitiveKind.MonochromeSprite, clipped, target.MonochromeSprites, target._layerMonochromeSprites);
         }
     }
 
@@ -384,7 +460,8 @@ public sealed class Scene
         if (TryClip(sprite.Bounds, sprite.Transformation, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opSubpixelSprites, sprite, PaintOperationKind.SubpixelSprite);
-            InsertPrimitive(sprite, PrimitiveKind.SubpixelSprite, clipped, SubpixelSprites, _layerSubpixelSprites);
+            Scene target = Target;
+            target.InsertPrimitive(sprite, PrimitiveKind.SubpixelSprite, clipped, target.SubpixelSprites, target._layerSubpixelSprites);
         }
     }
 
@@ -393,7 +470,8 @@ public sealed class Scene
         if (TryClip(sprite.Bounds, sprite.Transform, sprite.ContentMask, out Bounds<ScaledPixels> clipped))
         {
             Log(_opPolychromeSprites, sprite, PaintOperationKind.PolychromeSprite);
-            InsertPrimitive(sprite, PrimitiveKind.PolychromeSprite, clipped, PolychromeSprites, _layerPolychromeSprites);
+            Scene target = Target;
+            target.InsertPrimitive(sprite, PrimitiveKind.PolychromeSprite, clipped, target.PolychromeSprites, target._layerPolychromeSprites);
         }
     }
 
@@ -427,10 +505,85 @@ public sealed class Scene
             ContourStart = PathContourEnds.Count,
             ContourCount = contourEnds.Length,
         };
+        // The log's copy of the outline stays here even when the path goes to an effect layer's content.
         PathVertices.AddRange(vertices);
         PathContourEnds.AddRange(contourEnds);
         Log(_opPaths, path, PaintOperationKind.Path);
-        InsertPrimitive(path, PrimitiveKind.Path, clipped, Paths, _layerPaths);
+        Scene target = Target;
+        if (target != this)
+        {
+            path.VertexStart = target.PathVertices.Count;
+            path.ContourStart = target.PathContourEnds.Count;
+            target.PathVertices.AddRange(vertices);
+            target.PathContourEnds.AddRange(contourEnds);
+        }
+        target.InsertPrimitive(path, PrimitiveKind.Path, clipped, target.Paths, target._layerPaths);
+    }
+
+    /// <summary>Port-only: a backdrop filter (CSS <c>backdrop-filter</c>) over what's drawn so far.</summary>
+    public void Insert(in BackdropFilter backdrop)
+    {
+        if (TryClipUntransformed(backdrop.Bounds, backdrop.ContentMask, out Bounds<ScaledPixels> clipped))
+        {
+            Log(_opBackdrops, backdrop, PaintOperationKind.Backdrop);
+            Scene target = Target;
+            target.InsertPrimitive(backdrop, PrimitiveKind.Backdrop, clipped, target.Backdrops, target._layerBackdrops);
+        }
+    }
+
+    /// <summary>
+    /// Port-only: opens an effect layer (CSS <c>filter</c>): until <see cref="PopEffect"/>, primitives are drawn offscreen
+    /// into its own scene, which is then filtered and composited here as one <see cref="EffectComposite"/>.
+    /// </summary>
+    public void PushEffect(in EffectParams effect)
+    {
+        _operations.Add((PaintOperationKind.PushEffect, _opEffects.Count));
+        _opEffects.Add(effect);
+        EffectLayer layer = _effectLayerPool.Count > 0 ? _effectLayerPool.Pop() : new EffectLayer(this);
+        layer.Filter = effect.Filter;
+        layer.Scale = effect.Scale;
+        layer.ContentMask = effect.ContentMask;
+        layer.Bounds = default;
+        _effectStack.Add(_effectLayers.Count);
+        _effectLayers.Add(layer);
+    }
+
+    /// <summary>Port-only: closes the innermost effect layer and composites it into the scene it was opened in.</summary>
+    public void PopEffect()
+    {
+        if (_effectStack.Count == 0)
+        {
+            throw new InvalidOperationException("Unbalanced effect layers.");
+        }
+        int index = _effectStack[_effectStack.Count - 1];
+        EffectLayer layer = _effectLayers[index];
+        if (layer.Content._layerStack.Count != 0)
+        {
+            throw new InvalidOperationException("Unbalanced scene layers inside an effect layer.");
+        }
+        _operations.Add((PaintOperationKind.PopEffect, 0));
+        _effectStack.RemoveLast();
+        Bounds<ScaledPixels> content = layer.Content._contentBounds;
+        if (content.IsEmpty)
+        {
+            return;
+        }
+        Edges<float> outset = layer.Filter?.Outset(layer.Scale) ?? default;
+        // Whole device pixels around the content and how far the filter spreads it.
+        float left = MathF.Floor(content.Left.Value - outset.Left), top = MathF.Floor(content.Top.Value - outset.Top);
+        float right = MathF.Ceiling(content.Right.Value + outset.Right), bottom = MathF.Ceiling(content.Bottom.Value + outset.Bottom);
+        var output = Bounds<ScaledPixels>.FromCorners(new(new(left), new(top)), new(new(right), new(bottom)));
+        if (!TryClipUntransformed(output, layer.ContentMask, out Bounds<ScaledPixels> clipped))
+        {
+            return;
+        }
+        // Only what the parent's clip shows is drawn (and filtered): whole pixels of it.
+        layer.Bounds = Bounds<ScaledPixels>.FromCorners(
+            new(new(MathF.Floor(clipped.Left.Value)), new(MathF.Floor(clipped.Top.Value))),
+            new(new(MathF.Ceiling(clipped.Right.Value)), new(MathF.Ceiling(clipped.Bottom.Value))));
+        var composite = new EffectComposite { Layer = index, Bounds = layer.Bounds, ContentMask = layer.ContentMask };
+        Scene target = Target;
+        target.InsertPrimitive(composite, PrimitiveKind.Effect, clipped, target.Effects, target._layerEffects);
     }
 
     private void Log<T>(PooledList<T> list, in T primitive, PaintOperationKind kind) where T : struct
@@ -477,6 +630,9 @@ public sealed class Scene
                 }
                 case PaintOperationKind.PushLayer: PushLayer(); break;
                 case PaintOperationKind.PopLayer: PopLayer(); break;
+                case PaintOperationKind.Backdrop: Insert(previous._opBackdrops[index]); break;
+                case PaintOperationKind.PushEffect: PushEffect(previous._opEffects[index]); break;
+                case PaintOperationKind.PopEffect: PopEffect(); break;
             }
         }
     }
@@ -507,9 +663,13 @@ public sealed class Scene
 
     public void Finish()
     {
-        if (_layerStack.Count != 0)
+        if (_layerStack.Count != 0 || _effectStack.Count != 0)
         {
             throw new InvalidOperationException("Unbalanced scene layers.");
+        }
+        foreach (EffectLayer layer in _effectLayers)
+        {
+            layer.Content.Finish();
         }
         KeepFirstPaintedNativeViews();
         Sort(Shadows, static (in Shadow s) => (ulong)s.Order.Value << 32);
@@ -519,6 +679,8 @@ public sealed class Scene
         Sort(MonochromeSprites, static (in MonochromeSprite s) => ((ulong)s.Order.Value << 32) | s.Tile.TextureId.Index);
         Sort(SubpixelSprites, static (in SubpixelSprite s) => ((ulong)s.Order.Value << 32) | s.Tile.TextureId.Index);
         Sort(PolychromeSprites, static (in PolychromeSprite s) => ((ulong)s.Order.Value << 32) | s.Tile.TextureId.Index);
+        Sort(Effects, static (in EffectComposite e) => (ulong)e.Order.Value << 32);
+        Sort(Backdrops, static (in BackdropFilter b) => (ulong)b.Order.Value << 32);
     }
 
     private delegate ulong KeyOf<T>(in T item);
@@ -657,7 +819,7 @@ public sealed class Scene
     public struct BatchEnumerator
     {
         private readonly Scene _scene;
-        private int _shadow, _quad, _path, _underline, _mono, _subpixel, _poly;
+        private int _shadow, _quad, _path, _underline, _mono, _subpixel, _poly, _effect, _backdrop;
 
         internal BatchEnumerator(Scene scene)
         {
@@ -683,9 +845,12 @@ public sealed class Scene
                 _mono < s.MonochromeSprites.Count ? s.MonochromeSprites[_mono].Order.Value : uint.MaxValue,
                 _subpixel < s.SubpixelSprites.Count ? s.SubpixelSprites[_subpixel].Order.Value : uint.MaxValue,
                 _poly < s.PolychromeSprites.Count ? s.PolychromeSprites[_poly].Order.Value : uint.MaxValue,
+                _effect < s.Effects.Count ? s.Effects[_effect].Order.Value : uint.MaxValue,
+                _backdrop < s.Backdrops.Count ? s.Backdrops[_backdrop].Order.Value : uint.MaxValue,
             ];
             bool any = _shadow < s.Shadows.Count || _quad < s.Quads.Count || _path < s.Paths.Count || _underline < s.Underlines.Count
-                || _mono < s.MonochromeSprites.Count || _subpixel < s.SubpixelSprites.Count || _poly < s.PolychromeSprites.Count;
+                || _mono < s.MonochromeSprites.Count || _subpixel < s.SubpixelSprites.Count || _poly < s.PolychromeSprites.Count
+                || _effect < s.Effects.Count || _backdrop < s.Backdrops.Count;
             if (!any)
             {
                 return false;
@@ -719,6 +884,8 @@ public sealed class Scene
                 PrimitiveKind.MonochromeSprite => Take(s.MonochromeSprites, ref _mono, limit, kind, static (in MonochromeSprite x) => x.Order.Value, static (in MonochromeSprite x) => x.Tile.TextureId),
                 PrimitiveKind.SubpixelSprite => Take(s.SubpixelSprites, ref _subpixel, limit, kind, static (in SubpixelSprite x) => x.Order.Value, static (in SubpixelSprite x) => x.Tile.TextureId),
                 PrimitiveKind.PolychromeSprite => Take(s.PolychromeSprites, ref _poly, limit, kind, static (in PolychromeSprite x) => x.Order.Value, static (in PolychromeSprite x) => x.Tile.TextureId),
+                PrimitiveKind.Effect => Take(s.Effects, ref _effect, limit, kind, static (in EffectComposite x) => x.Order.Value, null),
+                PrimitiveKind.Backdrop => Take(s.Backdrops, ref _backdrop, limit, kind, static (in BackdropFilter x) => x.Order.Value, null),
             };
             return true;
         }
