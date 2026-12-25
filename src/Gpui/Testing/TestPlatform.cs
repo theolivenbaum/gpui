@@ -23,7 +23,36 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
 
     public IPlatformTextSystem TextSystem { get; } = textSystem ?? new TestTextSystem();
 
-    public List<TestWindow> OpenWindows { get; } = [];
+    private readonly List<TestWindow> _openWindows = [];
+
+    /// <summary>The simulated windows that are open, in opening order. A window leaves the list when it closes.</summary>
+    public IReadOnlyList<TestWindow> OpenWindows => _openWindows;
+
+    /// <summary>
+    /// The simulated window for <paramref name="window"/>, or null once it closed (Rust's <c>TestPlatform::window</c>).
+    /// Looking a window up doesn't touch the app, so it works during an update; a <see cref="TestWindow"/> kept for
+    /// inspection doesn't keep a closed window discoverable.
+    /// </summary>
+    public TestWindow? Window(WindowId window)
+    {
+        foreach (TestWindow candidate in _openWindows)
+        {
+            if (candidate.Id == window)
+            {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /// <inheritdoc cref="Window(WindowId)"/>
+    public TestWindow? Window<TView>(WindowHandle<TView> window) where TView : class => Window(window.Id);
+
+    /// <summary>The open simulated window for <paramref name="window"/>; throws if it closed.</summary>
+    public TestWindow ExpectWindow(WindowId window) =>
+        Window(window) ?? throw new InvalidOperationException($"simulated test window not found: WindowId({window.Value})");
+
+    internal void Unregister(TestWindow window) => _openWindows.Remove(window);
 
     public List<string> OpenedUrls { get; } = [];
 
@@ -52,7 +81,7 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
     {
         var window = new TestWindow(options) { Platform = this, Id = id };
-        OpenWindows.Add(window);
+        _openWindows.Add(window);
         return window;
     }
 
@@ -254,8 +283,16 @@ public sealed partial class TestWindow(WindowParams options) : IPlatformWindow
         return Callbacks.Input?.Invoke(input) ?? new DispatchEventResult(true, false);
     }
 
+    /// <summary>Whether the window closed; a closed window is no longer found through <see cref="TestPlatform.Window(WindowId)"/>.</summary>
+    public bool IsClosed { get; private set; }
+
     public void Dispose()
     {
+        if (!IsClosed)
+        {
+            IsClosed = true;
+            Platform?.Unregister(this);
+        }
     }
 }
 

@@ -1475,3 +1475,9 @@ default output stays Rust GPUI's.
   `Dispose` unsubscribes, buffered items stay readable after entity release or app quit), `Condition` (3 s virtual
   timeout, cancellable through its token, removes its observer); subscriptions hold their registry weakly; a release
   listener can now unsubscribe other listeners of the same entity.
+- ✅ a923622 (#893) look up simulated windows through `TestPlatform`: `cx.Platform.Window(handle)` (null once closed),
+  `ExpectWindow`, `VisualTestContext.PlatformWindow` looks the window up (throws `simulated test window not found:
+  WindowId(n)` once closed) instead of caching it; a closed `TestWindow` unregisters (`IsClosed`) and leaves
+  `OpenWindows` (now read-only), so a kept inspection handle doesn't keep it discoverable; `SimulateEvent` skips a window an
+  earlier event closed. ➖ `PlatformWindow::as_test`, `Window::simulate_mouse_move` and the per-benchmark registries:
+  the port never had them (C# lookups don't borrow the app).

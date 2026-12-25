@@ -228,8 +228,6 @@ public sealed class VisualTestContext : AppContextBase
     {
         Cx = cx;
         WindowId = window;
-        // Kept so input can still be simulated after the window closes (a key down that closes it is followed by its key up).
-        PlatformWindow = (TestWindow)Window.PlatformWindow;
     }
 
     /// <summary>A context for <paramref name="window"/> of <paramref name="cx"/> (Rust's <c>from_window</c>).</summary>
@@ -250,7 +248,11 @@ public sealed class VisualTestContext : AppContextBase
 
     public Window Window => App.GetWindow(WindowId) ?? throw new InvalidOperationException($"Window {WindowId.Value} is closed.");
 
-    public TestWindow PlatformWindow { get; }
+    /// <summary>
+    /// This window's simulated platform window, looked up through the <see cref="TestPlatform"/> without touching the app
+    /// (Rust's <c>platform_window</c>). Throws once the window closed.
+    /// </summary>
+    public TestWindow PlatformWindow => Cx.Platform.ExpectWindow(WindowId);
 
     /// <summary>Runs <paramref name="update"/> with the window and app, then flushes effects and draws (Rust's <c>update</c>).</summary>
     public void Update(Action<Window, App> update) => App.UpdateWindow(WindowId, (w, a) =>
@@ -304,7 +306,9 @@ public sealed class VisualTestContext : AppContextBase
     /// </remarks>
     public void SimulateEvent(PlatformInput input)
     {
-        PlatformWindow.SimulateInput(input);
+        // An earlier event may have closed the window (a key down that closes it is followed by its key up): then
+        // nothing receives this one.
+        Cx.Platform.Window(WindowId)?.SimulateInput(input);
         RunUntilParked();
     }
 

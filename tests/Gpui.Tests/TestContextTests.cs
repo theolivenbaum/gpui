@@ -114,6 +114,50 @@ public class TestContextTests
         return (notifications, events);
     }
 
+    // ---- Window lookup (upstream a923622, #893) ----------------------------------------------------------------------
+
+    [Fact]
+    public void WindowLookupWorksDuringAnUpdate() => GpuiTest.Run(cx =>
+    {
+        WindowHandle<EmptyView> window = cx.AddWindow<EmptyView>((_, _) => new EmptyView());
+        VisualTestContext visual = VisualTestContext.FromWindow(window, cx);
+        TestWindow? found = cx.App.UpdateWindow(window.Id, (_, _) => visual.PlatformWindow);
+        Assert.Same(cx.Platform.Window(window), found);
+    });
+
+    [Fact]
+    public void ClosedWindowDiagnosticIdentifiesTheWindow() => GpuiTest.Run(cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        visual.Update((window, _) => window.Close());
+        InvalidOperationException error = Assert.Throws<InvalidOperationException>(() => visual.PlatformWindow);
+        Assert.StartsWith("simulated test window not found: WindowId(", error.Message);
+    });
+
+    [Fact]
+    public void ClosingAWindowReleasesItsRegistration() => GpuiTest.Run(cx =>
+    {
+        cx.App.QuitMode = QuitMode.Explicit;
+        WindowHandle<EmptyView> window = cx.AddWindow<EmptyView>((_, _) => new EmptyView());
+        TestWindow inspection = cx.Platform.Window(window)!;
+        cx.App.UpdateWindow(window.Id, (w, _) =>
+        {
+            w.Close();
+            return 0;
+        });
+        Assert.Null(cx.Platform.Window(window));
+        Assert.DoesNotContain(inspection, cx.Platform.OpenWindows);
+        Assert.True(inspection.IsClosed);
+    });
+
+    [Fact]
+    public void ResizeFromThePlatformReachesTheWindow() => GpuiTest.Run(cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        visual.PlatformWindow.Resize(new Size<Pixels>(640, 480));
+        Assert.Equal(new Size<Pixels>(640, 480), visual.Update((window, _) => window.ViewportSize));
+    });
+
     private sealed class Counter
     {
         public int Value;
