@@ -27,6 +27,7 @@
     <Project Path="tests/Gpui.Platform.Linux.Tests/Gpui.Platform.Linux.Tests.csproj" />
     <Project Path="tests/Gpui.Renderer.Vulkan.Tests/Gpui.Renderer.Vulkan.Tests.csproj" />
     <Project Path="tests/Gpui.Platform.Wayland.Tests/Gpui.Platform.Wayland.Tests.csproj" />
+    <Project Path="tests/Gpui.Platform.MacOS.Tests/Gpui.Platform.MacOS.Tests.csproj" />
     <Project Path="tests/Gpui.Platform.Windows.Tests/Gpui.Platform.Windows.Tests.csproj" />
     <Project Path="tests/Gpui.Scheduler.Tests/Gpui.Scheduler.Tests.csproj" />
     <Project Path="tests/Gpui.Svg.Tests/Gpui.Svg.Tests.csproj" />

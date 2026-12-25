@@ -56,6 +56,12 @@ Last updated: 2026-12-19 (Linux container session).
    `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`, `SetEdited`,
    `ShowCharacterPalette`, `SetBackgroundAppearance` (vibrancy), `RenderToImage`.
 
+6. Upstream sync (edf25d5 → 9b5c8f9), written blind: `WindowAppearance` (app and window) now reads
+   `effectiveAppearance` (light/dark/vibrant, high-contrast names keep their side, unknown names via
+   `bestMatchFromAppearancesWithNames:`); `ClipboardKind.Find` uses `NSPasteboardNameFind`. Appearance-change
+   notifications are still not wired. Still to port (no `NSTextInputClient`): 5aede63, return an autoreleased
+   `NSAttributedString` from `attributedSubstringForProposedRange:actualRange:`.
+
 ## Rust crate → C# project map
 
 | Rust crate (`.references/gpui/crates`) | C# project | Status |
@@ -1531,3 +1537,9 @@ default output stays Rust GPUI's.
 - ➖ 520ce4d page-scroll wheel setting (#822): the Win32 backend doesn't read `SPI_GETWHEELSCROLLLINES` (one notch is
   one line), so it doesn't have the bug; porting the setting needs `ScrollDelta.Pages` and its consumers in core.
 - ➖ 7e1c85d `ImmGetCompositionStringW` errors (#988): no IME in the Win32 backend.
+- 🧪 e173ff5 high-contrast appearances stay light or dark (#818): the AppKit backend always reported `Light`; it now
+  reads the app's and window's `effectiveAppearance` through `MacAppearance` (the minimal feature), mapping the
+  high-contrast names to their side and asking AppKit for unknown ones. The name mapping is unit-tested here (new
+  `tests/Gpui.Platform.MacOS.Tests`); the AppKit calls are unrun.
+- ➖ 5aede63 leak in `attributedSubstringForProposedRange` (#959): the AppKit backend has no `NSTextInputClient`;
+  recorded under macOS.

@@ -34,7 +34,7 @@ public sealed unsafe class MacPlatform : IPlatform
 
     public IPlatformDisplay? PrimaryDisplay => Displays[0];
 
-    public WindowAppearance WindowAppearance => WindowAppearance.Light;
+    public WindowAppearance WindowAppearance => _app == 0 ? WindowAppearance.Light : MacAppearance.FromNative(ObjC.Send(_app, "effectiveAppearance"));
 
     private void PostWakeEvent()
     {
