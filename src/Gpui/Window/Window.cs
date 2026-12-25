@@ -898,12 +898,8 @@ public sealed partial class Window : IDisposable
                 ContentMask = mask,
                 Color = shadow.Color.Opacity(opacity),
                 ShapeBounds = shape,
-                ShapeCornerRadii = shadow.Corners switch
-                {
-                    BoxShadowCorners.BoxRadii => cornerRadii.Scale(s),
-                    // Port-only: CSS grows each radius with the spread.
-                    BoxShadowCorners.Spread => SpreadCornerRadii(cornerRadii, shadow.SpreadRadius).Scale(s),
-                },
+                // CSS grows (or shrinks) each radius with the spread (upstream #928).
+                ShapeCornerRadii = SpreadCornerRadii(cornerRadii, shadow.SpreadRadius).Scale(s),
                 Inset = false,
                 // Port-only: cut the casting box out of the shadow (CSS).
                 ExcludesBox = shadow.Clip == BoxShadowClip.OutsideBorderBox,
@@ -930,10 +926,9 @@ public sealed partial class Window : IDisposable
                 continue;
             }
             Bounds<Pixels> hole = bounds.Offset(shadow.Offset).Dilate(-shadow.SpreadRadius);
-            Pixels spread = shadow.SpreadRadius;
-            var holeRadii = new Corners<Pixels>(
-                Pixels.Max(cornerRadii.TopLeft - spread, 0), Pixels.Max(cornerRadii.TopRight - spread, 0),
-                Pixels.Max(cornerRadii.BottomRight - spread, 0), Pixels.Max(cornerRadii.BottomLeft - spread, 0));
+            // The hole's edges are the spread inside the element's (upstream #928: a negative spread grows its radii as
+            // CSS does, keeping square corners square).
+            Corners<Pixels> holeRadii = SpreadCornerRadii(cornerRadii, -shadow.SpreadRadius);
             InsertShadow(new Shadow
             {
                 BlurRadius = shadow.BlurRadius.Scale(s),

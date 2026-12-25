@@ -68,8 +68,8 @@ sealed class Hello : IRender<Hello>
   (`--style macos|windows`). See [samples/README.md](samples/README.md) for screenshots.
 - **Port-only extensions,** all opt-in, so defaults stay identical to Rust GPUI: fractional line heights and text
   widths, per-side border colours, multi-stop, radial and repeating gradients, letter-spacing, text shadows,
-  transforms (including percentage translation), `calc()` lengths, sticky positioning, CSS-style shadow clipping and
-  spread radii, aspect ratio for content-sized boxes, CSS `overflow-wrap` and soft hyphens, WOFF/WOFF2 fonts. They
+  transforms (including percentage translation), `calc()` lengths, sticky positioning, CSS-style shadow clipping,
+  aspect ratio for content-sized boxes, CSS `overflow-wrap` and soft hyphens, WOFF/WOFF2 fonts. They
   exist for [Tesserae on GPUI](https://github.com/curiosity-ai/tesserae-gpui), which draws a CSS component library
   with them. The list, with the API for each, is in [TODO.md](TODO.md#port-only-extensions-not-in-rust-gpui-opt-in-defaults-unchanged).
 

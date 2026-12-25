@@ -275,12 +275,9 @@ default output stays Rust GPUI's.
 - ✅ Visual test `port_extensions_2` (references at 1x/1.5x, software and Vulkan): CSS grid with auto-fill and spans, a
   scrolled sticky header, repeating stripes, a tiled ruling, a repeating radial target, gradient-filled text, default vs
   CSS-clipped shadows on translucent boxes, snapped vs fractional text widths. Existing references are unchanged.
-- ✅ Shadow spread grows the corner radii: Rust's `paint_drop_shadows` dilates the box by the spread but keeps the
-  box's radii, so a ring around a circle becomes a rounded square. Port-only `new BoxShadow(..., Corners:
-  BoxShadowCorners.Spread)` grows each radius as CSS Backgrounds 3 §7.1.1 (`r + s`, or `r + s × (1 + (r/s − 1)³)` when
-  `r < s`, so square corners stay square; a negative spread shrinks to no less than 0; `BoxShadow.SpreadCornerRadius`).
-  Only the shadow's `ShapeCornerRadii` change, so both renderers draw it as is; inset shadows already shrink their
-  hole's radii by the spread in Rust (`ShadowSpreadRadiiTests`).
+- ✅ Shadow spread grows the corner radii: was port-only `BoxShadowCorners.Spread`; upstream d259dfb (#928) made it Rust's
+  only behavior, so it is now the default and `BoxShadowCorners`/`BoxShadow.Corners` are `[Obsolete]` and ignored
+  (see "Upstream sync").
 - ✅ `calc()` lengths: Rust GPUI's `Length`/`DefiniteLength` have no sum of a percentage and pixels and its Taffy build
   leaves out Taffy's `calc` feature. Port-only `DefiniteLengthKind.Calc` (`Length.Calc(1f, Px(-12))`,
   `DefiniteLength.Calc(0.5f, Rems(1))` = `calc(100% - 12px)`, `calc(50% + 1rem)`) for sizes, min/max sizes, insets,
@@ -1507,3 +1504,10 @@ default output stays Rust GPUI's.
   truncating, so glyphs left of (or above) the window keep their subpixel variant (`GlyphSubpixelPositionTests`).
 - ✅ 16d3468 (#929) `Img` paints with `ObjectFit.Fit(bounds, RenderSize)` (the display size; an SVG's raster is
   larger), as its layout already did; `GetBounds(Size<DevicePixels>)` stays (`SvgImageObjectFitUsesTheDisplaySize`).
+- ✅ d259dfb (#928) shadow spread changes corner radii as CSS does, by default (Rust has no opt-out): drop shadows use
+  `BoxShadow.SpreadCornerRadius(r, spread)` (same formula as Rust's `spread_corner_radius`, which matched the port's),
+  inset holes `SpreadCornerRadius(r, -spread)` (was `max(r - spread, 0)`: a negative inset spread no longer rounds
+  square corners). The port-only opt-in `BoxShadowCorners` and `BoxShadow.Corners` are `[Obsolete]` and ignored
+  (callers such as Tesserae's `Corners: BoxShadowCorners.Spread` keep compiling with a warning; drop the argument).
+  `port_extensions_3`'s shadow row now shows CSS rings and inset shadows (references regenerated); no other
+  reference changed, `shadows` stays within its original-parity budget (`ShadowSpreadKeepsTheShapeOfCorners`).
