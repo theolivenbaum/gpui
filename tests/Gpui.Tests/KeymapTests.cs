@@ -33,6 +33,42 @@ public class KeymapTests
         Assert.True(context.TryGet("mode", out string? value) && value == "");
     }
 
+    // Port of context.rs `test_context_display`, with upstream a7f939a's (#980) cases for `>`.
+    [Fact]
+    public void PredicatesFormatAsTextThatParsesBack()
+    {
+        static P I(string s) => new P.Identifier(s);
+        (P Predicate, string Expected)[] cases =
+        [
+            (I("a"), "a"),
+            (new P.Equal("a", "b"), "a == b"),
+            (new P.NotEqual("a", "b"), "a != b"),
+            (new P.Descendant(I("a"), I("b")), "a > b"),
+            (new P.Not(I("a")), "!a"),
+            (new P.Not(new P.And(I("a"), I("b"))), "!(a && b)"),
+            (new P.Not(new P.Or(I("a"), I("b"))), "!(a || b)"),
+            (new P.And(I("a"), I("b")), "a && b"),
+            (new P.And(new P.And(I("a"), I("b")), I("c")), "a && b && c"),
+            (new P.Or(I("a"), I("b")), "a || b"),
+            (new P.Or(new P.Or(I("a"), I("b")), I("c")), "a || b || c"),
+            (new P.Or(I("a"), new P.And(I("b"), I("c"))), "a || (b && c)"),
+            (new P.And(new P.And(new P.And(I("a"), new P.Equal("b", "c")), new P.Not(new P.Descendant(I("d"), I("e")))), new P.Equal("f", "g")),
+                "a && b == c && !(d > e) && f == g"),
+            (new P.And(new P.And(I("a"), new P.Or(I("b"), I("c"))), I("d")), "a && (b || c) && d"),
+            (new P.Or(new P.Or(I("a"), new P.And(I("b"), I("c"))), I("d")), "a || (b && c) || d"),
+            (new P.And(new P.Descendant(I("a"), I("b")), I("c")), "(a > b) && c"),
+            (new P.Or(I("a"), new P.Descendant(I("b"), I("c"))), "a || (b > c)"),
+            (new P.Descendant(new P.Descendant(I("a"), I("b")), I("c")), "a > b > c"),
+            (new P.Descendant(I("a"), new P.Descendant(I("b"), I("c"))), "a > (b > c)"),
+        ];
+        foreach ((P predicate, string expected) in cases)
+        {
+            string actual = predicate.ToString();
+            Assert.Equal(expected, actual);
+            Assert.Equal(predicate, P.Parse(actual));
+        }
+    }
+
     [Fact]
     public void ParsesPredicates()
     {

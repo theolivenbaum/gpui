@@ -204,6 +204,95 @@ public abstract record KeyBindingContextPredicate
         throw new FormatException($"Unexpected '{next}' in key context predicate.");
     }
 
+    /// <summary>
+    /// The predicate in keymap syntax, parenthesized so that it parses back to the same predicate (Rust's
+    /// <c>Display</c>).
+    /// </summary>
+    public sealed override string ToString()
+    {
+        var builder = new System.Text.StringBuilder();
+        Format(builder);
+        return builder.ToString();
+    }
+
+    private void Format(System.Text.StringBuilder f)
+    {
+        switch (this)
+        {
+            case Identifier id:
+                f.Append(id.Name);
+                break;
+            case Equal eq:
+                f.Append(eq.Key).Append(" == ").Append(eq.Value);
+                break;
+            case NotEqual ne:
+                f.Append(ne.Key).Append(" != ").Append(ne.Value);
+                break;
+            case Descendant d:
+                // `>` groups to the left, so only a nested child needs parentheses.
+                d.Parent.Format(f);
+                f.Append(" > ");
+                d.Child.FormatParenthesized(f, d.Child is Descendant);
+                break;
+            case Not not:
+                f.Append('!');
+                not.Inner.FormatParenthesized(f, not.Inner is not Identifier);
+                break;
+            case And:
+            {
+                bool first = true;
+                FormatJoined(f, " && ", isAnd: true, ref first);
+                break;
+            }
+            case Or:
+            {
+                bool first = true;
+                FormatJoined(f, " || ", isAnd: false, ref first);
+                break;
+            }
+            default:
+                throw new InvalidOperationException($"Unknown predicate {GetType().Name}.");
+        }
+    }
+
+    private void FormatParenthesized(System.Text.StringBuilder f, bool parenthesize)
+    {
+        if (parenthesize)
+        {
+            f.Append('(');
+            Format(f);
+            f.Append(')');
+        }
+        else
+        {
+            Format(f);
+        }
+    }
+
+    // Rust's `fmt_joined`: flattens a chain of the same operator; `||` inside `&&` (and the reverse) and `>` inside
+    // either get parentheses, since `>` binds looser than both.
+    private void FormatJoined(System.Text.StringBuilder f, string separator, bool isAnd, ref bool first)
+    {
+        switch (this)
+        {
+            case And both when isAnd:
+                both.Left.FormatJoined(f, separator, isAnd, ref first);
+                both.Right.FormatJoined(f, separator, isAnd, ref first);
+                return;
+            case Or either when !isAnd:
+                either.Left.FormatJoined(f, separator, isAnd, ref first);
+                either.Right.FormatJoined(f, separator, isAnd, ref first);
+                return;
+        }
+        if (!first)
+        {
+            f.Append(separator);
+        }
+        first = false;
+        bool nested = isAnd ? this is Or : (this is And);
+        FormatParenthesized(f, nested || this is Descendant);
+    }
+
     /// <summary>True if the predicate matches the context stack (root first).</summary>
     public bool Eval(IReadOnlyList<KeyContext> contexts) => EvalInner(contexts, contexts.Count, contexts, 0, contexts.Count);
 

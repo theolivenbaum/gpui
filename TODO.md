@@ -1480,3 +1480,6 @@ default output stays Rust GPUI's.
   ported; it estimates unmeasured rows from the measured ones), so there's no hint to preserve bounds against.
 - ✅ f144392 (#950) already effectively in the port: `KeyContext.Parse` throws `FormatException` on a key that
   doesn't start with an identifier character; added the upstream cases (`ParseContextRejectsUnexpectedCharacters`).
+- ✅ a7f939a (#980) `KeyBindingContextPredicate.ToString()` now formats keymap syntax like Rust's `Display` (it was
+  the record default), with parentheses around `>` inside `&&`/`||` and around a nested `>` child
+  (`PredicatesFormatAsTextThatParsesBack`, Rust's `test_context_display` cases).
