@@ -24,3 +24,77 @@ public sealed class X11KeysTests
         Assert.Equal(keyChar, keystroke.KeyChar);
     }
 }
+
+/// <summary>How an XIM preedit reaches the input handler (<see cref="X11Window.ApplyPreedit"/>); needs no X server.</summary>
+[SupportedOSPlatform("linux")]
+public sealed class X11PreeditTests
+{
+    /// <summary>An ASCII field, so that string indices and UTF-16 units agree (Rust's test <c>Field</c>).</summary>
+    private sealed class Field : IPlatformInputHandler
+    {
+        public string Text = "";
+        public Range Selected;
+        public Range? Marked;
+        public readonly List<string> Edits = [];
+
+        private void Replace(Range? range, string text, bool mark)
+        {
+            Range target = range ?? Marked ?? Selected;
+            (int start, int length) = target.GetOffsetAndLength(Text.Length);
+            Text = Text.Remove(start, length).Insert(start, text);
+            Selected = new Range(start + text.Length, start + text.Length);
+            Marked = mark && text.Length > 0 ? new Range(start, start + text.Length) : null;
+        }
+
+        public void ReplaceTextInRange(Range? range, string text)
+        {
+            Edits.Add("replace");
+            Replace(range, text, mark: false);
+        }
+
+        public void ReplaceAndMarkTextInRange(Range? range, string text, Range? newSelectedRange)
+        {
+            Edits.Add("replace-and-mark");
+            Replace(range, text, mark: true);
+        }
+
+        public void UnmarkText() => Marked = null;
+
+        public Bounds<Pixels>? BoundsForRange(Range range) => null;
+
+        public Utf16Selection? SelectedTextRange() => new Utf16Selection(Selected, false);
+
+        public Range? MarkedTextRange() => Marked;
+
+        public string? TextForRange(Range range) => Text[range];
+
+        public int? CharacterIndexForPoint(Point<Pixels> point) => null;
+    }
+
+    // Port of Rust's empty XIM preedit tests (e73b3fa): a late empty preedit keeps the selection a click made.
+    [Fact]
+    public void LateEmptyPreeditKeepsTheSelection()
+    {
+        var field = new Field { Text = "XYABCDE", Selected = new Range(2, 7) };
+        X11Window.ApplyPreedit(field, "", 0);
+        Assert.Equal("XYABCDE", field.Text);
+        Assert.Equal(new Range(2, 7), field.Selected);
+        Assert.Empty(field.Edits);
+    }
+
+    [Fact]
+    public void EmptyPreeditEmptiesTheCompositionWithoutAnEdit()
+    {
+        var field = new Field { Text = "ABCDE", Selected = new Range(0, 0) };
+        X11Window.ApplyPreedit(field, "akasaka", 7);
+        Assert.Equal("akasakaABCDE", field.Text);
+        Assert.Equal(new Range(0, 7), field.Marked);
+
+        // Escape cancels the composition: the marked text goes, through the same call as before (not a replace,
+        // which some fields report as an edit).
+        X11Window.ApplyPreedit(field, "", 0);
+        Assert.Equal("ABCDE", field.Text);
+        Assert.Null(field.Marked);
+        Assert.Equal(["replace-and-mark", "replace-and-mark"], field.Edits);
+    }
+}

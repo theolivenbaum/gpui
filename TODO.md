@@ -1484,3 +1484,5 @@ default output stays Rust GPUI's.
 - ✅ 66dc689 latest pointer position for Wayland file drops (#914): the drag state moved into `FileDragState` (Rust's
   `DragState`), which keeps the position from motion while the file list is still being read; `Entered` and the drop use
   it. Unit-tested (`FileDragStateTests`), and the Weston drag-and-drop test still passes.
+- ✅ e73b3fa keep the selection when an empty XIM preedit arrives late (#944): `X11Window.ApplyPreedit` empties marked
+  text only when there is some; unit-tested with a fake field (`X11PreeditTests`); the uim-xim test still passes.
