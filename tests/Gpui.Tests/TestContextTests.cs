@@ -475,6 +475,48 @@ public class TestContextTests
         Assert.Equal(1, observed);
     });
 
+    // ---- Shared visual context ownership and sibling shutdown (upstream 3a887c8, #938) --------------------------------
+
+    [Fact]
+    public void VisualContextsShareTheAppWithoutTheirParentContext() => GpuiTest.Run(cx =>
+    {
+        (Entity<EmptyView> root, VisualTestContext first, VisualTestContext second) = OpenTwoWindows(cx.NewApp());
+        WindowHandle<EmptyView> window = new(first.WindowId);
+        // Root reads work during an update of either window: the port's lookups don't take the window out of the app.
+        first.Update((_, app) => Assert.Equal(root, window.RootView(app)));
+        second.Update((_, app) => Assert.Equal(root, window.RootView(app)));
+        Assert.Same(first.App, second.App);
+    });
+
+    // The parent TestAppContext isn't kept by the caller: the visual contexts own the app.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static (Entity<EmptyView>, VisualTestContext, VisualTestContext) OpenTwoWindows(TestAppContext app)
+    {
+        (Entity<EmptyView> root, VisualTestContext first) = app.AddWindowView<EmptyView>((_, _) => new EmptyView());
+        return (root, first, app.AddEmptyWindow());
+    }
+
+    [Fact]
+    public void DroppingASiblingContextDoesNotRequestQuit() => GpuiTest.Run(cx =>
+    {
+        ApplicationHandle handle = SiblingHandle(cx, out Func<bool> quit);
+        cx.RunUntilParked();
+        Assert.False(quit());
+        handle.Update(app => app.Quit());
+        cx.RunUntilParked();
+        Assert.True(quit());
+    });
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static ApplicationHandle SiblingHandle(TestAppContext cx, out Func<bool> quit)
+    {
+        TestAppContext sibling = cx.NewApp();
+        bool quitRan = false;
+        sibling.App.OnQuit(_ => quitRan = true);
+        quit = () => quitRan;
+        return sibling.ApplicationHandle;
+    }
+
     private sealed class Counter
     {
         public int Value;

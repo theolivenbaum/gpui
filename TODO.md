@@ -1537,3 +1537,6 @@ default output stays Rust GPUI's.
 - ➖ b07581d (#936) `open_window_sync` private: the port's synchronous path (`App.OpenWindowCore`) was already
   internal; tests open windows through `App.OpenWindow`, `ApplicationHandle.OpenWindow` or the test helpers; the nested
   draw arena regression has no counterpart (the port has no frame arena).
+- ✅ 3a887c8 (#938) ownership coverage: two visual contexts share the app after their parent context is gone (root
+  reads work during either window's update, where Rust's borrow rules make the updated window's own read fail), and
+  dropping a sibling context doesn't request quit while quitting through its `ApplicationHandle` does.
