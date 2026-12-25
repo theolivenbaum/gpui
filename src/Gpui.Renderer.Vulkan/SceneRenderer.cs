@@ -407,6 +407,7 @@ internal sealed unsafe partial class SceneRenderer : IDisposable
     private readonly List<Scene> _scenes = [];
     private SceneOffsets[] _offsets = new SceneOffsets[1];
     private int _totalQuads;
+    private readonly Gpui.Util.Pooling.PooledList<int> _maskScenes = new();
 
     private void Upload(FrameResources frame, Scene root, uint viewportWidth, uint viewportHeight)
     {
@@ -415,6 +416,16 @@ internal sealed unsafe partial class SceneRenderer : IDisposable
         foreach (EffectLayer layer in root.EffectLayers)
         {
             _scenes.Add(layer.Content);
+        }
+        // Port-only masks follow the contents (scene _maskScenes[i] for layer i, -1 without one).
+        _maskScenes.Clear();
+        foreach (EffectLayer layer in root.EffectLayers)
+        {
+            _maskScenes.Add(layer.HasMask ? _scenes.Count : -1);
+            if (layer.HasMask)
+            {
+                _scenes.Add(layer.Mask!);
+            }
         }
         if (_offsets.Length < _scenes.Count)
         {

@@ -333,11 +333,18 @@ default output stays Rust GPUI's.
   soft hyphens invisible vs shown at breaks, UAX #14 breaks after hyphens (default), shadow rings with box vs grown
   radii, icon-only aspect-ratio buttons (Taffy vs `AnySize`), a `calc(100% - 40px)` bar with a calc-placed marker, and
   percentage translations. Existing references are unchanged (also `text_scripts` with the CJK font).
-- ⬜ Mask images (CSS `mask-image`, e.g. a gradient fading a scroll area's edge): not done. The scene has no
-  offscreen layers to composite a subtree through a mask, so it would have to be a per-primitive alpha factor carried
-  with the content mask (e.g. feathered content-mask edges: `ContentMask` + 4 fade widths, one more vec4 in every GPU
-  primitive struct and a per-pixel factor in every software draw path, including the glyph fast paths). Consumers can
-  fade over a solid backdrop with a gradient overlay meanwhile.
+- ✅ Mask images: `Style.MaskLayers` (`.MaskLayers(params BackgroundLayer[])`, `.MaskImage(Background)` for a gradient,
+  `.MaskImage(ImageSource)`; `BackgroundLayer.MaskFromFill/MaskFromImage` carry CSS's mask defaults, origin and clip at the
+  border box) = CSS `mask-image` with `mask-size`/`-position`/`-repeat`/`-origin`/`-clip` (the `mask` shorthand's parts), alpha
+  mode, layers composited source-over. Built on the effect layers: `Div` opens a layer (also without a filter), paints the mask
+  layers between `Window.BeginEffectMask()`/`EndEffectMask()` (`Scene.BeginEffectMask`/`EndEffectMask`, logged and replayed
+  like the rest) into `EffectLayer.Mask` at full opacity (the element's opacity still fades its content), and renderers multiply
+  the filtered content by the mask's alpha (`Filters.MaskRow` / `filter_mask.frag`, rounded integer math; Vulkan draws the mask
+  into the content image after filtering). Outside what the mask draws the element is hidden, as CSS; a mask image that hasn't
+  loaded hides it too. Chromium parity (`Chromium/masks.html`: linear and radial gradient fades, repeated and single SVG star
+  masks with mask-size/position, a masked blurred element, a masked rounded box with a child): 0.008% of pixels beyond ±24,
+  mean 0.41 levels (`FilterTests.Masks*`, `DivMasks*`, Vulkan `MaskedEffectLayers`). Not supported: `mask-mode: luminance`,
+  `mask-composite` other than add, `mask-border`.
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 - ✅ Background images: `Style.BackgroundLayers` (`.BackgroundLayers(params BackgroundLayer[])`, top layer first as CSS lists
   them; `.BackgroundImage(ImageSource)` for one) painted between the background color and inset shadows. `BackgroundLayer`

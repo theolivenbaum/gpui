@@ -162,4 +162,38 @@ public sealed class FilterTests
         Assert.InRange(Red(fb.GetPixel(18, 30)), 100, 250);
         Assert.InRange(Green(fb.GetPixel(20, 30)), 50, 200);
     }
+
+    [Fact]
+    public void MasksMultiplyTheLayerByTheirAlpha()
+    {
+        var scene = new Scene();
+        scene.PushEffect(new EffectParams(null, 1, All));
+        scene.Insert(new Quad { Bounds = Rect(0, 0, 100, 20), ContentMask = All, Background = Rgb(0xff0000) });
+        scene.BeginEffectMask();
+        // Opaque on the left half, half transparent beyond; nothing outside 0..80.
+        scene.Insert(new Quad { Bounds = Rect(0, 0, 40, 20), ContentMask = All, Background = Rgb(0x000000) });
+        scene.Insert(new Quad { Bounds = Rect(40, 0, 40, 20), ContentMask = All, Background = Rgba(0x00000080) });
+        scene.EndEffectMask();
+        scene.PopEffect();
+        Assert.True(scene.EffectLayers[0].HasMask);
+        Framebuffer fb = Draw(scene);
+        Assert.Equal(0xFFFF0000u, fb.GetPixel(20, 10));
+        Assert.InRange(Green(fb.GetPixel(60, 10)), 125, 129); // half red over white
+        Assert.Equal(0xFFFFFFFFu, fb.GetPixel(90, 10));
+        Assert.Throws<InvalidOperationException>(() => new Scene().BeginEffectMask());
+    }
+
+    [Fact]
+    public void DivMasksAreOptInAndIgnoreTheElementsOpacity()
+    {
+        var cx = new TestAppContext(0);
+        Background fade = Background.LinearGradient(90, [new LinearColorStop(Rgba(0x000000ff), 0), new LinearColorStop(Rgba(0x00000000), 1)]);
+        var window = cx.OpenWindow((_, app) => app.New(() => new RenderFn(() => Div().Size(Px(100)).Opacity(0.5f).Bg(Rgb(0xff0000)).MaskImage(fade))));
+        EffectLayer layer = Assert.Single(window.Scene.EffectLayers);
+        Assert.True(layer.HasMask);
+        Assert.Null(layer.Filter);
+        // The mask quad is painted at full opacity (the opacity fades the content only).
+        Assert.Equal(1f, layer.Mask!.Quads[0].Background.GradientOpacity);
+        Assert.Equal(0.5f, layer.Content.Quads[0].Background.SolidColor.A, 3);
+    }
 }

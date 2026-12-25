@@ -198,6 +198,19 @@ internal sealed unsafe partial class SceneRenderer
             // Filter a copy (the content image may be drawn into again by an outer layer).
             FilterPass(frame, fx.Pipelines.Copy, 0, slot, slot.X, slot.Y, fx.ContentSet, default, default, default);
             int result = RunFilters(frame, slot, root.EffectLayers[i].Filter, root.EffectLayers[i].Scale, mirror: false);
+            if (_maskScenes[i] >= 0)
+            {
+                // Port-only CSS mask-image: draw the mask into the (now free) content image and multiply by its alpha.
+                BeginContentPass(cmd, rect);
+                api.CmdClearAttachments(cmd, 1, &clearAttachment, 1, &clearRect);
+                BeginScenePass(cmd, frame, width, height, rect);
+                RecordBatches(frame, _maskScenes[i], new PassTarget(PassTargetKind.Content, fx.ContentFramebuffer, fx.Content.Image, width, height));
+                api.CmdEndRenderPass(cmd);
+                FullBarrier(cmd);
+                int masked = (result + 1) % 3;
+                FilterPass(frame, fx.Pipelines.Mask, masked, slot, slot.X, slot.Y, fx.ScratchSets[result], fx.ContentSet, default, default);
+                result = masked;
+            }
             StoreResult(frame, slot, result);
         }
     }
@@ -237,6 +250,10 @@ internal sealed unsafe partial class SceneRenderer
     /// </summary>
     private bool RecordBackdrop(FrameResources frame, int sceneIndex, int index, PassTarget target)
     {
+        if (sceneIndex >= _backdropStarts.Count)
+        {
+            return false;
+        }
         EffectSlot slot = _backdropSlots[_backdropStarts[sceneIndex] + index];
         if (slot.IsEmpty || _effects is not { } fx || target.Image.IsNull)
         {
@@ -422,7 +439,7 @@ internal sealed unsafe partial class SceneRenderer
     }
 
     /// <summary>The filter passes' pipelines and their layout.</summary>
-    private sealed record FilterPipelines(VkPipelineLayout Layout, VkPipeline Blur, VkPipeline Matrix, VkPipeline Shadow, VkPipeline Over, VkPipeline Copy);
+    private sealed record FilterPipelines(VkPipelineLayout Layout, VkPipeline Blur, VkPipeline Matrix, VkPipeline Shadow, VkPipeline Over, VkPipeline Copy, VkPipeline Mask);
 
     /// <summary>
     /// Port-only offscreen images and passes for effects, created on the first frame that needs them: the content image
@@ -467,7 +484,7 @@ internal sealed unsafe partial class SceneRenderer
             VkRenderPass filterPass = FilterPass;
             VkPipeline Create(ReadOnlySpan<byte> fragment) => scene.Create(Spirv.FilterVert, fragment, PipelineBlend.Opaque, DepthTest.Off, filterLayout, filterPass);
             Pipelines = new FilterPipelines(filterLayout, Create(Spirv.FilterBlurFrag), Create(Spirv.FilterMatrixFrag), Create(Spirv.FilterShadowFrag),
-                Create(Spirv.FilterOverFrag), Create(Spirv.FilterCopyFrag));
+                Create(Spirv.FilterOverFrag), Create(Spirv.FilterCopyFrag), Create(Spirv.FilterMaskFrag));
 
             var size = new VkDescriptorPoolSize { Type = VkDescriptorType.CombinedImageSampler, DescriptorCount = 5 };
             var poolInfo = new VkDescriptorPoolCreateInfo { SType = VkStructureType.DescriptorPoolCreateInfo, MaxSets = 5, PoolSizeCount = 1, PPoolSizes = &size };
@@ -740,7 +757,7 @@ internal sealed unsafe partial class SceneRenderer
             DestroyResults();
             VkDeviceApi api = _device.Api;
             // SAFETY: owners wait for the device to go idle first.
-            foreach (VkPipeline pipeline in (ReadOnlySpan<VkPipeline>)[Pipelines.Blur, Pipelines.Matrix, Pipelines.Shadow, Pipelines.Over, Pipelines.Copy])
+            foreach (VkPipeline pipeline in (ReadOnlySpan<VkPipeline>)[Pipelines.Blur, Pipelines.Matrix, Pipelines.Shadow, Pipelines.Over, Pipelines.Copy, Pipelines.Mask])
             {
                 api.DestroyPipeline(_device.Device, pipeline, null);
             }

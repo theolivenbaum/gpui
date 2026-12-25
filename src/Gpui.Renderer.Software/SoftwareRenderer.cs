@@ -187,6 +187,15 @@ public sealed class SoftwareRenderer
             {
                 Filters.Apply(pixels, w, h, filter, layer.Scale, FilterEdge.Transparent);
             }
+            if (layer.HasMask)
+            {
+                // Port-only CSS mask-image: the mask's alpha multiplies the filtered content.
+                _layerRenderer.DrawRows(layer.Mask!, _layerTarget, y0, y1);
+                for (int y = 0; y < h; y++)
+                {
+                    Filters.MaskRow(pixels.AsSpan(y * w, w), _layerTarget.Row(y0 + y).Slice(x0, w));
+                }
+            }
             _effectResults[i] = (pixels, x0, y0, w, h);
         }
     }

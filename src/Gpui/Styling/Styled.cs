@@ -224,6 +224,16 @@ public static partial class StyledExtensions
     public static T Filter<T>(this T s, params ReadOnlySpan<FilterFunction> functions) where T : IStyled { s.Style.Filter = ElementFilter.Of(functions); return s; }
     /// <summary>Port-only: CSS <c>backdrop-filter</c> (what's drawn behind the border box is filtered, inside its rounded corners).</summary>
     public static T BackdropFilter<T>(this T s, ElementFilter filter) where T : IStyled { s.Style.BackdropFilter = filter; return s; }
+    /// <summary>
+    /// Port-only: CSS <c>mask-image</c> (and <c>mask-size</c>/<c>-position</c>/<c>-repeat</c>/<c>-origin</c>/<c>-clip</c>, as
+    /// <see cref="BackgroundLayer"/>s, top first): the element and its subtree are drawn offscreen and multiplied by the
+    /// layers' alpha. CSS's defaults differ from backgrounds': origin and clip are the border box.
+    /// </summary>
+    public static T MaskLayers<T>(this T s, params BackgroundLayer[] layers) where T : IStyled { s.Style.MaskLayers = layers; return s; }
+    /// <summary>Port-only: CSS <c>mask-image</c> with a gradient (or any fill) over the border box.</summary>
+    public static T MaskImage<T>(this T s, Background fill) where T : IStyled { s.Style.MaskLayers = [BackgroundLayer.MaskFromFill(fill)]; return s; }
+    /// <summary>Port-only: CSS <c>mask-image: url()</c> with CSS's mask defaults (repeated from the border box's corner).</summary>
+    public static T MaskImage<T>(this T s, ImageSource image) where T : IStyled { s.Style.MaskLayers = [BackgroundLayer.MaskFromImage(image)]; return s; }
     public static T Cursor<T>(this T s, CursorStyle cursor) where T : IStyled { s.Style.MouseCursor = cursor; return s; }
     public static T CursorDefault<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.Arrow);
     public static T CursorPointer<T>(this T s) where T : IStyled => s.Cursor(CursorStyle.PointingHand);

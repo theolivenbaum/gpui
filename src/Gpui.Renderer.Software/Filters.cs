@@ -230,6 +230,23 @@ internal static class Filters
         }
     }
 
+    /// <summary>Multiplies premultiplied pixels by a mask's alpha, rounding to nearest (filter_mask.frag computes the same).</summary>
+    public static void MaskRow(Span<uint> pixels, ReadOnlySpan<uint> mask)
+    {
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            uint m = mask[i] >> 24;
+            if (m == 255)
+            {
+                continue;
+            }
+            uint p = pixels[i];
+            uint a = (((p >> 24) * m) + 127) / 255, r = ((((p >> 16) & 0xFF) * m) + 127) / 255;
+            uint g = ((((p >> 8) & 0xFF) * m) + 127) / 255, b = (((p & 0xFF) * m) + 127) / 255;
+            pixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+
     /// <summary>The shadow color at coverage <paramref name="alpha"/>, premultiplied (shadow_prep.frag computes the same).</summary>
     public static uint ShadowPixel(uint alpha, Rgba color)
     {

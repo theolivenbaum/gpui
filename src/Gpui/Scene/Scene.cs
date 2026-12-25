@@ -80,7 +80,18 @@ public sealed class Scene
     public IReadOnlyList<EffectLayer> EffectLayers => _effectLayers;
 
     /// <summary>Where primitives go: the innermost open effect layer's content, or this scene.</summary>
-    private Scene Target => _effectStack.Count == 0 ? this : _effectLayers[_effectStack[_effectStack.Count - 1]].Content;
+    private Scene Target
+    {
+        get
+        {
+            if (_effectStack.Count == 0)
+            {
+                return this;
+            }
+            EffectLayer layer = _effectLayers[_effectStack[_effectStack.Count - 1]];
+            return layer.MaskOpen ? layer.Mask! : layer.Content;
+        }
+    }
 
     private enum PaintOperationKind : byte
     {
@@ -96,6 +107,8 @@ public sealed class Scene
         Backdrop,
         PushEffect,
         PopEffect,
+        BeginMask,
+        EndMask,
     }
 
     /// <summary>A layer being recorded. Its primitives are runs of <see cref="_layerPrimitives"/>.</summary>
@@ -161,6 +174,9 @@ public sealed class Scene
         foreach (EffectLayer layer in _effectLayers)
         {
             layer.Content.Clear();
+            layer.Mask?.Clear();
+            layer.HasMask = false;
+            layer.MaskOpen = false;
             _effectLayerPool.Push(layer);
         }
         _effectLayers.Clear();
@@ -544,8 +560,43 @@ public sealed class Scene
         layer.Scale = effect.Scale;
         layer.ContentMask = effect.ContentMask;
         layer.Bounds = default;
+        layer.HasMask = false;
+        layer.MaskOpen = false;
         _effectStack.Add(_effectLayers.Count);
         _effectLayers.Add(layer);
+    }
+
+    /// <summary>
+    /// Port-only CSS <c>mask-image</c>: until <see cref="EndEffectMask"/>, primitives paint the innermost effect layer's
+    /// mask (<see cref="EffectLayer.Mask"/>), whose alpha the layer's content is multiplied by.
+    /// </summary>
+    public void BeginEffectMask()
+    {
+        if (_effectStack.Count == 0)
+        {
+            throw new InvalidOperationException("BeginEffectMask outside an effect layer.");
+        }
+        EffectLayer layer = _effectLayers[_effectStack[_effectStack.Count - 1]];
+        if (layer.MaskOpen)
+        {
+            throw new InvalidOperationException("The effect layer's mask is already open.");
+        }
+        _operations.Add((PaintOperationKind.BeginMask, 0));
+        layer.Mask ??= new Scene(this);
+        layer.HasMask = true;
+        layer.MaskOpen = true;
+    }
+
+    /// <summary>Port-only: ends the mask <see cref="BeginEffectMask"/> opened.</summary>
+    public void EndEffectMask()
+    {
+        EffectLayer? layer = _effectStack.Count > 0 ? _effectLayers[_effectStack[_effectStack.Count - 1]] : null;
+        if (layer is not { MaskOpen: true } || layer.Mask!._layerStack.Count != 0)
+        {
+            throw new InvalidOperationException("EndEffectMask without BeginEffectMask.");
+        }
+        _operations.Add((PaintOperationKind.EndMask, 0));
+        layer.MaskOpen = false;
     }
 
     /// <summary>Port-only: closes the innermost effect layer and composites it into the scene it was opened in.</summary>
@@ -557,7 +608,7 @@ public sealed class Scene
         }
         int index = _effectStack[_effectStack.Count - 1];
         EffectLayer layer = _effectLayers[index];
-        if (layer.Content._layerStack.Count != 0)
+        if (layer.Content._layerStack.Count != 0 || layer.MaskOpen)
         {
             throw new InvalidOperationException("Unbalanced scene layers inside an effect layer.");
         }
@@ -633,6 +684,8 @@ public sealed class Scene
                 case PaintOperationKind.Backdrop: Insert(previous._opBackdrops[index]); break;
                 case PaintOperationKind.PushEffect: PushEffect(previous._opEffects[index]); break;
                 case PaintOperationKind.PopEffect: PopEffect(); break;
+                case PaintOperationKind.BeginMask: BeginEffectMask(); break;
+                case PaintOperationKind.EndMask: EndEffectMask(); break;
             }
         }
     }
@@ -670,6 +723,10 @@ public sealed class Scene
         foreach (EffectLayer layer in _effectLayers)
         {
             layer.Content.Finish();
+            if (layer.HasMask)
+            {
+                layer.Mask!.Finish();
+            }
         }
         KeepFirstPaintedNativeViews();
         Sort(Shadows, static (in Shadow s) => (ulong)s.Order.Value << 32);

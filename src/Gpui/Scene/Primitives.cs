@@ -447,4 +447,15 @@ public sealed class EffectLayer
 
     /// <summary>The clip the layer was opened under, which its output is drawn within.</summary>
     public ContentMask<ScaledPixels> ContentMask { get; internal set; }
+
+    /// <summary>
+    /// Port-only CSS <c>mask-image</c>: when <see cref="HasMask"/>, the filtered content is multiplied by the alpha of this
+    /// scene (drawn over the layer's bounds, not filtered); outside what it draws the layer is hidden.
+    /// </summary>
+    public Scene? Mask { get; internal set; }
+
+    /// <summary>Whether <see cref="Mask"/> was painted for this frame's layer.</summary>
+    public bool HasMask { get; internal set; }
+
+    internal bool MaskOpen { get; set; }
 }

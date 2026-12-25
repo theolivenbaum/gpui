@@ -838,7 +838,11 @@ public partial class Div : Element, IStyled
                 window.PaintBackdropFilter(bounds, Radii(bounds, window), backdrop);
             }
             // Port-only CSS filter: the element (shadows, background, children, border) drawn offscreen and filtered.
-            pushedEffect = _style.Filter is { } filter && window.PushEffect(filter);
+            if (_style.Filter is not null || _style.MaskLayers is { Length: > 0 })
+            {
+                window.PushEffectLayer(_style.Filter);
+                pushedEffect = true;
+            }
             PaintBackground(bounds, window, out Corners<Pixels> radii);
             ContentMask<Pixels>? mask = _style.OverflowMask(bounds, window.RemSize);
             bool pushedMask = window.PushContentMask(mask);
@@ -876,6 +880,13 @@ public partial class Div : Element, IStyled
                 }
             }
             PaintBorder(bounds, radii, window);
+            if (_style.MaskLayers is { Length: > 0 } maskLayers)
+            {
+                // Port-only CSS mask-image: the layers' alpha masks everything the element painted.
+                window.BeginEffectMask();
+                window.PaintBackgroundLayers(maskLayers, bounds, BorderWidthsInPixels(window.RemSize), window.LayoutPadding(LayoutId), radii, cx);
+                window.EndEffectMask();
+            }
         }
         finally
         {

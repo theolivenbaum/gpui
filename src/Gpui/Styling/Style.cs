@@ -55,6 +55,8 @@ public struct Style
     public ElementFilter? Filter;
     /// <summary>Port-only: CSS <c>backdrop-filter</c>: what's drawn behind the border box is filtered first.</summary>
     public ElementFilter? BackdropFilter;
+    /// <summary>Port-only: CSS <c>mask-image</c> layers (top first), whose alpha the element and its subtree are drawn through.</summary>
+    public BackgroundLayer[]? MaskLayers;
     /// <summary>The grid columns of this element, roughly Tailwind's <c>grid-cols-&lt;n&gt;</c>.</summary>
     public GridTemplate? GridCols;
     /// <summary>The grid rows of this element, roughly Tailwind's <c>grid-rows-&lt;n&gt;</c>.</summary>
@@ -214,6 +216,7 @@ public struct Style
         BorderImage = refinement.BorderImage ?? BorderImage;
         Filter = refinement.Filter ?? Filter;
         BackdropFilter = refinement.BackdropFilter ?? BackdropFilter;
+        MaskLayers = refinement.MaskLayers ?? MaskLayers;
         GridCols = refinement.GridCols ?? GridCols;
         GridRows = refinement.GridRows ?? GridRows;
         GridLocation = refinement.GridLocation ?? GridLocation;
@@ -304,6 +307,8 @@ public sealed class StyleRefinement : IStyled
     public ElementFilter? Filter;
     /// <summary>Port-only: see <see cref="Style.BackdropFilter"/>.</summary>
     public ElementFilter? BackdropFilter;
+    /// <summary>Port-only: CSS <c>mask-image</c> layers (top first), whose alpha the element and its subtree are drawn through.</summary>
+    public BackgroundLayer[]? MaskLayers;
     public GridTemplate? GridCols;
     public GridTemplate? GridRows;
     public GridLocation? GridLocation;
@@ -386,6 +391,7 @@ public sealed class StyleRefinement : IStyled
         BorderImage = null;
         Filter = null;
         BackdropFilter = null;
+        MaskLayers = null;
         GridCols = null;
         GridRows = null;
         GridLocation = null;
@@ -466,6 +472,7 @@ public sealed class StyleRefinement : IStyled
         BorderImage = other.BorderImage ?? BorderImage;
         Filter = other.Filter ?? Filter;
         BackdropFilter = other.BackdropFilter ?? BackdropFilter;
+        MaskLayers = other.MaskLayers ?? MaskLayers;
         GridCols = other.GridCols ?? GridCols;
         GridRows = other.GridRows ?? GridRows;
         GridLocation = other.GridLocation ?? GridLocation;

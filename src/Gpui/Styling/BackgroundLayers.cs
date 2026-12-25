@@ -200,6 +200,12 @@ public sealed record BackgroundLayer
     /// <summary>A fill layer (a gradient or a color) painted over the clip box.</summary>
     public static BackgroundLayer FromFill(Background fill) => new() { Fill = fill };
 
+    /// <summary>A mask layer of an image (CSS <c>mask-image</c>: origin and clip are the border box).</summary>
+    public static BackgroundLayer MaskFromImage(ImageSource image) => new() { Image = image, Origin = BackgroundBox.BorderBox };
+
+    /// <summary>A mask layer of a fill, e.g. a gradient fading to transparent (CSS <c>mask-image: linear-gradient(...)</c>).</summary>
+    public static BackgroundLayer MaskFromFill(Background fill) => new() { Fill = fill, Origin = BackgroundBox.BorderBox };
+
     /// <summary>Both axes' repeat (CSS <c>background-repeat</c> with one keyword).</summary>
     public BackgroundLayer WithRepeat(BackgroundRepeatStyle repeat) => this with { RepeatX = repeat, RepeatY = repeat };
 

@@ -414,6 +414,33 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         }
     });
 
+    // Port-only: masked effect layers (CSS mask-image): gradient and tiled-image masks, with and without a filter.
+    [Fact]
+    public void MaskedEffectLayers() => _compare.AssertMatches(nameof(MaskedEffectLayers), 260, 100, (s, atlas) =>
+    {
+        ContentMask<ScaledPixels> all = Mask(260, 100);
+        AtlasTile tile = atlas.GetOrInsertWith(AtlasKey.ForImage(1, 0), _ => Checker(16, 12))!.Value;
+        Background fade = Background.LinearGradient(90, [new LinearColorStop(Rgba(0x000000ff), 0.4f), new LinearColorStop(Rgba(0x00000000), 1)]);
+        for (int i = 0; i < 3; i++)
+        {
+            float x = 10 + (i * 84);
+            s.PushEffect(new EffectParams(i == 2 ? ElementFilter.Of(FilterFunction.Blur(Px(2)), FilterFunction.Sepia()) : null, 1, all));
+            s.Insert(new Quad { Bounds = Rect(x, 10, 70, 80), ContentMask = all, Background = RedToBlue, CornerRadii = Corners<ScaledPixels>.All(new(8)) });
+            s.BeginEffectMask();
+            if (i == 1)
+            {
+                s.Insert(new PolychromeSprite { Tile = tile, Bounds = Rect(x, 10, 70, 80), ContentMask = all, Opacity = 1,
+                    Tiling = new(x + 3, 12, 20, 15, 24, 18, SpriteTilingFlags.RepeatX | SpriteTilingFlags.RepeatY) });
+            }
+            else
+            {
+                s.Insert(new Quad { Bounds = Rect(x, 10, 70, 80), ContentMask = all, Background = fade });
+            }
+            s.EndEffectMask();
+            s.PopEffect();
+        }
+    });
+
     // Port-only: backdrop filters (blurs mirror at the box edges) in the root and inside an effect layer.
     [Fact]
     public void BackdropFilters() => _compare.AssertMatches(nameof(BackdropFilters), 260, 140, (s, _) =>

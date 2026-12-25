@@ -13,14 +13,42 @@ public sealed partial class Window
     /// </summary>
     public bool PushEffect(ElementFilter? filter)
     {
-        AssertPhase(DrawPhase.Paint, nameof(PushEffect));
         if (filter is null)
         {
             return false;
         }
+        PushEffectLayer(filter);
+        return true;
+    }
+
+    /// <summary>
+    /// Port-only: opens an offscreen layer as <see cref="PushEffect"/> does, also without a filter (for a mask painted with
+    /// <see cref="BeginEffectMask"/>). Close it with <see cref="PopEffect"/>. Paint phase only.
+    /// </summary>
+    public void PushEffectLayer(ElementFilter? filter)
+    {
+        AssertPhase(DrawPhase.Paint, nameof(PushEffectLayer));
         Scene.PushEffect(new EffectParams(filter, ScaleFactor * GlyphTransformScale, ScaledContentMask()));
         _effectDepth++;
-        return true;
+    }
+
+    /// <summary>
+    /// Port-only CSS <c>mask-image</c>: what's painted until <see cref="EndEffectMask"/> becomes the innermost effect
+    /// layer's mask (its alpha multiplies the layer's content; outside it the layer is hidden). Painted at full opacity.
+    /// </summary>
+    public void BeginEffectMask()
+    {
+        AssertPhase(DrawPhase.Paint, nameof(BeginEffectMask));
+        Scene.BeginEffectMask();
+        // The element's opacity applies to its content, not to its mask.
+        _opacityStack.Add(1f);
+    }
+
+    /// <summary>Port-only: ends the mask <see cref="BeginEffectMask"/> opened.</summary>
+    public void EndEffectMask()
+    {
+        Scene.EndEffectMask();
+        _opacityStack.RemoveAt(_opacityStack.Count - 1);
     }
 
     /// <summary>Port-only: closes the layer <see cref="PushEffect"/> opened.</summary>

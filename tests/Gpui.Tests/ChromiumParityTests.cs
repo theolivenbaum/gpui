@@ -166,6 +166,33 @@ public sealed class ChromiumParityTests(ITestOutputHelper output)
             .WithTile(new GradientTile(Px(20), Px(20)))),
         Box(290, 105, 130, 85).Bg(Background.RepeatingConicGradient(10, [Stop(0xee3333, 0), Stop(0xffcc33, 15 / 360f), Stop(0xee3333, 30 / 360f)], 0.6f, 0.4f)));
 
+    internal const string Star = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><path d='M10 1 L12.6 7.2 L19.5 7.6 L14.2 12 L15.9 18.7 L10 15 L4.1 18.7 L5.8 12 L0.5 7.6 L7.4 7.2 Z' fill='#000'/></svg>";
+
+    private static IIntoElement Masks()
+    {
+        Background stripes = Background.RepeatingLinearGradient(90,
+            [Stop(0xee3333, 0), Stop(0xee3333, 10), Stop(0x3366cc, 10), Stop(0x3366cc, 20)], GradientStopUnits.Pixels);
+        LinearColorStop Alpha(float a, float p) => new(Rgba(0x00000000u | (uint)MathF.Round(a * 255)), p);
+        float r = MathF.Sqrt((60 * 60) + (40 * 40));
+        RenderImage star = Svg(Star);
+        return Div().Size(Px(430)).Bg(Rgb(0xffffff)).Children(
+            Box(10, 10, 120, 80).Bg(stripes).MaskImage(Background.LinearGradient(90, [Alpha(1, 0.6f), Alpha(0, 1)])),
+            Box(150, 10, 120, 80).Bg(stripes).MaskImage(Background.RadialGradient(RadialGradientShape.Circle, RadialGradientExtent.FarthestCorner,
+                [Alpha(1, 20 / r), Alpha(0.3f, 35 / r), Alpha(0, 45 / r)])),
+            Box(290, 10, 130, 80).Bg(stripes).MaskLayers(BackgroundLayer.MaskFromImage(star) with { Size = BackgroundSize.Of(Px(26), Px(26)), PositionX = Px(5), PositionY = Px(3) }),
+            Box(10, 110, 120, 80).Bg(stripes).Filter(ElementFilter.Of(FilterFunction.Blur(Px(2)))).MaskImage(Background.LinearGradient(180, [Alpha(0, 0), Alpha(1, 0.5f)])),
+            Box(150, 110, 120, 80).Rounded(Px(16)).Bg(Rgb(0x22aa88)).MaskImage(Background.LinearGradient(45, [Alpha(1, 0.4f), Alpha(0.25f, 1)]))
+                .Child(Box(20, 20, 60, 40).Bg(Rgb(0xffcc33))),
+            Box(290, 110, 130, 80).Bg(stripes).MaskLayers(BackgroundLayer.MaskFromImage(star) with
+            {
+                Size = BackgroundSize.Of(Px(40), Px(40)),
+                RepeatX = BackgroundRepeatStyle.NoRepeat,
+                RepeatY = BackgroundRepeatStyle.NoRepeat,
+                PositionX = DefiniteLength.Fraction(0.5f),
+                PositionY = DefiniteLength.Fraction(0.5f),
+            }));
+    }
+
     public static TheoryData<string> Cases => [.. s_cases.Keys];
 
     private static readonly Dictionary<string, (Func<IIntoElement> Build, int Tolerance, double MaxShare)> s_cases = new()
@@ -175,6 +202,7 @@ public sealed class ChromiumParityTests(ITestOutputHelper output)
         ["border-image"] = (BorderImages, 24, 0.045),
         ["filters"] = (Filters, 24, 0.01),
         ["conic-gradients"] = (ConicGradients, 24, 0.01),
+        ["masks"] = (Masks, 24, 0.01),
         ["backdrop-filters"] = (BackdropFilters, 24, 0.01),
     };
 
