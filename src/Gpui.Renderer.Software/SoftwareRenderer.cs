@@ -737,6 +737,11 @@ public sealed class SoftwareRenderer
         }
         byte[] lut = CoverageCorrection(color);
         int width = x1 - x0;
+        if (sprite.Fill is { } fill)
+        {
+            DrawFilledMonochrome(fill, lut, alpha, texture.Size, tx + (x0 - ox), ty + (y0 - oy), target, x0, y0, x1, y1);
+            return;
+        }
         byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(width);
         Span<byte> corrected = rented.AsSpan(0, width);
         for (int y = y0; y < y1; y++)
@@ -749,6 +754,41 @@ public sealed class SoftwareRenderer
             Blend.OverRowWithCoverage(target.Row(y).Slice(x0, width), corrected, color);
         }
         System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+    }
+
+    /// <summary>
+    /// Port-only: a glyph mask filled with a background spanning its text element (<see cref="SpriteFill"/>), sampled
+    /// per pixel as the quad shader does; texel (<paramref name="u0"/>, <paramref name="v0"/>) maps to pixel (x0, y0).
+    /// </summary>
+    private static void DrawFilledMonochrome(SpriteFill fill, byte[] lut, byte[] alpha, int stride, int u0, int v0, Framebuffer target, int x0, int y0, int x1, int y1)
+    {
+        Bounds<ScaledPixels> area = fill.Bounds;
+        Shaders.PreparedBackground prepared = Shaders.Prepare(fill.Background, area);
+        try
+        {
+            for (int y = y0; y < y1; y++)
+            {
+                Span<uint> row = target.Row(y);
+                int texel = ((v0 + y - y0) * stride) + u0;
+                for (int x = x0; x < x1; x++)
+                {
+                    byte coverage = lut[alpha[texel + x - x0]];
+                    if (coverage == 0)
+                    {
+                        continue;
+                    }
+                    ColorF color = Shaders.BackgroundColor(prepared, fill.Background, area, new System.Numerics.Vector2(x + 0.5f, y + 0.5f));
+                    if (color.A > 0f)
+                    {
+                        row[x] = Blend.Over(color.ToPremultiplied(coverage / 255f), row[x]);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            Shaders.Release(prepared);
+        }
     }
 
     [ThreadStatic] private static byte[]? t_correction;

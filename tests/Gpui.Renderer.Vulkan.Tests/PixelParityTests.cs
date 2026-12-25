@@ -357,6 +357,25 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(60, 30, 24, 24), ContentMask = Mask(12, 30, 66, 30), Color = Rgb(0x0000ff), Transformation = TransformationMatrix.Unit });
     }, tolerance: 1, maxDifferingFraction: 0);
 
+    // Port-only: monochrome sprites filled with a background spanning their text element (background-clip: text).
+    [Fact]
+    public void FilledMonochromeSprites() => _compare.AssertMatches(nameof(FilledMonochromeSprites), 120, 64, (s, atlas) =>
+    {
+        AtlasTile ring = atlas.GetOrInsertWith(AtlasKey.ForSvg(1, new(new(24), new(24))), _ => RingCoverage(24))!.Value;
+        ContentMask<ScaledPixels> mask = Mask(120, 64);
+        var rainbow = new SpriteFill(Background.LinearGradient(90, [new(Rgb(0xff0000), 0), new(Rgb(0x00ff00), 0.5f), new(Rgb(0x0000ff), 1)]), Rect(4, 4, 84, 24));
+        for (int i = 0; i < 3; i++)
+        {
+            s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(4 + (i * 30), 4, 24, 24), ContentMask = mask, Color = Rgb(0xff0000), Transformation = TransformationMatrix.Unit, Fill = rainbow });
+        }
+        var twoStop = new SpriteFill(Background.LinearGradient(0, new LinearColorStop(Rgb(0x112233), 0), new LinearColorStop(Rgba(0xff880080), 1)), Rect(4, 34, 24, 24));
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(4, 34, 24, 24), ContentMask = mask, Color = Rgb(0x112233), Transformation = TransformationMatrix.Unit, Fill = twoStop });
+        var rings = new SpriteFill(Background.RepeatingRadialGradient(RadialGradientShape.Circle, RadialGradientExtent.ClosestSide,
+            [new(Rgb(0x000000), 0), new(Rgb(0x000000), 2), new(Rgb(0xff00ff), 2), new(Rgb(0xff00ff), 4)], units: GradientStopUnits.Pixels), Rect(34, 34, 24, 24));
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(34, 34, 24, 24), ContentMask = Mask(14, 30, 40, 30), Color = Rgb(0x000000), Transformation = TransformationMatrix.Unit, Fill = rings });
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(64, 34, 24, 24), ContentMask = mask, Color = Rgb(0x0000ff), Transformation = TransformationMatrix.Unit });
+    }, tolerance: 2, maxDifferingFraction: 0.002);
+
     [Fact]
     public void ManyPrimitivesWithInterleavedBatches() => _compare.AssertMatches(nameof(ManyPrimitivesWithInterleavedBatches), 320, 240, (s, atlas) =>
     {

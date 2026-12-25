@@ -385,6 +385,16 @@ internal sealed unsafe class SceneRenderer : IDisposable
         {
             stopCount += GpuConvert.GradientStopCount(p.Color);
         }
+        // Port-only sprite fills (text with background-clip: text): one record per run of sprites sharing a fill.
+        SpriteFill? lastFill = null;
+        foreach (ref readonly MonochromeSprite m in scene.MonochromeSprites.AsReadOnlySpan())
+        {
+            if (m.Fill is { } fill && !ReferenceEquals(fill, lastFill))
+            {
+                stopCount += GpuConvert.SpriteFillVectors(fill) / 2;
+                lastFill = fill;
+            }
+        }
         _gradientStops.Clear();
         _gradientStops.EnsureCapacity(stopCount * 2);
         replaced |= buffers[(int)InstanceBinding.GradientStops].Ensure((ulong)stopCount * 2 * 16);
@@ -425,10 +435,21 @@ internal sealed unsafe class SceneRenderer : IDisposable
         }
         Span<GpuMonoSprite> mono = buffers[(int)InstanceBinding.MonoSprites].Current.AsSpan<GpuMonoSprite>(monoCount);
         ReadOnlySpan<MonochromeSprite> sceneMono = scene.MonochromeSprites.AsReadOnlySpan();
+        SpriteFill? writtenFill = null;
+        float fillRecord = 0;
         for (int i = 0; i < sceneMono.Length; i++)
         {
             ref readonly MonochromeSprite s = ref sceneMono[i];
             GpuConvert.Write(s.Bounds, s.ContentMask, s.Color, s.Tile, s.Transformation, ref mono[i]);
+            if (s.Fill is { } fill)
+            {
+                if (!ReferenceEquals(fill, writtenFill))
+                {
+                    fillRecord = GpuConvert.AppendSpriteFill(fill, _gradientStops);
+                    writtenFill = fill;
+                }
+                mono[i].Translation.W = fillRecord;
+            }
         }
         // Subpixel sprites follow the monochrome ones in the same buffer and draw with the same
         // pipeline: like the software renderer, coverage is grayscale until LCD AA lands.

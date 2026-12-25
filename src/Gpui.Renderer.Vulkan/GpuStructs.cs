@@ -287,6 +287,29 @@ internal static class GpuConvert
         gpu.Transform = Rigid(underline.Transform);
     }
 
+    /// <summary>The vectors a sprite fill record takes in the gradient stop buffer (see <see cref="AppendSpriteFill"/>).</summary>
+    public static int SpriteFillVectors(SpriteFill fill) => 6 + (2 * GradientStopCount(fill.Background));
+
+    /// <summary>
+    /// Port-only: appends a <see cref="SpriteFill"/> to the gradient stop buffer as six vectors (bounds, prepared colors,
+    /// background params, (tag, color space, first stop, stop count), unused) followed by its stop table, and returns
+    /// the record's vector index + 1 for <c>GpuMonoSprite.Translation.W</c>.
+    /// </summary>
+    public static float AppendSpriteFill(SpriteFill fill, Gpui.Util.Pooling.PooledList<Vector4> stops)
+    {
+        int record = stops.Count;
+        (Vector4 c0, Vector4 c1) = PrepareBackground(fill.Background);
+        uint count = (uint)GradientStopCount(fill.Background);
+        stops.Add(Rect(fill.Bounds));
+        stops.Add(c0);
+        stops.Add(c1);
+        stops.Add(BackgroundParams(fill.Background, fill.Bounds));
+        stops.Add(new Vector4((uint)fill.Background.Tag, (uint)fill.Background.ColorSpace, count > 0 ? (record + 6) / 2 : 0, count));
+        stops.Add(default);
+        AppendGradientStops(fill.Background, fill.Bounds, stops);
+        return record + 1;
+    }
+
     public static void Write(in Bounds<ScaledPixels> bounds, in ContentMask<ScaledPixels> mask, Hsla color, in AtlasTile tile, in TransformationMatrix t, ref GpuMonoSprite gpu)
     {
         gpu.Bounds = Rect(bounds);

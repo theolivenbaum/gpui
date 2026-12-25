@@ -33,5 +33,14 @@ void main() {
     } else {
         coverage = corrected_coverage(texture(atlas, v_tile_uv).r, sprite.color.rgb) * mask_coverage(sprite.clip, pixel);
     }
+    if (sprite.translation.w != 0.0) {
+        // Port-only sprite fill (GpuConvert.AppendSpriteFill): the glyph shows a background spanning its text element.
+        uint r = uint(sprite.translation.w) - 1u;
+        vec4 f = gradient_stops[r + 4u];
+        vec4 fill = background_color(gradient_stops[r + 1u], gradient_stops[r + 2u], gradient_stops[r + 3u], uint(f.x), uint(f.y),
+            gradient_stops[r], gl_FragCoord.xy, uvec2(uint(f.z), uint(f.w)));
+        out_color = premultiplied(fill, coverage);
+        return;
+    }
     out_color = premultiplied(sprite.color, coverage);
 }

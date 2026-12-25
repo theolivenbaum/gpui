@@ -224,6 +224,22 @@ public struct MonochromeSprite : IOrderedPrimitive
     public ContentMask<ScaledPixels> ContentMask;
     public Hsla Color;
     public TransformationMatrix Transformation;
+    /// <summary>
+    /// Port-only: paints the mask with this background instead of <see cref="Color"/> (CSS <c>background-clip: text</c>);
+    /// <see cref="Color"/> then only steers the coverage correction. Null: Rust's solid sprites.
+    /// </summary>
+    public SpriteFill? Fill;
+}
+
+/// <summary>
+/// Port-only: a background evaluated over <see cref="Bounds"/> (device pixels) that fills monochrome sprites, so a
+/// gradient spans a whole text element rather than each glyph. Shared by the sprites of one text element.
+/// </summary>
+public sealed class SpriteFill(Background background, Bounds<ScaledPixels> bounds)
+{
+    public Background Background { get; } = background;
+
+    public Bounds<ScaledPixels> Bounds { get; } = bounds;
 }
 
 [StructLayout(LayoutKind.Sequential)]

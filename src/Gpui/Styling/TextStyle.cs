@@ -51,6 +51,11 @@ public sealed record TextStyle
     public Pixels LetterSpacing { get; init; }
     /// <summary>Port-only: CSS <c>text-shadow</c>s (the first on top), painted under the glyphs.</summary>
     public TextShadow[]? TextShadows { get; init; }
+    /// <summary>
+    /// Port-only: CSS <c>background-clip: text</c>: glyphs are painted with this background (e.g. a gradient) spanning
+    /// each text element's bounds, instead of their color. Grayscale antialiasing; emoji and decorations keep their colors.
+    /// </summary>
+    public Background? TextFill { get; init; }
     public Hsla? BackgroundColor { get; init; }
     public UnderlineStyle? Underline { get; init; }
     public StrikethroughStyle? Strikethrough { get; init; }
@@ -90,6 +95,7 @@ public sealed record TextStyle
             FontStyle = refinement.FontStyle ?? FontStyle,
             LetterSpacing = refinement.LetterSpacing ?? LetterSpacing,
             TextShadows = refinement.TextShadows ?? TextShadows,
+            TextFill = refinement.TextFill ?? TextFill,
             BackgroundColor = refinement.BackgroundColor ?? BackgroundColor,
             Underline = refinement.Underline ?? Underline,
             Strikethrough = refinement.Strikethrough ?? Strikethrough,
@@ -117,6 +123,8 @@ public sealed class TextStyleRefinement
     public Pixels? LetterSpacing;
     /// <summary>Port-only: CSS <c>text-shadow</c>s (an empty array clears inherited ones).</summary>
     public TextShadow[]? TextShadows;
+    /// <summary>Port-only: CSS <c>background-clip: text</c> (see <see cref="TextStyle.TextFill"/>).</summary>
+    public Background? TextFill;
     public Hsla? BackgroundColor;
     public UnderlineStyle? Underline;
     public StrikethroughStyle? Strikethrough;
@@ -127,7 +135,7 @@ public sealed class TextStyleRefinement
 
     public bool IsEmpty =>
         Color is null && FontFamily is null && FontFeatures is null && FontFallbacks is null && FontSize is null
-        && LineHeight is null && LineHeightRounding is null && FontWeight is null && FontStyle is null && LetterSpacing is null && TextShadows is null && BackgroundColor is null && Underline is null
+        && LineHeight is null && LineHeightRounding is null && FontWeight is null && FontStyle is null && LetterSpacing is null && TextShadows is null && TextFill is null && BackgroundColor is null && Underline is null
         && Strikethrough is null && WhiteSpace is null && TextOverflow is null && TextAlign is null && LineClamp is null;
 
     /// <summary>Applies <paramref name="other"/>'s set fields on top of this one.</summary>
@@ -144,6 +152,7 @@ public sealed class TextStyleRefinement
         FontStyle = other.FontStyle ?? FontStyle;
         LetterSpacing = other.LetterSpacing ?? LetterSpacing;
         TextShadows = other.TextShadows ?? TextShadows;
+        TextFill = other.TextFill ?? TextFill;
         BackgroundColor = other.BackgroundColor ?? BackgroundColor;
         Underline = other.Underline ?? Underline;
         Strikethrough = other.Strikethrough ?? Strikethrough;

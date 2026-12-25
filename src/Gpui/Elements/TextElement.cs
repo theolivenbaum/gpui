@@ -352,16 +352,28 @@ public sealed class TextElement : Element, IKeyedMeasurable
         TextStyle style = _style!;
         Point<Pixels> origin = bounds.Origin;
         int painted = 0;
-        foreach (WrappedLine line in _lines)
+        // Port-only: background-clip: text over this element's bounds.
+        bool filled = style.TextFill is { } fill && window.PushTextFill(fill, bounds);
+        try
         {
-            if (style.LineClamp is { } clamp && painted >= clamp)
+            foreach (WrappedLine line in _lines)
             {
-                break;
+                if (style.LineClamp is { } clamp && painted >= clamp)
+                {
+                    break;
+                }
+                line.Paint(origin, _lineHeight, style.TextAlign, bounds.Size.Width, window);
+                int visualLines = line.WrapCount + 1;
+                painted += visualLines;
+                origin = origin with { Y = origin.Y + (_lineHeight * visualLines) };
             }
-            line.Paint(origin, _lineHeight, style.TextAlign, bounds.Size.Width, window);
-            int visualLines = line.WrapCount + 1;
-            painted += visualLines;
-            origin = origin with { Y = origin.Y + (_lineHeight * visualLines) };
+        }
+        finally
+        {
+            if (filled)
+            {
+                window.PopTextFill();
+            }
         }
     }
 }

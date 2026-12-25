@@ -245,6 +245,8 @@ public static partial class StyledExtensions
     public static T LineHeight<T>(this T s, DefiniteLength height) where T : IStyled { s.Style.TextMut.LineHeight = height; return s; }
     /// <summary>Port-only: CSS <c>text-shadow</c>s for this subtree's text (the first on top; none clears inherited ones).</summary>
     public static T TextShadow<T>(this T s, params TextShadow[] shadows) where T : IStyled { s.Style.TextMut.TextShadows = shadows; return s; }
+    /// <summary>Port-only: CSS <c>background-clip: text</c>: paints the text with <paramref name="fill"/> (e.g. a gradient) over each text element.</summary>
+    public static T TextFill<T>(this T s, Background fill) where T : IStyled { s.Style.TextMut.TextFill = fill; return s; }
     /// <summary>Port-only: CSS <c>letter-spacing</c> for this subtree's text.</summary>
     public static T LetterSpacing<T>(this T s, Pixels spacing) where T : IStyled { s.Style.TextMut.LetterSpacing = spacing; return s; }
     /// <summary>Port-only: how line heights become pixels (<see cref="Gpui.LineHeightRounding"/>), inherited like other text styles.</summary>

@@ -253,6 +253,13 @@ default output stays Rust GPUI's.
   element's (rounded) border box out of it, antialiased, as CSS: `Shadow.ExcludesBox`/`ExcludedBounds` (radii in the
   outer shadow's unused `CornerRadii`), software `DrawShadow`, Vulkan `shadow.frag` (`GpuShadow` 9 vec4s, `params.w`)
   (`ShadowClipTests`, Vulkan `ShadowsExcludingTheirBox`).
+- ✅ `background-clip: text`: `TextStyle.TextFill` (`.TextFill(Background)`): `TextElement` pushes `Window.PushTextFill(fill,
+  bounds)` (public, for custom text elements) so its glyphs become grayscale `MonochromeSprite`s with
+  `Fill = SpriteFill(background, element bounds)` (one shared object per element, cached by the window so steady frames
+  don't allocate); the sprite color is the fill's first color, for the coverage correction. Software
+  `DrawFilledMonochrome` evaluates the background per pixel; Vulkan appends a fill record (bounds, colors, params, stop
+  range) plus its stops to the gradient stop buffer and `mono_sprite.frag` reads it through `translation.w`. Not filled:
+  transformed glyphs (solid), emoji, decorations, text shadows (`TextFillTests`, Vulkan `FilledMonochromeSprites`).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)

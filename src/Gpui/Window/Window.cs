@@ -988,7 +988,8 @@ public sealed partial class Window : IDisposable
         float qy = RoundHalfTowardZero(gy * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
         byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
         byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
-        bool subpixel = UsesSubpixelRendering(fontId, fontSize);
+        // Port-only: filled text (background-clip: text) is grayscale.
+        bool subpixel = _textFill is null && UsesSubpixelRendering(fontId, fontSize);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: subpixel);
         // The cache entry is read in place and the sprite built where it is inserted from: copying
         // these structs through locals made the JIT spill them in pieces and stall store forwarding
@@ -1013,7 +1014,54 @@ public sealed partial class Window : IDisposable
         sprite.ContentMask = ScaledContentMask();
         sprite.Color = color.Opacity(ElementOpacity);
         sprite.Transformation = TransformationMatrix.Unit;
+        if (_textFill is { } fill)
+        {
+            sprite.Fill = fill;
+            sprite.Color = _textFillColor;
+        }
         Scene.Insert(sprite);
+    }
+
+    private SpriteFill? _textFill;
+    private Hsla _textFillColor;
+    private readonly List<(SpriteFill? Fill, Hsla Color)> _textFillStack = [];
+    private readonly Dictionary<(Background, Bounds<ScaledPixels>), SpriteFill> _spriteFills = [];
+
+    /// <summary>
+    /// Port-only: glyphs painted until <see cref="PopTextFill"/> are filled with <paramref name="fill"/> spanning
+    /// <paramref name="bounds"/> (CSS <c>background-clip: text</c>), at this element's opacity. Returns false (nothing
+    /// pushed) for a transparent fill. Fills are cached, so painting the same one every frame doesn't allocate.
+    /// </summary>
+    public bool PushTextFill(Background fill, Bounds<Pixels> bounds)
+    {
+        Background background = fill.Opacity(ElementOpacity).AtDeviceScale(ScaleFactor);
+        if (background.IsTransparent)
+        {
+            return false;
+        }
+        Bounds<ScaledPixels> scaled = SnapBounds(bounds);
+        if (!_spriteFills.TryGetValue((background, scaled), out SpriteFill? sprite))
+        {
+            if (_spriteFills.Count >= 512)
+            {
+                _spriteFills.Clear();
+            }
+            sprite = new SpriteFill(background, scaled);
+            _spriteFills.Add((background, scaled), sprite);
+        }
+        _textFillStack.Add((_textFill, _textFillColor));
+        _textFill = sprite;
+        // The coverage correction follows the fill's first color.
+        _textFillColor = background.Gradient is { } stops ? stops.Stops[0].Color.Opacity(background.GradientOpacity)
+            : background.Tag == BackgroundTag.LinearGradient ? background.Colors[0].Color : background.SolidColor;
+        return true;
+    }
+
+    /// <summary>Port-only: ends the innermost <see cref="PushTextFill"/>.</summary>
+    public void PopTextFill()
+    {
+        (_textFill, _textFillColor) = _textFillStack[^1];
+        _textFillStack.RemoveAt(_textFillStack.Count - 1);
     }
 
     /// <summary>
