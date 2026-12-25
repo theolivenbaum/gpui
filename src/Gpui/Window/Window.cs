@@ -1007,8 +1007,9 @@ public sealed partial class Window : IDisposable
         float gy = origin.Y.Value * s;
         float qx = RoundHalfTowardZero(gx * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
         float qy = RoundHalfTowardZero(gy * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
-        byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
-        byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
+        // Variants only shift a glyph right and down, so negative origins round down too (upstream #930).
+        byte variantX = (byte)((qx - MathF.Floor(qx)) * TextSystem.SubpixelVariantsX);
+        byte variantY = (byte)((qy - MathF.Floor(qy)) * TextSystem.SubpixelVariantsY);
         // Port-only: filled text (background-clip: text) is grayscale.
         bool subpixel = _textFill is null && UsesSubpixelRendering(fontId, fontSize);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: subpixel);
@@ -1030,7 +1031,7 @@ public sealed partial class Window : IDisposable
         MonochromeSprite sprite = default;
         sprite.Tile = entry.Tile;
         sprite.Bounds = new Bounds<ScaledPixels>(
-            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(MathF.Floor(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Floor(qy) + entry.RasterBounds.Origin.Y.Value)),
             new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
         sprite.ContentMask = ScaledContentMask();
         sprite.Color = color.Opacity(ElementOpacity);
@@ -1099,8 +1100,8 @@ public sealed partial class Window : IDisposable
         float s = ScaleFactor;
         float qx = RoundHalfTowardZero(origin.X.Value * s * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
         float qy = RoundHalfTowardZero(origin.Y.Value * s * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
-        byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
-        byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
+        byte variantX = (byte)((qx - MathF.Floor(qx)) * TextSystem.SubpixelVariantsX);
+        byte variantY = (byte)((qy - MathF.Floor(qy)) * TextSystem.SubpixelVariantsY);
         byte blur = (byte)Math.Clamp((int)MathF.Round(MathF.Max(blurRadius.Value, 0) * s), 0, 255);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: false, BlurRadius: blur);
         ref readonly GlyphCacheEntry entry = ref ResolveGlyph(glyph);
@@ -1111,7 +1112,7 @@ public sealed partial class Window : IDisposable
         MonochromeSprite sprite = default;
         sprite.Tile = entry.Tile;
         sprite.Bounds = new Bounds<ScaledPixels>(
-            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(MathF.Floor(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Floor(qy) + entry.RasterBounds.Origin.Y.Value)),
             new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
         sprite.ContentMask = ScaledContentMask();
         sprite.Color = color.Opacity(ElementOpacity);
@@ -1130,8 +1131,8 @@ public sealed partial class Window : IDisposable
         float s = ScaleFactor * g;
         float qx = RoundHalfTowardZero(origin.X.Value * s * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
         float qy = RoundHalfTowardZero(origin.Y.Value * s * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
-        byte variantX = (byte)((qx - MathF.Truncate(qx)) * TextSystem.SubpixelVariantsX);
-        byte variantY = (byte)((qy - MathF.Truncate(qy)) * TextSystem.SubpixelVariantsY);
+        byte variantX = (byte)((qx - MathF.Floor(qx)) * TextSystem.SubpixelVariantsX);
+        byte variantY = (byte)((qy - MathF.Floor(qy)) * TextSystem.SubpixelVariantsY);
         byte blur = (byte)Math.Clamp((int)MathF.Round(MathF.Max(blurRadius.Value, 0) * s), 0, 255);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: false, BlurRadius: blur);
         ref readonly GlyphCacheEntry entry = ref ResolveGlyph(glyph);
@@ -1142,7 +1143,7 @@ public sealed partial class Window : IDisposable
         MonochromeSprite sprite = default;
         sprite.Tile = entry.Tile;
         sprite.Bounds = new Bounds<ScaledPixels>(
-            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(MathF.Floor(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Floor(qy) + entry.RasterBounds.Origin.Y.Value)),
             new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
         sprite.ContentMask = ScaledContentMask();
         sprite.Color = color.Opacity(ElementOpacity);
@@ -1157,7 +1158,7 @@ public sealed partial class Window : IDisposable
         SubpixelSprite lcd = default;
         lcd.Tile = entry.Tile;
         lcd.Bounds = new Bounds<ScaledPixels>(
-            new(new(MathF.Truncate(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Truncate(qy) + entry.RasterBounds.Origin.Y.Value)),
+            new(new(MathF.Floor(qx) + entry.RasterBounds.Origin.X.Value), new(MathF.Floor(qy) + entry.RasterBounds.Origin.Y.Value)),
             new(new(entry.Tile.Bounds.Size.Width.Value), new(entry.Tile.Bounds.Size.Height.Value)));
         lcd.ContentMask = ScaledContentMask();
         lcd.Color = color.Opacity(ElementOpacity);

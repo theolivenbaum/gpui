@@ -1503,3 +1503,5 @@ default output stays Rust GPUI's.
 - ✅ 32502e5 (#933) the port had no `group_drag_over`; added `Div.GroupDragOver<T>(group, style)` with the fix (it
   counts as interactivity, so the element gets a hitbox). Types match with `IsAssignableFrom` like the port's
   `DragOver` (Rust: exact `TypeId`) (`GroupDragOverAppliesToElementsWithoutOtherInteractivity`).
+- ✅ cd1eb2e (#930) glyph sprites (grayscale, subpixel, shadow, transformed) floor the quantized origin instead of
+  truncating, so glyphs left of (or above) the window keep their subpixel variant (`GlyphSubpixelPositionTests`).
