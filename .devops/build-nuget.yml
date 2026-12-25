@@ -16,6 +16,9 @@ trigger:
     - .references/*
     - '*.md'
 
+# Pull requests aren't built here (same as HarfBuzz.Net's pipeline).
+pr: none
+
 pool:
   vmImage: 'windows-latest'
 
