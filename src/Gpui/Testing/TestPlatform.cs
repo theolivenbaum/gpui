@@ -54,6 +54,9 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
 
     internal void Unregister(TestWindow window) => _openWindows.Remove(window);
 
+    /// <summary>Makes each window's headless renderer as it opens (see <see cref="TestAppBuilder.WithRendererFactory"/>).</summary>
+    public Func<TestWindowRenderer?>? RendererFactory { get; set; }
+
     public List<string> OpenedUrls { get; } = [];
 
     public bool QuitRequested { get; private set; }
@@ -88,6 +91,11 @@ public sealed partial class TestPlatform(TestDispatcher dispatcher, IPlatformTex
     public IPlatformWindow OpenWindow(WindowId id, WindowParams options)
     {
         var window = new TestWindow(options) { Platform = this, Id = id };
+        if (RendererFactory?.Invoke() is { } renderer)
+        {
+            window.SpriteAtlas = renderer.Atlas;
+            window.HeadlessRenderer = renderer.Render;
+        }
         _openWindows.Add(window);
         return window;
     }

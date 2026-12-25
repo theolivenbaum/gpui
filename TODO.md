@@ -1509,3 +1509,13 @@ default output stays Rust GPUI's.
   pass one). Each app already had its own foreground session. ➖ clones keeping their session (contexts aren't cloned
   in C#), `TestDispatcher` wrapper removal (the port's `TestDispatcher` *is* the scheduler), native visual waits (no
   `VisualTestAppContext` yet, see 433c830).
+- ✅ 4abea03 (#925) one test context for standalone and headless tests: `TestAppBuilder.WithRendererFactory`
+  (per-window `TestWindowRenderer(Atlas, Render)`, Rust's `PlatformHeadlessRenderer`), `cx.OpenWindow(size, build)`
+  (typed `WindowHandle`, Rust's shape), `OpenHeadlessWindow` (hidden, unfocused), `CaptureScreenshot`; app-level
+  `SimulateKeystrokes(window, …)`, `SimulateInput(window, …)`, `DispatchKeystroke` sharing `TestInput`; `SimulateInput`
+  now types literal characters (key = typed text = the character, no Shift: `"A -é"` is four keystrokes) and the
+  keystroke helpers drain tasks after the whole sequence, not between keys; `VisualTestContext` gains
+  `SimulateModifiersChange`, `SimulateCapslockChange`, `SimulateResize`, `SimulateScaleFactorChange`,
+  `SimulateVisibilityChange`, `SimulateClose` (asks only, via new `TestWindow.SimulateShouldClose`) and `WindowTitle`.
+  ➖ `TestApp`/`TestAppWindow`/`HeadlessAppContext` never existed in the port; the port's `TestWindowHandle` (its
+  `TestAppWindow` analogue) stays as a convenience.

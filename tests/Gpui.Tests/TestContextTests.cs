@@ -329,6 +329,66 @@ public class TestContextTests
         Assert.Same(assets, TestAppContext.Builder().WithAssets(assets).Build().AssetSource());
     }
 
+    // ---- One test context for standalone and headless tests (upstream 4abea03, #925) -------------------------------
+
+    [Fact]
+    public void SimulateInputTypesLiteralCharacters() => GpuiTest.Run(cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        var keys = new List<Keystroke>();
+        using Subscription observer = cx.App.ObserveKeystrokes((e, _, _) => keys.Add(e.Keystroke));
+        visual.SimulateInput("A -é");
+        Assert.Equal(["A", " ", "-", "é"], keys.Select(k => k.Key));
+        Assert.All(keys, k => Assert.Equal(k.Key, k.KeyChar));
+        Assert.All(keys, k => Assert.Equal(Modifiers.None, k.Modifiers));
+    });
+
+    [Fact]
+    public void KeystrokeHelpersDrainTasksAfterTheSequence() => GpuiTest.Run(cx =>
+    {
+        VisualTestContext visual = cx.AddEmptyWindow();
+        var log = new List<string>();
+        using Subscription observer = cx.App.ObserveKeystrokes((e, window, app) =>
+        {
+            log.Add("key " + e.Keystroke.Key);
+            _ = app.ForegroundExecutor.Spawn(() =>
+            {
+                log.Add("task " + e.Keystroke.Key);
+                return Task.CompletedTask;
+            });
+        });
+        visual.SimulateKeystrokes("a b");
+        Assert.Equal(["key a", "key b", "task a", "task b"], log);
+    });
+
+    [Fact]
+    public void RendererFactoryBacksScreenshots() => GpuiTest.Run(cx =>
+    {
+        int renderers = 0;
+        TestAppContext app = cx.NewAppBuilder().WithRendererFactory(() =>
+        {
+            renderers++;
+            return new TestWindowRenderer(new TestAtlas(), (_, size) => new BgraImage(size, new byte[size.Width.Value * size.Height.Value * 4]));
+        }).Build();
+        WindowHandle<CounterView> window = app.OpenHeadlessWindow(new Size<Pixels>(40, 30), (_, a) => a.New(() => new CounterView()));
+        Assert.Equal(1, renderers);
+        BgraImage image = app.CaptureScreenshot(window.Id);
+        Assert.Equal(new Size<DevicePixels>(40, 30), image.Size);
+        Assert.Throws<NotSupportedException>(() => cx.CaptureScreenshot(cx.AddWindow<CounterView>((_, _) => new CounterView()).Id));
+    });
+
+    [Fact]
+    public void OpenWindowUsesTheRequestedSize() => GpuiTest.Run(cx =>
+    {
+        WindowHandle<CounterView> window = cx.OpenWindow<CounterView>(new Size<Pixels>(320, 200), (_, _) => new CounterView());
+        var visual = VisualTestContext.FromWindow(window, cx);
+        Assert.Equal(new Size<Pixels>(320, 200), visual.Update((w, _) => w.ViewportSize));
+        visual.SimulateResize(new Size<Pixels>(100, 50));
+        Assert.Equal(new Size<Pixels>(100, 50), visual.Update((w, _) => w.ViewportSize));
+        Assert.True(visual.SimulateClose());
+        Assert.NotNull(cx.Platform.Window(window));
+    });
+
     private sealed class Counter
     {
         public int Value;

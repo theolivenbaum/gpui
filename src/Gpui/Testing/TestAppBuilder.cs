@@ -14,6 +14,7 @@ public sealed class TestAppBuilder
     private string? _testFunctionName;
     private IPlatformTextSystem? _textSystem;
     private IAssetSource? _assets;
+    private Func<TestWindowRenderer?>? _rendererFactory;
 
     internal TestAppBuilder(TestDispatcher? scheduler, string? testFunctionName)
     {
@@ -49,11 +50,23 @@ public sealed class TestAppBuilder
         return this;
     }
 
+    /// <summary>
+    /// Creates a headless renderer for each window when it opens (Rust's <c>with_renderer_factory</c>), so
+    /// <see cref="Window.RenderToImage"/> and <see cref="TestAppContext.CaptureScreenshot"/> work; a factory returning
+    /// null leaves that window without one.
+    /// </summary>
+    public TestAppBuilder WithRendererFactory(Func<TestWindowRenderer?> factory)
+    {
+        _rendererFactory = factory;
+        return this;
+    }
+
     /// <summary>Starts the configured app.</summary>
     public TestAppContext Build()
     {
         TestDispatcher scheduler = _scheduler ?? (_seed is { } seed ? new TestDispatcher(seed) : TestDispatcher.FromEnvironment());
         var cx = new TestAppContext(scheduler, _textSystem, _testFunctionName);
+        cx.Platform.RendererFactory = _rendererFactory;
         if (_assets is { } assets)
         {
             cx.App.SetAssetSource(assets);

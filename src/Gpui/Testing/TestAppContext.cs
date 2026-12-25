@@ -240,6 +240,69 @@ public sealed class TestAppContext : AppContextBase
     /// <summary>Opens a window that renders nothing and returns a <see cref="VisualTestContext"/> for it (Rust's <c>add_empty_window</c>).</summary>
     public VisualTestContext AddEmptyWindow() => AddWindowView<EmptyView>((_, _) => new EmptyView()).Cx;
 
+    /// <summary>
+    /// Types a whitespace-separated sequence of keystrokes into <paramref name="window"/>, then runs until parked
+    /// (Rust's <c>TestAppContext::simulate_keystrokes</c>).
+    /// </summary>
+    public void SimulateKeystrokes(WindowId window, string keystrokes)
+    {
+        foreach (string source in keystrokes.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            DispatchKeystroke(window, Keystroke.Parse(source));
+        }
+        RunUntilParked();
+    }
+
+    /// <summary>Types literal <paramref name="text"/> into <paramref name="window"/>, then runs until parked (Rust's <c>simulate_input</c>).</summary>
+    public void SimulateInput(WindowId window, string text)
+    {
+        foreach (Keystroke keystroke in TestInput.Text(text))
+        {
+            DispatchKeystroke(window, keystroke);
+        }
+        RunUntilParked();
+    }
+
+    /// <summary>
+    /// Presses and releases a key without running queued tasks (Rust's <c>dispatch_keystroke</c>). The press may close
+    /// the window, leaving nothing to receive the release. To hold a key, send a <see cref="KeyDownEvent"/> with
+    /// <see cref="VisualTestContext.SimulateEvent"/>.
+    /// </summary>
+    public void DispatchKeystroke(WindowId window, Keystroke keystroke)
+    {
+        Platform.ExpectWindow(window).SimulateInput(new KeyDownEvent(keystroke));
+        Platform.Window(window)?.SimulateInput(new KeyUpEvent(keystroke));
+    }
+
+    /// <summary>
+    /// Opens a window of <paramref name="windowSize"/> whose root view <paramref name="build"/> creates (Rust's
+    /// <c>open_window</c>); unlike <see cref="AddWindow{TView}"/> the size is the caller's, for layout-sensitive tests.
+    /// </summary>
+    public WindowHandle<TView> OpenWindow<TView>(Size<Pixels> windowSize, Func<Window, Context<TView>, TView> build)
+        where TView : class, IRender<TView> =>
+        ApplicationHandle.OpenWindow(TestWindowOptions(new Bounds<Pixels>(default, windowSize)), (window, app) => app.New<TView>(vcx => build(window, vcx)));
+
+    /// <summary>Opens a hidden, unfocused window of <paramref name="windowSize"/> (Rust's <c>open_headless_window</c>).</summary>
+    public WindowHandle<TView> OpenHeadlessWindow<TView>(Size<Pixels> windowSize, Func<Window, App, Entity<TView>> buildRoot)
+        where TView : class, IRender<TView> =>
+        ApplicationHandle.OpenWindow(TestWindowOptions(new Bounds<Pixels>(default, windowSize)) with { Focus = false, Show = false }, buildRoot);
+
+    /// <summary>
+    /// Delivers the window's pending frame and captures the rendered scene with the renderer from
+    /// <see cref="TestAppBuilder.WithRendererFactory"/> (Rust's <c>capture_screenshot</c>). It doesn't run queued tasks
+    /// or advance the clock.
+    /// </summary>
+    public BgraImage CaptureScreenshot(WindowId window)
+    {
+        if (App.GetWindow(window) is { IsDirty: true } dirty)
+        {
+            dirty.Draw();
+        }
+        return App.UpdateWindow(window, (w, _) => w.RenderToImage());
+    }
+
+    private static WindowOptions TestWindowOptions(Bounds<Pixels> bounds) => new() { WindowBounds = WindowBounds.Windowed(bounds) };
+
     /// <summary>Dispatches <paramref name="action"/> to the focused element of a window and runs until parked (Rust's <c>dispatch_action</c>).</summary>
     public void DispatchAction(WindowId window, IAction action)
     {
@@ -368,33 +431,51 @@ public sealed class VisualTestContext : AppContextBase, IWindowContext
         SimulateMouseUp(position, MouseButton.Left, modifiers);
     }
 
-    /// <summary>Types a space-separated sequence of keystrokes such as <c>"secondary-k left"</c> (Rust's <c>simulate_keystrokes</c>).</summary>
+    /// <summary>
+    /// Types a whitespace-separated sequence of keystrokes such as <c>"secondary-k left"</c>, pressing and releasing each,
+    /// then runs until parked (Rust's <c>simulate_keystrokes</c>): ready tasks run after the sequence, not between keys.
+    /// </summary>
     public void SimulateKeystrokes(string keystrokes)
     {
-        foreach (string keystroke in keystrokes.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            Keystroke parsed = Keystroke.Parse(keystroke);
-            SimulateEvent(new KeyDownEvent(parsed));
-            SimulateEvent(new KeyUpEvent(parsed));
-        }
+        Cx.SimulateKeystrokes(WindowId, keystrokes);
+        DrawIfDirty();
     }
 
     /// <summary>
-    /// Types <paramref name="text"/> one character at a time, as key downs carrying the character
-    /// (Rust's <c>simulate_input</c>).
+    /// Types literal <paramref name="text"/>, one key press and release per character carrying that character, then runs
+    /// until parked (Rust's <c>simulate_input</c>).
     /// </summary>
     public void SimulateInput(string text)
     {
-        foreach (System.Text.Rune rune in text.EnumerateRunes())
-        {
-            string ch = rune.ToString();
-            string key = ch == " " ? "space" : ch.ToLowerInvariant();
-            Modifiers modifiers = ch != key && ch.Length == 1 && char.IsUpper(ch[0]) ? Modifiers.Shift : Modifiers.None;
-            var keystroke = new Keystroke(modifiers, key, ch);
-            SimulateEvent(new KeyDownEvent(keystroke));
-            SimulateEvent(new KeyUpEvent(keystroke));
-        }
+        Cx.SimulateInput(WindowId, text);
+        DrawIfDirty();
     }
+
+    /// <summary>Sends a modifiers change (Rust's <c>simulate_modifiers_change</c>).</summary>
+    public void SimulateModifiersChange(Modifiers modifiers) => SimulateEvent(new ModifiersChangedEvent(modifiers, new Capslock(false)));
+
+    /// <summary>Sends a capslock change (Rust's <c>simulate_capslock_change</c>).</summary>
+    public void SimulateCapslockChange(bool on) => SimulateEvent(new ModifiersChangedEvent(Modifiers.None, new Capslock(on)));
+
+    /// <summary>Simulates the user resizing the window (Rust's <c>simulate_resize</c>).</summary>
+    public void SimulateResize(Size<Pixels> size) => PlatformWindow.Resize(size);
+
+    /// <summary>Simulates the window moving to a display with another scale factor, keeping its logical size (Rust's <c>simulate_scale_factor_change</c>).</summary>
+    public void SimulateScaleFactorChange(float scaleFactor)
+    {
+        TestWindow window = PlatformWindow;
+        window.ScaleFactor = scaleFactor;
+        window.Resize(window.Bounds.Size);
+    }
+
+    /// <summary>Simulates the platform showing or hiding the window (Rust's <c>simulate_visibility_change</c>).</summary>
+    public void SimulateVisibilityChange(WindowVisibility visibility) => PlatformWindow.SimulateVisibilityChange(visibility);
+
+    /// <summary>Asks the window's close handler whether the window may close (Rust's <c>simulate_close</c>).</summary>
+    public bool SimulateClose() => PlatformWindow.SimulateShouldClose();
+
+    /// <summary>The window's title, as set by <c>Window.SetWindowTitle</c> (Rust's <c>window_title</c>).</summary>
+    public string? WindowTitle => PlatformWindow.Title;
 
     public void SimulateScroll(Point<Pixels> position, Point<Pixels> delta) =>
         SimulateEvent(new ScrollWheelEvent(position, ScrollDelta.FromPixels(delta), Modifiers.None));
