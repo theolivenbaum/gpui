@@ -566,6 +566,12 @@ public sealed partial class Window : IDisposable
     /// <summary>Snaps both coordinates to device pixels (Rust's <c>pixel_snap_point</c>).</summary>
     public Point<Pixels> PixelSnapPoint(Point<Pixels> point) => new(PixelSnap(point.X), PixelSnap(point.Y));
 
+    /// <summary>Port-only: the padding box of the nearest scrolling div being prepainted (for sticky children).</summary>
+    internal Bounds<Pixels>? StickyScrollport;
+
+    /// <summary>Port-only: the content box of the div whose sticky children are being prepainted, if it limits them.</summary>
+    internal Bounds<Pixels>? StickyContainingBlock;
+
     public Point<Pixels> ElementOffset => _elementOffsetStack.Count > 0 ? _elementOffsetStack[^1] : default;
 
     /// <summary>Shifts the layout bounds of elements prepainted inside <paramref name="body"/>.</summary>

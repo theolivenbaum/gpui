@@ -229,6 +229,12 @@ default output stays Rust GPUI's.
   `.GridRow(start, end)` with `GridPlacement` lines/spans. Lists are converted to device pixels once per rem size and scale
   factor and cached on the (immutable) list, so steady-state frames don't allocate; layout keys compare them by value.
   Not supported: line names and `grid-template-areas` (the layout engine has neither) (`GridTrackListTests`).
+- ✅ `position: sticky`: `Position.Sticky` (`.Sticky().Top(Px(0))`). Laid out as relative without inset offsets; in
+  prepaint the div pushes an element offset (so its subtree and hitboxes move) that keeps its border box inside the
+  nearest scrolling div's padding box shrunk by its definite insets (top/left win), without leaving its parent div's
+  content box (no limit inside a scroll container's own content). Sticky children prepaint and paint after their in-flow
+  siblings (CSS paints positioned boxes later), so they cover and hit-test above content scrolling under them. Only
+  `Div` reads it; percent insets resolve against the scrollport (`StickyPositionTests`).
 - ✅ Inset box shadows were already there (Rust has `BoxShadow.inset` too): `new BoxShadow(color, offset, blur, spread, Inset: true)`.
 
 ### To do (roughly in priority order)

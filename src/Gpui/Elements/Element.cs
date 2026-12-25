@@ -181,6 +181,12 @@ public abstract class Element : IIntoElement
             throw new InvalidOperationException($"{GetType().Name}: prepaint before layout.");
         }
         Bounds<Pixels> bounds = window.LayoutBounds(_layoutId);
+        // Port-only: a sticky div moves itself and its subtree (hitboxes included) by its sticky offset.
+        bool pushedSticky = IsStickyPositioned && window.PushElementOffset(StickyOffset(bounds, window));
+        if (pushedSticky)
+        {
+            bounds = window.LayoutBounds(_layoutId);
+        }
         ElementId? id = Id;
         if (id is { } elementId)
         {
@@ -215,11 +221,24 @@ public abstract class Element : IIntoElement
             {
                 window.PopElementId();
             }
+            if (pushedSticky)
+            {
+                window.PopElementOffset();
+            }
         }
         _phase = ElementPhase.Prepainted;
     }
 
     private Bounds<Pixels> _bounds;
+
+    /// <summary>Port-only: set during request layout by elements with <c>position: sticky</c> (<see cref="Div"/>).</summary>
+    private protected bool IsStickyPositioned;
+
+    /// <summary>Port-only: the offset a sticky element moves by, given its in-flow bounds.</summary>
+    private protected virtual Point<Pixels> StickyOffset(Bounds<Pixels> bounds, Window window) => default;
+
+    /// <summary>Port-only: whether this element is <c>position: sticky</c> this frame (painted after its in-flow siblings).</summary>
+    internal bool IsSticky => IsStickyPositioned;
 
     /// <summary>Clears per-frame state so a pooled element can be reused. Overrides call base.</summary>
     protected virtual void Reset()
@@ -229,6 +248,7 @@ public abstract class Element : IIntoElement
         _globalId = null;
         _inspectorId = null;
         _bounds = default;
+        IsStickyPositioned = false;
     }
 
     /// <summary>Resets the element and pushes it on its type's pool. Only pooled types override this.</summary>

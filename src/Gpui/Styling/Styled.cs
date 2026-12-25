@@ -24,6 +24,8 @@ public static partial class StyledExtensions
     public static T Invisible<T>(this T s) where T : IStyled { s.Style.Visibility = Visibility.Hidden; return s; }
     public static T Relative<T>(this T s) where T : IStyled { s.Style.Position = Position.Relative; return s; }
     public static T Absolute<T>(this T s) where T : IStyled { s.Style.Position = Position.Absolute; return s; }
+    /// <summary>Port-only: CSS <c>position: sticky</c> (see <see cref="Position.Sticky"/>); set the insets with <c>.Top(...)</c> etc.</summary>
+    public static T Sticky<T>(this T s) where T : IStyled { s.Style.Position = Position.Sticky; return s; }
 
     // Overflow
     public static T OverflowHidden<T>(this T s) where T : IStyled { s.Style.OverflowX = Overflow.Hidden; s.Style.OverflowY = Overflow.Hidden; return s; }

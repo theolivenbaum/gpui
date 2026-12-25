@@ -365,6 +365,7 @@ public partial class Div : Element, IStyled
         _state = id is { } gid && (IsInteractive || IsScrollable || _groupHoverStyle is not null) ? window.ElementState<InteractiveState>(gid) : null;
         ComputeStyle(window, ref _style, StylePhase.Layout);
         RefineLayoutStyle(id, ref _style, window, cx);
+        IsStickyPositioned = _style.Position == Position.Sticky;
 
         _childLayouts.Clear();
         bool pushedText = window.PushTextStyle(_style.Text);
@@ -373,9 +374,11 @@ public partial class Div : Element, IStyled
         bool pushedCache = window.PushImageCache(_imageCache);
         try
         {
+            _hasStickyChildren = false;
             foreach (Element child in _children)
             {
                 _childLayouts.Add(child.RequestLayoutInternal(window, cx));
+                _hasStickyChildren |= child.IsSticky;
             }
         }
         finally
@@ -507,6 +510,14 @@ public partial class Div : Element, IStyled
                 tracked.MaxOffset = new Size<Pixels>(max.X, max.Y);
             }
         }
+        // Port-only sticky positioning: children see the nearest scrollport (this div's padding box when it scrolls)
+        // and their containing block (this div's content box; none inside a scroll container's own content).
+        Bounds<Pixels>? savedScrollport = window.StickyScrollport, savedContainingBlock = window.StickyContainingBlock;
+        if (IsScrollable)
+        {
+            window.StickyScrollport = PaddingBox(bounds, window);
+        }
+        window.StickyContainingBlock = _hasStickyChildren && !IsScrollable ? ContentBox(bounds, window) : null;
         bool pushedMask = window.PushContentMask(mask);
         bool pushedOffset = window.PushElementOffset(scroll);
         // Children see this div's text style during prepaint too (custom elements shape text there).
@@ -531,6 +542,13 @@ public partial class Div : Element, IStyled
                     }
                 }
             }
+            else if (_hasStickyChildren)
+            {
+                // Port-only: sticky children are positioned, so they go after their in-flow siblings (CSS paint
+                // order), and their hitboxes are on top of the content scrolling under them.
+                PrepaintChildren(window, cx, sticky: false);
+                PrepaintChildren(window, cx, sticky: true);
+            }
             else
             {
                 foreach (Element child in _children)
@@ -541,6 +559,8 @@ public partial class Div : Element, IStyled
         }
         finally
         {
+            window.StickyScrollport = savedScrollport;
+            window.StickyContainingBlock = savedContainingBlock;
             if (pushedCache)
             {
                 window.PopImageCache();
@@ -562,6 +582,97 @@ public partial class Div : Element, IStyled
                 window.PopContentMask();
             }
         }
+    }
+
+    private bool _hasStickyChildren;
+
+    private void PrepaintChildren(Window window, App cx, bool sticky)
+    {
+        foreach (Element child in _children)
+        {
+            if (child.IsSticky == sticky)
+            {
+                child.PrepaintInternal(window, cx);
+            }
+        }
+    }
+
+    private void PaintChildren(Window window, App cx, bool sticky)
+    {
+        foreach (Element child in _children)
+        {
+            if (child.IsSticky == sticky)
+            {
+                child.PaintInternal(window, cx);
+            }
+        }
+    }
+
+    private Bounds<Pixels> PaddingBox(Bounds<Pixels> bounds, Window window)
+    {
+        Pixels rem = window.RemSize;
+        Edges<AbsoluteLength> border = _style.BorderWidths;
+        return Bounds<Pixels>.FromCorners(
+            new Point<Pixels>(bounds.Origin.X + border.Left.ToPixels(rem), bounds.Origin.Y + border.Top.ToPixels(rem)),
+            new Point<Pixels>(bounds.BottomRight.X - border.Right.ToPixels(rem), bounds.BottomRight.Y - border.Bottom.ToPixels(rem)));
+    }
+
+    private Bounds<Pixels> ContentBox(Bounds<Pixels> bounds, Window window)
+    {
+        Bounds<Pixels> box = PaddingBox(bounds, window);
+        Edges<Pixels> padding = window.LayoutPadding(LayoutId);
+        return Bounds<Pixels>.FromCorners(
+            new Point<Pixels>(box.Origin.X + padding.Left, box.Origin.Y + padding.Top),
+            new Point<Pixels>(box.BottomRight.X - padding.Right, box.BottomRight.Y - padding.Bottom));
+    }
+
+    /// <summary>
+    /// Port-only CSS <c>position: sticky</c>: the offset that keeps this div's border box inside the nearest scrollport
+    /// shrunk by its insets (top/left win over bottom/right), without leaving its containing block.
+    /// </summary>
+    private protected override Point<Pixels> StickyOffset(Bounds<Pixels> bounds, Window window)
+    {
+        if (window.StickyScrollport is not { } port)
+        {
+            return default;
+        }
+        Bounds<Pixels>? block = window.StickyContainingBlock;
+        float dx = StickyAxis(bounds.Origin.X.Value, bounds.BottomRight.X.Value, port.Origin.X.Value, port.BottomRight.X.Value,
+            port.Size.Width, _style.Inset.Left, _style.Inset.Right, block?.Origin.X.Value, block?.BottomRight.X.Value, window.RemSize);
+        float dy = StickyAxis(bounds.Origin.Y.Value, bounds.BottomRight.Y.Value, port.Origin.Y.Value, port.BottomRight.Y.Value,
+            port.Size.Height, _style.Inset.Top, _style.Inset.Bottom, block?.Origin.Y.Value, block?.BottomRight.Y.Value, window.RemSize);
+        return new Point<Pixels>(dx, dy);
+    }
+
+    private static float StickyAxis(float start, float end, float portStart, float portEnd, Pixels portSize,
+        Length startInset, Length endInset, float? blockStart, float? blockEnd, Pixels rem)
+    {
+        float delta = 0;
+        if (endInset.Kind == LengthKind.Definite)
+        {
+            float limit = portEnd - endInset.Definite.ToPixels(portSize, rem).Value;
+            if (end > limit)
+            {
+                delta = limit - end;
+                if (blockStart is { } min)
+                {
+                    delta = MathF.Max(delta, MathF.Min(0, min - start));
+                }
+            }
+        }
+        if (startInset.Kind == LengthKind.Definite)
+        {
+            float limit = portStart + startInset.Definite.ToPixels(portSize, rem).Value;
+            if (start + delta < limit)
+            {
+                delta = limit - start;
+                if (blockEnd is { } max)
+                {
+                    delta = MathF.Min(delta, MathF.Max(0, max - end));
+                }
+            }
+        }
+        return delta;
     }
 
     /// <summary>
@@ -726,9 +837,17 @@ public partial class Div : Element, IStyled
             try
             {
                 PaintContent(bounds, _style, window, cx);
-                foreach (Element child in _children)
+                if (_hasStickyChildren)
                 {
-                    child.PaintInternal(window, cx);
+                    PaintChildren(window, cx, sticky: false);
+                    PaintChildren(window, cx, sticky: true);
+                }
+                else
+                {
+                    foreach (Element child in _children)
+                    {
+                        child.PaintInternal(window, cx);
+                    }
                 }
             }
             finally

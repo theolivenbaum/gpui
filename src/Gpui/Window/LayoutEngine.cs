@@ -626,10 +626,14 @@ public sealed class LayoutEngine
         s.ScrollbarWidth = units.Device(style.ScrollbarWidth);
         s.Position = style.Position switch
         {
-            Position.Relative => L.Position.Relative,
+            Position.Relative or Position.Sticky => L.Position.Relative,
             Position.Absolute => L.Position.Absolute,
         };
-        s.Inset = new L.Rect<L.LengthPercentageAuto>(ToLpa(style.Inset.Left, units), ToLpa(style.Inset.Right, units), ToLpa(style.Inset.Top, units), ToLpa(style.Inset.Bottom, units));
+        // A sticky box's insets apply at paint time (Div.StickyOffset), not as relative offsets.
+        if (style.Position != Position.Sticky)
+        {
+            s.Inset = new L.Rect<L.LengthPercentageAuto>(ToLpa(style.Inset.Left, units), ToLpa(style.Inset.Right, units), ToLpa(style.Inset.Top, units), ToLpa(style.Inset.Bottom, units));
+        }
         s.Size = new L.Size<L.Dimension>(ToDimension(style.Size.Width, units), ToDimension(style.Size.Height, units));
         s.MinSize = new L.Size<L.Dimension>(ToDimension(style.MinSize.Width, units), ToDimension(style.MinSize.Height, units));
         s.MaxSize = new L.Size<L.Dimension>(ToDimension(style.MaxSize.Width, units), ToDimension(style.MaxSize.Height, units));

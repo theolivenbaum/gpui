@@ -26,6 +26,12 @@ public enum Position : byte
 {
     Relative,
     Absolute,
+    /// <summary>
+    /// Port-only: CSS <c>position: sticky</c>. Laid out as <see cref="Relative"/> without inset offsets; when painted
+    /// (by a <see cref="Div"/>) it shifts to stay inside the nearest scrolling div's padding box shrunk by its
+    /// definite insets, without leaving its parent div's content box, and paints after its in-flow siblings.
+    /// </summary>
+    Sticky,
 }
 
 public enum FlexDirection : byte
