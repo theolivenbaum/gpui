@@ -4,6 +4,10 @@ Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but u
 
 Last updated: 2026-12-19 (Linux container session).
 
+
+**Reference revision:** `.references/gpui` is zed-industries/gpui `9b5c8f9` (2026-12-25). It was `edf25d5` before; the
+72 upstream commits in between are being ported (see "Upstream sync" below).
+
 ## Validation status by platform
 
 | Platform | Build | Unit tests | Runs a window | Notes |
@@ -1458,3 +1462,8 @@ default output stays Rust GPUI's.
   intervals, gray, CMYK and EXIF-rotated files (mutation-checked: IDCT constant, padded neighbors). The libjpeg
   cross-check now allows the upsampling differences (max 10 at even edges, mean < 0.35). The oracle ran with zune's
   AVX2 paths; its scalar and NEON paths compute the same values by construction (🧪 not compared on arm64 here).
+
+
+## Upstream sync (edf25d5 → 9b5c8f9)
+
+- 🟡 Porting the 72 upstream commits; per-commit status is recorded here as each lands.
