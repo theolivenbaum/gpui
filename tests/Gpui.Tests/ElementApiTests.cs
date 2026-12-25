@@ -159,6 +159,70 @@ public class ElementApiTests
         Assert.Empty(button.Clicks);
     }
 
+    private sealed class TwoButtons : IRender<TwoButtons>
+    {
+        public readonly FocusHandle A = new(), B = new();
+        public readonly List<string> Clicks = [];
+
+        public IIntoElement Render(Window window, Context<TwoButtons> cx) =>
+            Div().Flex()
+                .Child(Div().WithId("a").TrackFocus(A).Size(Px(50)).OnClick((_, _, _) => Clicks.Add("a")))
+                .Child(Div().WithId("b").TrackFocus(B).Size(Px(50)).OnClick((_, _, _) => Clicks.Add("b")));
+    }
+
+    private static (TestAppContext Cx, TestWindowHandle<TwoButtons> Window, TwoButtons View) TwoButtonWindow()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new TwoButtons()));
+        return (cx, window, cx.Update(app => window.RootView.Read(app)));
+    }
+
+    private static void FocusAndDraw(TestAppContext cx, TestWindowHandle<TwoButtons> window, FocusHandle focus)
+    {
+        cx.Update(_ => window.Window.Focus(focus));
+        window.Visual.RunUntilParked();
+    }
+
+    private static void Key(TestWindowHandle<TwoButtons> window, string key, bool down = true, bool held = false) =>
+        window.Visual.SimulateEvent(down ? new KeyDownEvent(Keystroke.Parse(key), held) : new KeyUpEvent(Keystroke.Parse(key)));
+
+    // Upstream 098bfb0 (#759): an auto-repeat of a key pressed on another element doesn't arm the newly focused one.
+    [Fact]
+    public void KeyboardActivationIgnoresRepeatsAfterFocusChange()
+    {
+        var (cx, window, view) = TwoButtonWindow();
+        FocusAndDraw(cx, window, view.A);
+        Key(window, "enter");
+        FocusAndDraw(cx, window, view.B);
+        Key(window, "enter", held: true);
+        Key(window, "enter", down: false);
+        Assert.Empty(view.Clicks);
+    }
+
+    [Fact]
+    public void KeyboardActivationSurvivesItsOwnRepeats()
+    {
+        var (cx, window, view) = TwoButtonWindow();
+        FocusAndDraw(cx, window, view.A);
+        Key(window, "space");
+        Key(window, "space", held: true);
+        Key(window, "space", held: true);
+        Key(window, "space", down: false);
+        Assert.Equal(["a"], view.Clicks);
+    }
+
+    [Fact]
+    public void KeyboardActivationClearedByRepeatsOfAnotherKey()
+    {
+        var (cx, window, view) = TwoButtonWindow();
+        FocusAndDraw(cx, window, view.A);
+        Key(window, "a");
+        Key(window, "enter");
+        Key(window, "a", held: true);
+        Key(window, "enter", down: false);
+        Assert.Empty(view.Clicks);
+    }
+
     [Fact]
     public void NonPrimaryButtonsAuxClick()
     {

@@ -83,6 +83,12 @@ public partial class Div
             {
                 Keystroke stroke = e.Keystroke;
                 bool activation = stroke.Key is "enter" or "space" && stroke.Modifiers == Modifiers.None;
+                // A repeat belongs to the press that started it, which may have been on an element that has since
+                // lost focus (upstream #759).
+                if (activation && e.IsHeld)
+                {
+                    return;
+                }
                 state.PendingKeyboardDown = activation ? w.FocusGeneration : null;
             }
         });

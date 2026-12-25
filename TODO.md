@@ -1495,3 +1495,5 @@ default output stays Rust GPUI's.
   `IsHoveredIgnoringLastInput` for file-drop exit), and `Div` hover/group-hover styles taken from element state
   (layout: text color, sizes) are suppressed too. Before, the port kept hover styles after key presses and set
   keyboard modality on key up as well (`HoverAfterKeyPressTests`, Rust's 4 cases).
+- ✅ 098bfb0 (#759) a held (`IsHeld`) Enter/Space repeat no longer arms keyboard activation on the newly focused
+  element (`KeyboardActivationIgnoresRepeatsAfterFocusChange` and the two companion tests).
