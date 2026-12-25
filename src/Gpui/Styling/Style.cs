@@ -162,6 +162,8 @@ public struct Style
     /// <summary>Applies the set fields of <paramref name="refinement"/>.</summary>
     public void Refine(StyleRefinement refinement)
     {
+        // Fields holding references (and backgrounds, which hold one) are stored only when the refinement sets them:
+        // storing a reference back into the style costs a write barrier, a dozen per element and phase.
         Display = refinement.Display ?? Display;
         Visibility = refinement.Visibility ?? Visibility;
         Overflow = new(refinement.OverflowX ?? Overflow.X, refinement.OverflowY ?? Overflow.Y);
@@ -188,7 +190,10 @@ public struct Style
         FlexBasis = refinement.FlexBasis ?? FlexBasis;
         FlexGrow = refinement.FlexGrow ?? FlexGrow;
         FlexShrink = refinement.FlexShrink ?? FlexShrink;
-        Background = refinement.Background ?? Background;
+        if (refinement.Background is { } background)
+        {
+            Background = background;
+        }
         BorderColor = refinement.BorderColor ?? BorderColor;
         BorderColorTop = refinement.BorderColorTop ?? BorderColorTop;
         BorderColorRight = refinement.BorderColorRight ?? BorderColorRight;
@@ -196,7 +201,10 @@ public struct Style
         BorderColorLeft = refinement.BorderColorLeft ?? BorderColorLeft;
         BorderStyle = refinement.BorderStyle ?? BorderStyle;
         CornerRadii = new(refinement.RadiusTopLeft ?? CornerRadii.TopLeft, refinement.RadiusTopRight ?? CornerRadii.TopRight, refinement.RadiusBottomRight ?? CornerRadii.BottomRight, refinement.RadiusBottomLeft ?? CornerRadii.BottomLeft);
-        BoxShadow = refinement.BoxShadow ?? BoxShadow;
+        if (refinement.BoxShadow is { } boxShadow)
+        {
+            BoxShadow = boxShadow;
+        }
         if (refinement.Text is { IsEmpty: false } text)
         {
             if (Text is null)
@@ -212,18 +220,45 @@ public struct Style
         MouseCursor = refinement.MouseCursor ?? MouseCursor;
         Opacity = refinement.Opacity ?? Opacity;
         Transform = refinement.Transform ?? Transform;
-        BackgroundLayers = refinement.BackgroundLayers ?? BackgroundLayers;
-        BorderImage = refinement.BorderImage ?? BorderImage;
-        Filter = refinement.Filter ?? Filter;
-        BackdropFilter = refinement.BackdropFilter ?? BackdropFilter;
-        MaskLayers = refinement.MaskLayers ?? MaskLayers;
+        if (refinement.BackgroundLayers is { } backgroundLayers)
+        {
+            BackgroundLayers = backgroundLayers;
+        }
+        if (refinement.BorderImage is { } borderImage)
+        {
+            BorderImage = borderImage;
+        }
+        if (refinement.Filter is { } filter)
+        {
+            Filter = filter;
+        }
+        if (refinement.BackdropFilter is { } backdropFilter)
+        {
+            BackdropFilter = backdropFilter;
+        }
+        if (refinement.MaskLayers is { } maskLayers)
+        {
+            MaskLayers = maskLayers;
+        }
         GridCols = refinement.GridCols ?? GridCols;
         GridRows = refinement.GridRows ?? GridRows;
         GridLocation = refinement.GridLocation ?? GridLocation;
-        GridTemplateColumns = refinement.GridTemplateColumns ?? GridTemplateColumns;
-        GridTemplateRows = refinement.GridTemplateRows ?? GridTemplateRows;
-        GridAutoColumns = refinement.GridAutoColumns ?? GridAutoColumns;
-        GridAutoRows = refinement.GridAutoRows ?? GridAutoRows;
+        if (refinement.GridTemplateColumns is { } gridTemplateColumns)
+        {
+            GridTemplateColumns = gridTemplateColumns;
+        }
+        if (refinement.GridTemplateRows is { } gridTemplateRows)
+        {
+            GridTemplateRows = gridTemplateRows;
+        }
+        if (refinement.GridAutoColumns is { } gridAutoColumns)
+        {
+            GridAutoColumns = gridAutoColumns;
+        }
+        if (refinement.GridAutoRows is { } gridAutoRows)
+        {
+            GridAutoRows = gridAutoRows;
+        }
         GridAutoFlow = refinement.GridAutoFlow ?? GridAutoFlow;
         JustifyItems = refinement.JustifyItems ?? JustifyItems;
         JustifySelf = refinement.JustifySelf ?? JustifySelf;

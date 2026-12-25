@@ -163,6 +163,14 @@ public sealed class Scene
         return new SpriteFillId(fills.Count);
     }
 
+    /// <summary>Port-only: replays a filled sprite of <paramref name="previous"/>, its fill registered here.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private void ReplayFilled(Scene previous, MonochromeSprite sprite)
+    {
+        sprite.Fill = AddSpriteFill(previous.SpriteFillOf(sprite.Fill)!);
+        Insert(sprite);
+    }
+
     /// <summary>Port-only: the fill a sprite's <see cref="MonochromeSprite.Fill"/> names, or null for none.</summary>
     public SpriteFill? SpriteFillOf(SpriteFillId id) => id.IsNone ? null : Root._spriteFills[id.Value - 1];
 
@@ -686,12 +694,15 @@ public sealed class Scene
                 case PaintOperationKind.Underline: Insert(previous._opUnderlines[index]); break;
                 case PaintOperationKind.MonochromeSprite:
                 {
-                    MonochromeSprite sprite = previous._opMonochromeSprites[index];
-                    if (!sprite.Fill.IsNone)
+                    ref readonly MonochromeSprite sprite = ref previous._opMonochromeSprites[index];
+                    if (sprite.Fill.IsNone)
                     {
-                        sprite.Fill = AddSpriteFill(previous.SpriteFillOf(sprite.Fill)!);
+                        Insert(sprite);
                     }
-                    Insert(sprite);
+                    else
+                    {
+                        ReplayFilled(previous, sprite);
+                    }
                     break;
                 }
                 case PaintOperationKind.SubpixelSprite: Insert(previous._opSubpixelSprites[index]); break;
