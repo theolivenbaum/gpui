@@ -606,10 +606,15 @@ internal static class TextPainter
             return;
         }
 
-        // Backgrounds, or underlines and strikethroughs, per visual span of a decoration run.
-        var painter = new DecorationPainter(window, decorations, origin, lineHeight, baseline, layout, pass);
-        ForEachDecorationSpan(layout, decorations, start, end, ref painter);
-        painter.Finish();
+        // Backgrounds, or underlines and strikethroughs, per visual span of a decoration run. Without underlines or
+        // strikethroughs the foreground pass would visit every span to paint nothing (passes only include the background
+        // one when a run has a background).
+        if (pass == TextPaintPass.Background || HasLineDecorations(decorations))
+        {
+            var painter = new DecorationPainter(window, decorations, origin, lineHeight, baseline, layout, pass);
+            ForEachDecorationSpan(layout, decorations, start, end, ref painter);
+            painter.Finish();
+        }
         if (pass == TextPaintPass.Background)
         {
             return;
@@ -636,6 +641,18 @@ internal static class TextPainter
                 }
             }
         }
+    }
+
+    private static bool HasLineDecorations(DecorationRun[] decorations)
+    {
+        foreach (DecorationRun run in decorations)
+        {
+            if (run.Underline is not null || run.Strikethrough is not null)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>

@@ -225,10 +225,18 @@ public struct MonochromeSprite : IOrderedPrimitive
     public Hsla Color;
     public TransformationMatrix Transformation;
     /// <summary>
-    /// Port-only: paints the mask with this background instead of <see cref="Color"/> (CSS <c>background-clip: text</c>);
-    /// <see cref="Color"/> then only steers the coverage correction. Null: Rust's solid sprites.
+    /// Port-only: paints the mask with a background instead of <see cref="Color"/> (CSS <c>background-clip: text</c>);
+    /// <see cref="Color"/> then only steers the coverage correction. <see cref="Scene.SpriteFillOf"/> resolves it (from
+    /// <see cref="Scene.AddSpriteFill"/>); the default, none, is Rust's solid sprite. An id rather than a reference keeps
+    /// sprites free of object references, which every copy into the scene's lists would pay a write barrier for.
     /// </summary>
-    public SpriteFill? Fill;
+    public SpriteFillId Fill;
+}
+
+/// <summary>Port-only: a <see cref="SpriteFill"/> registered with a scene (<see cref="Scene.AddSpriteFill"/>); 0 is none.</summary>
+public readonly record struct SpriteFillId(int Value)
+{
+    public bool IsNone => Value == 0;
 }
 
 /// <summary>

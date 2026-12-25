@@ -15,18 +15,51 @@ public sealed class TextFillTests
         var window = cx.OpenWindow((_, app) => app.New(() => new RenderFn(() => Div().W(Px(100)).TextSize(Px(16)).TextFill(RedToBlue).Child("ab"))));
         MonochromeSprite[] sprites = window.Scene.MonochromeSprites.AsSpan().ToArray();
         Assert.Equal(2, sprites.Length);
-        Assert.NotNull(sprites[0].Fill);
-        Assert.Same(sprites[0].Fill, sprites[1].Fill);
-        Assert.Equal(100f, sprites[0].Fill!.Bounds.Size.Width.Value);
+        Assert.False(sprites[0].Fill.IsNone);
+        Assert.Equal(sprites[0].Fill, sprites[1].Fill);
+        SpriteFill first = window.Scene.SpriteFillOf(sprites[0].Fill)!;
+        Assert.Equal(100f, first.Bounds.Size.Width.Value);
         Assert.Equal(0, window.Scene.SubpixelSprites.Count);
 
         // Without a fill: Rust's solid sprites; repainting a fill reuses it (no allocation per frame).
-        SpriteFill first = sprites[0].Fill!;
         window.Window.Refresh();
         window.Window.Draw();
-        Assert.Same(first, window.Scene.MonochromeSprites[0].Fill);
+        Assert.Same(first, window.Scene.SpriteFillOf(window.Scene.MonochromeSprites[0].Fill));
         var plain = new TestAppContext(0).OpenWindow((_, app) => app.New(() => new RenderFn(() => Div().TextSize(Px(16)).Child("ab"))));
-        Assert.Null(plain.Scene.MonochromeSprites[0].Fill);
+        Assert.True(plain.Scene.MonochromeSprites[0].Fill.IsNone);
+    }
+
+    private sealed class FilledLabel : IRender<FilledLabel>
+    {
+        public IIntoElement Render(Window window, Context<FilledLabel> cx) =>
+            Div().W(Px(100)).TextSize(Px(16)).TextFill(RedToBlue).Child("ab");
+    }
+
+    private sealed class CachedFilledLabel(Entity<FilledLabel> label) : IRender<CachedFilledLabel>
+    {
+        public IIntoElement Render(Window window, Context<CachedFilledLabel> cx) =>
+            Div().Size(Px(200)).Child(label.Cached(new StyleRefinement().W(Px(100)).H(Px(30))));
+    }
+
+    [Fact]
+    public void ReplayedGlyphsKeepTheirFill()
+    {
+        // A cached view's sprites are copied from the previous frame's scene; their fill ids name that scene's fills.
+        var cx = new TestAppContext(0);
+        Entity<FilledLabel> label = default!;
+        var window = cx.OpenWindow((_, app) =>
+        {
+            label = app.New(() => new FilledLabel());
+            return app.New(() => new CachedFilledLabel(label));
+        });
+        SpriteFill first = window.Scene.SpriteFillOf(window.Scene.MonochromeSprites[0].Fill)!;
+        cx.Update(app => window.RootView.Update(app, (_, vcx) => vcx.Notify()));
+        Assert.True(cx.RunFrame());
+        Assert.Equal(2, window.Scene.MonochromeSprites.Count);
+        foreach (MonochromeSprite sprite in window.Scene.MonochromeSprites.AsSpan())
+        {
+            Assert.Same(first, window.Scene.SpriteFillOf(sprite.Fill));
+        }
     }
 
     [Fact]

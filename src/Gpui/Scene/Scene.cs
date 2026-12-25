@@ -146,6 +146,26 @@ public sealed class Scene
     /// <summary>Where native views show this frame, in paint order (Rust's <c>native_views</c>); renderers don't draw them.</summary>
     public List<PaintNativeView> NativeViews { get; } = [];
 
+    // Port-only: the sprite fills of this frame, on the root scene (MonochromeSprite.Fill indexes it, 1-based).
+    private readonly List<SpriteFill> _spriteFills = [];
+
+    /// <summary>
+    /// Port-only: registers a fill for <see cref="MonochromeSprite.Fill"/> with the root scene, for this frame. Adding
+    /// the fill added last returns its id again, so the sprites of one text element share an entry.
+    /// </summary>
+    public SpriteFillId AddSpriteFill(SpriteFill fill)
+    {
+        List<SpriteFill> fills = Root._spriteFills;
+        if (fills.Count == 0 || !ReferenceEquals(fills[^1], fill))
+        {
+            fills.Add(fill);
+        }
+        return new SpriteFillId(fills.Count);
+    }
+
+    /// <summary>Port-only: the fill a sprite's <see cref="MonochromeSprite.Fill"/> names, or null for none.</summary>
+    public SpriteFill? SpriteFillOf(SpriteFillId id) => id.IsNone ? null : Root._spriteFills[id.Value - 1];
+
     /// <summary>Flattened path vertices in scaled pixels, shared by all paths.</summary>
     public PooledList<Vector2> PathVertices { get; } = new();
 
@@ -161,16 +181,19 @@ public sealed class Scene
 
     public void Clear()
     {
+        // Primitive lists keep their stale entries' references (gradient tables and filters: small immutable objects)
+        // until overwritten: each primitive is in three lists, and clearing them (megabytes for a frame of 10k glyphs)
+        // was a visible share of every frame.
         _operations.Clear();
-        _opShadows.Clear();
-        _opQuads.Clear();
-        _opPaths.Clear();
-        _opUnderlines.Clear();
-        _opMonochromeSprites.Clear();
-        _opSubpixelSprites.Clear();
-        _opPolychromeSprites.Clear();
-        _opBackdrops.Clear();
-        _opEffects.Clear();
+        _opShadows.ClearRetainingReferences();
+        _opQuads.ClearRetainingReferences();
+        _opPaths.ClearRetainingReferences();
+        _opUnderlines.ClearRetainingReferences();
+        _opMonochromeSprites.ClearRetainingReferences();
+        _opSubpixelSprites.ClearRetainingReferences();
+        _opPolychromeSprites.ClearRetainingReferences();
+        _opBackdrops.ClearRetainingReferences();
+        _opEffects.ClearRetainingReferences();
         foreach (EffectLayer layer in _effectLayers)
         {
             layer.Content.Clear();
@@ -188,31 +211,32 @@ public sealed class Scene
         _layerRuns.Clear();
         _layerPrimitives.Clear();
         ClearLayerStaging();
-        Shadows.Clear();
-        Quads.Clear();
-        Paths.Clear();
-        Underlines.Clear();
-        MonochromeSprites.Clear();
-        SubpixelSprites.Clear();
-        PolychromeSprites.Clear();
-        Effects.Clear();
-        Backdrops.Clear();
+        Shadows.ClearRetainingReferences();
+        Quads.ClearRetainingReferences();
+        Paths.ClearRetainingReferences();
+        Underlines.ClearRetainingReferences();
+        MonochromeSprites.ClearRetainingReferences();
+        SubpixelSprites.ClearRetainingReferences();
+        PolychromeSprites.ClearRetainingReferences();
+        Effects.ClearRetainingReferences();
+        Backdrops.ClearRetainingReferences();
         NativeViews.Clear();
+        _spriteFills.Clear();
         PathVertices.Clear();
         PathContourEnds.Clear();
     }
 
     private void ClearLayerStaging()
     {
-        _layerShadows.Clear();
-        _layerQuads.Clear();
-        _layerPaths.Clear();
-        _layerUnderlines.Clear();
-        _layerMonochromeSprites.Clear();
-        _layerSubpixelSprites.Clear();
-        _layerPolychromeSprites.Clear();
-        _layerEffects.Clear();
-        _layerBackdrops.Clear();
+        _layerShadows.ClearRetainingReferences();
+        _layerQuads.ClearRetainingReferences();
+        _layerPaths.ClearRetainingReferences();
+        _layerUnderlines.ClearRetainingReferences();
+        _layerMonochromeSprites.ClearRetainingReferences();
+        _layerSubpixelSprites.ClearRetainingReferences();
+        _layerPolychromeSprites.ClearRetainingReferences();
+        _layerEffects.ClearRetainingReferences();
+        _layerBackdrops.ClearRetainingReferences();
     }
 
     /// <summary>
@@ -660,7 +684,16 @@ public sealed class Scene
                 case PaintOperationKind.Shadow: Insert(previous._opShadows[index]); break;
                 case PaintOperationKind.Quad: Insert(previous._opQuads[index]); break;
                 case PaintOperationKind.Underline: Insert(previous._opUnderlines[index]); break;
-                case PaintOperationKind.MonochromeSprite: Insert(previous._opMonochromeSprites[index]); break;
+                case PaintOperationKind.MonochromeSprite:
+                {
+                    MonochromeSprite sprite = previous._opMonochromeSprites[index];
+                    if (!sprite.Fill.IsNone)
+                    {
+                        sprite.Fill = AddSpriteFill(previous.SpriteFillOf(sprite.Fill)!);
+                    }
+                    Insert(sprite);
+                    break;
+                }
                 case PaintOperationKind.SubpixelSprite: Insert(previous._opSubpixelSprites[index]); break;
                 case PaintOperationKind.PolychromeSprite: Insert(previous._opPolychromeSprites[index]); break;
                 case PaintOperationKind.Path:

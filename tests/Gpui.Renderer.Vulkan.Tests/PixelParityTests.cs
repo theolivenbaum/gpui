@@ -481,13 +481,13 @@ public sealed class PixelParityTests(VulkanFixture fixture, ITestOutputHelper ou
         var rainbow = new SpriteFill(Background.LinearGradient(90, [new(Rgb(0xff0000), 0), new(Rgb(0x00ff00), 0.5f), new(Rgb(0x0000ff), 1)]), Rect(4, 4, 84, 24));
         for (int i = 0; i < 3; i++)
         {
-            s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(4 + (i * 30), 4, 24, 24), ContentMask = mask, Color = Rgb(0xff0000), Transformation = TransformationMatrix.Unit, Fill = rainbow });
+            s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(4 + (i * 30), 4, 24, 24), ContentMask = mask, Color = Rgb(0xff0000), Transformation = TransformationMatrix.Unit, Fill = s.AddSpriteFill(rainbow) });
         }
         var twoStop = new SpriteFill(Background.LinearGradient(0, new LinearColorStop(Rgb(0x112233), 0), new LinearColorStop(Rgba(0xff880080), 1)), Rect(4, 34, 24, 24));
-        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(4, 34, 24, 24), ContentMask = mask, Color = Rgb(0x112233), Transformation = TransformationMatrix.Unit, Fill = twoStop });
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(4, 34, 24, 24), ContentMask = mask, Color = Rgb(0x112233), Transformation = TransformationMatrix.Unit, Fill = s.AddSpriteFill(twoStop) });
         var rings = new SpriteFill(Background.RepeatingRadialGradient(RadialGradientShape.Circle, RadialGradientExtent.ClosestSide,
             [new(Rgb(0x000000), 0), new(Rgb(0x000000), 2), new(Rgb(0xff00ff), 2), new(Rgb(0xff00ff), 4)], units: GradientStopUnits.Pixels), Rect(34, 34, 24, 24));
-        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(34, 34, 24, 24), ContentMask = Mask(14, 30, 40, 30), Color = Rgb(0x000000), Transformation = TransformationMatrix.Unit, Fill = rings });
+        s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(34, 34, 24, 24), ContentMask = Mask(14, 30, 40, 30), Color = Rgb(0x000000), Transformation = TransformationMatrix.Unit, Fill = s.AddSpriteFill(rings) });
         s.Insert(new MonochromeSprite { Tile = ring, Bounds = Rect(64, 34, 24, 24), ContentMask = mask, Color = Rgb(0x0000ff), Transformation = TransformationMatrix.Unit });
     }, tolerance: 2, maxDifferingFraction: 0.002);
 

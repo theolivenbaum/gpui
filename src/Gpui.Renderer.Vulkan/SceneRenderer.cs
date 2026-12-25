@@ -501,7 +501,7 @@ internal sealed unsafe partial class SceneRenderer : IDisposable
             SpriteFill? lastFill = null;
             foreach (ref readonly MonochromeSprite m in scene.MonochromeSprites.AsReadOnlySpan())
             {
-                if (m.Fill is { } fill && !ReferenceEquals(fill, lastFill))
+                if (scene.SpriteFillOf(m.Fill) is { } fill && !ReferenceEquals(fill, lastFill))
                 {
                     stopCount += GpuConvert.SpriteFillVectors(fill) / 2;
                     lastFill = fill;
@@ -560,7 +560,7 @@ internal sealed unsafe partial class SceneRenderer : IDisposable
                 ref readonly MonochromeSprite m = ref sceneMono[i];
                 ref GpuMonoSprite g = ref gpuMono[o.Mono + i];
                 GpuConvert.Write(m.Bounds, m.ContentMask, m.Color, m.Tile, m.Transformation, ref g);
-                if (m.Fill is { } fill)
+                if (scene.SpriteFillOf(m.Fill) is { } fill)
                 {
                     if (!ReferenceEquals(fill, writtenFill))
                     {

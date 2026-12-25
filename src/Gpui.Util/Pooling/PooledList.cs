@@ -138,6 +138,13 @@ public sealed class PooledList<T> : IDisposable
     /// <summary>Removes all elements, keeping the rented buffer.</summary>
     public void Clear() => Truncate(0);
 
+    /// <summary>
+    /// Removes all elements without clearing the buffer: references in removed elements stay reachable until they are
+    /// overwritten or the buffer is returned. For per-frame lists of large structs that hold only small immutable
+    /// objects, where clearing the whole buffer every frame costs more than it frees.
+    /// </summary>
+    public void ClearRetainingReferences() => _count = 0;
+
     public void EnsureCapacity(int capacity)
     {
         if (capacity > _items.Length)

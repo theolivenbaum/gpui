@@ -524,7 +524,7 @@ public sealed class SoftwareRenderer
                     DrawUnderline(scene.Underlines[i], target, rows);
                     break;
                 case PrimitiveKind.MonochromeSprite:
-                    DrawMonochrome(scene.MonochromeSprites[i], target, rows);
+                    DrawMonochrome(scene, scene.MonochromeSprites[i], target, rows);
                     break;
                 case PrimitiveKind.SubpixelSprite:
                     DrawSubpixel(scene.SubpixelSprites[i], target, rows);
@@ -909,7 +909,7 @@ public sealed class SoftwareRenderer
         }
     }
 
-    private void DrawMonochrome(in MonochromeSprite sprite, Framebuffer target, RowSpan rows)
+    private void DrawMonochrome(Scene scene, in MonochromeSprite sprite, Framebuffer target, RowSpan rows)
     {
         AtlasTexture texture = Atlas.Texture(sprite.Tile.TextureId);
         if (texture.Alpha is not { } alpha)
@@ -949,7 +949,7 @@ public sealed class SoftwareRenderer
         }
         byte[] lut = CoverageCorrection(color);
         int width = x1 - x0;
-        if (sprite.Fill is { } fill)
+        if (scene.SpriteFillOf(sprite.Fill) is { } fill)
         {
             DrawFilledMonochrome(fill, lut, alpha, texture.Size, tx + (x0 - ox), ty + (y0 - oy), target, x0, y0, x1, y1);
             return;

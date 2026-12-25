@@ -1005,9 +1005,11 @@ public sealed partial class Window : IDisposable
         float gy = origin.Y.Value * s;
         float qx = RoundHalfTowardZero(gx * TextSystem.SubpixelVariantsX) / TextSystem.SubpixelVariantsX;
         float qy = RoundHalfTowardZero(gy * TextSystem.SubpixelVariantsY) / TextSystem.SubpixelVariantsY;
-        // Variants only shift a glyph right and down, so negative origins round down too (upstream #930).
-        byte variantX = (byte)((qx - MathF.Floor(qx)) * TextSystem.SubpixelVariantsX);
-        byte variantY = (byte)((qy - MathF.Floor(qy)) * TextSystem.SubpixelVariantsY);
+        // Variants only shift a glyph right and down, so negative origins round down too (upstream #930). The fractions
+        // are in [0, variants) or NaN, where the native conversion gives what the saturating one does (NaN: 0) without
+        // its fix-up instructions.
+        byte variantX = (byte)float.ConvertToIntegerNative<int>((qx - MathF.Floor(qx)) * TextSystem.SubpixelVariantsX);
+        byte variantY = (byte)float.ConvertToIntegerNative<int>((qy - MathF.Floor(qy)) * TextSystem.SubpixelVariantsY);
         // Port-only: filled text (background-clip: text) is grayscale.
         bool subpixel = _textFill is null && UsesSubpixelRendering(fontId, fontSize);
         var glyph = new RenderGlyphParams(fontId, glyphId, fontSize, variantX, variantY, s, IsEmoji: false, SubpixelRendering: subpixel);
@@ -1034,17 +1036,18 @@ public sealed partial class Window : IDisposable
         sprite.ContentMask = ScaledContentMask();
         sprite.Color = color.Opacity(ElementOpacity);
         sprite.Transformation = TransformationMatrix.Unit;
-        if (_textFill is { } fill)
+        if (_textFill is not null)
         {
-            sprite.Fill = fill;
+            sprite.Fill = _textFillId;
             sprite.Color = _textFillColor;
         }
         Scene.Insert(sprite);
     }
 
     private SpriteFill? _textFill;
+    private SpriteFillId _textFillId;
     private Hsla _textFillColor;
-    private readonly List<(SpriteFill? Fill, Hsla Color)> _textFillStack = [];
+    private readonly List<(SpriteFill? Fill, SpriteFillId Id, Hsla Color)> _textFillStack = [];
     private readonly Dictionary<(Background, Bounds<ScaledPixels>), SpriteFill> _spriteFills = [];
 
     /// <summary>
@@ -1069,8 +1072,9 @@ public sealed partial class Window : IDisposable
             sprite = new SpriteFill(background, scaled);
             _spriteFills.Add((background, scaled), sprite);
         }
-        _textFillStack.Add((_textFill, _textFillColor));
+        _textFillStack.Add((_textFill, _textFillId, _textFillColor));
         _textFill = sprite;
+        _textFillId = Scene.AddSpriteFill(sprite);
         // The coverage correction follows the fill's first color.
         _textFillColor = background.Gradient is { } stops ? stops.Stops[0].Color.Opacity(background.GradientOpacity)
             : background.Tag == BackgroundTag.LinearGradient ? background.Colors[0].Color : background.SolidColor;
@@ -1080,7 +1084,7 @@ public sealed partial class Window : IDisposable
     /// <summary>Port-only: ends the innermost <see cref="PushTextFill"/>.</summary>
     public void PopTextFill()
     {
-        (_textFill, _textFillColor) = _textFillStack[^1];
+        (_textFill, _textFillId, _textFillColor) = _textFillStack[^1];
         _textFillStack.RemoveAt(_textFillStack.Count - 1);
     }
 
@@ -1237,24 +1241,26 @@ public sealed partial class Window : IDisposable
     }
 
     /// <summary>Whether glyphs of <paramref name="fontId"/> at <paramref name="fontSize"/> draw as subpixel sprites (Rust's <c>prepare_glyph_run</c>).</summary>
-    private bool UsesSubpixelRendering(FontId fontId, Pixels fontSize)
+    // Inlined into the glyph loop: the cached answer for the last font and size.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool UsesSubpixelRendering(FontId fontId, Pixels fontSize) =>
+        _canUseSubpixelRendering
+        && (fontId == _subpixelFont && BitConverter.SingleToUInt32Bits(fontSize.Value) == BitConverter.SingleToUInt32Bits(_subpixelFontSize.Value)
+            ? _subpixelForFont
+            : UsesSubpixelRenderingUncached(fontId, fontSize));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool UsesSubpixelRenderingUncached(FontId fontId, Pixels fontSize)
     {
-        if (!_canUseSubpixelRendering)
+        _subpixelFont = fontId;
+        _subpixelFontSize = fontSize;
+        TextRenderingMode mode = _app.TextRenderingMode switch
         {
-            return false;
-        }
-        if (fontId != _subpixelFont || BitConverter.SingleToUInt32Bits(fontSize.Value) != BitConverter.SingleToUInt32Bits(_subpixelFontSize.Value))
-        {
-            _subpixelFont = fontId;
-            _subpixelFontSize = fontSize;
-            TextRenderingMode mode = _app.TextRenderingMode switch
-            {
-                TextRenderingMode.PlatformDefault => _app.TextSystemCore.Platform.RecommendedRenderingMode(fontId, fontSize),
-                TextRenderingMode.Subpixel => TextRenderingMode.Subpixel,
-                TextRenderingMode.Grayscale => TextRenderingMode.Grayscale,
-            };
-            _subpixelForFont = mode == TextRenderingMode.Subpixel;
-        }
+            TextRenderingMode.PlatformDefault => _app.TextSystemCore.Platform.RecommendedRenderingMode(fontId, fontSize),
+            TextRenderingMode.Subpixel => TextRenderingMode.Subpixel,
+            TextRenderingMode.Grayscale => TextRenderingMode.Grayscale,
+        };
+        _subpixelForFont = mode == TextRenderingMode.Subpixel;
         return _subpixelForFont;
     }
 

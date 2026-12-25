@@ -229,7 +229,18 @@ public sealed record TextStyle
     /// Port-only: CSS <c>background-clip: text</c>: glyphs are painted with this background (e.g. a gradient) spanning
     /// each text element's bounds, instead of their color. Grayscale antialiasing; emoji and decorations keep their colors.
     /// </summary>
-    public Background? TextFill { get; init; }
+    public Background? TextFill
+    {
+        get => _textFill?.Value;
+        init => _textFill = value is { } fill ? new TextFillBox(fill) : null;
+    }
+
+    // Boxed: a background is ~100 bytes, which every resolved text style (allocated per text-style push) would carry
+    // inline although few set it. The record compares the box by value, so equality is unchanged.
+    private TextFillBox? _textFill;
+
+    private sealed record TextFillBox(Background Value);
+
     public Hsla? BackgroundColor { get; init; }
     public UnderlineStyle? Underline { get; init; }
     public StrikethroughStyle? Strikethrough { get; init; }
@@ -280,7 +291,7 @@ public sealed record TextStyle
             FontStyle = refinement.FontStyle ?? FontStyle,
             LetterSpacing = refinement.LetterSpacing ?? LetterSpacing,
             TextShadows = refinement.TextShadows ?? TextShadows,
-            TextFill = refinement.TextFill ?? TextFill,
+            _textFill = refinement.TextFill is { } fill ? new TextFillBox(fill) : _textFill,
             BackgroundColor = refinement.BackgroundColor ?? BackgroundColor,
             Underline = refinement.Underline ?? Underline,
             Strikethrough = refinement.Strikethrough ?? Strikethrough,

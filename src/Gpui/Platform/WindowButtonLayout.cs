@@ -31,6 +31,7 @@ public sealed record WindowButtonLayout(IReadOnlyList<WindowButton> Left, IReadO
         string left = colon < 0 ? "" : layout[..colon];
         string right = colon < 0 ? layout : layout[(colon + 1)..];
         Span<bool> seen = stackalloc bool[3];
+        seen.Clear();
         bool unrecognized = false;
         List<WindowButton> leftButtons = ParseSide(left, seen, ref unrecognized);
         List<WindowButton> rightButtons = ParseSide(right, seen, ref unrecognized);
