@@ -9,37 +9,69 @@ public enum DimensionKind : byte
     Length,
     /// <summary>A fraction (0.0 to 1.0, not 0 to 100) of the containing block's size.</summary>
     Percent,
-    /// <summary>Decided by the layout algorithm.</summary>
-    Auto,
     /// <summary>
     /// Port-only: a CSS <c>calc()</c> sum of a fraction of the containing block's size and a length
     /// (<c>Value × basis + Offset</c>). Like a percentage, it doesn't resolve against an indefinite basis. Rust GPUI
     /// doesn't enable Taffy's <c>calc</c> feature; this is the subset CSS lengths such as <c>calc(100% - 12px)</c> need.
     /// </summary>
     Calc,
+    /// <summary>Decided by the layout algorithm.</summary>
+    Auto,
+}
+
+/// <summary>
+/// Port-only: the offset of a <see cref="DimensionKind.Calc"/> value, kept beside the kind in the eight-byte dimension
+/// types (whose fraction sits where a percentage keeps its own) as a 24-bit two's-complement fixed-point number with 8
+/// fractional bits: steps of 1/256 layout unit, saturating at ±32,768. GPUI's offsets are whole device pixels. A plain
+/// percentage has a zero offset, so percentages and calc values resolve alike, without another branch.
+/// </summary>
+internal static class CalcOffset
+{
+    private const float Scale = 1 << 8;
+    private const int Max = (1 << 23) - 1;
+
+    /// <summary>The offset in the upper 24 bits (the low byte is left for the kind).</summary>
+    public static int Encode(float offset) => (int)Math.Clamp(MathF.Round(offset * Scale), -Max - 1, Max) << 8;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Decode(int tag) => (tag >> 8) * (1f / Scale);
 }
 
 /// <summary>A length or a percentage. Port of <c>taffy::style::LengthPercentage</c>.</summary>
 public readonly record struct LengthPercentage
 {
-    private LengthPercentage(DimensionKind kind, float value, float offset = 0f)
+    // Two fields and eight bytes like Taffy's values, calc included: the kind is the low byte of _tag, and a calc value
+    // keeps its offset in the rest of _tag (CalcOffset) and its fraction in _value, so styles don't grow and the JIT
+    // still keeps these in registers.
+    private readonly int _tag;
+    private readonly float _value;
+
+    private LengthPercentage(DimensionKind kind, float value)
     {
-        Kind = kind;
-        Value = value;
-        Offset = offset;
+        _tag = (int)kind;
+        _value = value;
+    }
+
+    private LengthPercentage(float fraction, float offset)
+    {
+        _tag = CalcOffset.Encode(offset) | (int)DimensionKind.Calc;
+        _value = fraction;
     }
 
     /// <summary>Port-only: the length added to the fraction of a <see cref="DimensionKind.Calc"/> value (zero otherwise).</summary>
-    public float Offset { get; }
+    public float Offset => CalcOffset.Decode(_tag);
 
-    /// <summary>Port-only: <c>calc(fraction × 100% + offset)</c>.</summary>
-    public static LengthPercentage Calc(float fraction, float offset) => new(DimensionKind.Calc, fraction, offset);
+    /// <summary>
+    /// Port-only: <c>calc(fraction × 100% + offset)</c>. The offset is kept to 1/256 within ±32,768, which
+    /// <see cref="CalcOffset"/> documents.
+    /// </summary>
+    public static LengthPercentage Calc(float fraction, float offset) => new(fraction, offset);
 
     /// <summary>Whether this is a length or a percentage. Never <see cref="DimensionKind.Auto"/>.</summary>
-    public DimensionKind Kind { get; }
+    public DimensionKind Kind => (DimensionKind)(byte)_tag;
 
-    /// <summary>The length, or the fraction for a percentage.</summary>
-    public float Value { get; }
+    /// <summary>The length, or the fraction for a percentage or a calc value.</summary>
+    public float Value => _value;
 
     /// <summary>Zero length.</summary>
     public static LengthPercentage Zero => default;
@@ -54,9 +86,8 @@ public readonly record struct LengthPercentage
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float? MaybeResolve(float? basis) => Kind switch
     {
-        DimensionKind.Length => Value,
-        DimensionKind.Percent => basis * Value,
-        DimensionKind.Calc => (basis * Value) + Offset,
+        DimensionKind.Length => _value,
+        DimensionKind.Percent or DimensionKind.Calc => basis is { } b ? (b * _value) + CalcOffset.Decode(_tag) : null,
         DimensionKind.Auto => null,
         _ => throw new InvalidOperationException("invalid LengthPercentage"),
     };
@@ -94,24 +125,38 @@ public readonly record struct LengthPercentage
 /// <summary>A length, a percentage or <c>auto</c>. Port of <c>taffy::style::LengthPercentageAuto</c>.</summary>
 public readonly record struct LengthPercentageAuto
 {
-    private LengthPercentageAuto(DimensionKind kind, float value, float offset = 0f)
+    // Two fields and eight bytes like Taffy's values, calc included: the kind is the low byte of _tag, and a calc value
+    // keeps its offset in the rest of _tag (CalcOffset) and its fraction in _value, so styles don't grow and the JIT
+    // still keeps these in registers.
+    private readonly int _tag;
+    private readonly float _value;
+
+    private LengthPercentageAuto(DimensionKind kind, float value)
     {
-        Kind = kind;
-        Value = value;
-        Offset = offset;
+        _tag = (int)kind;
+        _value = value;
+    }
+
+    private LengthPercentageAuto(float fraction, float offset)
+    {
+        _tag = CalcOffset.Encode(offset) | (int)DimensionKind.Calc;
+        _value = fraction;
     }
 
     /// <summary>Port-only: the length added to the fraction of a <see cref="DimensionKind.Calc"/> value (zero otherwise).</summary>
-    public float Offset { get; }
+    public float Offset => CalcOffset.Decode(_tag);
 
-    /// <summary>Port-only: <c>calc(fraction × 100% + offset)</c>.</summary>
-    public static LengthPercentageAuto Calc(float fraction, float offset) => new(DimensionKind.Calc, fraction, offset);
+    /// <summary>
+    /// Port-only: <c>calc(fraction × 100% + offset)</c>. The offset is kept to 1/256 within ±32,768, which
+    /// <see cref="CalcOffset"/> documents.
+    /// </summary>
+    public static LengthPercentageAuto Calc(float fraction, float offset) => new(fraction, offset);
 
     /// <summary>The variant.</summary>
-    public DimensionKind Kind { get; }
+    public DimensionKind Kind => (DimensionKind)(byte)_tag;
 
-    /// <summary>The length, or the fraction for a percentage. Zero for auto.</summary>
-    public float Value { get; }
+    /// <summary>The length, or the fraction for a percentage or a calc value. Zero for auto.</summary>
+    public float Value => _value;
 
     /// <summary>Zero length (the default).</summary>
     public static LengthPercentageAuto Zero => default;
@@ -132,9 +177,8 @@ public readonly record struct LengthPercentageAuto
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float? MaybeResolve(float? basis) => Kind switch
     {
-        DimensionKind.Length => Value,
-        DimensionKind.Percent => basis * Value,
-        DimensionKind.Calc => (basis * Value) + Offset,
+        DimensionKind.Length => _value,
+        DimensionKind.Percent or DimensionKind.Calc => basis is { } b ? (b * _value) + CalcOffset.Decode(_tag) : null,
         DimensionKind.Auto => null,
         _ => throw new InvalidOperationException("invalid LengthPercentageAuto"),
     };
@@ -150,9 +194,8 @@ public readonly record struct LengthPercentageAuto
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float? ResolveToOption(float basis) => Kind switch
     {
-        DimensionKind.Length => Value,
-        DimensionKind.Percent => basis * Value,
-        DimensionKind.Calc => (basis * Value) + Offset,
+        DimensionKind.Length => _value,
+        DimensionKind.Percent or DimensionKind.Calc => (basis * _value) + CalcOffset.Decode(_tag),
         DimensionKind.Auto => null,
         _ => throw new InvalidOperationException("invalid LengthPercentageAuto"),
     };
@@ -179,24 +222,38 @@ public readonly record struct LengthPercentageAuto
 /// <summary>A size: a length, a percentage or <c>auto</c>. Port of <c>taffy::style::Dimension</c>.</summary>
 public readonly record struct Dimension
 {
-    private Dimension(DimensionKind kind, float value, float offset = 0f)
+    // Two fields and eight bytes like Taffy's values, calc included: the kind is the low byte of _tag, and a calc value
+    // keeps its offset in the rest of _tag (CalcOffset) and its fraction in _value, so styles don't grow and the JIT
+    // still keeps these in registers.
+    private readonly int _tag;
+    private readonly float _value;
+
+    private Dimension(DimensionKind kind, float value)
     {
-        Kind = kind;
-        Value = value;
-        Offset = offset;
+        _tag = (int)kind;
+        _value = value;
+    }
+
+    private Dimension(float fraction, float offset)
+    {
+        _tag = CalcOffset.Encode(offset) | (int)DimensionKind.Calc;
+        _value = fraction;
     }
 
     /// <summary>Port-only: the length added to the fraction of a <see cref="DimensionKind.Calc"/> value (zero otherwise).</summary>
-    public float Offset { get; }
+    public float Offset => CalcOffset.Decode(_tag);
 
-    /// <summary>Port-only: <c>calc(fraction × 100% + offset)</c>.</summary>
-    public static Dimension Calc(float fraction, float offset) => new(DimensionKind.Calc, fraction, offset);
+    /// <summary>
+    /// Port-only: <c>calc(fraction × 100% + offset)</c>. The offset is kept to 1/256 within ±32,768, which
+    /// <see cref="CalcOffset"/> documents.
+    /// </summary>
+    public static Dimension Calc(float fraction, float offset) => new(fraction, offset);
 
     /// <summary>The variant.</summary>
-    public DimensionKind Kind { get; }
+    public DimensionKind Kind => (DimensionKind)(byte)_tag;
 
-    /// <summary>The length, or the fraction for a percentage. Zero for auto.</summary>
-    public float Value { get; }
+    /// <summary>The length, or the fraction for a percentage or a calc value. Zero for auto.</summary>
+    public float Value => _value;
 
     /// <summary>Auto (the default for sizes).</summary>
     public static Dimension Auto => new(DimensionKind.Auto, 0f);
@@ -217,9 +274,8 @@ public readonly record struct Dimension
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public float? MaybeResolve(float? basis) => Kind switch
     {
-        DimensionKind.Length => Value,
-        DimensionKind.Percent => basis * Value,
-        DimensionKind.Calc => (basis * Value) + Offset,
+        DimensionKind.Length => _value,
+        DimensionKind.Percent or DimensionKind.Calc => basis is { } b ? (b * _value) + CalcOffset.Decode(_tag) : null,
         DimensionKind.Auto => null,
         _ => throw new InvalidOperationException("invalid Dimension"),
     };

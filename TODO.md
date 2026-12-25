@@ -282,7 +282,10 @@ default output stays Rust GPUI's.
   `DefiniteLength.Calc(0.5f, Rems(1))` = `calc(100% - 12px)`, `calc(50% + 1rem)`) for sizes, min/max sizes, insets,
   margins, padding, gaps, flex basis and line heights; the layout engine's `LengthPercentage`/`LengthPercentageAuto`/
   `Dimension` gained `DimensionKind.Calc` (`Value × basis + Offset`, `Calc(fraction, offset)`), resolved wherever a
-  percentage is and, like one, unresolved (auto) against an indefinite basis. The offset snaps to device pixels like any
+  percentage is and, like one, unresolved (auto) against an indefinite basis. They stay eight bytes with two fields
+  (kind in the low byte of an int whose upper 24 bits hold the calc offset at 1/256 px, ±32,768; the fraction in the
+  float a percentage uses), and percentages and calc values share one resolution arm: a 12-byte version cost ~5-10%
+  on `layout/flex_grid_100x10`, a five-field one more (no struct promotion). The offset snaps to device pixels like any
   authored length. Not in grid track sizes (throws). Gradient tiles take calc sizes/positions too (`CalcLengthTests`,
   `LayoutTreeTests.CalcLengths*`).
 - ✅ Percentage translations: `ElementTransform.TranslationFractionX/Y` (`.TranslatePercent(-0.5f, 0.1f)` = CSS

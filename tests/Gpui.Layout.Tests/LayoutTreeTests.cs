@@ -512,6 +512,21 @@ public sealed class LayoutTreeTests
     }
 
     [Fact]
+    public void CalcValuesKeepTheDimensionTypesEightBytes()
+    {
+        Assert.Equal(8, System.Runtime.CompilerServices.Unsafe.SizeOf<Dimension>());
+        Assert.Equal(8, System.Runtime.CompilerServices.Unsafe.SizeOf<LengthPercentage>());
+        Assert.Equal(8, System.Runtime.CompilerServices.Unsafe.SizeOf<LengthPercentageAuto>());
+        // The offset is fixed-point (1/256 steps); the fraction is a float like a percentage's.
+        Assert.Equal(0.1f, LengthPercentageAuto.Calc(0.1f, 7.25f).Value);
+        Assert.Equal(7.25f, LengthPercentageAuto.Calc(0.1f, 7.25f).Offset);
+        Assert.Equal(-12.5f, LengthPercentage.Calc(1f, -12.5f).Offset);
+        Assert.Equal(1f / 256, Dimension.Calc(1f, 0.003f).Offset);
+        Assert.Equal(0f, Dimension.Percent(0.5f).Offset);
+        Assert.NotEqual(Dimension.Calc(0.5f, 0f), Dimension.Percent(0.5f));
+    }
+
+    [Fact]
     public void CalcOfAnIndefiniteBasisIsUnresolved()
     {
         Assert.Null(Dimension.Calc(1f, -12f).MaybeResolve(null));
