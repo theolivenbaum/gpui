@@ -1546,3 +1546,9 @@ default output stays Rust GPUI's.
   `TestWindow.SimulateResize` (Rust's `simulate_resize`; `VisualTestContext.SimulateResize` uses it). Gap: the shared
   `gpui_platform/tests/native` cases aren't run against `TestPlatform` (the port's native window tests live per backend
   in `Gpui.Platform.Linux.Tests`/`Gpui.Platform.Wayland.Tests`).
+- ✅ 9003a59 (#960) working headless windows everywhere: the port's `HeadlessPlatform` (all OSes, and the headless
+  mode of `LinuxPlatform`) already redraws on request, runs next-frame callbacks, applies resizes, shapes text with the
+  real `OpenTypeTextSystem`, runs quit handlers and returns from `Run`; regression test
+  `HeadlessWindowsDrawResizeShapeTextAndQuit` added. Gaps: headless windows always report `Light` (Rust reports the
+  platform appearance), there's no `inactive_frame_interval` pacing, and Windows has no `RequestWindowing(Headless)` opt-in
+  (`Application.Create(PlatformKind.Headless)` is the port's way).

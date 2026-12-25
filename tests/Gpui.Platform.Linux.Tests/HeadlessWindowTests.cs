@@ -44,4 +44,60 @@ public sealed class HeadlessWindowTests
         Assert.True(headless!.IsClosed);
         Assert.Empty(platform!.Windows);
     }
+
+    /// <summary>
+    /// Upstream 9003a59 (headless_windows_draw_and_resize): a real headless app redraws on notify, runs nested
+    /// next-frame callbacks, applies resizes to the viewport, shapes text with the real text system and runs its quit
+    /// handlers when it quits.
+    /// </summary>
+    [Fact]
+    public async Task HeadlessWindowsDrawResizeShapeTextAndQuit()
+    {
+        int rendersAfterNotify = 0, nestedFrames = 0;
+        Size<Pixels> viewport = default;
+        bool textIsProportional = false, quitRan = false;
+        Task app = Task.Factory.StartNew(() =>
+        {
+            var platform = new HeadlessPlatform(new Gpui.Text.OpenTypeTextSystem());
+            Application.Create(platform).Run(cx =>
+            {
+                cx.OnQuit(_ => quitRan = true);
+                WindowHandle<FillView> handle = cx.OpenWindow(new WindowOptions(), (_, a) => a.New(() => new FillView(0x112233))).Result;
+                Window window = cx.Windows.Single();
+                int before = handle.RootView(cx).Read(cx).Renders;
+                handle.RootView(cx).Update(cx, (_, vcx) => vcx.Notify());
+                window.OnNextFrame((w, a) =>
+                {
+                    rendersAfterNotify = handle.RootView(a).Read(a).Renders - before;
+                    nestedFrames++;
+                    w.OnNextFrame((w2, a2) =>
+                    {
+                        nestedFrames++;
+                        w2.Resize(new Size<Pixels>(320, 240));
+                        _ = a2.Spawn(async acx =>
+                        {
+                            await acx.BackgroundExecutor.Timer(TimeSpan.FromMilliseconds(50));
+                            acx.Update(a3 =>
+                            {
+                                viewport = window.ViewportSize;
+                                Font font = Font.Create("DejaVu Sans");
+                                var ts = a3.TextSystem;
+                                Pixels Width(string text) => ts.ShapeLine(text, Px(16), [new TextRun(text.Length, font, default, null, null, null)]).Width;
+                                textIsProportional = Width("iiii") < Width("WWWW");
+                                a3.Quit();
+                            });
+                        });
+                    });
+                    w.Refresh();
+                });
+            });
+        }, TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        await app.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+        Assert.True(rendersAfterNotify >= 1);
+        Assert.Equal(2, nestedFrames);
+        Assert.Equal(new Size<Pixels>(320, 240), viewport);
+        Assert.True(textIsProportional);
+        Assert.True(quitRan);
+    }
 }
