@@ -36,7 +36,13 @@ Last updated: 2026-12-19 (Linux container session).
    `WM_NCACTIVATE` needs handling; that `Segoe UI Variable` is picked up as the Windows 11 style font.
 
 7. Upstream sync (edf25d5 → 9b5c8f9), written blind: copying an image (e.g. Paint, Snipping Tool) and pasting reads the
-   `CF_DIB` as a BMP `Image` when there is no text.
+   `CF_DIB` as a BMP `Image` when there is no text; `WindowBounds.Maximized` opens maximized (also when launched from
+   Explorer: `SW_SHOWMAXIMIZED`); events recorded after a closing click aren't applied to the removed window.
+   Still to port from that sync (the backend lacks the feature): effective power mode reporting (b8b138d: "Best power
+   efficiency" is Balanced), maximized/fullscreen restore frames and `WindowBounds.Maximized` reporting (b3503fc,
+   34e7c1c: read `GetWindowPlacement` on demand), the jump list (9294268, use `Win32CommandLine.EncodeArguments`),
+   `SPI_GETWHEELSCROLLLINES` with `WHEEL_PAGESCROLL` as a page scroll (520ce4d, needs `ScrollDelta.Pages` in core),
+   and IME (7e1c85d: negative `ImmGetCompositionStringW` results are errors, not sizes).
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
@@ -1513,3 +1519,15 @@ default output stays Rust GPUI's.
   closing click isn't reported for a removed window.
 - ✅ b0a2d07 skip window-control hit testing for closed windows (#969): nothing to change; the port unregisters the HWND
   and destroys it together in `Dispose`, so no `WM_NCHITTEST` reaches a window GPUI removed.
+- 🧪 18a2ce5 keep maximized windows maximized when launched from Explorer (#582): the Win32 backend ignored
+  `WindowBounds.Maximized` at open; it now shows such windows with `SW_SHOWMAXIMIZED` (which the launcher's show command
+  doesn't replace) — the minimal feature with the fix. Unrun.
+- ➖ b8b138d "Best power efficiency" as balanced (#847): the Win32 backend doesn't report the effective power mode
+  (`PowerMode` stays the default); recorded under Windows.
+- ➖ b3503fc no logging of stale monitor handles when restoring bounds (#856): no restore frames or monitor-scale lookup
+  in the Win32 backend yet.
+- ➖ 34e7c1c settled restore position after drag-to-maximize (#955): the Win32 backend always reports
+  `WindowBounds.Windowed`; when it reports `Maximized`, take the restore frame from `GetWindowPlacement` on demand.
+- ➖ 520ce4d page-scroll wheel setting (#822): the Win32 backend doesn't read `SPI_GETWHEELSCROLLLINES` (one notch is
+  one line), so it doesn't have the bug; porting the setting needs `ScrollDelta.Pages` and its consumers in core.
+- ➖ 7e1c85d `ImmGetCompositionStringW` errors (#988): no IME in the Win32 backend.

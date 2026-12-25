@@ -59,7 +59,10 @@ internal sealed unsafe class Win32Window : IPlatformWindow
         UpdateClientSize();
         if (options.Options.Show)
         {
-            User32.ShowWindow(Hwnd, User32.SW_SHOW);
+            // WindowBounds.Maximized opens maximized. For a process's first SW_SHOW, Windows uses the show command its
+            // launcher supplied instead, and Explorer passes SW_SHOWNORMAL, which would restore the window; the launcher's
+            // command doesn't replace SW_SHOWMAXIMIZED (Rust's 18a2ce5).
+            User32.ShowWindow(Hwnd, options.Options.WindowBounds?.Kind == WindowBoundsKind.Maximized ? User32.SW_SHOWMAXIMIZED : User32.SW_SHOW);
         }
     }
 

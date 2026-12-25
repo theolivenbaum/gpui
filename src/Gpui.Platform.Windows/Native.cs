@@ -64,7 +64,7 @@ internal static unsafe partial class User32
         WM_MOUSELEAVE = 0x02A3, WM_DPICHANGED = 0x02E0, WM_MOVE = 0x0003, WM_APP = 0x8000, WM_QUIT = 0x0012;
 
     public const uint WS_OVERLAPPEDWINDOW = 0x00CF0000, WS_VISIBLE = 0x10000000, CS_HREDRAW = 2, CS_VREDRAW = 1, CS_OWNDC = 0x20;
-    public const int CW_USEDEFAULT = unchecked((int)0x80000000), SW_SHOW = 5, SW_MINIMIZE = 6, SW_MAXIMIZE = 3, SW_RESTORE = 9;
+    public const int CW_USEDEFAULT = unchecked((int)0x80000000), SW_SHOW = 5, SW_MINIMIZE = 6, SW_MAXIMIZE = 3, SW_SHOWMAXIMIZED = 3, SW_RESTORE = 9;
     public const uint PM_REMOVE = 1, QS_ALLINPUT = 0x04FF, MWMO_INPUTAVAILABLE = 4, INFINITE = 0xFFFFFFFF;
     public const uint SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
     public const uint TME_LEAVE = 2, TME_NONCLIENT = 0x10;
