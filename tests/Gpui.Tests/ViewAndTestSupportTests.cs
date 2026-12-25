@@ -242,7 +242,7 @@ public class ViewAndTestSupportTests
     {
         var a = new TestAppContext(0);
         TestAppContext b = a.NewApp();
-        Assert.Same(a.Dispatcher, b.Dispatcher);
+        Assert.Same(a.Scheduler, b.Scheduler);
         Assert.NotSame(a.App, b.App);
         bool ran = false;
         _ = b.BackgroundSpawn(() =>
@@ -311,13 +311,13 @@ public class ViewAndTestSupportTests
             await cx.ForegroundExecutor.Timer(TimeSpan.FromSeconds(5));
             await cx.BackgroundSpawn(() => Task.CompletedTask);
             ranOn = Environment.CurrentManagedThreadId;
-            Assert.Equal(TimeSpan.FromSeconds(5), cx.Dispatcher.Now);
+            Assert.Equal(TimeSpan.FromSeconds(5), cx.Scheduler.Now);
         });
         Assert.Equal(Environment.CurrentManagedThreadId, ranOn);
         Assert.True(captured!.App.IsQuitting);
         Assert.True(captured.Platform.QuitRequested);
         Assert.Equal(nameof(AsyncBodiesAwaitOnTheTestDispatcherAndTeardownQuits), captured.TestFunctionName);
-        Assert.False(captured.Dispatcher.ParkingAllowed);
+        Assert.False(captured.Scheduler.ParkingAllowed);
     }
 
     [Fact]
@@ -326,7 +326,7 @@ public class ViewAndTestSupportTests
         var firsts = new List<int>();
         GpuiTest.Run((TestAppContext a, TestAppContext b, Random rng) =>
         {
-            Assert.Same(a.Dispatcher, b.Dispatcher);
+            Assert.Same(a.Scheduler, b.Scheduler);
             Assert.NotSame(a.App, b.App);
             firsts.Add(rng.Next());
         }, iterations: 2);

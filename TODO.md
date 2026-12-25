@@ -1502,3 +1502,10 @@ default output stays Rust GPUI's.
   contexts (`into_mut`) and raw `AppCell` borrows: C# contexts were always owned handles. Gap: `App.Quit()` itself still
   runs the quit handlers synchronously before telling the platform (Rust routes it through the platform's quit
   callback too); that needs an `IPlatform` quit hook (platform interface work).
+- ✅ 6aa42c9 (#922) drive test sessions directly with the scheduler: `TestAppContext.Builder()` → `TestAppBuilder`
+  (`WithSeed`, `WithScheduler` — last call wins —, `WithTextSystem`, `WithAssets`, `Build`), `Single()`, hidden
+  `ForTest(scheduler, name)` (used by `GpuiTest`), `NewAppBuilder()`; `cx.Scheduler` replaces `cx.Dispatcher`
+  (`[Obsolete]` alias); `NewApp()` now starts with the default text system, as Rust's does (use `NewAppBuilder()` to
+  pass one). Each app already had its own foreground session. ➖ clones keeping their session (contexts aren't cloned
+  in C#), `TestDispatcher` wrapper removal (the port's `TestDispatcher` *is* the scheduler), native visual waits (no
+  `VisualTestAppContext` yet, see 433c830).

@@ -421,17 +421,17 @@ public sealed class ProfilerTests : IDisposable
         Assert.Contains(frames.CollectUnseen(), e => e is FrameEvent.Draw && e.WindowId == id);
 
         // Two invalidations 5 ms apart are coalesced into one frame, dirty since the first.
-        TimeSpan firstNotify = cx.Dispatcher.Now;
+        TimeSpan firstNotify = cx.Scheduler.Now;
         vcx.Window.Invalidate();
-        cx.Dispatcher.AdvanceClock(Ms(5));
+        cx.Scheduler.AdvanceClock(Ms(5));
         vcx.Window.Invalidate();
         vcx.RunUntilParked();
         List<FrameEvent> drawn = frames.CollectUnseen();
         FrameTiming frame = drawn.OfType<FrameEvent.Draw>().Last(e => e.WindowId == id).Timing;
         Assert.Equal(firstNotify, frame.DirtyAt);
         Assert.True(frame.Invalidations >= 2);
-        Assert.Equal(cx.Dispatcher.Now, frame.DrawEnd);
-        Assert.Equal(frame.DirtyToDrawDuration, cx.Dispatcher.Now - firstNotify);
+        Assert.Equal(cx.Scheduler.Now, frame.DrawEnd);
+        Assert.Equal(frame.DirtyToDrawDuration, cx.Scheduler.Now - firstNotify);
         Assert.Contains(drawn, e => e.WindowId == id && e is FrameEvent.Present);
 
         vcx.Window.DispatchAction(new Ping());

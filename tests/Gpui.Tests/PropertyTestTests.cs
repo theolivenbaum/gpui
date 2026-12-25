@@ -84,7 +84,7 @@ public class PropertyTestTests
     public void EachCaseGetsAFreshDispatcherSeededWithTheInjectedSeed()
     {
         var seeds = new List<ulong>();
-        GpuiTest.Property(Strategy.Range(0, 10), (TestAppContext cx, int _) => seeds.Add(cx.Dispatcher.Seed),
+        GpuiTest.Property(Strategy.Range(0, 10), (TestAppContext cx, int _) => seeds.Add(cx.Scheduler.Seed),
             new PropertyTestConfig { Cases = 8 });
         Assert.Equal(8, seeds.Count);
         if (!SeedPinned)
@@ -102,7 +102,7 @@ public class PropertyTestTests
             {
                 if (x >= 250)
                 {
-                    seedsOfFailures.Add(cx.Dispatcher.Seed);
+                    seedsOfFailures.Add(cx.Scheduler.Seed);
                     throw new InvalidOperationException("too big");
                 }
             }));
@@ -148,7 +148,7 @@ public class PropertyTestTests
         TestDispatcher? dispatcher = null;
         GpuiTest.Property(Strategy.Just(0), (TestAppContext cx, TestAppContext other, int _) =>
         {
-            dispatcher = cx.Dispatcher;
+            dispatcher = cx.Scheduler;
             RetainEntityInPendingTask(cx, cx.Executor);
             RetainEntityInPendingTask(other, cx.Executor);
             Assert.True(dispatcher.HasPendingTimers);
@@ -163,7 +163,7 @@ public class PropertyTestTests
         TestDispatcher? dispatcher = null;
         GpuiTest.Property(async cx =>
         {
-            dispatcher = cx.Dispatcher;
+            dispatcher = cx.Scheduler;
             RetainEntityInPendingTask(cx, cx.Executor);
             Assert.Equal(42, await cx.Executor.Spawn(() => Task.FromResult(42)));
         }, new PropertyTestConfig { Cases = 1 });

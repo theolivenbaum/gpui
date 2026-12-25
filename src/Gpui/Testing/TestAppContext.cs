@@ -16,7 +16,6 @@ namespace Gpui.Testing;
 /// </remarks>
 public sealed class TestAppContext : AppContextBase
 {
-    private readonly IPlatformTextSystem? _textSystem;
 
     public TestAppContext(ulong? seed = null, IPlatformTextSystem? textSystem = null)
         : this(seed is { } s ? new TestDispatcher(s) : TestDispatcher.FromEnvironment(), textSystem)
@@ -31,9 +30,8 @@ public sealed class TestAppContext : AppContextBase
     /// </remarks>
     public TestAppContext(TestDispatcher dispatcher, IPlatformTextSystem? textSystem = null, string? testFunctionName = null)
     {
-        _textSystem = textSystem;
-        Dispatcher = dispatcher;
-        Platform = new TestPlatform(Dispatcher, textSystem);
+        Scheduler = dispatcher;
+        Platform = new TestPlatform(dispatcher, textSystem);
         ApplicationHandle = ApplicationHandle.Launch(Platform, app => app.QuitMode = QuitMode.Explicit, static _ => { });
         App = ApplicationHandle.Core;
         // The platform hands a quit request to the app on the foreground executor (Rust's TestPlatform quit callback).
@@ -53,7 +51,28 @@ public sealed class TestAppContext : AppContextBase
 
     internal override App Core => App;
 
-    public TestDispatcher Dispatcher { get; }
+    /// <summary>Configures a standalone app; the seed defaults to <c>SEED</c> or zero (Rust's <c>builder</c>).</summary>
+    public static TestAppBuilder Builder() => new(null, null);
+
+    /// <summary>A standalone app for tests with one client (Rust's <c>single</c>): seed from <c>SEED</c>, default zero.</summary>
+    public static TestAppContext Single() => Builder().Build();
+
+    /// <summary>The app <see cref="GpuiTest"/> gives a test body (Rust's hidden <c>for_test</c>).</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    public static TestAppContext ForTest(TestDispatcher scheduler, string name) => new(scheduler, null, name);
+
+    /// <summary>Configures another app on this scheduler, with the default text system and assets (Rust's <c>new_app_builder</c>).</summary>
+    public TestAppBuilder NewAppBuilder() => new(Scheduler, TestFunctionName);
+
+    /// <summary>
+    /// The deterministic scheduler shared by this app and its peers (Rust's <c>scheduler</c>): pass it to dependencies so
+    /// they share the clock and task queue, or to <see cref="TestAppBuilder.WithScheduler"/> for another app.
+    /// </summary>
+    public TestDispatcher Scheduler { get; }
+
+    /// <inheritdoc cref="Scheduler"/>
+    [Obsolete("Renamed upstream (gpui 6aa42c9): use cx.Scheduler.")]
+    public TestDispatcher Dispatcher => Scheduler;
 
     public new TestPlatform Platform { get; }
 
@@ -69,8 +88,12 @@ public sealed class TestAppContext : AppContextBase
     public Task<T> SpawnBlocking<T>(Func<T> work, CancellationToken cancellation = default) =>
         Executor.SpawnBlocking(work, cancellation);
 
-    /// <summary>Another app on the same dispatcher, so their tasks interleave (Rust's <c>new_app</c>).</summary>
-    public TestAppContext NewApp() => new(Dispatcher, _textSystem, TestFunctionName);
+    /// <summary>
+    /// Another app in a fresh foreground session on the same scheduler, so their tasks interleave (Rust's
+    /// <c>new_app</c>). Like Rust's, it starts with the default text system and assets; use
+    /// <see cref="NewAppBuilder"/> to configure it.
+    /// </summary>
+    public TestAppContext NewApp() => NewAppBuilder().Build();
 
     public void Update(Action<App> update) => App.Updating(() => update(App));
 
@@ -154,13 +177,13 @@ public sealed class TestAppContext : AppContextBase
             }
         });
 
-    public void RunUntilParked() => Dispatcher.RunUntilParked();
+    public void RunUntilParked() => Scheduler.RunUntilParked();
 
-    public void AdvanceClock(TimeSpan duration) => Dispatcher.AdvanceClock(duration);
+    public void AdvanceClock(TimeSpan duration) => Scheduler.AdvanceClock(duration);
 
-    public T RunUntil<T>(Task<T> task) => Dispatcher.RunUntil(task);
+    public T RunUntil<T>(Task<T> task) => Scheduler.RunUntil(task);
 
-    public void RunUntil(Task task) => Dispatcher.RunUntil(task);
+    public void RunUntil(Task task) => Scheduler.RunUntil(task);
 
     /// <summary>Registers cleanup to run when the app quits.</summary>
     [Obsolete("TestAppContext.OnQuit was removed upstream (gpui e1e207f): register app shutdown work with cx.App.OnQuit, and release test resources with using/finally.")]

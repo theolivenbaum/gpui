@@ -152,7 +152,7 @@ public static partial class GpuiTest
         var contexts = new TestAppContext[count];
         for (int i = 0; i < count; i++)
         {
-            contexts[i] = new TestAppContext(dispatcher, null, name);
+            contexts[i] = TestAppContext.ForTest(dispatcher, name);
         }
         try
         {

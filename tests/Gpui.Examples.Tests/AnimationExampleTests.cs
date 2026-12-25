@@ -104,7 +104,7 @@ public class AnimationExampleTests
         }
         PolychromeSprite frame = Assert.Single(window.Scene.PolychromeSprites.AsSpan().ToArray());
         Assert.Equal(480, frame.Bounds.Size.Height.Value); // contained: full height, centered
-        Assert.True(window.Window.IsDirty || cx.Dispatcher.HasPendingTimers, "an animated GIF schedules its next frame");
+        Assert.True(window.Window.IsDirty || cx.Scheduler.HasPendingTimers, "an animated GIF schedules its next frame");
     }
 
     [Fact]

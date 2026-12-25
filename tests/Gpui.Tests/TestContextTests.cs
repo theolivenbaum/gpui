@@ -302,6 +302,33 @@ public class TestContextTests
         Assert.False(cx.Platform.QuitRequested);
     });
 
+    // ---- Test sessions on the scheduler (upstream 6aa42c9, #922) -----------------------------------------------------
+
+    [Fact]
+    public void EachAppGetsItsOwnSessionOnTheSharedScheduler() => GpuiTest.Run(cx =>
+    {
+        TestAppContext peer = cx.NewApp();
+        TestAppContext joined = TestAppContext.Builder().WithScheduler(cx.Scheduler).Build();
+        Assert.Same(cx.Scheduler, peer.Scheduler);
+        Assert.Same(cx.Scheduler, joined.Scheduler);
+        Assert.Equal(3, new[] { cx.ForegroundExecutor.Session, peer.ForegroundExecutor.Session, joined.ForegroundExecutor.Session }.Distinct().Count());
+        Assert.Equal(cx.TestFunctionName, peer.TestFunctionName);
+        Assert.IsType<TestTextSystem>(peer.Platform.TextSystem);
+    });
+
+    [Fact]
+    public void BuilderSeedsAndTextSystems()
+    {
+        TestAppContext seeded = TestAppContext.Builder().WithScheduler(new Scheduler.TestDispatcher(1)).WithSeed(42).Build();
+        Assert.Equal(42UL, seeded.Scheduler.Seed);
+        var textSystem = new TestTextSystem();
+        TestAppContext custom = seeded.NewAppBuilder().WithTextSystem(textSystem).Build();
+        Assert.Same(seeded.Scheduler, custom.Scheduler);
+        Assert.Same(textSystem, custom.Platform.TextSystem);
+        var assets = new FileSystemAssetSource("/nonexistent");
+        Assert.Same(assets, TestAppContext.Builder().WithAssets(assets).Build().AssetSource());
+    }
+
     private sealed class Counter
     {
         public int Value;
