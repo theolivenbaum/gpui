@@ -1,10 +1,14 @@
 # GPUI for .NET
 
-A port of [GPUI](https://github.com/zed-industries/gpui), the GPU-accelerated UI framework behind
-[Zed](https://zed.dev), from Rust to pure C# on .NET 11, for Windows, Linux and macOS.
+A pure C# port of [GPUI](https://github.com/zed-industries/gpui), the GPU-accelerated UI framework behind
+[Zed](https://zed.dev), on .NET 11, for Windows, Linux and macOS. It keeps GPUI's model and API shape (in
+PascalCase) and its behaviour, with no Rust or other native code of its own.
+
+This is not the Rust crate. The original Rust sources are kept, unmodified, in [`.references/gpui`](.references/gpui)
+as the specification.
 
 **Status:** Linux is fully validated: X11, Wayland, headless, and the software and Vulkan renderers, covered by about
-3,200 tests. The Windows and macOS backends compile on every OS but haven't been run yet. [TODO.md](TODO.md) tracks
+3,900 tests. The Windows and macOS backends compile on every OS but haven't been run yet. [TODO.md](TODO.md) tracks
 what's left on each platform.
 
 ```csharp
@@ -59,7 +63,15 @@ sealed class Hello : IRender<Hello>
 
   No reflection-based serialization and no runtime code generation, so apps can be trimmed and AOT-compiled.
 - **All 50 GPUI examples** are ported under [`examples/`](examples).
-- **Five sample apps** under [`samples/`](samples) (database explorer, file explorer, disk usage, video editor, paint) in a shared macOS-like style.
+- **Sample apps** under [`samples/`](samples): a database explorer, file explorer, disk usage viewer, video editor and
+  paint app, plus a gallery of their shared controls. Each can be drawn in a macOS-like or a Windows 11 style
+  (`--style macos|windows`). See [samples/README.md](samples/README.md) for screenshots.
+- **Port-only extensions,** all opt-in, so defaults stay identical to Rust GPUI: fractional line heights and text
+  widths, per-side border colours, multi-stop, radial and repeating gradients, letter-spacing, text shadows,
+  transforms (including percentage translation), `calc()` lengths, sticky positioning, CSS-style shadow clipping and
+  spread radii, aspect ratio for content-sized boxes, CSS `overflow-wrap` and soft hyphens, WOFF/WOFF2 fonts. They
+  exist for [Tesserae on GPUI](https://github.com/curiosity-ai/tesserae-gpui), which draws a CSS component library
+  with them. The list, with the API for each, is in [TODO.md](TODO.md#port-only-extensions-not-in-rust-gpui-opt-in-defaults-unchanged).
 
 ## Faithfulness and performance
 
@@ -79,10 +91,10 @@ dotnet run --project examples/HelloWorld
 dotnet run --project examples/HelloWorld -- --screenshot hello.png   # headless, writes a PNG
 ```
 
+- **Packages:** every library under `src/` is a NuGet package (`Gpui`, `Gpui.Platform`, `Gpui.Text`, ...).
+  `scripts/pack.sh <version>` builds them locally; `.devops/build-nuget.yml` is the Azure DevOps release pipeline.
 - **Project layout:** [CLAUDE.md](CLAUDE.md) gives the project layout, build and test setup (including the Wayland and
   X11 test environments) and coding conventions.
 - **Port status:** [TODO.md](TODO.md) holds the port's status and the map from Rust crates to C# projects.
-- **Rust sources:** the original Rust sources are kept in [`.references/gpui`](.references/gpui) as the
-  specification.
 
 Licensed under Apache-2.0, like GPUI.
