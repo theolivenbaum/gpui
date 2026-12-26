@@ -13,7 +13,7 @@ namespace Gpui.Platform.Windows;
 /// </summary>
 /// <remarks>UNTESTED: written on Linux; validate in a Windows session.</remarks>
 [SupportedOSPlatform("windows")]
-public sealed unsafe class Win32Platform : IPlatform
+public sealed unsafe partial class Win32Platform : IPlatform
 {
     internal const string WindowClassName = "GpuiWindow";
     private const uint WakeMessage = User32.WM_APP + 1;

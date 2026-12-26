@@ -43,6 +43,13 @@ Last updated: 2026-12-25 (Linux container session).
    34e7c1c: read `GetWindowPlacement` on demand), the jump list (9294268, use `Win32CommandLine.EncodeArguments`),
    `SPI_GETWHEELSCROLLLINES` with `WHEEL_PAGESCROLL` as a page scroll (520ce4d, needs `ScrollDelta.Pages` in core),
    and IME (7e1c85d: negative `ImmGetCompositionStringW` results are errors, not sizes).
+8. Toast notifications (written blind, `src/Gpui.Platform.Windows/Notifications`): run
+   `dotnet run --project examples/SystemNotifications` unpackaged. Check that `SetAppIdentity` leaves
+   `HKCU\Software\Classes\AppUserModelId\<id>` with `DisplayName`, the toast shows the app's name with title, body and
+   buttons and no sound; clicking the body reports no action id and a button its id (on the main thread); posting the
+   same tag twice replaces the first toast; dismiss removes it from the Action Center; without `SetAppIdentity` the
+   warning is printed and nothing shows. Watch for `E_NOINTERFACE` from `add_Activated` (the handler's IID is derived,
+   `ab54de2d-…`) and for COM refcount leaks or crashes when a toast is activated after the app replaced it.
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
@@ -666,7 +673,7 @@ default output stays Rust GPUI's.
   zenity/kdialog prompts (`LinuxFileDialogs.Prompt`) are an extension, Wayland draws the fallback as Rust.
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
 - n/a Context menus: GPUI has no native context-menu API (apps draw them). 🟡 System notifications: ✅ Linux
-  (`org.freedesktop.Notifications`, see Platforms); ⬜ Windows, macOS. 🟡 File dialogs: Linux via the XDG portal
+  (`org.freedesktop.Notifications`, see Platforms); 🧪 Windows (toasts), ⬜ macOS. 🟡 File dialogs: Linux via the XDG portal
   (zenity/kdialog fallback); ⬜ Windows, macOS.
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
   `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
@@ -1378,8 +1385,17 @@ default output stays Rust GPUI's.
   (GPUI sets no labelled-by/controls), registered-event filtering (AccessKit doesn't filter either).
   🧪 against Orca itself (not installed here).
 - Windows: 🧪 see checklist above. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
-  ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend
-  uses the `IPlatform` defaults, so nothing is shown). ⬜ `RequestWindowing` (Rust checks `GraphicalEnvironment.SessionId`
+  🧪 System notifications (`Notifications/`, `Win32Platform.Notifications.cs`): Rust's toasts. `SetAppIdentity` sets
+  `SetCurrentProcessExplicitAppUserModelID` unless the process has package identity (`GetCurrentPackageFullName`);
+  one dedicated `system-notifications` session in the MTA owns the notifier and runs show/dismiss in order;
+  `CreateToastNotifier` (packaged) or `CreateToastNotifierWithId` after registering `HKCU\Software\Classes\
+  AppUserModelId\<id>\DisplayName` (unpackaged; no identity → Rust's warning, nothing shown); the toast XML is Rust's
+  DOM (ToastGeneric title/body, one `action` per button with the id as `arguments`, silent audio) loaded with
+  `IXmlDocumentIO.LoadXml`; the toast tag is a 16-hex-digit hash; a toast with the tag of a shown one hides it first;
+  `Activated` → `IToastActivatedEventArgs.Arguments` (empty = body) → main thread, kept until a handler is set. WinRT
+  through `RoGetActivationFactory`/`RoActivateInstance` and hand-written vtables (no projection), the handler a native
+  COM object (IUnknown/IAgileObject/its pinterface IID). Tested on Linux: XML and escaping, tags, the handler IID
+  derivation (`ToastTests`). ⬜ `RequestWindowing` (Rust checks `GraphicalEnvironment.SessionId`
   against the process's session).
   🧪 `StartWindowMove` (caption drag via `WM_NCLBUTTONDOWN`/`HTCAPTION`) skipped when `IsMovable` is false. ⬜ the rest of
   Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
