@@ -1,0 +1,15 @@
+<!-- size: 430x200 scale: 1 -->
+<!-- Port-only CSS mask-image (ChromiumParityTests.Masks): gradient fades, a radial spotlight, a repeated SVG star mask with
+     mask-size, a masked element with a filter and a masked element with rounded corners and children. -->
+<html><head><style>
+body { margin: 0; background: #fff; }
+div { position: absolute; }
+.s { background: repeating-linear-gradient(90deg, #e33 0, #e33 10px, #36c 10px, #36c 20px); }
+</style></head><body>
+<div class="s" style="left:10px;top:10px;width:120px;height:80px;-webkit-mask-image:linear-gradient(90deg, #000 60%, transparent);mask-image:linear-gradient(90deg, #000 60%, transparent)"></div>
+<div class="s" style="left:150px;top:10px;width:120px;height:80px;-webkit-mask-image:radial-gradient(circle, #000 20px, rgba(0,0,0,0.3) 35px, transparent 45px);mask-image:radial-gradient(circle, #000 20px, rgba(0,0,0,0.3) 35px, transparent 45px)"></div>
+<div class="s" style="left:290px;top:10px;width:130px;height:80px;-webkit-mask-image:url('data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%2720%27%20height%3D%2720%27%3E%3Cpath%20d%3D%27M10%201%20L12.6%207.2%20L19.5%207.6%20L14.2%2012%20L15.9%2018.7%20L10%2015%20L4.1%2018.7%20L5.8%2012%20L0.5%207.6%20L7.4%207.2%20Z%27%20fill%3D%27%23000%27/%3E%3C/svg%3E');mask-image:url('data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%2720%27%20height%3D%2720%27%3E%3Cpath%20d%3D%27M10%201%20L12.6%207.2%20L19.5%207.6%20L14.2%2012%20L15.9%2018.7%20L10%2015%20L4.1%2018.7%20L5.8%2012%20L0.5%207.6%20L7.4%207.2%20Z%27%20fill%3D%27%23000%27/%3E%3C/svg%3E');-webkit-mask-size:26px 26px;mask-size:26px 26px;-webkit-mask-position:5px 3px;mask-position:5px 3px"></div>
+<div class="s" style="left:10px;top:110px;width:120px;height:80px;filter:blur(2px);-webkit-mask-image:linear-gradient(180deg, transparent, #000 50%);mask-image:linear-gradient(180deg, transparent, #000 50%)"></div>
+<div style="left:150px;top:110px;width:120px;height:80px;border-radius:16px;background:#2a8;-webkit-mask-image:linear-gradient(45deg, #000 40%, rgba(0,0,0,0.25));mask-image:linear-gradient(45deg, #000 40%, rgba(0,0,0,0.25))"><div style="left:20px;top:20px;width:60px;height:40px;background:#fc3"></div></div>
+<div class="s" style="left:290px;top:110px;width:130px;height:80px;-webkit-mask-image:url('data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%2720%27%20height%3D%2720%27%3E%3Cpath%20d%3D%27M10%201%20L12.6%207.2%20L19.5%207.6%20L14.2%2012%20L15.9%2018.7%20L10%2015%20L4.1%2018.7%20L5.8%2012%20L0.5%207.6%20L7.4%207.2%20Z%27%20fill%3D%27%23000%27/%3E%3C/svg%3E');mask-image:url('data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%2720%27%20height%3D%2720%27%3E%3Cpath%20d%3D%27M10%201%20L12.6%207.2%20L19.5%207.6%20L14.2%2012%20L15.9%2018.7%20L10%2015%20L4.1%2018.7%20L5.8%2012%20L0.5%207.6%20L7.4%207.2%20Z%27%20fill%3D%27%23000%27/%3E%3C/svg%3E');-webkit-mask-size:40px 40px;mask-size:40px 40px;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center"></div>
+</body></html>

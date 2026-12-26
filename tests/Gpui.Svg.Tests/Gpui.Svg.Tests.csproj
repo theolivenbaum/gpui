@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui.Svg/Gpui.Svg.csproj" />
+    <ProjectReference Include="../../src/Gpui.Imaging/Gpui.Imaging.csproj" />
+    <PackageReference Include="HarfBuzz.Net" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.references/gpui/assets/fonts/ibm-plex-sans/*.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../.references/gpui/assets/fonts/lilex/*.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

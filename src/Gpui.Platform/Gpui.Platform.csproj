@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Application entry point for GPUI for .NET: picks the platform backend for the OS, plus a headless platform.</Description>
+    <RootNamespace>Gpui.Platform</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Text/Gpui.Text.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../Gpui.Platform.Linux/Gpui.Platform.Linux.csproj" />
+    <ProjectReference Include="../Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
+    <ProjectReference Include="../Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.Linux.Tests" />
+    <InternalsVisibleTo Include="Gpui.Platform.Wayland.Tests" />
+  </ItemGroup>
+</Project>

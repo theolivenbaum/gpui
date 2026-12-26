@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Win32 backend's pure logic (format conversions, command lines, DirectWrite run mapping); runs on every OS. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
+    <ProjectReference Include="../../src/Gpui.Imaging/Gpui.Imaging.csproj" />
+    <!-- HarfBuzz.Net shapes the lines the DirectWrite mapping is compared with. -->
+    <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../.references/gpui/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf;../../.references/gpui/crates/gpui_visual_tests/fonts/noto/NotoSansHebrew-Regular.ttf;../../.references/gpui/crates/gpui_visual_tests/fonts/noto/NotoSansArabic-Regular.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,30 @@
+{
+  "name": "cellar",
+  "version": "1.0.14",
+  "private": true,
+  "description": "Cellar — open-source desktop database client",
+  "license": "MIT",
+  "packageManager": "pnpm@9.0.0",
+  "scripts": {
+    "dev": "pnpm dev:native",
+    "dev:native": "cargo run -p cellar-desktop-gpui --bin cellar-desktop-gpui",
+    "build:native": "cargo build --release -p cellar-desktop-gpui",
+    "perf:native:startup": "scripts/measure-gpui-startup.sh",
+    "perf:native:grid": "cargo build --release --bin cellar-grid-perf && scripts/measure-gpui-grid.sh",
+    "gpui:prototype": "cargo run --release --manifest-path prototypes/gpui-grid/Cargo.toml",
+    "build": "node scripts/turbo-guard.mjs build",
+    "lint": "cargo fmt --all --check && node scripts/turbo-guard.mjs lint",
+    "test": "cargo test --workspace && node scripts/turbo-guard.mjs test && pnpm typecheck",
+    "typecheck": "node scripts/turbo-guard.mjs typecheck"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.2",
+    "turbo": "^2.1.0",
+    "typescript": "^5.5.4",
+    "vitest": "^2.1.9"
+  },
+  "engines": {
+    "node": ">=20",
+    "pnpm": ">=9"
+  }
+}

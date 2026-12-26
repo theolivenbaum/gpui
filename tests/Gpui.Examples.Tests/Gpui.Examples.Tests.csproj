@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
+    <ProjectReference Include="../../examples/Input/Input.csproj" />
+    <ProjectReference Include="../../examples/ViewExample/ViewExample.csproj" />
+    <ProjectReference Include="../../examples/Testing/Testing.csproj" />
+    <ProjectReference Include="../../examples/Painting/Painting.csproj" />
+    <ProjectReference Include="../../examples/WindowShadow/WindowShadow.csproj" />
+    <ProjectReference Include="../../examples/Text/Text.csproj" />
+    <ProjectReference Include="../../examples/WindowDemo/WindowDemo.csproj" />
+    <ProjectReference Include="../../examples/DataTable/DataTable.csproj" />
+    <ProjectReference Include="../../examples/FocusVisible/FocusVisible.csproj" />
+    <ProjectReference Include="../../examples/GridLayout/GridLayout.csproj" />
+    <ProjectReference Include="../../examples/TextLayout/TextLayout.csproj" />
+    <ProjectReference Include="../../examples/TextWrapper/TextWrapper.csproj" />
+    <ProjectReference Include="../../examples/Tree/Tree.csproj" />
+    <ProjectReference Include="../../examples/Opacity/Opacity.csproj" />
+    <ProjectReference Include="../../examples/Shadow/Shadow.csproj" />
+    <ProjectReference Include="../../examples/Gradient/Gradient.csproj" />
+    <ProjectReference Include="../../examples/Popover/Popover.csproj" />
+    <ProjectReference Include="../../examples/Anchor/Anchor.csproj" />
+    <ProjectReference Include="../../examples/TabStop/TabStop.csproj" />
+    <ProjectReference Include="../../examples/Accessibility/Accessibility.csproj" />
+    <ProjectReference Include="../../examples/Pattern/Pattern.csproj" />
+    <ProjectReference Include="../../examples/DragDrop/DragDrop.csproj" />
+    <ProjectReference Include="../../examples/ListExample/ListExample.csproj" />
+    <ProjectReference Include="../../examples/Scrollable/Scrollable.csproj" />
+    <ProjectReference Include="../../examples/UniformList/UniformList.csproj" />
+    <ProjectReference Include="../../examples/Animation/Animation.csproj" />
+    <ProjectReference Include="../../examples/SvgAnimation/SvgAnimation.csproj" />
+    <ProjectReference Include="../../examples/GifViewer/GifViewer.csproj" />
+    <ProjectReference Include="../../examples/ActiveStateBug/ActiveStateBug.csproj" />
+    <ProjectReference Include="../../examples/SetMenus/SetMenus.csproj" />
+    <ProjectReference Include="../../examples/WindowPositioning/WindowPositioning.csproj" />
+    <ProjectReference Include="../../examples/MoveEntityBetweenWindows/MoveEntityBetweenWindows.csproj" />
+    <ProjectReference Include="../../examples/OwnershipPost/OwnershipPost.csproj" />
+    <ProjectReference Include="../../examples/OnWindowCloseQuit/OnWindowCloseQuit.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../examples/PathsBench/PathsBench.csproj" />
+    <ProjectReference Include="../../examples/WindowMovable/WindowMovable.csproj" />
+    <ProjectReference Include="../../examples/MousePressure/MousePressure.csproj" />
+    <ProjectReference Include="../../examples/ImageGallery/ImageGallery.csproj" />
+    <ProjectReference Include="../../examples/ImageLoading/ImageLoading.csproj" />
+    <ProjectReference Include="../../examples/SystemNotifications/SystemNotifications.csproj" />
+    <ProjectReference Include="../../examples/LayerShell/LayerShell.csproj" />
+    <ProjectReference Include="../../examples/ToggleHeadless/ToggleHeadless.csproj" />
+    <ProjectReference Include="../../examples/NativeView/NativeView.csproj" />
+    <ProjectReference Include="../../examples/NativeViewAppKitField/NativeViewAppKitField.csproj" />
+    <ProjectReference Include="../../examples/Inspector/Inspector.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <pattern id="v" patternUnits="userSpaceOnUse" width="20" height="10" viewBox="0 0 10 10">
+    <rect width="5" height="5" fill="#e03"/><rect x="5" y="5" width="5" height="5" fill="#000"/>
+  </pattern>
+  <pattern id="s" patternUnits="userSpaceOnUse" width="20" height="10" viewBox="0 0 10 10" preserveAspectRatio="xMinYMin slice">
+    <rect width="10" height="10" fill="#08f"/><rect width="5" height="5" fill="#fff"/>
+  </pattern>
+  <pattern id="n" patternUnits="userSpaceOnUse" width="16" height="8" viewBox="0 0 4 4" preserveAspectRatio="none">
+    <rect width="2" height="2" fill="#2a2"/>
+  </pattern>
+  <pattern id="t" href="#v" x="5"/>
+  <pattern id="vb" width="0.5" height="0.25" viewBox="0 0 2 2" patternContentUnits="objectBoundingBox">
+    <rect width="1" height="1" fill="#f0f"/>
+  </pattern>
+  <rect x="0" y="0" width="60" height="50" fill="url(#v)"/>
+  <rect x="60" y="0" width="60" height="50" fill="url(#s)"/>
+  <rect x="0" y="60" width="60" height="50" fill="url(#n)"/>
+  <rect x="60" y="60" width="30" height="50" fill="url(#t)"/>
+  <rect x="90" y="60" width="30" height="60" fill="url(#vb)"/>
+</svg>

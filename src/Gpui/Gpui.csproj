@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>GPUI for .NET: a C# port of Zed&apos;s GPU-accelerated UI framework (app, windows, elements, styling, scene).</Description>
+    <RootNamespace>Gpui</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Tests" />
+    <!-- The UAX #14 line breaker (Gpui.Text.LineBreaks) wraps text here and splits words for shaping there. -->
+    <InternalsVisibleTo Include="Gpui.Text" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui.Util/Gpui.Util.csproj" />
+    <ProjectReference Include="../Gpui.Scheduler/Gpui.Scheduler.csproj" />
+    <ProjectReference Include="../Gpui.Layout/Gpui.Layout.csproj" />
+    <ProjectReference Include="../Gpui.Imaging/Gpui.Imaging.csproj" />
+    <ProjectReference Include="../Gpui.Svg/Gpui.Svg.csproj" />
+  </ItemGroup>
+</Project>

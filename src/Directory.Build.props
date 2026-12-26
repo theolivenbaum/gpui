@@ -1,0 +1,26 @@
+<Project>
+  <!-- The libraries under src/ are NuGet packages (scripts/pack.sh builds them; nothing is published yet). -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>$(MSBuildProjectName)</PackageId>
+    <!-- One version for every package; override with -p:GpuiVersion=... -->
+    <GpuiVersion Condition="'$(GpuiVersion)' == ''">0.1.0-preview.1</GpuiVersion>
+    <Version>$(GpuiVersion)</Version>
+    <Authors>GPUI for .NET contributors</Authors>
+    <Copyright>Port of GPUI, Copyright 2022 - 2025 Zed Industries, Inc.</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/theolivenbaum/gpui</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/theolivenbaum/gpui</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>gpui;ui;gpu;zed;gui;cross-platform</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../README.md" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE-APACHE" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+</Project>

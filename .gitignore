@@ -1,7 +1,11 @@
-target/
+bin/
+obj/
+artifacts/
+*.user
+.vs/
+.idea/
+TestResults/
+*.png.actual
 .DS_Store
-.env
-/docs/book/
-# Standalone workspaces derive their lockfiles from the root one with script/sync-lockfile.
-/crates/gpui_platform_web/examples/hello_web/Cargo.lock
-/website/demos/counter/Cargo.lock
+target/
+.claude/worktrees/

@@ -1,0 +1,15 @@
+<!-- size: 420x130 scale: 1 -->
+<!-- Port-only CSS backdrop-filter (ChromiumParityTests.BackdropFilters): rounded boxes filtering a striped backdrop. -->
+<html><head><style>
+body { margin: 0; background: #fff; }
+div { position: absolute; box-sizing: border-box; }
+.bg { left: 0; top: 0; width: 420px; height: 130px; background: repeating-linear-gradient(90deg, #e33 0, #e33 10px, #fc3 10px, #fc3 20px, #36c 20px, #36c 30px); }
+.t { left: 0; top: 55px; width: 420px; height: 20px; background: #111; }
+.b { width: 80px; height: 80px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.6); background: rgba(255,255,255,0.15); }
+</style></head><body>
+<div class="bg"></div><div class="t"></div>
+<div class="b" style="left:20px;top:25px;backdrop-filter:blur(6px)"></div>
+<div class="b" style="left:120px;top:25px;backdrop-filter:grayscale(1)"></div>
+<div class="b" style="left:220px;top:25px;backdrop-filter:blur(4px) saturate(1.9) brightness(1.04)"></div>
+<div class="b" style="left:320px;top:25px;backdrop-filter:invert(1)"></div>
+</body></html>
