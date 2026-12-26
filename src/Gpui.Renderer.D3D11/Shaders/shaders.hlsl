@@ -37,7 +37,7 @@ static const float PI = 3.1415926535897932;
 
 struct Quad {
     float4 bounds;        // origin.xy, size.zw
-    float4 clip;          // content mask, origin.xy, size.zw
+    float4 content_mask;  // origin.xy, size.zw
     float4 color0;        // prepared background color 0 (straight alpha; Oklab for Oklab gradients)
     float4 color1;        // prepared background color 1
     float4 border_color;
@@ -55,7 +55,7 @@ struct Quad {
 
 struct Shadow {
     float4 bounds;
-    float4 clip;
+    float4 content_mask;
     float4 color;
     float4 shape_bounds;
     float4 shape_radii;
@@ -67,7 +67,7 @@ struct Shadow {
 
 struct Underline {
     float4 bounds;
-    float4 clip;
+    float4 content_mask;
     float4 color;
     float4 params;        // thickness, wavy (0/1), wave thickness, transformed (0/1)
     float4 transform;     // port-only rigid transform: cos, sin, tx, ty
@@ -75,7 +75,7 @@ struct Underline {
 
 struct MonochromeSprite {
     float4 bounds;
-    float4 clip;
+    float4 content_mask;
     float4 color;
     float4 tile;          // atlas texels: origin.xy, size.zw
     float4 transform;     // m00, m01, m10, m11
@@ -84,7 +84,7 @@ struct MonochromeSprite {
 
 struct PolychromeSprite {
     float4 bounds;
-    float4 clip;
+    float4 content_mask;
     float4 tile;
     float4 radii;
     float4 params;        // opacity, grayscale (0/1), rounded (0/1), transformed (0/1)
@@ -95,7 +95,7 @@ struct PolychromeSprite {
 
 struct Path {
     float4 bounds;
-    float4 clip;
+    float4 content_mask;
     float4 color0;
     float4 color1;
     float4 bg_params;
@@ -135,9 +135,9 @@ bool is_opaque_rectangle(Quad quad) {
 
 // The pixel rectangle (x0, y0, x1, y1) covered by bounds ∩ clip ∩ viewport, like SoftwareRenderer.PixelRect.
 // Pixels whose centers are inside get shaded.
-float4 pixel_rect(float4 bounds, float4 clip) {
-    float2 lo = max(bounds.xy, clip.xy);
-    float2 hi = min(bounds.xy + bounds.zw, clip.xy + clip.zw);
+float4 pixel_rect(float4 bounds, float4 mask_rect) {
+    float2 lo = max(bounds.xy, mask_rect.xy);
+    float2 hi = min(bounds.xy + bounds.zw, mask_rect.xy + mask_rect.zw);
     hi = max(hi, lo);
     lo = max(floor(lo), float2(0.0, 0.0));
     hi = min(ceil(hi), global_viewport_size);
@@ -190,11 +190,11 @@ float fmod_exact(float a, float b) {
 }
 
 // Fractional coverage of a pixel by the content mask, so clipped edges antialias.
-float mask_coverage(float4 clip, float2 pixel) {
-    float left = saturate(clip.x - pixel.x);
-    float right = saturate(pixel.x + 1.0 - (clip.x + clip.z));
-    float top = saturate(clip.y - pixel.y);
-    float bottom = saturate(pixel.y + 1.0 - (clip.y + clip.w));
+float mask_coverage(float4 mask_rect, float2 pixel) {
+    float left = saturate(mask_rect.x - pixel.x);
+    float right = saturate(pixel.x + 1.0 - (mask_rect.x + mask_rect.z));
+    float top = saturate(mask_rect.y - pixel.y);
+    float bottom = saturate(pixel.y + 1.0 - (mask_rect.y + mask_rect.w));
     return (1.0 - left - right) * (1.0 - top - bottom);
 }
 
@@ -330,7 +330,7 @@ float4 background_color(float4 color0, float4 color1, float4 params, uint tag, u
         float4 g1 = gradient_stops[(stops.x + 1u) * 2u + 1u];
         uint gflags = uint(g0.y);
         float scale = g0.z;
-        float2 local = position;
+        float2 rel = position;
         float4 area = bounds;
         uint repeat_mode = gflags >> 2;
         if (repeat_mode != 0u) {
@@ -341,24 +341,24 @@ float4 background_color(float4 color0, float4 color1, float4 params, uint tag, u
             if ((!repeat_x && cell.x != 0.0) || (!repeat_y && cell.y != 0.0)) {
                 return float4(0.0, 0.0, 0.0, 0.0);
             }
-            local = position - cell * area.zw;
+            rel = position - cell * area.zw;
         }
         float progress;
         float line_length;
         if (tag == BG_CONIC_GRADIENT) {
             // Port-only (Background.ConicProgress): clockwise from params.z degrees, 0 up, around params.xy.
-            float degrees = atan2(local.x - params.x, params.y - local.y) * (180.0 / PI);
-            float t = (degrees - params.z) / 360.0;
+            float deg = atan2(rel.x - params.x, params.y - rel.y) * (180.0 / PI);
+            float t = (deg - params.z) / 360.0;
             progress = t - floor(t);
             line_length = 1.0;
         } else if (tag == BG_RADIAL_GRADIENT) {
-            progress = length((local - params.xy) / params.zw);
+            progress = length((rel - params.xy) / params.zw);
             line_length = params.z;
         } else {
-            float radians = (fmod_t(params.x, 360.0) - 90.0) * (PI / 180.0);
-            float2 direction = float2(cos(radians), sin(radians));
+            float angle = (fmod_t(params.x, 360.0) - 90.0) * (PI / 180.0);
+            float2 direction = float2(cos(angle), sin(angle));
             float extent = dot(abs(direction), area.zw);
-            progress = extent > 0.0 ? 0.5 + dot(local - (area.xy + area.zw * 0.5), direction) / extent : 0.0;
+            progress = extent > 0.0 ? 0.5 + dot(rel - (area.xy + area.zw * 0.5), direction) / extent : 0.0;
             line_length = extent;
         }
         if ((gflags & 2u) != 0u) {
@@ -375,8 +375,8 @@ float4 background_color(float4 color0, float4 color1, float4 params, uint tag, u
         return dithered(stop_table_color(stops.x, stops.y, progress), color_space, position);
     }
     if (tag == BG_LINEAR_GRADIENT) {
-        float radians = (fmod_t(params.x, 360.0) - 90.0) * (PI / 180.0);
-        float2 direction = float2(cos(radians), sin(radians));
+        float angle = (fmod_t(params.x, 360.0) - 90.0) * (PI / 180.0);
+        float2 direction = float2(cos(angle), sin(angle));
         float2 size = bounds.zw;
         float extent = dot(abs(direction), size);
         float t = 0.0;
@@ -399,8 +399,8 @@ float4 background_color(float4 color0, float4 color1, float4 params, uint tag, u
         float period = params.x;
         float threshold = params.y;
         float pattern = fmod_exact(dot(position - bounds.xy, params.zw), period);
-        float distance = min(pattern, period - pattern) - threshold;
-        return float4(color.rgb, color.a * saturate(0.5 - distance));
+        float dist = min(pattern, period - pattern) - threshold;
+        return float4(color.rgb, color.a * saturate(0.5 - dist));
     }
     if (tag == BG_CHECKERBOARD) {
         float cell = params.x;
@@ -433,7 +433,7 @@ InstanceFragmentInput quad_vertex(uint vertex_id : SV_VertexID, uint instance_id
     InstanceFragmentInput output;
     // An opaque rectangle's fully covered pixels already have this depth (opaque_quad_vertex): they fail GREATER
     // here, so this pass shades only its partially covered edge pixels.
-    output.position = rect_vertex(pixel_rect(quad.extra.w == 1u ? rigid_bounds(quad.transform, quad.bounds) : quad.bounds, quad.clip),
+    output.position = rect_vertex(pixel_rect(quad.extra.w == 1u ? rigid_bounds(quad.transform, quad.bounds) : quad.bounds, quad.content_mask),
         vertex_id, quad_depth(index));
     output.instance = index;
     return output;
@@ -557,7 +557,7 @@ float4 quad_fragment(InstanceFragmentInput input) : SV_Target {
     // Port-only: a quad inside a rotated element is shaded in its own space; the mask stays in window space.
     float2 position = quad.extra.w == 1u ? rigid_inverse(quad.transform, frag) : frag;
     float4 background = background_color(quad.color0, quad.color1, quad.bg_params, quad.flags.x, quad.flags.y, quad.bounds, position, quad.extra.yz);
-    float mask = mask_coverage(quad.clip, floor(frag));
+    float mask = mask_coverage(quad.content_mask, floor(frag));
     float4 radii = quad.corner_radii;
     float4 widths = quad.border_widths;
     bool unrounded = radii.x == 0.0 && radii.y == 0.0 && radii.z == 0.0 && radii.w == 0.0;
@@ -624,8 +624,8 @@ OpaqueQuadFragmentInput opaque_quad_vertex(uint vertex_id : SV_VertexID, uint in
     float2 lo = float2(0.0, 0.0);
     float2 hi = float2(0.0, 0.0);
     if (is_opaque_rectangle(quad)) {
-        lo = max(max(ceil(quad.bounds.xy), ceil(quad.clip.xy)), float2(0.0, 0.0));
-        hi = min(min(floor(quad.bounds.xy + quad.bounds.zw), floor(quad.clip.xy + quad.clip.zw)), global_viewport_size);
+        lo = max(max(ceil(quad.bounds.xy), ceil(quad.content_mask.xy)), float2(0.0, 0.0));
+        hi = min(min(floor(quad.bounds.xy + quad.bounds.zw), floor(quad.content_mask.xy + quad.content_mask.zw)), global_viewport_size);
         hi = max(hi, lo);
     }
     OpaqueQuadFragmentInput output;
@@ -646,7 +646,7 @@ InstanceFragmentInput shadow_vertex(uint vertex_id : SV_VertexID, uint instance_
     uint index = batch_start_index + instance_id;
     Shadow shadow = shadows[index];
     InstanceFragmentInput output;
-    output.position = rect_vertex(pixel_rect(shadow.params.z != 0.0 ? rigid_bounds(shadow.transform, shadow.bounds) : shadow.bounds, shadow.clip),
+    output.position = rect_vertex(pixel_rect(shadow.params.z != 0.0 ? rigid_bounds(shadow.transform, shadow.bounds) : shadow.bounds, shadow.content_mask),
         vertex_id, batch_depth);
     output.instance = index;
     return output;
@@ -713,7 +713,7 @@ float4 shadow_fragment(InstanceFragmentInput input) : SV_Target {
     } else if (shadow.params.w != 0.0) {
         alpha *= 1.0 - saturate(0.5 - quad_sdf(p, shadow.excluded, shadow.radii));
     }
-    alpha *= mask_coverage(shadow.clip, floor(frag));
+    alpha *= mask_coverage(shadow.content_mask, floor(frag));
     return premultiplied(shadow.color, alpha);
 }
 
@@ -727,7 +727,7 @@ InstanceFragmentInput path_vertex(uint vertex_id : SV_VertexID, uint instance_id
     uint index = batch_start_index + instance_id;
     Path path = paths[index];
     InstanceFragmentInput output;
-    output.position = rect_vertex(pixel_rect(path.bounds, path.clip), vertex_id, batch_depth);
+    output.position = rect_vertex(pixel_rect(path.bounds, path.content_mask), vertex_id, batch_depth);
     output.instance = index;
     return output;
 }
@@ -803,7 +803,7 @@ float4 path_fragment(InstanceFragmentInput input) : SV_Target {
     float4 color = path.flags.x == BG_SOLID
         ? path.color0
         : background_color(path.color0, path.color1, path.bg_params, path.flags.x, path.flags.y, path.bounds, p, path.extra.yz);
-    return premultiplied(color, coverage * mask_coverage(path.clip, pixel));
+    return premultiplied(color, coverage * mask_coverage(path.content_mask, pixel));
 }
 
 // ---- Underlines --------------------------------------------------------------------------
@@ -814,7 +814,7 @@ InstanceFragmentInput underline_vertex(uint vertex_id : SV_VertexID, uint instan
     uint index = batch_start_index + instance_id;
     Underline underline = underlines[index];
     InstanceFragmentInput output;
-    output.position = rect_vertex(pixel_rect(underline.params.w != 0.0 ? rigid_bounds(underline.transform, underline.bounds) : underline.bounds, underline.clip),
+    output.position = rect_vertex(pixel_rect(underline.params.w != 0.0 ? rigid_bounds(underline.transform, underline.bounds) : underline.bounds, underline.content_mask),
         vertex_id, batch_depth);
     output.instance = index;
     return output;
@@ -838,14 +838,14 @@ float4 underline_fragment(InstanceFragmentInput input) : SV_Target {
         float amplitude = wave_thickness * WAVE_HEIGHT_RATIO / height;
         float sine = sin(st.x * frequency) * amplitude;
         float d_sine = cos(st.x * frequency) * amplitude * frequency;
-        float distance = (st.y - sine) / sqrt(1.0 + d_sine * d_sine) * height;
+        float dist = (st.y - sine) / sqrt(1.0 + d_sine * d_sine) * height;
         float half_thickness = thickness * 0.5;
-        alpha = saturate(0.5 - max(-(distance + half_thickness), distance - half_thickness));
+        alpha = saturate(0.5 - max(-(dist + half_thickness), dist - half_thickness));
     }
     if (transformed) {
         alpha *= saturate(0.5 - quad_sdf(p, underline.bounds, float4(0.0, 0.0, 0.0, 0.0)));
     }
-    alpha *= mask_coverage(underline.clip, floor(frag));
+    alpha *= mask_coverage(underline.content_mask, floor(frag));
     return premultiplied(underline.color, alpha);
 }
 
@@ -861,7 +861,7 @@ SpriteFragmentInput monochrome_sprite_vertex(uint vertex_id : SV_VertexID, uint 
     if (sprite.translation.z != 0.0) {
         // Untransformed: texels map 1:1 to pixels from the floored origin, as the software renderer.
         float2 origin = floor(sprite.bounds.xy);
-        float4 rect = pixel_rect(sprite.bounds, sprite.clip);
+        float4 rect = pixel_rect(sprite.bounds, sprite.content_mask);
         rect.xy = max(rect.xy, origin);
         rect.zw = min(rect.zw, origin + sprite.tile.zw);
         rect.zw = max(rect.zw, rect.xy);
@@ -904,7 +904,7 @@ float4 monochrome_sprite_fragment(SpriteFragmentInput input) : SV_Target {
         coverage = corrected_coverage(t_sprite.Load(int3(texel, 0)).r, sprite.color.rgb);
     } else {
         // SampleLevel: the atlas has one mip, and the branch would make implicit derivatives undefined.
-        coverage = corrected_coverage(t_sprite.SampleLevel(s_sprite, input.tile_uv, 0.0).r, sprite.color.rgb) * mask_coverage(sprite.clip, pixel);
+        coverage = corrected_coverage(t_sprite.SampleLevel(s_sprite, input.tile_uv, 0.0).r, sprite.color.rgb) * mask_coverage(sprite.content_mask, pixel);
     }
     if (sprite.translation.w != 0.0) {
         // Port-only sprite fill (GpuConvert.AppendSpriteFill): the glyph shows a background spanning its text element.
@@ -955,7 +955,7 @@ SubpixelSpriteFragmentOutput subpixel_sprite_fragment(SpriteFragmentInput input)
     float3 color = saturate(sprite.color.rgb);
     float3 coverage = corrected_coverage3(texel, color) * saturate(sprite.color.a);
     if (sprite.translation.z == 0.0) {
-        coverage *= mask_coverage(sprite.clip, pixel);
+        coverage *= mask_coverage(sprite.content_mask, pixel);
     }
     SubpixelSpriteFragmentOutput output;
     output.foreground = float4(color, 1.0);
@@ -971,30 +971,30 @@ InstanceFragmentInput polychrome_sprite_vertex(uint vertex_id : SV_VertexID, uin
     uint index = batch_start_index + instance_id;
     PolychromeSprite sprite = poly_sprites[index];
     InstanceFragmentInput output;
-    output.position = rect_vertex(pixel_rect(sprite.params.w != 0.0 ? rigid_bounds(sprite.transform, sprite.bounds) : sprite.bounds, sprite.clip),
+    output.position = rect_vertex(pixel_rect(sprite.params.w != 0.0 ? rigid_bounds(sprite.transform, sprite.bounds) : sprite.bounds, sprite.content_mask),
         vertex_id, batch_depth);
     output.instance = index;
     return output;
 }
 
 // SpriteTiling.Cover.
-float tiling_cover(float p, float origin, float tile, float step, bool repeat, out float local) {
-    local = p - origin;
+float tiling_cover(float p, float origin, float tile, float stride, bool repeat, out float rel) {
+    rel = p - origin;
     if (repeat) {
-        local -= floor(local / step) * step;
-        if (step == tile) {
+        rel -= floor(rel / stride) * stride;
+        if (stride == tile) {
             return 1.0;
         }
     }
-    float coverage = saturate(min(local + 0.5, tile) - max(local - 0.5, 0.0));
+    float coverage = saturate(min(rel + 0.5, tile) - max(rel - 0.5, 0.0));
     if (repeat) {
-        coverage += saturate(min(local + 0.5, tile - step) - (local - 0.5));
-        coverage += saturate((local + 0.5) - max(local - 0.5, step));
-        if (local >= tile) {
-            local = local - tile < step - local ? tile - 1e-3 : 0.0;
+        coverage += saturate(min(rel + 0.5, tile - stride) - (rel - 0.5));
+        coverage += saturate((rel + 0.5) - max(rel - 0.5, stride));
+        if (rel >= tile) {
+            rel = rel - tile < stride - rel ? tile - 1e-3 : 0.0;
         }
     } else {
-        local = clamp(local, 0.0, tile - 1e-3);
+        rel = clamp(rel, 0.0, tile - 1e-3);
     }
     return min(coverage, 1.0);
 }
@@ -1024,14 +1024,14 @@ float4 polychrome_sprite_fragment(InstanceFragmentInput input) : SV_Target {
     bool tiled = sprite.tiling.z > 0.0 && sprite.tiling.w > 0.0;
     if (tiled) {
         // Port-only CSS background tiling (SpriteTiling.Cover): how much copies cover the pixel, and where to sample.
-        float local_x;
-        float local_y;
-        cover = tiling_cover(p.x, sprite.tiling.x, sprite.tiling.z, sprite.tiling_step.x, sprite.tiling_step.z != 0.0, local_x)
-            * tiling_cover(p.y, sprite.tiling.y, sprite.tiling.w, sprite.tiling_step.y, sprite.tiling_step.w != 0.0, local_y);
+        float rel_x;
+        float rel_y;
+        cover = tiling_cover(p.x, sprite.tiling.x, sprite.tiling.z, sprite.tiling_step.x, sprite.tiling_step.z != 0.0, rel_x)
+            * tiling_cover(p.y, sprite.tiling.y, sprite.tiling.w, sprite.tiling_step.y, sprite.tiling_step.w != 0.0, rel_y);
         if (cover <= 0.0) {
             discard;
         }
-        g = float2(local_x, local_y) * (sprite.tile.zw / sprite.tiling.zw) - 0.5;
+        g = float2(rel_x, rel_y) * (sprite.tile.zw / sprite.tiling.zw) - 0.5;
         f = clamp(g, float2(0.0, 0.0), float2(tile_size - 1));
     } else {
         f = clamp((p - sprite.bounds.xy) * sprite.tile.zw / sprite.bounds.zw - 0.5, float2(0.0, 0.0), float2(tile_size - 1));
@@ -1065,7 +1065,7 @@ float4 polychrome_sprite_fragment(InstanceFragmentInput input) : SV_Target {
     float4 top = c00 + (c10 - c00) * w.x;
     float4 bottom = c01 + (c11 - c01) * w.x;
     uint4 src = uint4(clamp(round(top + (bottom - top) * w.y), 0.0, 255.0));
-    float factor = sprite.params.x * mask_coverage(sprite.clip, pixel) * cover;
+    float factor = sprite.params.x * mask_coverage(sprite.content_mask, pixel) * cover;
     if (sprite.params.z != 0.0 || transformed) {
         factor *= saturate(0.5 - quad_sdf(p, sprite.bounds, sprite.radii));
     }

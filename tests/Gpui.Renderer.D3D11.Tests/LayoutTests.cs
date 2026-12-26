@@ -20,7 +20,7 @@ public sealed partial class LayoutTests
     private static readonly Member[] Quad =
     [
         new("bounds", "float4", "Bounds", 0),
-        new("clip", "float4", "Clip", 16),
+        new("content_mask", "float4", "Clip", 16),
         new("color0", "float4", "Color0", 32),
         new("color1", "float4", "Color1", 48),
         new("border_color", "float4", "BorderColor", 64),
@@ -38,7 +38,7 @@ public sealed partial class LayoutTests
     private static readonly Member[] Shadow =
     [
         new("bounds", "float4", "Bounds", 0),
-        new("clip", "float4", "Clip", 16),
+        new("content_mask", "float4", "Clip", 16),
         new("color", "float4", "Color", 32),
         new("shape_bounds", "float4", "ShapeBounds", 48),
         new("shape_radii", "float4", "ShapeRadii", 64),
@@ -51,7 +51,7 @@ public sealed partial class LayoutTests
     private static readonly Member[] Underline =
     [
         new("bounds", "float4", "Bounds", 0),
-        new("clip", "float4", "Clip", 16),
+        new("content_mask", "float4", "Clip", 16),
         new("color", "float4", "Color", 32),
         new("params", "float4", "Params", 48),
         new("transform", "float4", "Transform", 64),
@@ -60,7 +60,7 @@ public sealed partial class LayoutTests
     private static readonly Member[] MonochromeSprite =
     [
         new("bounds", "float4", "Bounds", 0),
-        new("clip", "float4", "Clip", 16),
+        new("content_mask", "float4", "Clip", 16),
         new("color", "float4", "Color", 32),
         new("tile", "float4", "Tile", 48),
         new("transform", "float4", "Transform", 64),
@@ -70,7 +70,7 @@ public sealed partial class LayoutTests
     private static readonly Member[] PolychromeSprite =
     [
         new("bounds", "float4", "Bounds", 0),
-        new("clip", "float4", "Clip", 16),
+        new("content_mask", "float4", "Clip", 16),
         new("tile", "float4", "Tile", 32),
         new("radii", "float4", "Radii", 48),
         new("params", "float4", "Params", 64),
@@ -82,7 +82,7 @@ public sealed partial class LayoutTests
     private static readonly Member[] Path =
     [
         new("bounds", "float4", "Bounds", 0),
-        new("clip", "float4", "Clip", 16),
+        new("content_mask", "float4", "Clip", 16),
         new("color0", "float4", "Color0", 32),
         new("color1", "float4", "Color1", 48),
         new("bg_params", "float4", "BackgroundParams", 64),
