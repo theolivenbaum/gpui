@@ -101,6 +101,9 @@ public sealed partial class Window
     /// </summary>
     public void SetNativeTitlebarVisibility(bool visible) => PlatformWindow.SetNativeTitlebarVisibility(visible);
 
+    /// <summary>Sets the position of the macOS traffic light buttons (Rust's <c>set_traffic_light_position</c>; ignored elsewhere).</summary>
+    public void SetTrafficLightPosition(Point<Pixels> position) => PlatformWindow.SetTrafficLightPosition(position);
+
     /// <summary>Sets the application id the desktop groups the window by (Rust's <c>set_app_id</c>).</summary>
     public void SetAppId(string appId) => PlatformWindow.SetAppId(appId);
 

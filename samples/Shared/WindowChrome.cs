@@ -185,7 +185,16 @@ public static class WindowChrome
             {
                 if (e.ClickCount == 2)
                 {
-                    w.Zoom();
+                    // macOS does what the user's "Double-click a window's title bar" setting says (Rust's
+                    // titlebar_double_click); elsewhere a caption double click maximizes.
+                    if (OperatingSystem.IsMacOS())
+                    {
+                        w.TitlebarDoubleClick();
+                    }
+                    else
+                    {
+                        w.Zoom();
+                    }
                 }
             });
 

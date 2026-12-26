@@ -9,7 +9,7 @@ namespace Gpui.Platform.MacOS;
 /// <c>NSAccessibilityElement</c> per node under the content view) fed by <see cref="IPlatformWindow.A11yInit"/> and
 /// <see cref="IPlatformWindow.A11yTreeUpdate"/> (the defaults do nothing, so no tree is built yet).</remarks>
 [SupportedOSPlatform("macos")]
-internal sealed unsafe class MacWindow : IPlatformWindow
+internal sealed unsafe partial class MacWindow : IPlatformWindow
 {
     private static readonly Dictionary<nint, MacWindow> s_byHandle = [];
     private static nint s_viewClass;
@@ -37,11 +37,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         // Rust: a transparent titlebar (or none) lets the content view fill the titlebar area, and hides the title.
         TitlebarOptions? titlebar = options.Options.Titlebar;
         bool transparentTitlebar = titlebar is null || titlebar.AppearsTransparent;
-        ulong style = 1 | 2 | 4 | 8; // titled | closable | miniaturizable | resizable
-        if (transparentTitlebar)
-        {
-            style |= 1UL << 15; // NSWindowStyleMaskFullSizeContentView
-        }
+        InitTitlebar(options.Options);
+        ulong style = MacTitlebar.StyleMask(titlebar, options.Options.IsResizable, options.Options.IsMinimizable);
         _window = ObjC.SendInitWindow(ObjC.Send(ObjC.Class("NSWindow"), "alloc"), rect, style, 2 /* buffered */, false);
         ObjC.SendBool(_window, "setReleasedWhenClosed:", false);
         _view = ObjC.Send(ObjC.Send(s_viewClass, "alloc"), "init");
@@ -63,7 +60,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         }
         if (!options.Options.IsMovable)
         {
-            // Rust: `setMovable:` also disables the Window menu's tiling items. TODO(port): AppOwnsTitlebarDrag.
+            // Rust: `setMovable:` also disables the Window menu's tiling items. AppOwnsTitlebarDrag is separate
+            // (`_opaqueRectForWindowMoveWhenInTitlebar`, MacWindow.Titlebar.cs).
             ObjC.SendBool(_window, "setMovable:", false);
         }
         if (options.Options.WindowBounds is null)
@@ -74,6 +72,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         {
             ObjC.Send(_window, "makeKeyAndOrderFront:", 0);
         }
+        MoveTrafficLight();
     }
 
     public PlatformWindowCallbacks Callbacks { get; } = new();
@@ -113,31 +112,11 @@ internal sealed unsafe class MacWindow : IPlatformWindow
 
     public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
 
-    public void SetTitle(string title) => ObjC.Send(_window, "setTitle:", ObjC.NSString(title));
-
-    /// <summary>
-    /// Hides or shows the titlebar container (the close button's superview's superview), traffic lights included,
-    /// like Rust's <c>update_native_titlebar_visibility</c>. UNTESTED (no macOS here).
-    /// </summary>
-    public void SetNativeTitlebarVisibility(bool visible)
+    public void SetTitle(string title)
     {
-        _nativeTitlebarVisible = visible;
-        UpdateNativeTitlebarVisibility();
-    }
-
-    private void UpdateNativeTitlebarVisibility()
-    {
-        nint close = ObjC.Send(_window, "standardWindowButton:", 0); // NSWindowCloseButton
-        if (close == 0)
-        {
-            return;
-        }
-        nint buttons = ObjC.Send(close, "superview");
-        nint container = buttons == 0 ? 0 : ObjC.Send(buttons, "superview");
-        if (container != 0)
-        {
-            ObjC.SendBool(container, "setHidden:", !_nativeTitlebarVisible);
-        }
+        ObjC.Send(_window, "setTitle:", ObjC.NSString(title));
+        // AppKit lays the titlebar out again for a new title (Rust's `set_title`).
+        MoveTrafficLight();
     }
 
     public void Activate() => ObjC.Send(_window, "makeKeyAndOrderFront:", 0);
@@ -255,7 +234,6 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         {
             ObjC.AddMethod(view, selector, (delegate* unmanaged<nint, nint, nint, void>)&HandleViewEvent, "v@:@");
         }
-        ObjC.objc_registerClassPair(view);
         s_viewClass = view;
 
         nint windowDelegate = ObjC.AllocateClass("NSObject", "GpuiWindowDelegate");
@@ -264,6 +242,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         ObjC.AddMethod(windowDelegate, "windowDidChangeBackingProperties:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidResize, "v@:@");
         ObjC.AddMethod(windowDelegate, "windowDidBecomeKey:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidBecomeKey, "v@:@");
         ObjC.AddMethod(windowDelegate, "windowDidResignKey:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidResignKey, "v@:@");
+        AddTitlebarMethods(view, windowDelegate);
+        ObjC.objc_registerClassPair(view);
         ObjC.objc_registerClassPair(windowDelegate);
         s_delegateClass = windowDelegate;
     }
@@ -295,11 +275,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
     {
         if (s_byHandle.TryGetValue(self, out MacWindow? window))
         {
-            if (!window._nativeTitlebarVisible)
-            {
-                // AppKit lays the titlebar out again on resize; Rust re-applies the visibility from move_traffic_light.
-                window.UpdateNativeTitlebarVisibility();
-            }
+            // AppKit lays the titlebar out again on resize (Rust's `window_did_resize`).
+            window.MoveTrafficLight();
             window.Defer(() => window.Callbacks.Resize?.Invoke(window.ContentSize, window.ScaleFactor));
         }
     }
@@ -310,7 +287,13 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         if (s_byHandle.TryGetValue(self, out MacWindow? window))
         {
             window.IsActive = true;
-            window.Defer(() => window.Callbacks.ActiveStatusChange?.Invoke(true));
+            window.Defer(() =>
+            {
+                // AppKit lays the titlebar out again on activation, after this notification: Rust moves the traffic
+                // lights (and re-hides a hidden titlebar) from a spawned task, as this deferred action does.
+                window.MoveTrafficLight();
+                window.Callbacks.ActiveStatusChange?.Invoke(true);
+            });
         }
     }
 

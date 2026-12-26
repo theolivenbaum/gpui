@@ -61,6 +61,14 @@ Last updated: 2026-12-25 (Linux container session).
    `bestMatchFromAppearancesWithNames:`); `ClipboardKind.Find` uses `NSPasteboardNameFind`. Appearance-change
    notifications are still not wired. Still to port (no `NSTextInputClient`): 5aede63, return an autoreleased
    `NSAttributedString` from `attributedSubstringForProposedRange:actualRange:`.
+8. Titlebar (written blind, `MacWindow.Titlebar.cs`): `dotnet run --project samples/Controls -- --style windows`: no
+   traffic lights over the caption row at start, after clicking another app and back, after a resize, after entering and
+   leaving full screen and after switching dark mode; `--style macos`: the traffic lights sit at (14, 13) in the 38 pt
+   strip, stay there on resize, return to AppKit's place in full screen and come back after it, and their hover glyphs
+   don't flicker at the group's edge. Double-click the strip with System Settings → Desktop & Dock → "Double-click a
+   window's title bar to" set to Zoom, Minimize, Fill and Do Nothing. A window with `AppOwnsTitlebarDrag = true`
+   doesn't move from the titlebar unless the app calls `StartWindowMove` (and titlebar clicks arrive without delay);
+   `titlebar: null` gives disabled buttons; `IsResizable = false` disables zoom.
 7. Test pasteboards (upstream 9c2b72f, written blind): `MacPlatform.TestPasteboardName` swaps the general pasteboard
    for a named one, `UniqueTestPasteboardName()` makes UUID names; check `pasteboardWithName:` with such a name round-trips
    text, and that no test uses `pasteboardWithUniqueName` (its names collide across processes).
@@ -663,7 +671,7 @@ default output stays Rust GPUI's.
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
   `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
   no-op platform methods). ✅ Wayland (`xdg_toplevel.move/resize/show_window_menu`, tiling states). ✅ X11 (see Platforms).
-  🧪 Backends: `WM_NCHITTEST` (Windows; untested, see "Next session on Windows"). ⬜ traffic lights (macOS). ⬜ window positioning on displays, blurred background.
+  🧪 Backends: `WM_NCHITTEST` (Windows; untested, see "Next session on Windows"). 🧪 traffic lights (macOS: `TitlebarOptions.TrafficLightPosition`/`Window.SetTrafficLightPosition`, hidden with the native titlebar; see Platforms → macOS). ⬜ window positioning on displays, blurred background.
   Also added: `Window.RequestAttention`/`IPlatformWindow.RequestAttention` (X11 urgency hint; ✅ Wayland: an
   xdg-activation token without a press's serial, Rust's `request_attention`, nothing while active; Sway E2E
   `RequestAttentionAsksForATokenWithoutThePressesSerial`) and `WindowOptions.Icon` (`RenderImage`, X11 `_NET_WM_ICON`;
@@ -1379,7 +1387,17 @@ default output stays Rust GPUI's.
   implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops today, so Windows windows never build a tree).
 - macOS: 🧪 see checklist above. 🧪 `TitlebarOptions.AppearsTransparent` (or no titlebar) → full-size content view, transparent titlebar, hidden title (Rust's window creation); `Window.SetNativeTitlebarVisibility(false)` hides the titlebar container, traffic lights included (Rust's `set_native_titlebar_visibility`, re-applied on resize). Compiled, not run here. Rust's macOS backend ignores `WindowDecorations.Client`, so the port does too. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
-  `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
+  `MousePressureEvent`). 🧪 Titlebar (`MacWindow.Titlebar.cs`, Rust's `move_traffic_light` and friends): the style mask
+  follows `Titlebar`/`IsResizable`/`IsMinimizable` (no titlebar = titled + full-size content only); the traffic lights
+  move to `TrafficLightPosition` (container `button + 2y` tall at the window top, buttons keep their spacing) and are put
+  back to AppKit's frames in full screen (`windowWillEnterFullScreen:` … `windowDidExitFullScreen:`, opaque full-screen
+  titlebar from macOS 15.3); `move_traffic_light`, which also re-hides a hidden native titlebar, runs where Rust runs it:
+  creation, resize, activation (deferred, as Rust spawns it), occlusion → visible, title, `SetEdited` (now
+  `setDocumentEdited:`), `viewDidChangeEffectiveAppearance` (which now also raises `AppearanceChanged`).
+  `AppOwnsTitlebarDrag` → `_opaqueRectForWindowMoveWhenInTitlebar` returns the view's bounds (else empty);
+  `StartWindowMove` → `performWindowDragWithEvent:` with the current event; `TitlebarDoubleClick` reads
+  `AppleActionOnDoubleClick` (None/Minimize/Maximize/Fill → `_zoomFill:`), gated by resizable/minimizable. Pure parts
+  tested (`TitlebarTests`); compiled, not run here.
   ⬜ Native views (Rust's `window/native_views.rs`): `AttachNativeView` (retain the `NSView` in a GPUI-owned container
   under the content view), frames/visibility/order from the scene's `NativeViews`, `SetFocusedNativeView`
   (first responder), hit testing through `OnHitTestNativeView`, `OnNativeViewFocused`, `OnKeyDownBeforeNativeView`
@@ -1413,7 +1431,13 @@ default output stays Rust GPUI's.
 - ✅ Phase 2: DatabaseExplorer, FileExplorer, VideoEditor and Paint migrated onto the shared controls (below), with
   Windows 11 screenshots and tests. ✅ The Windows style hides the native titlebar: `WindowChrome.Frame` calls
   `Window.SetNativeTitlebarVisibility(false)` (true again for the macOS style), so AppKit's traffic lights don't show
-  over the caption row (gallery test on `TestWindow.NativeTitlebarVisible`; 🧪 not run on macOS).
+  over the caption row (gallery test on `TestWindow.NativeTitlebarVisible`; 🧪 not run on macOS). Rust has no other
+  mechanism for app-drawn window controls on macOS (it ignores `WindowDecorations.Client` and `WindowControlArea`
+  there): `set_native_titlebar_visibility(false)` hides the titlebar container, and `move_traffic_light` re-hides it
+  each time AppKit lays the titlebar out again. The port re-applied it only on resize, so AppKit's re-layout on
+  activation (and title/appearance changes) brought the traffic lights back over the Windows caption row; it now
+  re-applies it everywhere Rust does (🧪). The samples' titlebar double click calls `TitlebarDoubleClick` on macOS
+  (the system setting), `Zoom` elsewhere.
   ✅ Shared suggestions from the migrations, in both styles and appearances, in the gallery and tested
   (`SharedAdditionsTests`): `TreeRow` + `Disclosure` (indent, chevron with a toggle, icon color, trailing content shown
   always or on hover, list selection rules), `Pivot<T>`, `Dialog(width, DialogLayout.Form)` with macOS stacking of more
