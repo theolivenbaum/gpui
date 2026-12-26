@@ -4,12 +4,15 @@ using Gpui.Renderer.Software;
 
 namespace Gpui.Platform.MacOS;
 
-/// <summary>An NSWindow with a layer-backed GPUI view presenting software-rendered CGImages.</summary>
-/// <remarks>UNTESTED. TODO(port): CAMetalLayer renderer, NSTextInputClient, cursor rects, NSAccessibility (an
+/// <summary>
+/// An NSWindow with a layer-backed GPUI view: a CAMetalLayer drawn by the Metal renderer (MacWindow.Metal.cs), or
+/// software-rendered CGImages as the layer's contents.
+/// </summary>
+/// <remarks>UNTESTED. TODO(port): NSTextInputClient, cursor rects, NSAccessibility (an
 /// <c>NSAccessibilityElement</c> per node under the content view) fed by <see cref="IPlatformWindow.A11yInit"/> and
 /// <see cref="IPlatformWindow.A11yTreeUpdate"/> (the defaults do nothing, so no tree is built yet).</remarks>
 [SupportedOSPlatform("macos")]
-internal sealed unsafe class MacWindow : IPlatformWindow
+internal sealed unsafe partial class MacWindow : IPlatformWindow
 {
     private static readonly Dictionary<nint, MacWindow> s_byHandle = [];
     private static nint s_viewClass;
@@ -45,7 +48,9 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         _window = ObjC.SendInitWindow(ObjC.Send(ObjC.Class("NSWindow"), "alloc"), rect, style, 2 /* buffered */, false);
         ObjC.SendBool(_window, "setReleasedWhenClosed:", false);
         _view = ObjC.Send(ObjC.Send(s_viewClass, "alloc"), "init");
+        CreateMetalLayer(_view, options.Options.WindowBackground != WindowBackgroundAppearance.Opaque);
         ObjC.SendBool(_view, "setWantsLayer:", true);
+        ConfirmMetalLayer(_view);
         ObjC.Send(_window, "setContentView:", _view);
         ObjC.SendBool(_window, "setAcceptsMouseMovedEvents:", true);
         _delegate = ObjC.Send(ObjC.Send(s_delegateClass, "alloc"), "init");
@@ -111,7 +116,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
 
     public bool IsHovered { get; private set; }
 
-    public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
+    public IPlatformAtlas SpriteAtlas => _metal?.Atlas ?? _renderer.Atlas;
 
     public void SetTitle(string title) => ObjC.Send(_window, "setTitle:", ObjC.NSString(title));
 
@@ -187,12 +192,16 @@ internal sealed unsafe class MacWindow : IPlatformWindow
             return false;
         }
         _frameRequested = false;
-        Callbacks.RequestFrame?.Invoke(default);
+        Callbacks.RequestFrame?.Invoke(NextFrameOptions());
         return _frameRequested;
     }
 
     public void Draw(Scene scene)
     {
+        if (TryDrawMetal(scene))
+        {
+            return;
+        }
         float scale = ScaleFactor;
         Size<Pixels> size = ContentSize;
         int width = Math.Max(1, (int)MathF.Round(size.Width.Value * scale));
@@ -249,6 +258,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         }
         nint view = ObjC.AllocateClass("NSView", "GpuiView");
         ObjC.AddMethod(view, "isFlipped", (delegate* unmanaged<nint, nint, byte>)&ReturnYes, "c@:");
+        ObjC.AddMethod(view, "makeBackingLayer", (delegate* unmanaged<nint, nint, nint>)&MakeBackingLayer, "@@:");
         ObjC.AddMethod(view, "acceptsFirstResponder", (delegate* unmanaged<nint, nint, byte>)&ReturnYes, "c@:");
         ObjC.AddMethod(view, "acceptsFirstMouse:", (delegate* unmanaged<nint, nint, nint, byte>)&ReturnYesWithArg, "c@:@");
         foreach (string selector in new[] { "mouseDown:", "mouseUp:", "rightMouseDown:", "rightMouseUp:", "otherMouseDown:", "otherMouseUp:", "mouseMoved:", "mouseDragged:", "rightMouseDragged:", "otherMouseDragged:", "mouseExited:", "scrollWheel:", "pressureChangeWithEvent:", "keyDown:", "keyUp:", "flagsChanged:" })
@@ -458,6 +468,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         _platform.Forget(this);
         s_byHandle.Remove(_view);
         s_byHandle.Remove(_delegate);
+        s_backingLayers.Remove(_view);
+        DisposeMetal();
         ObjC.Send(_window, "setDelegate:", 0);
         ObjC.Send(_window, "close");
         ObjC.Send(_window, "release");
