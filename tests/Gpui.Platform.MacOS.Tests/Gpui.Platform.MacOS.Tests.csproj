@@ -1,6 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The AppKit backend's pure logic; runs on every OS. -->
+  <!-- The AppKit backend's pure logic (appearance, CoreText run mapping); runs on every OS. -->
   <ItemGroup>
     <ProjectReference Include="../../src/Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
+    <!-- HarfBuzz.Net shapes the lines the CoreText mapping is compared with. -->
+    <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../.references/gpui/assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf;../../.references/gpui/crates/gpui_visual_tests/fonts/noto/NotoSansHebrew-Regular.ttf;../../.references/gpui/crates/gpui_visual_tests/fonts/noto/NotoSansArabic-Regular.ttf;../../.references/gpui/crates/gpui/test_fonts/GpuiTestColor.ttf" LinkBase="Fonts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
