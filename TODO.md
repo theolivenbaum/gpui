@@ -53,14 +53,17 @@ Last updated: 2026-12-25 (Linux container session).
    (accessibility seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
 5. App/window APIs that are default no-ops on macOS (Rust implements them): `Hide/HideOtherApps/UnhideOtherApps`,
    credentials (Keychain, incl. `WriteCredentialsIfNotExists`), `Restart`, `RegisterUrlScheme`, `OnOpenUrls`,
-   `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`, `SetEdited`,
+   `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`,
    `ShowCharacterPalette`, `SetBackgroundAppearance` (vibrancy), `RenderToImage`.
 
 6. Upstream sync (edf25d5 → 9b5c8f9), written blind: `WindowAppearance` (app and window) now reads
    `effectiveAppearance` (light/dark/vibrant, high-contrast names keep their side, unknown names via
-   `bestMatchFromAppearancesWithNames:`); `ClipboardKind.Find` uses `NSPasteboardNameFind`. Appearance-change
-   notifications are still not wired. Still to port (no `NSTextInputClient`): 5aede63, return an autoreleased
+   `bestMatchFromAppearancesWithNames:`); `ClipboardKind.Find` uses `NSPasteboardNameFind`. Window appearance changes now
+   raise `AppearanceChanged` from `viewDidChangeEffectiveAppearance` (🧪); the app-level change is still not wired. Still to port (no `NSTextInputClient`): 5aede63, return an autoreleased
    `NSAttributedString` from `attributedSubstringForProposedRange:actualRange:`.
+7. Test pasteboards (upstream 9c2b72f, written blind): `MacPlatform.TestPasteboardName` swaps the general pasteboard
+   for a named one, `UniqueTestPasteboardName()` makes UUID names; check `pasteboardWithName:` with such a name round-trips
+   text, and that no test uses `pasteboardWithUniqueName` (its names collide across processes).
 8. Titlebar (written blind, `MacWindow.Titlebar.cs`): `dotnet run --project samples/Controls -- --style windows`: no
    traffic lights over the caption row at start, after clicking another app and back, after a resize, after entering and
    leaving full screen and after switching dark mode; `--style macos`: the traffic lights sit at (14, 13) in the 38 pt
@@ -69,9 +72,6 @@ Last updated: 2026-12-25 (Linux container session).
    window's title bar to" set to Zoom, Minimize, Fill and Do Nothing. A window with `AppOwnsTitlebarDrag = true`
    doesn't move from the titlebar unless the app calls `StartWindowMove` (and titlebar clicks arrive without delay);
    `titlebar: null` gives disabled buttons; `IsResizable = false` disables zoom.
-7. Test pasteboards (upstream 9c2b72f, written blind): `MacPlatform.TestPasteboardName` swaps the general pasteboard
-   for a named one, `UniqueTestPasteboardName()` makes UUID names; check `pasteboardWithName:` with such a name round-trips
-   text, and that no test uses `pasteboardWithUniqueName` (its names collide across processes).
 
 ## Rust crate → C# project map
 
