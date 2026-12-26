@@ -10,6 +10,9 @@
     <ProjectReference Include="../../src/Gpui.Renderer.Vulkan/Gpui.Renderer.Vulkan.csproj" />
     <ProjectReference Include="../../src/Gpui.Renderer.Metal/Gpui.Renderer.Metal.csproj" />
     <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
+    <!-- GPUI_VISUAL_TEXT_SYSTEM=native renders with DirectWrite or CoreText on their OS. -->
+    <ProjectReference Include="../../src/Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
+    <ProjectReference Include="../../src/Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The fonts the Rust visual tests render with (see .references/gpui/crates/gpui_visual_tests/README.md#fonts). -->

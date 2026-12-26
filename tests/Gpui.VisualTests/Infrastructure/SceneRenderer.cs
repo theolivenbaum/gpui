@@ -42,12 +42,35 @@ public static class SceneRenderer
             .Order(StringComparer.Ordinal)
             .Select(path => (ReadOnlyMemory<byte>)File.ReadAllBytes(path))]);
 
-    /// <summary>A text system that knows only the bundled fonts, so machines with different fonts render alike.</summary>
-    public static OpenTypeTextSystem BundledTextSystem()
+    /// <summary>
+    /// A text system that knows only the bundled fonts, so machines with different fonts render alike. With
+    /// <c>GPUI_VISUAL_TEXT_SYSTEM=native</c> on Windows or macOS, scenes are laid out and rasterized by DirectWrite or
+    /// CoreText instead (with the bundled fonts added; installed fonts stay visible to them), to compare the native text
+    /// systems with the references; on other OSes the variable is ignored.
+    /// </summary>
+    public static IPlatformTextSystem BundledTextSystem()
     {
-        var system = new OpenTypeTextSystem(new FontCollection());
+        IPlatformTextSystem system = UseNativeTextSystem ? NativeTextSystem() : new OpenTypeTextSystem(new FontCollection());
         system.AddFonts(s_fonts.Value);
         return system;
+    }
+
+    /// <summary>Whether <c>GPUI_VISUAL_TEXT_SYSTEM=native</c> asks for the OS's text system (Windows and macOS only).</summary>
+    public static bool UseNativeTextSystem { get; } =
+        string.Equals(Environment.GetEnvironmentVariable("GPUI_VISUAL_TEXT_SYSTEM"), "native", StringComparison.OrdinalIgnoreCase)
+        && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS());
+
+    private static IPlatformTextSystem NativeTextSystem()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new Gpui.Platform.Windows.DirectWrite.DirectWriteTextSystem();
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            return new Gpui.Platform.MacOS.CoreText.CoreTextTextSystem();
+        }
+        throw new PlatformNotSupportedException("No native text system on this OS.");
     }
 
     /// <summary>[families..., <see cref="FallbackFonts"/>...].</summary>

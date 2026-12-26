@@ -12,6 +12,7 @@ dotnet test --project tests/Gpui.VisualTests                                  # 
 GPUI_UPDATE_VISUAL_REFERENCES=1 dotnet test --project tests/Gpui.VisualTests  # rewrite References/
 GPUI_VISUAL_ALL_VARIANTS=1 ...   # also 1.25x and 2x, like Rust (no committed references for those)
 GPUI_VISUAL_OUTPUT=dir ...       # where failures write <stem>.actual.png and <stem>.diff.png
+GPUI_VISUAL_TEXT_SYSTEM=native ...  # Windows/macOS: lay out and rasterize text with DirectWrite/CoreText
 ```
 
 `port_extensions` to `port_extensions_5` (`Scenes/PortExtensionScenes.cs`) are port-only: they cover features GPUI for .NET adds (TODO.md,
@@ -34,3 +35,8 @@ Fonts are Rust's: the bundled IBM Plex Sans, Lilex, Noto Arabic/Hebrew/Devanagar
 scenes with CJK text (`text_scripts`) are skipped.
 
 Differences from Rust: no font-feature toggling. Glyphs are rasterized by HarfBuzz.Net instead of swash; HarfBuzz.Net hints them like swash (TrueType instructions, CFF/CFF2 hints, the autohinter and variation instances give the same outlines; color glyphs are placed and blended like swash's, with antialiasing within a few levels).
+
+With `GPUI_VISUAL_TEXT_SYSTEM=native` (Windows and macOS only) scenes use DirectWrite or CoreText, with the bundled
+fonts added, instead of HarfBuzz.Net. The references are HarfBuzz.Net's, so text scenes differ in antialiasing and
+hinting by design; compare them with `GPUI_VISUAL_OUTPUT` and with `Original/` (Rust's renders) by eye: glyph placement,
+baselines, fallback faces, bidi order and color emoji should agree.
