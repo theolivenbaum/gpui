@@ -14,8 +14,8 @@ public readonly record struct PaintNativeView(NativeViewId Id, HitboxId HitboxId
 
 /// <summary>
 /// A view owned by the platform's UI toolkit, shown inside a GPUI window (Rust's <c>NativeView</c>). Only macOS
-/// composites native views in Rust (an <c>NSView</c>); <see cref="TryCreate"/> fails everywhere else — on Linux,
-/// Windows and the headless platform, as in Rust, and for now also on the C# macOS backend (see TODO.md).
+/// composites native views in Rust (an <c>NSView</c>), and so does the C# macOS backend; <see cref="TryCreate"/> fails
+/// everywhere else — on Linux, Windows and the headless platform, as in Rust.
 /// </summary>
 /// <remarks>
 /// The view shows wherever this handle is used as an element, beneath what is painted after it; mouse input over it
@@ -111,7 +111,9 @@ public sealed class NativeView : IIntoElement
         {
             if (_hitbox is { } hitbox)
             {
-                window.PaintNativeView(view._state, hitbox);
+                // The element's own bounds: the port's hitboxes are clipped to the content mask, Rust's aren't, and the
+                // platform keeps the view its full size and clips it to the mask.
+                window.PaintNativeView(view._state, hitbox, bounds);
             }
         }
     }
@@ -150,7 +152,7 @@ public sealed partial class Window
     }
 
     /// <summary>Records where a native view shows this frame; only where it is painted first counts.</summary>
-    internal void PaintNativeView(NativeView.State state, Hitbox hitbox)
+    internal void PaintNativeView(NativeView.State state, Hitbox hitbox, Bounds<Pixels> elementBounds)
     {
         AssertPhase(DrawPhase.Paint, nameof(PaintNativeView));
         foreach (PaintNativeView painted in Scene.NativeViews)
@@ -160,7 +162,7 @@ public sealed partial class Window
                 return;
             }
         }
-        Bounds<ScaledPixels> bounds = SnapBounds(hitbox.Bounds);
+        Bounds<ScaledPixels> bounds = SnapBounds(elementBounds);
         if (bounds.Intersect(ScaledContentMask().Bounds).IsEmpty)
         {
             return;

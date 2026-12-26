@@ -234,6 +234,79 @@ public class NativeViewTests
         Assert.Equal(painted.Id, window.Window.HitTestNativeView(new Point<Pixels>(210, 10)));
     }
 
+    private sealed class Mover : IRender<Mover>
+    {
+        public required NativeView View;
+        public float Left;
+        public bool Clip;
+
+        public IIntoElement Render(Window window, Context<Mover> cx) =>
+            Div().SizeFull()
+                .Child(Div().Absolute().Left(Px(Left)).Top(Px(10)).W(Px(Clip ? 50 : 200)).H(Px(100)).OverflowHidden()
+                    .Child(Div().W(Px(200)).H(Px(100)).Child(View)));
+    }
+
+    // What the platform gets each frame to position and clip the view (Rust's PaintNativeView: bounds and content mask,
+    // which the macOS backend turns into the container's and the view's frames).
+    [Fact]
+    public void MovingAndClippingTheElementMovesAndClipsTheView()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((w, app) =>
+        {
+            Assert.True(NativeView.TryCreate(0x1234, w, app, out NativeView? view));
+            return app.New(() => new Mover { View = view! });
+        }, new Size<Pixels>(400, 300));
+        float scale = window.Window.ScaleFactor;
+        PaintNativeView first = Assert.Single(window.Scene.NativeViews);
+        Assert.Equal(new Bounds<ScaledPixels>(new(new(0), new(10 * scale)), new(new(200 * scale), new(100 * scale))), first.Bounds);
+
+        cx.Update(app => window.RootView.Update(app, (root, rcx) =>
+        {
+            root.Left = 30;
+            root.Clip = true;
+            rcx.Notify();
+        }));
+        window.DrawIfDirty();
+        PaintNativeView moved = Assert.Single(window.Scene.NativeViews);
+        Assert.Equal(first.Id, moved.Id);
+        Assert.Equal(new Bounds<ScaledPixels>(new(new(30 * scale), new(10 * scale)), new(new(200 * scale), new(100 * scale))), moved.Bounds);
+        // The overflow-hidden parent clips it to 50 px; the platform shows only that part.
+        Assert.Equal(new Bounds<ScaledPixels>(new(new(30 * scale), new(10 * scale)), new(new(50 * scale), new(100 * scale))), moved.ContentMask.Bounds);
+        Assert.Equal(first.Id, window.Window.HitTestNativeView(new Point<Pixels>(60, 50)));
+        Assert.Null(window.Window.HitTestNativeView(new Point<Pixels>(120, 50)));
+    }
+
+    // The background is part of what the native view's element paints, so a cached view holding it can't replay a stale
+    // record: setting it refreshes the window.
+    [Fact]
+    public void ANewBackgroundReachesTheNativeViewOfAReusedCachedView()
+    {
+        var cx = new TestAppContext(0);
+        NativeView? created = null;
+        var window = cx.OpenWindow((w, app) =>
+        {
+            Assert.True(NativeView.TryCreate(0x1234, w, app, out created));
+            return app.New(() => new CachingHost { Leaf = app.New(() => new NativeLeaf { View = created! }) });
+        }, new Size<Pixels>(400, 300));
+        Assert.Equal(default, Assert.Single(window.Scene.NativeViews).Background);
+
+        cx.Update(app => created!.SetBackground(Rgb(0x336699), app));
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        Assert.Equal((Hsla)Rgb(0x336699), Assert.Single(window.Scene.NativeViews).Background);
+    }
+
+    [Fact]
+    public void DetachingTwiceDetachesOnce()
+    {
+        (TestAppContext cx, var window) = Open();
+        NativeView view = HostOf(cx, window).NativeView!;
+        view.Detach();
+        view.Detach();
+        Assert.Equal(0, window.PlatformWindow.AttachedNativeViews);
+    }
+
     private sealed class Composer : IRender<Composer>, IEntityInputHandler<Composer>
     {
         public required NativeView View;

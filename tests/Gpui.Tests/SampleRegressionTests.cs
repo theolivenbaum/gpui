@@ -375,6 +375,20 @@ public class SampleRegressionTests
         Assert.True(window.PlatformWindow.NativeTitlebarVisible);
     }
 
+    [Fact]
+    public void TrafficLightPositionComesFromTheTitlebarOptionsAndSetTrafficLightPosition()
+    {
+        // Rust's TitlebarOptions::traffic_light_position seeds the macOS window's position, and
+        // Window::set_traffic_light_position moves the buttons later (other platforms ignore both).
+        var cx = new TestAppContext(0);
+        var options = new WindowOptions { Titlebar = new TitlebarOptions("t", AppearsTransparent: true, TrafficLightPosition: new Point<Pixels>(14, 13)) };
+        WindowHandle<Empty> handle = cx.RunUntil(cx.App.OpenWindow(options, (_, app) => app.New(() => new Empty())));
+        var platformWindow = (TestWindow)cx.App.GetWindow(handle.Id)!.PlatformWindow;
+        Assert.Equal(new Point<Pixels>(14, 13), platformWindow.TrafficLightPosition);
+        cx.App.GetWindow(handle.Id)!.SetTrafficLightPosition(new Point<Pixels>(20, 9));
+        Assert.Equal(new Point<Pixels>(20, 9), platformWindow.TrafficLightPosition);
+    }
+
     // ---- 6. PathBuilder's default fill rule ---------------------------------------------------------
 
     [Fact]

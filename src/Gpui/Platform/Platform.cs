@@ -334,7 +334,7 @@ public partial interface IPlatformWindow : IDisposable
     /// <summary>
     /// Adds a platform view beneath the window's content, hidden until a drawn scene has a <see cref="PaintNativeView"/>
     /// for it (Rust's <c>attach_native_view</c>); disposing the result removes it. Returns null where native views can't
-    /// be composited: every C# backend so far (Rust composites them on macOS only).
+    /// be composited: everywhere but macOS, as in Rust.
     /// </summary>
     IDisposable? AttachNativeView(NativeViewId id, nint view) => null;
 

@@ -8,7 +8,7 @@ namespace Gpui.Platform.MacOS;
 /// <remarks>UNTESTED. TODO(port): CAMetalLayer renderer, NSTextInputClient, cursor rects. Accessibility: see
 /// <see cref="Accessibility.MacA11yAdapter"/>.</remarks>
 [SupportedOSPlatform("macos")]
-internal sealed unsafe class MacWindow : IPlatformWindow
+internal sealed unsafe partial class MacWindow : IPlatformWindow
 {
     private static readonly Dictionary<nint, MacWindow> s_byHandle = [];
     private static nint s_viewClass;
@@ -20,6 +20,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
     private readonly Queue<Action> _pending = new();
     private readonly nint _window;
     private readonly nint _view;
+    /// <summary>The window's content view, which holds the GPUI view in front of the native views' containers (as in Rust).</summary>
+    private readonly nint _contentView;
     private readonly nint _delegate;
     private bool _frameRequested = true;
     private bool _disposed;
@@ -36,20 +38,24 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         // Rust: a transparent titlebar (or none) lets the content view fill the titlebar area, and hides the title.
         TitlebarOptions? titlebar = options.Options.Titlebar;
         bool transparentTitlebar = titlebar is null || titlebar.AppearsTransparent;
-        ulong style = 1 | 2 | 4 | 8; // titled | closable | miniaturizable | resizable
-        if (transparentTitlebar)
-        {
-            style |= 1UL << 15; // NSWindowStyleMaskFullSizeContentView
-        }
-        _window = ObjC.SendInitWindow(ObjC.Send(ObjC.Class("NSWindow"), "alloc"), rect, style, 2 /* buffered */, false);
+        InitTitlebar(options.Options);
+        ulong style = MacTitlebar.StyleMask(titlebar, options.Options.IsResizable, options.Options.IsMinimizable);
+        _backgroundAppearance = options.Options.WindowBackground;
+        _window = ObjC.SendInitWindow(ObjC.Send(s_windowClass, "alloc"), rect, style, 2 /* buffered */, false);
         ObjC.SendBool(_window, "setReleasedWhenClosed:", false);
+        _contentView = ObjC.Send(ObjC.Send(ObjC.Class("NSView"), "alloc"), "init");
+        ObjC.Send(_window, "setContentView:", _contentView);
         _view = ObjC.Send(ObjC.Send(s_viewClass, "alloc"), "init");
         ObjC.SendBool(_view, "setWantsLayer:", true);
-        ObjC.Send(_window, "setContentView:", _view);
+        ObjC.SendRect(_view, "setFrame:", ObjC.SendReturnRect(_contentView, "bounds"));
+        ObjC.SendULong(_view, "setAutoresizingMask:", 2 | 16); // NSViewWidthSizable | NSViewHeightSizable
+        ObjC.Send(_contentView, "addSubview:", _view);
+        ObjC.SendReturnBool(_window, "makeFirstResponder:", _view);
         ObjC.SendBool(_window, "setAcceptsMouseMovedEvents:", true);
         _delegate = ObjC.Send(ObjC.Send(s_delegateClass, "alloc"), "init");
         ObjC.Send(_window, "setDelegate:", _delegate);
         s_byHandle[_view] = this;
+        s_byHandle[_window] = this;
         s_byHandle[_delegate] = this;
         if (transparentTitlebar)
         {
@@ -62,7 +68,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         }
         if (!options.Options.IsMovable)
         {
-            // Rust: `setMovable:` also disables the Window menu's tiling items. TODO(port): AppOwnsTitlebarDrag.
+            // Rust: `setMovable:` also disables the Window menu's tiling items. AppOwnsTitlebarDrag is separate
+            // (`_opaqueRectForWindowMoveWhenInTitlebar`, MacWindow.Titlebar.cs).
             ObjC.SendBool(_window, "setMovable:", false);
         }
         if (options.Options.WindowBounds is null)
@@ -73,6 +80,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         {
             ObjC.Send(_window, "makeKeyAndOrderFront:", 0);
         }
+        MoveTrafficLight();
     }
 
     public PlatformWindowCallbacks Callbacks { get; } = new();
@@ -112,31 +120,11 @@ internal sealed unsafe class MacWindow : IPlatformWindow
 
     public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
 
-    public void SetTitle(string title) => ObjC.Send(_window, "setTitle:", ObjC.NSString(title));
-
-    /// <summary>
-    /// Hides or shows the titlebar container (the close button's superview's superview), traffic lights included,
-    /// like Rust's <c>update_native_titlebar_visibility</c>. UNTESTED (no macOS here).
-    /// </summary>
-    public void SetNativeTitlebarVisibility(bool visible)
+    public void SetTitle(string title)
     {
-        _nativeTitlebarVisible = visible;
-        UpdateNativeTitlebarVisibility();
-    }
-
-    private void UpdateNativeTitlebarVisibility()
-    {
-        nint close = ObjC.Send(_window, "standardWindowButton:", 0); // NSWindowCloseButton
-        if (close == 0)
-        {
-            return;
-        }
-        nint buttons = ObjC.Send(close, "superview");
-        nint container = buttons == 0 ? 0 : ObjC.Send(buttons, "superview");
-        if (container != 0)
-        {
-            ObjC.SendBool(container, "setHidden:", !_nativeTitlebarVisible);
-        }
+        ObjC.Send(_window, "setTitle:", ObjC.NSString(title));
+        // AppKit lays the titlebar out again for a new title (Rust's `set_title`).
+        MoveTrafficLight();
     }
 
     public void Activate() => ObjC.Send(_window, "makeKeyAndOrderFront:", 0);
@@ -156,6 +144,16 @@ internal sealed unsafe class MacWindow : IPlatformWindow
             return;
         }
         _cursor = style;
+        if (NativeViewSetsCursor)
+        {
+            // The pointer is over a native view, which sets its own cursor.
+            return;
+        }
+        ApplyCursor(style);
+    }
+
+    private static void ApplyCursor(CursorStyle style)
+    {
         string selector = style switch
         {
             CursorStyle.IBeam or CursorStyle.IBeamCursorForVerticalLayout => "IBeamCursor",
@@ -187,6 +185,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         }
         _frameRequested = false;
         Callbacks.RequestFrame?.Invoke(default);
+        CheckPointerAfterFrame();
         return _frameRequested;
     }
 
@@ -220,6 +219,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
             }
         }
         CoreGraphics.CGColorSpaceRelease(colorSpace);
+        // After the frame, as Rust applies the layout once the renderer has drawn.
+        LayOutNativeViews(scene);
     }
 
     public void SetInputHandler(IPlatformInputHandler? handler)
@@ -267,7 +268,6 @@ internal sealed unsafe class MacWindow : IPlatformWindow
             ObjC.AddMethod(view, selector, (delegate* unmanaged<nint, nint, nint, void>)&HandleViewEvent, "v@:@");
         }
         Accessibility.MacA11yAdapter.AddViewMethods(view);
-        ObjC.objc_registerClassPair(view);
         s_viewClass = view;
 
         nint windowDelegate = ObjC.AllocateClass("NSObject", "GpuiWindowDelegate");
@@ -276,6 +276,9 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         ObjC.AddMethod(windowDelegate, "windowDidChangeBackingProperties:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidResize, "v@:@");
         ObjC.AddMethod(windowDelegate, "windowDidBecomeKey:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidBecomeKey, "v@:@");
         ObjC.AddMethod(windowDelegate, "windowDidResignKey:", (delegate* unmanaged<nint, nint, nint, void>)&WindowDidResignKey, "v@:@");
+        AddTitlebarMethods(view, windowDelegate);
+        RegisterNativeViewClasses(view);
+        ObjC.objc_registerClassPair(view);
         ObjC.objc_registerClassPair(windowDelegate);
         s_delegateClass = windowDelegate;
     }
@@ -307,11 +310,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
     {
         if (s_byHandle.TryGetValue(self, out MacWindow? window))
         {
-            if (!window._nativeTitlebarVisible)
-            {
-                // AppKit lays the titlebar out again on resize; Rust re-applies the visibility from move_traffic_light.
-                window.UpdateNativeTitlebarVisibility();
-            }
+            // AppKit lays the titlebar out again on resize (Rust's `window_did_resize`).
+            window.MoveTrafficLight();
             window.Defer(() => window.Callbacks.Resize?.Invoke(window.ContentSize, window.ScaleFactor));
         }
     }
@@ -323,7 +323,13 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         {
             window.IsActive = true;
             window._a11y?.SetWindowFocused(true);
-            window.Defer(() => window.Callbacks.ActiveStatusChange?.Invoke(true));
+            window.Defer(() =>
+            {
+                // AppKit lays the titlebar out again on activation, after this notification: Rust moves the traffic
+                // lights (and re-hides a hidden titlebar) from a spawned task, as this deferred action does.
+                window.MoveTrafficLight();
+                window.Callbacks.ActiveStatusChange?.Invoke(true);
+            });
         }
     }
 
@@ -360,6 +366,20 @@ internal sealed unsafe class MacWindow : IPlatformWindow
 
     private void TranslateEvent(nint evt)
     {
+        if (_deliveringPressKeptByGpui)
+        {
+            // GPUI was already given this press, over a native view (MacWindow.NativeViews.cs).
+            return;
+        }
+        if (ToPlatformInput(evt) is { } input)
+        {
+            DeferInput(input);
+        }
+    }
+
+    /// <summary>The GPUI input for an <c>NSEvent</c> (Rust's <c>platform_input_from_native</c>), tracking the pointer and modifiers.</summary>
+    private PlatformInput? ToPlatformInput(nint evt)
+    {
         ulong type = ObjC.SendReturnULong(evt, "type");
         Modifiers = ToModifiers(ObjC.SendReturnULong(evt, "modifierFlags"));
         CGPoint location = ObjC.SendConvertPoint(_view, ObjC.SendReturnPoint(evt, "locationInWindow"), 0);
@@ -371,25 +391,21 @@ internal sealed unsafe class MacWindow : IPlatformWindow
                 MouseButton button = type switch { 1 => MouseButton.Left, 3 => MouseButton.Right, _ => ButtonNumber(evt) };
                 _pressed = button;
                 MousePosition = position;
-                DeferInput(new MouseDownEvent(button, position, Modifiers, (int)ObjC.SendReturnLong(evt, "clickCount")));
-                break;
+                return new MouseDownEvent(button, position, Modifiers, (int)ObjC.SendReturnLong(evt, "clickCount"));
             }
             case 2 or 4 or 26: // mouse up
             {
                 MouseButton button = type switch { 2 => MouseButton.Left, 4 => MouseButton.Right, _ => ButtonNumber(evt) };
                 _pressed = null;
-                DeferInput(new MouseUpEvent(button, position, Modifiers, (int)ObjC.SendReturnLong(evt, "clickCount")));
-                break;
+                return new MouseUpEvent(button, position, Modifiers, (int)ObjC.SendReturnLong(evt, "clickCount"));
             }
             case 5 or 6 or 7 or 27: // moved / dragged
                 MousePosition = position;
                 IsHovered = true;
-                DeferInput(new MouseMoveEvent(position, _pressed, Modifiers));
-                break;
+                return new MouseMoveEvent(position, _pressed, Modifiers);
             case 9: // exited
                 IsHovered = false;
-                DeferInput(new MouseExitEvent(position, _pressed, Modifiers));
-                break;
+                return new MouseExitEvent(position, _pressed, Modifiers);
             case 22: // scroll wheel
             {
                 float dx = (float)ObjC.SendReturnDouble(evt, "scrollingDeltaX");
@@ -397,8 +413,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
                 ScrollDelta delta = ObjC.SendReturnBool(evt, "hasPreciseScrollingDeltas")
                     ? ScrollDelta.FromPixels(new Point<Pixels>(dx, dy))
                     : ScrollDelta.FromLines(dx, dy);
-                DeferInput(new ScrollWheelEvent(position, delta, Modifiers));
-                break;
+                return new ScrollWheelEvent(position, delta, Modifiers);
             }
             case 10 or 11: // key down / up
             {
@@ -407,16 +422,14 @@ internal sealed unsafe class MacWindow : IPlatformWindow
                 string? key = KeyName((ushort)ObjC.SendReturnULong(evt, "keyCode"), plain);
                 if (key is null)
                 {
-                    break;
+                    return null;
                 }
                 string? keyChar = characters is { Length: > 0 } && characters[0] >= 0x20 && characters[0] < 0xF700 ? characters : null;
                 var keystroke = new Keystroke(Modifiers, key, keyChar);
-                DeferInput(type == 10 ? new KeyDownEvent(keystroke, ObjC.SendReturnBool(evt, "isARepeat")) : new KeyUpEvent(keystroke));
-                break;
+                return type == 10 ? new KeyDownEvent(keystroke, ObjC.SendReturnBool(evt, "isARepeat")) : new KeyUpEvent(keystroke);
             }
             case 12: // flags changed
-                DeferInput(new ModifiersChangedEvent(Modifiers));
-                break;
+                return new ModifiersChangedEvent(Modifiers);
             case 34: // NSEventTypePressure (Rust's events.rs)
             {
                 PressureStage stage = ObjC.SendReturnLong(evt, "stage") switch
@@ -425,11 +438,10 @@ internal sealed unsafe class MacWindow : IPlatformWindow
                     2 => PressureStage.Force,
                     _ => PressureStage.Zero,
                 };
-                DeferInput(new MousePressureEvent(ObjC.SendReturnFloat(evt, "pressure"), stage, position, Modifiers));
-                break;
+                return new MousePressureEvent(ObjC.SendReturnFloat(evt, "pressure"), stage, position, Modifiers);
             }
             default:
-                break;
+                return null;
         }
     }
 
@@ -472,13 +484,16 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         _platform.Forget(this);
         _a11y?.Dispose();
         _a11y = null;
+        DisposeNativeViews();
         s_byHandle.Remove(_view);
+        s_byHandle.Remove(_window);
         s_byHandle.Remove(_delegate);
         ObjC.Send(_window, "setDelegate:", 0);
         ObjC.Send(_window, "close");
         ObjC.Send(_window, "release");
         ObjC.Send(_delegate, "release");
         ObjC.Send(_view, "release");
+        ObjC.Send(_contentView, "release");
         _ = Marshal.SizeOf<CGRect>();
     }
 }

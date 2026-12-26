@@ -91,6 +91,11 @@ public sealed partial class TestWindow
 
     public void SetNativeTitlebarVisibility(bool visible) => NativeTitlebarVisible = visible;
 
+    /// <summary>The traffic light position: <see cref="TitlebarOptions.TrafficLightPosition"/> until <see cref="SetTrafficLightPosition"/>.</summary>
+    public Point<Pixels>? TrafficLightPosition { get; private set; } = options.Options.Titlebar?.TrafficLightPosition;
+
+    public void SetTrafficLightPosition(Point<Pixels> position) => TrafficLightPosition = position;
+
     public int CharacterPalettesShown { get; private set; }
 
     public void ShowCharacterPalette() => CharacterPalettesShown++;

@@ -64,6 +64,15 @@ public partial interface IPlatformWindow
     {
     }
 
+    /// <summary>
+    /// Moves the traffic lights so the close button's top left is at <paramref name="position"/> from the window's top
+    /// left, and keeps them there through resizes and full-screen changes (Rust's <c>set_traffic_light_position</c>; macOS
+    /// only, ignored elsewhere). <see cref="TitlebarOptions.TrafficLightPosition"/> sets it when the window opens.
+    /// </summary>
+    void SetTrafficLightPosition(Point<Pixels> position)
+    {
+    }
+
     /// <summary>Shows the platform's emoji and symbol picker (Rust's <c>show_character_palette</c>; macOS only).</summary>
     void ShowCharacterPalette()
     {

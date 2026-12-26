@@ -64,6 +64,13 @@ Last updated: 2026-12-26 (Linux container session).
       return `null` from `GetRuntimeId` (it does; the host supplies one); `UiaDisconnectProvider` + `UiaReturnRawElementProvider(hwnd, 0, 0, null)`
       on close (close a window while inspect is attached: no crash, no leaked providers); a client-decorated window
       (`samples/Controls --style windows`) shows no native Minimize/Maximize/Close in the tree (`OBJID_TITLEBAR` → `E_NOINTERFACE`).
+9. Toast notifications (written blind, `src/Gpui.Platform.Windows/Notifications`): run
+   `dotnet run --project examples/SystemNotifications` unpackaged. Check that `SetAppIdentity` leaves
+   `HKCU\Software\Classes\AppUserModelId\<id>` with `DisplayName`, the toast shows the app's name with title, body and
+   buttons and no sound; clicking the body reports no action id and a button its id (on the main thread); posting the
+   same tag twice replaces the first toast; dismiss removes it from the Action Center; without `SetAppIdentity` the
+   warning is printed and nothing shows. Watch for `E_NOINTERFACE` from `add_Activated` (the handler's IID is derived,
+   `ab54de2d-…`) and for COM refcount leaks or crashes when a toast is activated after the app replaced it.
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
@@ -73,13 +80,13 @@ Last updated: 2026-12-26 (Linux container session).
 4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal.
 5. App/window APIs that are default no-ops on macOS (Rust implements them): `Hide/HideOtherApps/UnhideOtherApps`,
    credentials (Keychain, incl. `WriteCredentialsIfNotExists`), `Restart`, `RegisterUrlScheme`, `OnOpenUrls`,
-   `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`, `SetEdited`,
+   `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`,
    `ShowCharacterPalette`, `SetBackgroundAppearance` (vibrancy), `RenderToImage`.
 
 6. Upstream sync (edf25d5 → 9b5c8f9), written blind: `WindowAppearance` (app and window) now reads
    `effectiveAppearance` (light/dark/vibrant, high-contrast names keep their side, unknown names via
-   `bestMatchFromAppearancesWithNames:`); `ClipboardKind.Find` uses `NSPasteboardNameFind`. Appearance-change
-   notifications are still not wired. Still to port (no `NSTextInputClient`): 5aede63, return an autoreleased
+   `bestMatchFromAppearancesWithNames:`); `ClipboardKind.Find` uses `NSPasteboardNameFind`. Window appearance changes now
+   raise `AppearanceChanged` from `viewDidChangeEffectiveAppearance` (🧪); the app-level change is still not wired. Still to port (no `NSTextInputClient`): 5aede63, return an autoreleased
    `NSAttributedString` from `attributedSubstringForProposedRange:actualRange:`.
 7. Test pasteboards (upstream 9c2b72f, written blind): `MacPlatform.TestPasteboardName` swaps the general pasteboard
    for a named one, `UniqueTestPasteboardName()` makes UUID names; check `pasteboardWithName:` with such a name round-trips
@@ -106,6 +113,32 @@ Last updated: 2026-12-26 (Linux container session).
       runtime only uses them for forwarding), the `accessibilityFrame` struct return through `[UnmanagedCallersOnly]`
       (x86-64 stret and arm64 HFA), returning autoreleased `NSString`/`NSNumber`/`NSArray` from the callbacks, and
       releasing elements when nodes go (open the example, toggle items while VoiceOver is on, close the window: no crash).
+   7. Both branches were merged blind: the native-views work made the window's content view a plain NSView holding
+      `GpuiView`, and the accessibility methods live on `GpuiView`. Check the Inspector still reaches the GPUI tree through
+      the plain content view, and that a focused native view (item 11) hands accessibility focus back correctly.
+9. Titlebar (written blind, `MacWindow.Titlebar.cs`): `dotnet run --project samples/Controls -- --style windows`: no
+   traffic lights over the caption row at start, after clicking another app and back, after a resize, after entering and
+   leaving full screen and after switching dark mode; `--style macos`: the traffic lights sit at (14, 13) in the 38 pt
+   strip, stay there on resize, return to AppKit's place in full screen and come back after it, and their hover glyphs
+   don't flicker at the group's edge. Double-click the strip with System Settings → Desktop & Dock → "Double-click a
+   window's title bar to" set to Zoom, Minimize, Fill and Do Nothing. A window with `AppOwnsTitlebarDrag = true`
+   doesn't move from the titlebar unless the app calls `StartWindowMove` (and titlebar clicks arrive without delay);
+   `titlebar: null` gives disabled buttons; `IsResizable = false` disables zoom.
+10. System notifications (written blind): bundle `examples/SystemNotifications` as an `.app` (Info.plist with a
+   `CFBundleIdentifier`), run it, accept the authorization prompt; check title/body, buttons (one category per button
+   set), clicking the body (no action id) and a button (its id) on the main thread, a banner while the app is
+   frontmost, same tag replacing, dismiss. Run it unbundled with `dotnet run`: the "not running from an app bundle"
+   message and no crash. Check the global blocks (`_NSConcreteGlobalBlock` isa) are accepted by
+   `requestAuthorizationWithOptions:completionHandler:`.
+11. Native views (written blind): `dotnet run --project examples/NativeView`: the page shows right of the sidebar,
+   scrolls, takes clicks and typing (the text box and the page swap keyboard input on click), `cmd-shift-p` opens the
+   palette over the page even while the page has focus, `escape` closes it and focus returns, `cmd-k` stays with the
+   page, other keys the page leaves show in "Keys the page left", dragging the divider resizes the page without a
+   black strip (window background), the pointing-hand cursor over the link, "Load the other page" swaps pages;
+   `examples/NativeViewAppKitField`: "AppKit field took/kept keyboard input: true" after 1 s / 1.5 s and the top line
+   follows clicks into the field, page and window. Check the GPUI view is still first responder after window
+   activation changes, that the window's content view is the plain NSView (`[[window contentView] subviews]`: containers
+   then `GpuiView`), and that `_opaqueRectForWindowMoveWhenInTitlebar`/titlebar changes still work with it.
 
 ## Rust crate → C# project map
 
@@ -705,12 +738,12 @@ default output stays Rust GPUI's.
   zenity/kdialog prompts (`LinuxFileDialogs.Prompt`) are an extension, Wayland draws the fallback as Rust.
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
 - n/a Context menus: GPUI has no native context-menu API (apps draw them). 🟡 System notifications: ✅ Linux
-  (`org.freedesktop.Notifications`, see Platforms); ⬜ Windows, macOS. 🟡 File dialogs: Linux via the XDG portal
+  (`org.freedesktop.Notifications`, see Platforms); 🧪 Windows (toasts), 🧪 macOS (`UNUserNotificationCenter`). 🟡 File dialogs: Linux via the XDG portal
   (zenity/kdialog fallback); ⬜ Windows, macOS.
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
   `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
   no-op platform methods). ✅ Wayland (`xdg_toplevel.move/resize/show_window_menu`, tiling states). ✅ X11 (see Platforms).
-  🧪 Backends: `WM_NCHITTEST` (Windows; untested, see "Next session on Windows"). ⬜ traffic lights (macOS). ⬜ window positioning on displays, blurred background.
+  🧪 Backends: `WM_NCHITTEST` (Windows; untested, see "Next session on Windows"). 🧪 traffic lights (macOS: `TitlebarOptions.TrafficLightPosition`/`Window.SetTrafficLightPosition`, hidden with the native titlebar; see Platforms → macOS). ⬜ window positioning on displays, blurred background.
   Also added: `Window.RequestAttention`/`IPlatformWindow.RequestAttention` (X11 urgency hint; ✅ Wayland: an
   xdg-activation token without a press's serial, Rust's `request_attention`, nothing while active; Sway E2E
   `RequestAttentionAsksForATokenWithoutThePressesSerial`) and `WindowOptions.Icon` (`RenderImage`, X11 `_NET_WM_ICON`;
@@ -1374,7 +1407,11 @@ default output stays Rust GPUI's.
 - Native views (core, `src/Gpui/Window/NativeView.cs`): ✅ `NativeView.TryCreate`/`ReserveAction`/`SetBackground`/
   `Detach`, the element (hitbox + `Scene.NativeViews` paint record, first paint wins), focus sync, platform focus,
   hit testing and Rust's reserved/pending key rule before the view; the `IPlatformWindow` seam defaults to "can't
-  composite" (Linux and Windows, as in Rust); the test window attaches them (`NativeViewTests`). ✅ A reused cached view
+  composite" (Linux and Windows, as in Rust; Rust's Windows backend has no native views); the test window attaches them
+  (`NativeViewTests`). ✅ The paint record carries the element's own bounds, not its hitbox's (the port's hitboxes are
+  clipped to the content mask, Rust's aren't), so a clipped view keeps its size and the platform clips it
+  (`MovingAndClippingTheElementMovesAndClipsTheView`, failed before the fix); a new background reaches a reused cached
+  view's record (`ANewBackgroundReachesTheNativeViewOfAReusedCachedView`). 🧪 macOS backend (see Platforms → macOS). ✅ A reused cached view
   replays its native views' paint records (`PaintIndex.NativeViews`; Rust replays them as scene primitives), and the
   scene keeps only each view's first paint when it finishes (`keep_first_painted_native_views`;
   `AReusedCachedViewKeepsItsNativeView`, mutation-checked). ✅ Focusing a native view ends the window content's IME
@@ -1417,8 +1454,17 @@ default output stays Rust GPUI's.
   (GPUI sets no labelled-by/controls), registered-event filtering (AccessKit doesn't filter either).
   🧪 against Orca itself (not installed here).
 - Windows: 🧪 see checklist above. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
-  ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend
-  uses the `IPlatform` defaults, so nothing is shown). ⬜ `RequestWindowing` (Rust checks `GraphicalEnvironment.SessionId`
+  🧪 System notifications (`Notifications/`, `Win32Platform.Notifications.cs`): Rust's toasts. `SetAppIdentity` sets
+  `SetCurrentProcessExplicitAppUserModelID` unless the process has package identity (`GetCurrentPackageFullName`);
+  one dedicated `system-notifications` session in the MTA owns the notifier and runs show/dismiss in order;
+  `CreateToastNotifier` (packaged) or `CreateToastNotifierWithId` after registering `HKCU\Software\Classes\
+  AppUserModelId\<id>\DisplayName` (unpackaged; no identity → Rust's warning, nothing shown); the toast XML is Rust's
+  DOM (ToastGeneric title/body, one `action` per button with the id as `arguments`, silent audio) loaded with
+  `IXmlDocumentIO.LoadXml`; the toast tag is a 16-hex-digit hash; a toast with the tag of a shown one hides it first;
+  `Activated` → `IToastActivatedEventArgs.Arguments` (empty = body) → main thread, kept until a handler is set. WinRT
+  through `RoGetActivationFactory`/`RoActivateInstance` and hand-written vtables (no projection), the handler a native
+  COM object (IUnknown/IAgileObject/its pinterface IID). Tested on Linux: XML and escaping, tags, the handler IID
+  derivation (`ToastTests`). ⬜ `RequestWindowing` (Rust checks `GraphicalEnvironment.SessionId`
   against the process's session).
   🧪 `StartWindowMove` (caption drag via `WM_NCLBUTTONDOWN`/`HTCAPTION`) skipped when `IsMovable` is false. ⬜ the rest of
   Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
@@ -1440,13 +1486,45 @@ default output stays Rust GPUI's.
   text fields), multi-select `Selection` (`CanSelectMultiple` is false), `LabeledBy`/`ControlledBy` (GPUI sets no relations).
 - macOS: 🧪 see checklist above. 🧪 `TitlebarOptions.AppearsTransparent` (or no titlebar) → full-size content view, transparent titlebar, hidden title (Rust's window creation); `Window.SetNativeTitlebarVisibility(false)` hides the titlebar container, traffic lights included (Rust's `set_native_titlebar_visibility`, re-applied on resize). Compiled, not run here. Rust's macOS backend ignores `WindowDecorations.Client`, so the port does too. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
-  `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
-  ⬜ Native views (Rust's `window/native_views.rs`): `AttachNativeView` (retain the `NSView` in a GPUI-owned container
-  under the content view), frames/visibility/order from the scene's `NativeViews`, `SetFocusedNativeView`
-  (first responder), hit testing through `OnHitTestNativeView`, `OnNativeViewFocused`, `OnKeyDownBeforeNativeView`
-  (key equivalents first), then create the `WKWebView`/`NSTextView` in the two native_view examples.
-  ⬜ System notifications (Rust: `UNUserNotificationCenter`, delivered only from an app bundle; the C# backend uses
-  the `IPlatform` defaults). ⬜ `RequestWindowing`/`WithWindowing` (Rust: headless = `Accessory` activation policy, no Dock
+  `MousePressureEvent`). 🧪 Titlebar (`MacWindow.Titlebar.cs`, Rust's `move_traffic_light` and friends): the style mask
+  follows `Titlebar`/`IsResizable`/`IsMinimizable` (no titlebar = titled + full-size content only); the traffic lights
+  move to `TrafficLightPosition` (container `button + 2y` tall at the window top, buttons keep their spacing) and are put
+  back to AppKit's frames in full screen (`windowWillEnterFullScreen:` … `windowDidExitFullScreen:`, opaque full-screen
+  titlebar from macOS 15.3); `move_traffic_light`, which also re-hides a hidden native titlebar, runs where Rust runs it:
+  creation, resize, activation (deferred, as Rust spawns it), occlusion → visible, title, `SetEdited` (now
+  `setDocumentEdited:`), `viewDidChangeEffectiveAppearance` (which now also raises `AppearanceChanged`).
+  `AppOwnsTitlebarDrag` → `_opaqueRectForWindowMoveWhenInTitlebar` returns the view's bounds (else empty);
+  `StartWindowMove` → `performWindowDragWithEvent:` with the current event; `TitlebarDoubleClick` reads
+  `AppleActionOnDoubleClick` (None/Minimize/Maximize/Fill → `_zoomFill:`), gated by resizable/minimizable. Pure parts
+  tested (`TitlebarTests`); compiled, not run here.
+  🧪 Native views (`MacWindow.NativeViews.cs`, Rust's `window/native_views.rs`): the window is now a `GpuiWindow`
+  (NSWindow subclass) whose content view is a plain NSView holding the GPUI view (as in Rust); `AttachNativeView`
+  retains the `NSView` in a clipping `GpuiNativeViewContainer` (which refuses key equivalents) below the GPUI view;
+  after each frame the scene's `NativeViews` place each container (visible part) and view (whole, in the container),
+  hide the ones not painted, restack shown ones in paint order between hidden ones and the GPUI view
+  (`sortSubviewsUsingFunction:context:`, other subviews keep their side), and set an opaque window's background to the
+  last painted view background; detach gives first responder back and removes both. Keyboard: `SetFocusedNativeView` +
+  `makeFirstResponder:` override reconcile first responder with GPUI focus (a view that declines isn't asked again; a
+  page can't take focus on its own; a click, GPUI focus or VoiceOver can), `OnNativeViewFocused` on a click into a view.
+  Mouse: the GPUI view's `hitTest:` falls through where GPUI's hit test says a native view is; `sendEvent:` gives GPUI
+  the press first (synchronously, after the queued input) and lets an element in front keep it, owes GPUI the release of
+  presses that went to a view, tracks the pointer over views (cursor left to the view). Keys: `sendEvent:`,
+  `performKeyEquivalent:` and `keyDown:` overrides offer GPUI reserved/pending keys first (`OnKeyDownBeforeNativeView`),
+  route key equivalents to the view with keyboard input, pass unused keys (and key-ups of taken keys, and modifier
+  changes) to GPUI. Not ported (no NSTextInputClient/accessibility yet): unmarking text on resign, the accessibility
+  focus update. The examples create a `WKWebView` (and the AppKitField corner `NSTextView`) through
+  `examples/Shared/AppKitViews.cs`; TODO(port): the page-background reporter script. Pure decisions tested
+  (`NativeViewRoutingTests`, ports of Rust's tests).
+  🧪 System notifications (`Notifications/MacSystemNotifications.cs`, Rust's `system_notifications.rs`): lazy (nothing
+  touches the center until the first show/dismiss/response handler); no `bundleIdentifier` → disabled with Rust's
+  message, as UserNotifications aborts outside a bundle; the response delegate is installed at that point (main thread),
+  a dedicated `system-notifications` session owns the center and runs commands in order, each in an autorelease pool;
+  authorization (alert + sound) is requested once, on the first show; one category per distinct button list
+  (`gpui-system-notification-N`, the union re-registered each time, `NotificationCategories`); the tag is the request
+  identifier (a newer one replaces it); dismiss removes pending and delivered requests; responses map the default
+  action to no id and go to the main thread (dropped while no handler is set, as in Rust); `willPresentNotification:`
+  answers banner + list. Completion handlers are global blocks (`ObjCBlocks`). Category/response logic tested
+  (`NotificationTests`). ⬜ `RequestWindowing`/`WithWindowing` (Rust: headless = `Accessory` activation policy, no Dock
   icon or menu bar; windowed = `Regular`).
   🧪 Accessibility (`src/Gpui.Platform.MacOS/Accessibility`, compiled, not run; checklist item 8): `MacA11yAdapter`, after
   AccessKit's `SubclassingAdapter`: the GPUI content view answers `accessibilityChildren`/`accessibilityFocusedUIElement`/
@@ -1485,7 +1563,13 @@ default output stays Rust GPUI's.
 - ✅ Phase 2: DatabaseExplorer, FileExplorer, VideoEditor and Paint migrated onto the shared controls (below), with
   Windows 11 screenshots and tests. ✅ The Windows style hides the native titlebar: `WindowChrome.Frame` calls
   `Window.SetNativeTitlebarVisibility(false)` (true again for the macOS style), so AppKit's traffic lights don't show
-  over the caption row (gallery test on `TestWindow.NativeTitlebarVisible`; 🧪 not run on macOS).
+  over the caption row (gallery test on `TestWindow.NativeTitlebarVisible`; 🧪 not run on macOS). Rust has no other
+  mechanism for app-drawn window controls on macOS (it ignores `WindowDecorations.Client` and `WindowControlArea`
+  there): `set_native_titlebar_visibility(false)` hides the titlebar container, and `move_traffic_light` re-hides it
+  each time AppKit lays the titlebar out again. The port re-applied it only on resize, so AppKit's re-layout on
+  activation (and title/appearance changes) brought the traffic lights back over the Windows caption row; it now
+  re-applies it everywhere Rust does (🧪). The samples' titlebar double click calls `TitlebarDoubleClick` on macOS
+  (the system setting), `Zoom` elsewhere.
   ✅ Shared suggestions from the migrations, in both styles and appearances, in the gallery and tested
   (`SharedAdditionsTests`): `TreeRow` + `Disclosure` (indent, chevron with a toggle, icon color, trailing content shown
   always or on hover, list selection rules), `Pivot<T>`, `Dialog(width, DialogLayout.Form)` with macOS stacking of more
@@ -1717,7 +1801,7 @@ default output stays Rust GPUI's.
   `--screenshot` shows the window with two todos on the headless platform; on macOS/Windows `open` fails until their
   backends can switch).
   NativeView, NativeViewAppKitField (tests in `NativeViewExampleTests`): the GPUI side of both runs everywhere; where
-  `NativeView.TryCreate` fails — Linux, Windows and headless as in Rust, and the C# macOS backend for now — the page
+  `NativeView.TryCreate` fails — Linux, Windows and headless as in Rust — the page
   area says "Native views are only composited on macOS." (Rust prints that and exits off macOS). On the test platform,
   which attaches native views like Rust's, the tests drive the palette, reserved key, divider and hit testing around a
   fake view. Needed: deferred elements dispatch keys through the deferring element's ancestors (Rust's `parent_node`).
