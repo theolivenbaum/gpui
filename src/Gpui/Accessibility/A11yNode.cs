@@ -10,6 +10,18 @@ public sealed class A11yNode
     private readonly List<A11yNodeId> _children = [];
     private ulong _actions;
 
+    public A11yNode()
+    {
+    }
+
+    /// <summary>A detached node, for hand-built updates (platform adapters' tests). Windows make their own.</summary>
+    public A11yNode(A11yNodeId id, Role role)
+    {
+        Reset();
+        Id = id;
+        Role = role;
+    }
+
     public A11yNodeId Id { get; internal set; }
 
     public Role Role { get; set; }
