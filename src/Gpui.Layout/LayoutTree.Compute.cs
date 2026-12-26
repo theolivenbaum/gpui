@@ -227,6 +227,7 @@ public sealed partial class LayoutTree
         }
 
         var oofMark = _oofCount;
+        var writes = _layoutWrites;
         var output = ComputeUncachedLayout(node, inputs, inheritedBlockContext);
         if (inputs.RunMode == RunMode.PerformLayout)
         {
@@ -235,7 +236,20 @@ public sealed partial class LayoutTree
 
         // Candidates collected while only sizing are dropped with the output they came with.
         _oofCount = oofMark;
-        _nodes[node.Index].Cache.Store(inputs, output);
+        ref var cache = ref _nodes[node.Index].Cache;
+        cache.Store(inputs, output);
+
+        // Deliberate deviation from Taffy 0.16.1: sizing a node can lay out its descendants for real (a baseline-
+        // aligned flex row lays its items out to find their baselines, a block lays out its children), which
+        // overwrites the layouts the node's last final layout left in its subtree. Its final-layout entry no longer
+        // describes the tree, so drop it and let the parent's final layout run it again. Taffy keeps the entry and
+        // leaves descendants with the layout of the last probe (e.g. text wrapped at its min-content width inside a
+        // box laid out at its max-content width).
+        if (inputs.RunMode == RunMode.ComputeSize && _layoutWrites != writes)
+        {
+            cache.ClearFinalLayout();
+        }
+
         return output;
     }
 

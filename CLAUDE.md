@@ -53,6 +53,12 @@ direction, and lays runs out in visual order. `ShapedRun.Direction` marks right-
 whose glyphs come with decreasing `Index`; `LineLayout.XForIndex`/`ClosestIndexForX` handle
 both directions. Code that walks glyphs must not assume `Index` increases with x.
 
+## Layout: Taffy port
+
+`src/Gpui.Layout` follows Taffy 0.16.1 exactly (fixtures, digests equal to Rust's) except for deliberate deviations
+listed under Layout in TODO.md (e.g. sizing a node that lays out its descendants drops its final-layout cache entry,
+so stale probe layouts don't survive). Keep them; don't revert them to match Rust.
+
 ## Building and testing
 
 The container installs the SDK at `/root/.dotnet` (not on PATH by default):

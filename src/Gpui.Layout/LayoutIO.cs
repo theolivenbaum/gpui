@@ -318,6 +318,12 @@ internal struct LayoutCache
         }
     }
 
+    /// <summary>
+    /// Drops the final-layout entry, keeping the measurements. The cache may be left empty but not flagged so, which
+    /// only makes <c>MarkDirty</c> walk on.
+    /// </summary>
+    public void ClearFinalLayout() => _finalLayout = default;
+
     /// <summary>Drops every entry. Returns false when the cache was already empty.</summary>
     public bool Clear()
     {

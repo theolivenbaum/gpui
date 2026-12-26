@@ -437,6 +437,52 @@ public sealed class LayoutTreeTests
         Assert.NotEqual(rowsOnly, both);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MeasuredLeafKeepsTheSizeOfItsFinalLayout(bool definiteHostHeight)
+    {
+        // Baseline alignment lays the items out once more to find their baselines (also at min-content width), and
+        // Taffy 0.16.1 (so Rust GPUI) leaves the text at 30x54, the size of its last min-content pass, inside a
+        // 100x18 holder. Deliberate deviation: a node's layout always comes from its parent's final layout.
+        var tree = new LayoutTree { UseRounding = false };
+        var text = new WrappingMeasure();
+        var leaf = tree.NewLeafWithMeasure(new LayoutStyle(), text);
+        var holder = tree.NewWithChildren(new LayoutStyle(), [leaf]);
+        var row = tree.NewWithChildren(new LayoutStyle { AlignItems = AlignItems.Baseline }, [holder, tree.NewLeaf(Fixed(1, 10))]);
+        var column = tree.NewWithChildren(new LayoutStyle { FlexDirection = FlexDirection.Column }, [row]);
+        var host = tree.NewWithChildren(
+            new LayoutStyle
+            {
+                AlignItems = AlignItems.Baseline,
+                Size = new Size<Dimension>(Dimension.Auto, definiteHostHeight ? Dimension.Length(150) : Dimension.Auto),
+            },
+            [column, tree.NewLeaf(Fixed(1, 10))]);
+        var root = tree.NewWithChildren(
+            new LayoutStyle { FlexDirection = FlexDirection.Column, Size = new Size<Dimension>(Dimension.Length(800), Dimension.Auto) },
+            [host]);
+
+        tree.ComputeLayout(root, LayoutSize.MaxContent);
+
+        Assert.Equal(new Size<float>(100, 18), tree.GetLayout(holder).Size);
+        Assert.Equal(new Size<float>(100, 18), tree.GetLayout(leaf).Size);
+    }
+
+    // Text that is 100x18 on one line and wraps to 30x54 at its min-content width.
+    private sealed class WrappingMeasure : ILayoutMeasure
+    {
+        public Size<float> Measure(Size<float?> knownDimensions, Size<AvailableSpace> availableSpace)
+        {
+            var width = knownDimensions.Width ?? availableSpace.Width.Kind switch
+            {
+                AvailableSpaceKind.MinContent => 30f,
+                AvailableSpaceKind.MaxContent => 100f,
+                AvailableSpaceKind.Definite => Math.Clamp(availableSpace.Width.Value, 30f, 100f),
+            };
+            return new Size<float>(width, knownDimensions.Height ?? (width >= 100 ? 18 : 54));
+        }
+    }
+
     private sealed class BaselineMeasure(Size<float> size, float? baseline) : ILayoutMeasure
     {
         public int FinalLayoutCalls { get; private set; }

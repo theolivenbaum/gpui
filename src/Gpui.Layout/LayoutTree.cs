@@ -414,7 +414,14 @@ public sealed partial class LayoutTree
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void SetUnroundedLayout(NodeId id, in NodeLayout layout) => _nodes[id.Index].UnroundedLayout = layout;
+    private void SetUnroundedLayout(NodeId id, in NodeLayout layout)
+    {
+        _nodes[id.Index].UnroundedLayout = layout;
+        _layoutWrites++;
+    }
+
+    // Counts SetUnroundedLayout calls, so ComputeChildLayout can tell when sizing a node laid out its descendants.
+    private uint _layoutWrites;
 
     private struct Node
     {

@@ -92,4 +92,30 @@ public sealed class TextMinContentTests
         Assert.Equal(zoom, Width("in Zoom", TextMinContent.Css, OverflowWrap.Anywhere));
         Assert.True(Width("Zoom in", TextMinContent.Unwrapped, OverflowWrap.Anywhere) > zoom);
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TextInNestedBaselineRowsKeepsItsFinalWidth(bool definiteHostHeight)
+    {
+        // Reported by Tesserae: baseline alignment lays the nested rows out once more at their min-content width, and
+        // Taffy 0.16.1 left the text wrapped at that width ("Ask" / "anything...") inside its 800px-wide box when
+        // the outer row had a definite height. Port deviation: the text's layout comes from its final layout.
+        var cx = new TestAppContext(0, s_fonts.Value);
+        var window = cx.OpenWindow((_, app) => app.New(() => new RenderFn(() =>
+        {
+            Div row = Div().Flex().ItemsBaseline()
+                .Child(Div().WFull().TextMinContent(TextMinContent.Css).FontFamily("IBM Plex Sans").TextSize(Px(14)).Child("Ask anything..."))
+                .Child(Div().W(Px(1)).H(Px(10)));
+            Div host = Div().Flex().ItemsBaseline().Child(Div().Flex().FlexCol().WFull().Child(row)).Child(Div().W(Px(1)).H(Px(10)));
+            if (definiteHostHeight)
+            {
+                host = host.H(Px(150));
+            }
+            return Div().Flex().FlexCol().W(Px(800)).Child(host);
+        })), new Size<Pixels>(800, 600));
+
+        float[] glyphTops = [.. window.Scene.MonochromeSprites.AsSpan().ToArray().Select(s => s.Bounds.Origin.Y.Value).Distinct()];
+        Assert.NotEmpty(glyphTops);
+        Assert.True(glyphTops.Max() - glyphTops.Min() < 10, $"glyph rows at {string.Join(", ", glyphTops)}");
+    }
 }

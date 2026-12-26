@@ -896,6 +896,15 @@ default output stays Rust GPUI's.
   - Deliberate deviation: `MarkDirty` walks on through nodes whose last layout was hidden. Taffy stops at the empty
     caches a hidden layout leaves, so a subtree changed under a `display: none` ancestor keeps stale layouts (found by
     `IncrementalLayoutTests`; 2000 seeds pass with the walk). ⬜ Report upstream.
+  - Deliberate deviation (keep it, don't "fix" it back to Rust): when sizing a node (`ComputeSize`) lays out
+    descendants for real (a baseline-aligned flex row performs its items' layouts to find their baselines, a block
+    performs its children), the node's final-layout cache entry is dropped. Taffy 0.16.1 (so Rust GPUI) keeps it, and
+    the parent's final layout then hits that entry while the subtree still holds the probe's layouts: in a 150 px tall
+    baseline row holding a column holding a baseline row, a measured leaf ends at its min-content layout (30×54) inside
+    a 100×18 holder; text wraps ("Ask" / "anything...", found by Tesserae with `TextMinContent.Css`). Repro and tests:
+    `LayoutTreeTests.MeasuredLeafKeepsTheSizeOfItsFinalLayout`, `TextMinContentTests.TextInNestedBaselineRowsKeepsItsFinalWidth`
+    (both fail with Taffy's behavior). Fixtures, incremental fuzz and `GPUI_BENCH_CHECK=1` digests unchanged; layout
+    benchmarks unchanged within noise. ⬜ Report upstream.
 - ✅ **CSS Grid** details: explicit/implicit tracks, interval-based cell occupancy (0.16's `CellOccupancyMatrix`,
   reused per tree), auto-placement with cursors and collision jumps, 10,000-track limit, track sizing with
   fit-content limits, flex-factor-scaled contributions of items crossing flexible tracks, grid-area-size caches,
