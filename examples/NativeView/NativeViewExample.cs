@@ -10,8 +10,8 @@ public sealed record DismissPalette : IAction;
 /// A live web view composited into a GPUI window beside GPUI content: a text box, a palette that opens over the page
 /// (<c>cmd-shift-p</c>, reserved so the page can't keep it), a draggable divider, and the keys the page left for GPUI.
 /// Rust shows a <c>WKWebView</c> on macOS and prints "Native views are only composited on macOS." elsewhere; here the
-/// GPUI side always runs, and where <see cref="NativeView.TryCreate"/> fails — every platform so far, including the C#
-/// macOS backend (see TODO.md) — the page's area says so instead.
+/// GPUI side always runs, and where <see cref="NativeView.TryCreate"/> fails (everywhere but macOS) the page's area says
+/// so instead. TODO(port): Rust's page script that reports the page's background color to <c>SetBackground</c>.
 /// </summary>
 public sealed class NativeViewExample : IRender<NativeViewExample>
 {
@@ -24,9 +24,12 @@ public sealed class NativeViewExample : IRender<NativeViewExample>
     private FocusHandle? _focusBeforePalette;
     private bool _resizingSidebar;
 
-    public NativeViewExample(NativeView? webView, App cx)
+    private readonly nint _webViewObject;
+
+    public NativeViewExample(NativeView? webView, App cx, nint webViewObject = 0)
     {
         WebView = webView;
+        _webViewObject = webView is null ? 0 : webViewObject;
         _textBoxFocus = cx.FocusHandle();
         _paletteFocus = cx.FocusHandle();
         // The page sees keys before GPUI does, so without this a page that handled this key would keep the palette shut.
@@ -184,7 +187,14 @@ public sealed class NativeViewExample : IRender<NativeViewExample>
                             .CursorPointer()
                             .Child("Load the other page")
                             // Rust loads the other HTML page into the WKWebView here.
-                            .OnClick(cx.Listener<ClickEvent>((v, _, _, _) => v.ShowingOtherPage = !v.ShowingOtherPage)))
+                            .OnClick(cx.Listener<ClickEvent>((v, _, _, _) =>
+                            {
+                                v.ShowingOtherPage = !v.ShowingOtherPage;
+                                if (v._webViewObject != 0 && OperatingSystem.IsMacOS())
+                                {
+                                    AppKitViews.LoadHtml(v._webViewObject, v.ShowingOtherPage ? OtherPage : Page);
+                                }
+                            })))
                     .Child("cmd-shift-p toggles the palette, escape dismisses it.")
                     .Child($"Keys the page left for GPUI: {string.Join(' ', KeysLeftByPage)}"))
             .Child(
@@ -227,11 +237,57 @@ public sealed class NativeViewExample : IRender<NativeViewExample>
                     }))));
     }
 
-    /// <summary>
-    /// The platform view to embed: a <c>WKWebView</c> in Rust. 0 here (TODO(port): create the WKWebView through the
-    /// Objective-C runtime once the C# macOS backend composites native views).
-    /// </summary>
-    public static nint CreateWebView() => 0;
+    /// <summary>The platform view to embed: a <c>WKWebView</c> showing <see cref="Page"/> on macOS, 0 elsewhere.</summary>
+    public static nint CreateWebView() => OperatingSystem.IsMacOS() ? AppKitViews.CreateWebView(Page) : 0;
+
+    /// <summary>Rust's <c>OTHER_PAGE</c>.</summary>
+    public const string OtherPage = """
+        <!doctype html>
+        <html>
+          <body style="font: 15px -apple-system; margin: 24px; color: #eee; background: #204060">
+            <h2>Another page</h2>
+            <p><input placeholder="Type here" size="36" /></p>
+          </body>
+        </html>
+        """;
+
+    /// <summary>Rust's <c>PAGE</c>.</summary>
+    public const string Page = """
+        <!doctype html>
+        <html>
+          <body style="font: 15px -apple-system; margin: 24px; color: #222; background: #fdf6e3">
+            <h2>A live WKWebView</h2>
+            <p>
+              <input placeholder="Type here, then press cmd-shift-p" size="36" autofocus />
+            </p>
+            <p><textarea rows="3" cols="38">A textarea with some text to select.</textarea></p>
+            <p contenteditable style="border: 1px solid #999; padding: 6px">An editable paragraph.</p>
+            <p><a href="https://example.com">A link, for the pointing-hand cursor</a></p>
+            <p id="kept">This page keeps cmd-k for itself.</p>
+            <button onclick="this.textContent = 'Clicked ' + (++window.clicks || (window.clicks = 1))">
+              A page button
+            </button>
+            <button onclick="document.body.style.background = window.dark ? '#fdf6e3' : '#30343a'; document.body.style.color = window.dark ? '#222' : '#ddd'; window.dark = !window.dark">
+              Toggle the page's colors
+            </button>
+            <script>
+              document.addEventListener("keydown", (event) => {
+                if (event.metaKey && event.key === "k") {
+                  event.preventDefault();
+                  window.keptCount = (window.keptCount || 0) + 1;
+                  document.getElementById("kept").textContent =
+                    "This page kept cmd-k " + window.keptCount + " times.";
+                }
+              });
+              for (let line = 1; line <= 60; line++) {
+                const paragraph = document.createElement("p");
+                paragraph.textContent = "Scrollable line " + line;
+                document.body.appendChild(paragraph);
+              }
+            </script>
+          </body>
+        </html>
+        """;
 
     /// <summary>Builds the example around <paramref name="platformView"/>, falling back when it can't be embedded.</summary>
     public static Entity<NativeViewExample> Build(Window window, App cx, nint platformView)
@@ -241,7 +297,7 @@ public sealed class NativeViewExample : IRender<NativeViewExample>
         {
             Console.Error.WriteLine(Unsupported);
         }
-        return cx.New(() => new NativeViewExample(webView, cx));
+        return cx.New(() => new NativeViewExample(webView, cx, platformView));
     }
 
     public static Entity<NativeViewExample> Build(Window window, App cx) => Build(window, cx, CreateWebView());

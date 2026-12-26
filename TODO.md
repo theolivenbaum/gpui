@@ -85,6 +85,15 @@ Last updated: 2026-12-25 (Linux container session).
    frontmost, same tag replacing, dismiss. Run it unbundled with `dotnet run`: the "not running from an app bundle"
    message and no crash. Check the global blocks (`_NSConcreteGlobalBlock` isa) are accepted by
    `requestAuthorizationWithOptions:completionHandler:`.
+10. Native views (written blind): `dotnet run --project examples/NativeView`: the page shows right of the sidebar,
+   scrolls, takes clicks and typing (the text box and the page swap keyboard input on click), `cmd-shift-p` opens the
+   palette over the page even while the page has focus, `escape` closes it and focus returns, `cmd-k` stays with the
+   page, other keys the page leaves show in "Keys the page left", dragging the divider resizes the page without a
+   black strip (window background), the pointing-hand cursor over the link, "Load the other page" swaps pages;
+   `examples/NativeViewAppKitField`: "AppKit field took/kept keyboard input: true" after 1 s / 1.5 s and the top line
+   follows clicks into the field, page and window. Check the GPUI view is still first responder after window
+   activation changes, that the window's content view is the plain NSView (`[[window contentView] subviews]`: containers
+   then `GpuiView`), and that `_opaqueRectForWindowMoveWhenInTitlebar`/titlebar changes still work with it.
 
 ## Rust crate → C# project map
 
@@ -1348,7 +1357,11 @@ default output stays Rust GPUI's.
 - Native views (core, `src/Gpui/Window/NativeView.cs`): ✅ `NativeView.TryCreate`/`ReserveAction`/`SetBackground`/
   `Detach`, the element (hitbox + `Scene.NativeViews` paint record, first paint wins), focus sync, platform focus,
   hit testing and Rust's reserved/pending key rule before the view; the `IPlatformWindow` seam defaults to "can't
-  composite" (Linux and Windows, as in Rust); the test window attaches them (`NativeViewTests`). ✅ A reused cached view
+  composite" (Linux and Windows, as in Rust; Rust's Windows backend has no native views); the test window attaches them
+  (`NativeViewTests`). ✅ The paint record carries the element's own bounds, not its hitbox's (the port's hitboxes are
+  clipped to the content mask, Rust's aren't), so a clipped view keeps its size and the platform clips it
+  (`MovingAndClippingTheElementMovesAndClipsTheView`, failed before the fix); a new background reaches a reused cached
+  view's record (`ANewBackgroundReachesTheNativeViewOfAReusedCachedView`). 🧪 macOS backend (see Platforms → macOS). ✅ A reused cached view
   replays its native views' paint records (`PaintIndex.NativeViews`; Rust replays them as scene primitives), and the
   scene keeps only each view's first paint when it finishes (`keep_first_painted_native_views`;
   `AReusedCachedViewKeepsItsNativeView`, mutation-checked). ✅ Focusing a native view ends the window content's IME
@@ -1420,10 +1433,24 @@ default output stays Rust GPUI's.
   `StartWindowMove` → `performWindowDragWithEvent:` with the current event; `TitlebarDoubleClick` reads
   `AppleActionOnDoubleClick` (None/Minimize/Maximize/Fill → `_zoomFill:`), gated by resizable/minimizable. Pure parts
   tested (`TitlebarTests`); compiled, not run here.
-  ⬜ Native views (Rust's `window/native_views.rs`): `AttachNativeView` (retain the `NSView` in a GPUI-owned container
-  under the content view), frames/visibility/order from the scene's `NativeViews`, `SetFocusedNativeView`
-  (first responder), hit testing through `OnHitTestNativeView`, `OnNativeViewFocused`, `OnKeyDownBeforeNativeView`
-  (key equivalents first), then create the `WKWebView`/`NSTextView` in the two native_view examples.
+  🧪 Native views (`MacWindow.NativeViews.cs`, Rust's `window/native_views.rs`): the window is now a `GpuiWindow`
+  (NSWindow subclass) whose content view is a plain NSView holding the GPUI view (as in Rust); `AttachNativeView`
+  retains the `NSView` in a clipping `GpuiNativeViewContainer` (which refuses key equivalents) below the GPUI view;
+  after each frame the scene's `NativeViews` place each container (visible part) and view (whole, in the container),
+  hide the ones not painted, restack shown ones in paint order between hidden ones and the GPUI view
+  (`sortSubviewsUsingFunction:context:`, other subviews keep their side), and set an opaque window's background to the
+  last painted view background; detach gives first responder back and removes both. Keyboard: `SetFocusedNativeView` +
+  `makeFirstResponder:` override reconcile first responder with GPUI focus (a view that declines isn't asked again; a
+  page can't take focus on its own; a click, GPUI focus or VoiceOver can), `OnNativeViewFocused` on a click into a view.
+  Mouse: the GPUI view's `hitTest:` falls through where GPUI's hit test says a native view is; `sendEvent:` gives GPUI
+  the press first (synchronously, after the queued input) and lets an element in front keep it, owes GPUI the release of
+  presses that went to a view, tracks the pointer over views (cursor left to the view). Keys: `sendEvent:`,
+  `performKeyEquivalent:` and `keyDown:` overrides offer GPUI reserved/pending keys first (`OnKeyDownBeforeNativeView`),
+  route key equivalents to the view with keyboard input, pass unused keys (and key-ups of taken keys, and modifier
+  changes) to GPUI. Not ported (no NSTextInputClient/accessibility yet): unmarking text on resign, the accessibility
+  focus update. The examples create a `WKWebView` (and the AppKitField corner `NSTextView`) through
+  `examples/Shared/AppKitViews.cs`; TODO(port): the page-background reporter script. Pure decisions tested
+  (`NativeViewRoutingTests`, ports of Rust's tests).
   🧪 System notifications (`Notifications/MacSystemNotifications.cs`, Rust's `system_notifications.rs`): lazy (nothing
   touches the center until the first show/dismiss/response handler); no `bundleIdentifier` → disabled with Rust's
   message, as UserNotifications aborts outside a bundle; the response delegate is installed at that point (main thread),
@@ -1699,7 +1726,7 @@ default output stays Rust GPUI's.
   `--screenshot` shows the window with two todos on the headless platform; on macOS/Windows `open` fails until their
   backends can switch).
   NativeView, NativeViewAppKitField (tests in `NativeViewExampleTests`): the GPUI side of both runs everywhere; where
-  `NativeView.TryCreate` fails — Linux, Windows and headless as in Rust, and the C# macOS backend for now — the page
+  `NativeView.TryCreate` fails — Linux, Windows and headless as in Rust — the page
   area says "Native views are only composited on macOS." (Rust prints that and exits off macOS). On the test platform,
   which attaches native views like Rust's, the tests drive the palette, reserved key, divider and hit testing around a
   fake view. Needed: deferred elements dispatch keys through the deferring element's ancestors (Rust's `parent_node`).
