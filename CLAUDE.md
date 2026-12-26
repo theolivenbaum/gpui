@@ -25,8 +25,8 @@ src/Gpui                        core: geometry, color, style, scene, elements, a
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
 src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
 src/Gpui.Platform.Linux         X11 and Wayland backends (Application picks Wayland when WAYLAND_DISPLAY is set)
-src/Gpui.Platform.Windows       Win32 backend
-src/Gpui.Platform.MacOS         AppKit backend
+src/Gpui.Platform.Windows       Win32 backend; DirectWrite text system (DirectWrite/, the default on Windows)
+src/Gpui.Platform.MacOS         AppKit backend; CoreText text system (CoreText/, the default on macOS)
 src/Gpui.Platform               Application facade (picks the OS backend) and the headless platform
 scripts/GenerateStyled.cs       generates src/Gpui/Styling/Styled.Generated.cs (dotnet run scripts/GenerateStyled.cs)
 tests/*                         xUnit v3 test projects (Microsoft Testing Platform)
@@ -46,6 +46,9 @@ repo's Azure DevOps pipeline on every merge to its `main`). To update it, bump `
 in `Directory.Packages.props`. To try unreleased harfbuzz changes locally, run its `./pack.sh`
 and restore from its `artifacts/packages` folder (`dotnet restore --source`); don't commit
 `.nupkg` files here. Shaping bugs are fixed there, not here.
+
+On Windows and macOS the default text system is the OS's (DirectWrite, CoreText), as in Rust;
+`GPUI_TEXT_SYSTEM=harfbuzz` forces HarfBuzz.Net there, which is also the fallback and Linux's only text system.
 
 `OpenTypeTextSystem.LayoutLine` itemizes each line with `HarfBuzz.Unicode.TextItemizer`
 (UAX #9 bidi levels, UAX #24 scripts) intersected with the font runs, shapes each run in its

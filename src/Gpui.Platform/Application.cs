@@ -9,6 +9,15 @@ public enum PlatformKind : byte
     Headless,
 }
 
+/// <summary>Which text system <see cref="Application.CreateTextSystem()"/> uses.</summary>
+public enum TextSystemKind : byte
+{
+    /// <summary>The OS's: DirectWrite on Windows, CoreText on macOS, HarfBuzz.Net on Linux.</summary>
+    Native,
+    /// <summary>HarfBuzz.Net, the pure C# OpenType text system, on every OS.</summary>
+    HarfBuzz,
+}
+
 /// <summary>The Linux display backends.</summary>
 public enum LinuxBackend : byte
 {
@@ -136,8 +145,44 @@ public sealed class Application
     private static IPlatform CreateLinuxPlatform(IPlatformTextSystem textSystem, string? forced, string? waylandDisplay, string? x11Display) =>
         new LinuxPlatform(textSystem, LinuxWindowingModes(forced));
 
-    /// <summary>The pure C# OpenType text system with the OS's fonts. TODO(port): DirectWrite and CoreText.</summary>
-    public static IPlatformTextSystem CreateTextSystem() => new Gpui.Text.OpenTypeTextSystem();
+    /// <summary>
+    /// The OS's text system, as in Rust: DirectWrite on Windows, CoreText on macOS; HarfBuzz.Net (the pure C# OpenType
+    /// text system) on Linux and elsewhere. <c>GPUI_TEXT_SYSTEM=harfbuzz</c> forces HarfBuzz.Net everywhere, and a native
+    /// text system that fails to start falls back to it.
+    /// </summary>
+    public static IPlatformTextSystem CreateTextSystem() => CreateTextSystem(ChooseTextSystem(Environment.GetEnvironmentVariable("GPUI_TEXT_SYSTEM")));
+
+    /// <summary>Creates <paramref name="kind"/>, or HarfBuzz.Net if it isn't available on this OS or fails to start.</summary>
+    public static IPlatformTextSystem CreateTextSystem(TextSystemKind kind)
+    {
+        try
+        {
+            switch (kind)
+            {
+                case TextSystemKind.Native when OperatingSystem.IsWindows():
+                    return new Gpui.Platform.Windows.DirectWrite.DirectWriteTextSystem();
+                case TextSystemKind.Native when OperatingSystem.IsMacOS():
+                    return new Gpui.Platform.MacOS.CoreText.CoreTextTextSystem();
+                case TextSystemKind.Native or TextSystemKind.HarfBuzz:
+                    break;
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            Console.Error.WriteLine($"gpui: the native text system failed to start, using HarfBuzz.Net: {e.Message}");
+        }
+        return new Gpui.Text.OpenTypeTextSystem();
+    }
+
+    /// <summary>
+    /// The text system for a <c>GPUI_TEXT_SYSTEM</c> value: <c>harfbuzz</c> (or <c>opentype</c>) forces HarfBuzz.Net;
+    /// <c>native</c>, unset or anything else is the OS's (HarfBuzz.Net on Linux).
+    /// </summary>
+    public static TextSystemKind ChooseTextSystem(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "harfbuzz" or "harfbuzz.net" or "opentype" => TextSystemKind.HarfBuzz,
+        _ => TextSystemKind.Native,
+    };
 
     /// <summary>
     /// Creates the app, calls <paramref name="onLaunch"/>, and runs the event loop until quit. The app is constructed

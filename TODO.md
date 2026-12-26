@@ -43,13 +43,38 @@ Last updated: 2026-12-25 (Linux container session).
    34e7c1c: read `GetWindowPlacement` on demand), the jump list (9294268, use `Win32CommandLine.EncodeArguments`),
    `SPI_GETWHEELSCROLLLINES` with `WHEEL_PAGESCROLL` as a page scroll (520ce4d, needs `ScrollDelta.Pages` in core),
    and IME (7e1c85d: negative `ImmGetCompositionStringW` results are errors, not sizes).
+8. DirectWrite text system (🧪 written blind; the default on Windows, `src/Gpui.Platform.Windows/DirectWrite`):
+   - Smoke test: `dotnet run --project examples/HelloWorld` (no `GPUI_TEXT_SYSTEM`) must draw text; stderr must not say
+     "the native text system failed to start". Then with `GPUI_TEXT_SYSTEM=harfbuzz` for comparison.
+   - COM slots are hand-written (`DWriteInterop.cs`, `Slot`, taken from windows-rs 0.61's vtables). A wrong slot crashes or
+     returns E_NOINTERFACE/garbage: if anything fails, first check the slot of the failing call.
+   - `GPUI_VISUAL_TEXT_SYSTEM=native GPUI_VISUAL_OUTPUT=out dotnet test --project tests/Gpui.VisualTests`: text scenes
+     will differ from the references (HarfBuzz.Net's antialiasing and hinting); open `out/*.actual.png` next to
+     `References/` and `Original/` (Rust's renders) for `text_shaping`, `text_scripts` (Arabic, Hebrew, Devanagari, CJK,
+     emoji), `text_baselines`, `text_sizes`, `text_subpixel`, `text_contrast`, `text_decorations`, `text_wrap`,
+     `kitchen_sink.editor` and `port_extensions`: glyphs at the same x (±1 px), same baselines and line heights, the
+     bundled fallback faces (Noto Arabic/Hebrew, `GpuiVisualTofu` for unmapped characters), RTL words in visual order,
+     COLR emoji in color (`GpuiTestColor` glyphs), ligatures not formed across font runs.
+   - Check: `AllFontNames` lists typographic names (Segoe UI Variable); `FindFontId` for a missing family is null and
+     `FontId` falls back to the system UI font; added fonts (`AddFonts`) are found before system ones; a font with
+     `Fallbacks` uses them before the system fallback (Powerline symbols with Lilex as fallback for Consolas, Rust's
+     `italic_fallback_glyphs_belong_to_the_font_of_their_run`); `FallbackFont` honors `excluded`; `FontData` returns the
+     file bytes and the face index of a TTC (Cambria in cambria.ttc); `\r`/U+2028 inside a line stays on one baseline.
+   - RTL: "ab שלום cd", "سمك abc", "aאבb" in Segoe UI: glyph x ascending, the visual orders of Rust's
+     `rtl_runs_are_laid_out_in_visual_order`, width equal to `IDWriteTextLayout::GetMetrics().widthIncludingTrailingWhitespace`;
+     caret movement and selection over them in `samples/Controls` (text input).
+   - Rasterization: grayscale vs ClearType (`RecommendedRenderingMode` follows `SPI_GETFONTSMOOTHINGTYPE`), subpixel
+     variants (text should not shimmer when scrolling horizontally), emoji in Segoe UI Emoji drawn in color, a COLR font
+     falling back to its outline when it has no layers.
+   - Port Rust's Windows-only tests that need DirectWrite (`direct_write.rs` tests): unshaped lines keep cursor
+     boundaries, families found by typographic name, Arabic combining mark offset, splitting an RTL run keeps visual order.
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
 3. Verify `objc_msgSend` signatures (NSRect returns use `_stret` on x86-64 only), `isFlipped` coordinates,
    `postEvent:atStart:` wake from background threads, `windowShouldClose:` close flow.
-4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal, no NSAccessibility
+4. Known gaps: no menu bar / app menu, no IME (NSTextInputClient), no Metal, no NSAccessibility
    (accessibility seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
 5. App/window APIs that are default no-ops on macOS (Rust implements them): `Hide/HideOtherApps/UnhideOtherApps`,
    credentials (Keychain, incl. `WriteCredentialsIfNotExists`), `Restart`, `RegisterUrlScheme`, `OnOpenUrls`,
@@ -64,6 +89,29 @@ Last updated: 2026-12-25 (Linux container session).
 7. Test pasteboards (upstream 9c2b72f, written blind): `MacPlatform.TestPasteboardName` swaps the general pasteboard
    for a named one, `UniqueTestPasteboardName()` makes UUID names; check `pasteboardWithName:` with such a name round-trips
    text, and that no test uses `pasteboardWithUniqueName` (its names collide across processes).
+8. CoreText text system (🧪 written blind; the default on macOS, `src/Gpui.Platform.MacOS/CoreText`):
+   - Smoke test: `dotnet run --project examples/HelloWorld` (no `GPUI_TEXT_SYSTEM`) must draw text; stderr must not say
+     "the native text system failed to start". Then with `GPUI_TEXT_SYSTEM=harfbuzz` for comparison.
+   - Interop to check first if it crashes: `CTFontGetBoundingRectsForGlyphs`/`CTFontGetBoundingBox` return a `CGRect`
+     by value; `CTFontCopyAvailableTables` returns raw tags in the array (not CFNumbers); the exported `CFStringRef`
+     constants are read through `NativeLibrary.GetExport` (`CoreTextInterop.cs`).
+   - `GPUI_VISUAL_TEXT_SYSTEM=native GPUI_VISUAL_OUTPUT=out dotnet test --project tests/Gpui.VisualTests`: compare
+     `out/*.actual.png` with `References/` (HarfBuzz.Net) and `Original/` (Rust) for `text_shaping`, `text_scripts`,
+     `text_baselines`, `text_sizes`, `text_subpixel`, `text_contrast`, `text_decorations`, `text_wrap`,
+     `kitchen_sink.editor` and `port_extensions`: same glyph x (±1 px) and baselines, the bundled fallback faces
+     (`kCTFontCascadeListAttribute` with the added Noto faces, then `GpuiVisualTofu`), RTL in visual order, COLR v0 and v1
+     glyphs (`GpuiTestColor`) and Apple Color Emoji (sbix) in color, no ligatures across font runs.
+   - Check: `.SystemUIFont` resolves to SF (`.AppleSystemUIFont`); Helvetica Bold/Oblique pick the right faces (CSS
+     matching over font-kit's trait mapping); added variable fonts get `wght` instances (`GpuiTestWeightAxis.ttf`) while
+     installed ones keep their named instances; `FontData` serializes a face that reopens with the same PostScript name
+     (Rust's `test_font_data_reopens_the_selected_face`); `FallbackFont` skips excluded faces in an app cascade (Rust's
+     `test_fallback_font_skips_excluded_face_in_app_cascade`); a lone run is laid out at its exact size (Rust's
+     `test_layout_line_sets_a_lone_run_at_its_exact_size`: width equals a plain `CTLine`'s); a leading U+FEFF keeps UTF-16
+     indices aligned.
+   - Find out whether `CTLine` hands out right-to-left runs' glyphs in visual order (the mapping assumes so but sorts by
+     x either way) and whether runs come in logical order (it sorts them by x).
+   - Rasterization at 1x and 2x: glyph bitmaps not clipped (bounds padded by a pixel; one more column for subpixel
+     variants), emoji tiles not color-swapped (premultiplied RGBA → BGRA), grayscale text at the subpixel offsets.
 
 ## Rust crate → C# project map
 
@@ -78,10 +126,10 @@ Last updated: 2026-12-25 (Linux container session).
 | `sum_tree` | — (`ListState` keeps its own item-height prefix structure, `List.cs`) | n/a: GPUI uses it only for `List`'s item summaries |
 | `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan` | 🟡 Vulkan ✅ on Linux/X11, D3D11/Metal ⬜ |
 | `gpui_platform_linux` | `Gpui.Platform.Linux` (X11, Wayland) | 🟡 |
-| `gpui_platform_windows` | `Gpui.Platform.Windows` | 🧪 |
-| `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` | 🧪 |
+| `gpui_platform_windows` | `Gpui.Platform.Windows` (DirectWrite text system in `DirectWrite/`) | 🧪 |
+| `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` (CoreText text system in `CoreText/`) | 🧪 |
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
-| cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` | 🟡 |
+| cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` (Linux, and `GPUI_TEXT_SYSTEM=harfbuzz` elsewhere) | 🟡 |
 | `gpui_platform_web`, `_ios` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
 | `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net; filters via a port of `filtra`) | 🟡 |
@@ -1086,7 +1134,24 @@ default output stays Rust GPUI's.
     port's test asserts; the hitbox is now inserted without an owner to redraw (`HitboxHoverRedraw.None`: its own
     hover changes nothing it paints). `CachedGroupTests.AGroupHoverDivGetsAHitboxWhoseHoverRendersNothing`
     (mutation-checked).
-- ⬜ Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does.
+- 🧪 Native text systems: DirectWrite (Windows) and CoreText (macOS) behind `IPlatformTextSystem`, as Rust does. They
+  are the defaults on their OS (as in Rust) but untested there; `GPUI_TEXT_SYSTEM=harfbuzz` forces HarfBuzz.Net, and a
+  native system that fails to start falls back to it (`Application.CreateTextSystem`). Linux stays HarfBuzz.Net only.
+  They live in the platform projects, as Rust's live in `gpui_platform_windows` and `gpui_platform_apple`, so neither
+  depends on HarfBuzz.Net: `src/Gpui.Platform.Windows/DirectWrite`, `src/Gpui.Platform.MacOS/CoreText`. Shared, in core:
+  `FontFaceInfo` (Rust's `font_face_info.rs`: which glyphs the rasterizer draws in color, from COLR/CPAL, sbix,
+  CBDT/CBLC) and `NativeTextSupport` (paragraph direction, line separators, by-value font keys). Checklists: "Next
+  session on Windows" and "Next session on macOS". Tested on Linux: the pure logic (`DirectWriteLayoutTests`,
+  `CoreTextLayoutTests`, `FontFaceInfoTests`, `NativeTextSupportTests`, `TextSystemSelectionTests`), with native runs
+  recorded from HarfBuzz.Net's layouts of the same lines (Hebrew, Arabic, mixed) fed through each mapping, which must give
+  HarfBuzz.Net's layout back. Port differences: GPUI for .NET's `TextSystem` turns tabs into spaces before the platform
+  lays a line out, so neither handles tabs (Rust sets DirectWrite's incremental tab stop and a CoreText tab paragraph
+  style); runs carry direction and bidi level (CoreText's from the run status and the paragraph direction); color tiles
+  are premultiplied BGRA as the port's atlases want (Rust unpremultiplies); CoreText's extra subpixel column is part of
+  the raster bounds; DirectWrite keeps a run's requested `FontId` when DirectWrite drew with its face (Rust maps the
+  face back through a cache, which can pick another `FontId` sharing the face); WOFF/WOFF2 fonts are not decoded for
+  the native systems; `glyph_dilation_for_color` (macOS font smoothing) has no seam in the port's interface, so
+  `RenderGlyphParams.Dilation` stays 0 unless set; no missing-glyph sink (the port has none).
 
 ## Renderers
 - ✅ Software: quads (SDF corners, solid/dashed borders, gradients, patterns), blurred shadows (Levien's approximation),
@@ -1369,7 +1434,7 @@ default output stays Rust GPUI's.
   basic `Text` is an extension), `Table` and `Cache.GetItems` (AccessKit's Unix adapter implements neither), relations
   (GPUI sets no labelled-by/controls), registered-event filtering (AccessKit doesn't filter either).
   🧪 against Orca itself (not installed here).
-- Windows: 🧪 see checklist above. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
+- Windows: 🧪 see checklist above. 🧪 DirectWrite text system, the default (checklist item 8). 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
   ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend
   uses the `IPlatform` defaults, so nothing is shown). ⬜ `RequestWindowing` (Rust checks `GraphicalEnvironment.SessionId`
   against the process's session).
@@ -1377,7 +1442,7 @@ default output stays Rust GPUI's.
   Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
   ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
   implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops today, so Windows windows never build a tree).
-- macOS: 🧪 see checklist above. 🧪 `TitlebarOptions.AppearsTransparent` (or no titlebar) → full-size content view, transparent titlebar, hidden title (Rust's window creation); `Window.SetNativeTitlebarVisibility(false)` hides the titlebar container, traffic lights included (Rust's `set_native_titlebar_visibility`, re-applied on resize). Compiled, not run here. Rust's macOS backend ignores `WindowDecorations.Client`, so the port does too. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
+- macOS: 🧪 see checklist above. 🧪 CoreText text system, the default (checklist item 8). 🧪 `TitlebarOptions.AppearsTransparent` (or no titlebar) → full-size content view, transparent titlebar, hidden title (Rust's window creation); `Window.SetNativeTitlebarVisibility(false)` hides the titlebar container, traffic lights included (Rust's `set_native_titlebar_visibility`, re-applied on resize). Compiled, not run here. Rust's macOS backend ignores `WindowDecorations.Client`, so the port does too. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
   `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
   ⬜ Native views (Rust's `window/native_views.rs`): `AttachNativeView` (retain the `NSView` in a GPUI-owned container
