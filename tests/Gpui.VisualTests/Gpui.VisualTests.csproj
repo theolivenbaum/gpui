@@ -9,6 +9,7 @@
     <ProjectReference Include="../../src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
     <ProjectReference Include="../../src/Gpui.Renderer.Vulkan/Gpui.Renderer.Vulkan.csproj" />
     <ProjectReference Include="../../src/Gpui.Renderer.Metal/Gpui.Renderer.Metal.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.D3D11/Gpui.Renderer.D3D11.csproj" />
     <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
     <!-- GPUI_VISUAL_TEXT_SYSTEM=native renders with DirectWrite or CoreText on their OS. -->
     <ProjectReference Include="../../src/Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />

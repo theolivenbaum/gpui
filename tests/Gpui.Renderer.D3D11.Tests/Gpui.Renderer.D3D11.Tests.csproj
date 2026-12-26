@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Pure logic (layouts, shader compilation with glslang's HLSL front end, frame planning) runs on every OS;
+       the rendering tests need Windows with a Direct3D 11 device and skip elsewhere. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.D3D11/Gpui.Renderer.D3D11.csproj" />
+  </ItemGroup>
+</Project>

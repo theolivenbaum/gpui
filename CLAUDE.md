@@ -25,6 +25,7 @@ src/Gpui                        core: geometry, color, style, scene, elements, a
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
 src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
 src/Gpui.Renderer.Metal         Metal renderer for macOS (objc_msgSend; MSL compiled at runtime from Shaders/shaders.metal)
+src/Gpui.Renderer.D3D11         Direct3D 11 renderer for Windows (COM vtables; HLSL compiled at runtime with D3DCompile)
 src/Gpui.Platform.Linux         X11 and Wayland backends (Application picks Wayland when WAYLAND_DISPLAY is set)
 src/Gpui.Platform.Windows       Win32 backend; DirectWrite text system (DirectWrite/, the default on Windows)
 src/Gpui.Platform.MacOS         AppKit backend; CoreText text system (CoreText/, the default on macOS)
