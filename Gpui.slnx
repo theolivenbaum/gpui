@@ -6,6 +6,7 @@
     <Project Path="src/Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
     <Project Path="src/Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
     <Project Path="src/Gpui.Platform/Gpui.Platform.csproj" />
+    <Project Path="src/Gpui.Renderer.D3D11/Gpui.Renderer.D3D11.csproj" />
     <Project Path="src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
     <Project Path="src/Gpui.Renderer.Vulkan/Gpui.Renderer.Vulkan.csproj" />
     <Project Path="src/Gpui.Scheduler/Gpui.Scheduler.csproj" />
