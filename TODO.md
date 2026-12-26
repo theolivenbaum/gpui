@@ -15,12 +15,13 @@ Last updated: 2026-12-25 (Linux container session).
 | Linux (X11) | ✅ | ✅ all passing, incl. 203 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon, at-spi2-core) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
 | Linux (Wayland) | ✅ | ✅ 117 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
-| Windows | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.Windows.Tests`' pure logic passes on Linux) | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
+| Windows | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.Windows.Tests`' and `Gpui.Renderer.D3D11.Tests`' pure logic pass on Linux) | 🧪 | Win32 + Direct3D 11 through DirectComposition (default, 🧪), or GDI `SetDIBitsToDevice` (`GPUI_RENDERER=software`, and the fallback) |
 | macOS | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.MacOS.Tests`' pure logic passes on Linux) | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
 
 ### Next session on Windows
 1. `dotnet test --solution Gpui.slnx` (all suites should be platform-neutral; `Gpui.VisualTests` compares software
    renders with references made on Linux x64, so a mismatch there is either a determinism bug or a real difference).
+   On Windows the Direct3D 11 tests run instead of skipping (see item 8).
 2. `dotnet run --project examples/HelloWorld`: check window opens, DPI scaling, resize redraw, close quits.
 3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes.
 4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs; no UI Automation provider (accessibility
@@ -43,6 +44,36 @@ Last updated: 2026-12-25 (Linux container session).
    34e7c1c: read `GetWindowPlacement` on demand), the jump list (9294268, use `Win32CommandLine.EncodeArguments`),
    `SPI_GETWHEELSCROLLLINES` with `WHEEL_PAGESCROLL` as a page scroll (520ce4d, needs `ScrollDelta.Pages` in core),
    and IME (7e1c85d: negative `ImmGetCompositionStringW` results are errors, not sizes).
+
+8. **Direct3D 11 renderer** (`src/Gpui.Renderer.D3D11`, written blind; the default renderer on Windows). In order:
+   1. `dotnet test --project tests/Gpui.Renderer.D3D11.Tests`: the layout, vtable-slot and frame-plan tests already
+      pass on Linux; on Windows `RenderingTests` (D3D11 offscreen vs. software, ±1 per channel) and `ReportsTheAdapter`
+      must run, not skip. A first failure is most likely shader compilation: `D3DCompile` errors name the entry point
+      and fxc's message (shaders.hlsl is only checked with glslang's HLSL front end on Linux; fxc's `vs_4_1`/`ps_4_1`
+      rules may reject something, e.g. integer division or `uint` conversions; fix it in the HLSL). Set
+      `GPUI_D3D11_DEBUG=1` (with "Graphics Tools" installed) to get the debug layer's messages in the debugger output.
+   2. `dotnet test --project tests/Gpui.VisualTests -- --filter-class Gpui.VisualTests.D3D11VisualTests`: every catalog
+      scene, D3D11 against the committed software references (±3, ≤ 0.2 % of pixels), like `VulkanVisualTests`. Failures
+      save `<scene>.d3d11.png` next to the reference (path in the message). Compare with `VulkanVisualTests` results on
+      Linux: both run the same per-pixel math, so a scene that passes on Vulkan and fails here is a port bug (HLSL
+      translation, a binding, the y flip in `to_device`, `SV_InstanceID` without `batch_start_index`). Look first at
+      `paths`/`path_geometry` (binned edges, t2/t3), `gradients` (stop tables, t4), `port_extensions*` (gradient
+      stops, sprite fills, filter and backdrop passes, copies from the target), `text_subpixel` (dual-source blend),
+      `image_fit`/`sprites` (polychrome sprites, tiling), `shadows`, `underlines`.
+   3. `dotnet run --project examples/HelloWorld` and `samples/Controls`: the window draws (not black/white: a black
+      window means the DirectComposition visual isn't committed or `WS_EX_NOREDIRECTIONBITMAP` is missing), resizing
+      redraws at the new size (`ResizeBuffers`), DPI change, minimize/restore, two windows at once (shared session),
+      closing a window. Then `GPUI_DISABLE_DIRECT_COMPOSITION=1` (HWND swap chain) and `GPUI_RENDERER=software` (GDI)
+      must look the same. Check text against the software path: gamma/contrast come from `FontRenderingParams.Default`
+      (gamma 1.8, the software renderer's), not yet from DirectWrite's system parameters.
+   4. Device loss: `dxcap -forcetdr` (or a driver update / disabling the adapter in Device Manager) while HelloWorld
+      runs: expect "Direct3D device lost; recreated it in place" on stderr and the window repainting with text (atlas
+      rebuilt, forced render). If the device stays lost for 120 frames the window switches to software, which can't
+      show in a DirectComposition window (no GDI surface): note what happens.
+   5. Rust's default is D3D11 too; once the above holds, drop the 🧪 marks below. Open questions to settle there: whether
+      an HWND swap chain on a window created with `WS_EX_NOREDIRECTIONBITMAP` (the fallback when DirectComposition
+      setup fails) shows anything, and the run-time cost of compiling the 23 entry points with `D3DCompile` at the
+      first window (measure; if it's noticeable, compile on a background thread or cache the bytecode on disk).
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
@@ -76,7 +107,7 @@ Last updated: 2026-12-25 (Linux container session).
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
 | `sum_tree` | — (`ListState` keeps its own item-height prefix structure, `List.cs`) | n/a: GPUI uses it only for `List`'s item summaries |
-| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan` | 🟡 Vulkan ✅ on Linux/X11, D3D11/Metal ⬜ |
+| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan`, `Gpui.Renderer.D3D11` | 🟡 Vulkan ✅ on Linux/X11, D3D11 🧪 (written blind, default on Windows), Metal ⬜ |
 | `gpui_platform_linux` | `Gpui.Platform.Linux` (X11, Wayland) | 🟡 |
 | `gpui_platform_windows` | `Gpui.Platform.Windows` | 🧪 |
 | `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` | 🧪 |
@@ -1180,7 +1211,51 @@ default output stays Rust GPUI's.
   - ✅ Fixed: untransformed monochrome sprites whose tile size differs from their bounds (2× SVG masks) were drawn
     1:1 instead of scaled (`UntransformedSpritesWithLargerTilesScaleDown`, found by the visual tests).
   - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
-- ⬜ GPU: D3D11 (Windows) via COM, Metal (macOS) via objc; port the HLSL/MSL shaders from `.references`.
+- 🧪 **Direct3D 11** (`src/Gpui.Renderer.D3D11`, port of `gpui_renderer_d3d11`; compiled on Linux, never run — see
+  "Next session on Windows", item 8). The default renderer of `Win32Window`, as in Rust; `GPUI_RENDERER=software` keeps
+  the software renderer, which is also the fallback when no device can be created or drawing fails.
+  - 🧪 COM through vtable function pointers (`Interop/Com.cs`: unmanaged `delegate*` per slot, no runtime marshalling,
+    AOT/trim safe, like the platform backends' `[LibraryImport]` calls); `ComVtableTests` checks every slot used against
+    hand-counted header order by calling each wrapper on a fake object (runs on Linux).
+  - 🧪 Devices (`D3D11Devices`, Rust's `DirectXDevices`): DXGI factory 2, the first adapter with feature level
+    11.1/11.0/10.1 and structured buffers, BGRA support, `GPUI_D3D11_DEBUG=1` for the debug layer (Rust: debug builds).
+    One `D3D11Session` per process (Rust's), shared by every window.
+  - 🧪 Swap chain (`D3D11Renderer`): flip-sequential, 3 BGRA8 buffers; through DirectComposition (composition swap chain,
+    premultiplied alpha, `IDCompositionDevice`/target/visual, the window created with `WS_EX_NOREDIRECTIONBITMAP`) unless
+    `GPUI_DISABLE_DIRECT_COMPOSITION=1`/`true` (HWND swap chain, `DXGI_MWA_NO_ALT_ENTER`), as Rust. `ResizeBuffers` on size
+    changes, D32 depth buffer discarded after each frame (`DiscardView`). `RenderToImage` reads the back buffer back.
+  - 🧪 Device loss: `Present`/`Map` failures or `GetDeviceRemovedReason` make the renderer ask the session to replace its
+    devices (once for every window; each renderer rebuilds on its next frame via the session's generation), rebuild its
+    swap chain, composition objects, pipelines and an emptied atlas, and report `DeviceRecovered`; the window forces a
+    full re-render (`RequestFrameOptions.ForceRender`). Rust sleeps 350 ms and retries five times on its vsync thread;
+    the port never sleeps on the UI thread and retries once per frame instead (120 frames, then software).
+  - 🧪 Atlas (`D3D11Atlas`): R8 monochrome, BGRA8 polychrome and subpixel (B, G, R coverage, as the Vulkan atlas; Rust
+    uses RGBA8 for subpixel), the Vulkan atlas's shelf packer and free-list reuse, textures created transparent, uploads
+    queued and copied with `UpdateSubresource` on the drawing thread at frame start, `UpdateTile`, process-unique texture ids.
+  - 🧪 Pipelines: every primitive (quads, opaque pre-pass with depth, shadows, binned-edge paths, underlines, monochrome,
+    subpixel with dual-source blending, polychrome sprites) and the port-only effect passes (CSS `filter` layers,
+    `mask-image`, `backdrop-filter`: content, three scratch and a results texture; blur/matrix/shadow/over/copy/mask
+    passes). Draws use Rust's registers: GlobalParams b0, BatchParams b1 (start index added to `SV_InstanceID`, which
+    excludes the start instance; the port adds the batch depth there instead of collapsing the viewport's depth range),
+    the sprite at t0/s0, instances at t1; port-only t2 path edges, t3 path bands, t4 gradient stops, b2/t5/t6 filters.
+  - 🧪 Shaders (`Shaders/shaders.hlsl`): the original's layout, entry point names and shader model 4.1 (`vs_4_1`/`ps_4_1`),
+    with the per-pixel math of the port's Vulkan GLSL (so of the software renderer): the port's scenes carry data the
+    original's don't (gradient stop tables, rigid transforms, sprite fills, flattened paths, filters), and Rust's newer
+    path tiles don't fit the port's flattened paths. **Compiled at run time** with `D3DCompile` (d3dcompiler_47.dll,
+    in every Windows since 8.1; fxc's compiler library) from the embedded source, once per process; Rust compiles with
+    `fxc.exe` in build.rs, which needs the Windows SDK, and no DXBC compiler runs on Linux (DXC emits DXIL only; Ubuntu's
+    vkd3d-compiler 1.2 predates its HLSL compiler). `ShaderCompileTests` compiles all 23 entry points on Linux with
+    glslang's HLSL front end + spirv-val (skips without `glslang-tools`): syntax/type/semantic checks, not fxc's SM 4.1 rules.
+  - ✅ Batching without a device (`FramePlan`, tested on Linux): instance buffers via the Vulkan renderer's
+    `GpuConvert` and `PathBinning` (linked source files, same layouts), the opaque pass's rectangles, each scene's draws
+    in paint order (pipeline, buffer range, texture, depth, occlusion), effect slots and filter passes
+    (`FramePlanTests`); every instance and constant buffer struct is checked against the HLSL by hand-written offsets
+    (`LayoutTests`). ⬜ Move `GpuStructs.cs`/`PathBinning.cs` into a shared project once a third renderer (Metal) uses them.
+  - ⬜ Not ported: `bench-support`'s GPU frame profiler (timestamp queries), `ID3DUserDefinedAnnotation` batch labels,
+    `Surface` primitives (macOS-only in Rust), DirectWrite's system `FontRenderingParams` (gamma 1.8 defaults for now;
+    the renderer takes them through `FontRenderingParams`), window background appearance (Mica/acrylic clear colors).
+    `Win32Window.IsSubpixelRenderingSupported` still says false (Rust: true).
+- ⬜ GPU: Metal (macOS) via objc; port the MSL shaders from `.references`.
 
 ## Platforms
 - Linux X11 (`src/Gpui.Platform.Linux/X11`, E2E suite `tests/Gpui.Platform.Linux.Tests` runs its own Xvfb per class, injects
@@ -1369,7 +1444,7 @@ default output stays Rust GPUI's.
   basic `Text` is an extension), `Table` and `Cache.GetItems` (AccessKit's Unix adapter implements neither), relations
   (GPUI sets no labelled-by/controls), registered-event filtering (AccessKit doesn't filter either).
   🧪 against Orca itself (not installed here).
-- Windows: 🧪 see checklist above. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ D3D11/DirectComposition, TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
+- Windows: 🧪 see checklist above. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). 🧪 Direct3D 11 through DirectComposition, the default renderer (Renderers; checklist item 8). ⬜ TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
   ⬜ System notifications (Rust: toast notifications under the `SetAppIdentity` AppUserModelID; the C# backend
   uses the `IPlatform` defaults, so nothing is shown). ⬜ `RequestWindowing` (Rust checks `GraphicalEnvironment.SessionId`
   against the process's session).

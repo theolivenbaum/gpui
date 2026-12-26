@@ -47,8 +47,9 @@ sealed class Hello : IRender<Hello>
   [HarfBuzz.Net](https://github.com/curiosity-ai/harfbuzz), a pure C# port of HarfBuzz.
 - **Images and SVG:** PNG, APNG, JPEG, GIF, BMP and WebP decoders, and an SVG renderer, all in C#. Images can also
   load over HTTP.
-- **Renderers:** a SIMD software renderer, which can also draw on several threads, and a Vulkan renderer. Turn Vulkan
-  on with `GPUI_RENDERER=vulkan`.
+- **Renderers:** a SIMD software renderer, which can also draw on several threads, a Vulkan renderer, and a
+  Direct3D 11 renderer (not yet run on Windows). Turn Vulkan on with `GPUI_RENDERER=vulkan`; Direct3D 11 is the default
+  on Windows, as in Rust (`GPUI_RENDERER=software` turns it off).
 - **Platforms:**
   - Linux: X11 and Wayland (`GPUI_PLATFORM=wayland|x11|headless` forces one). A pure C# D-Bus client handles file
     dialogs and other portals, notifications, the secret service and the AT-SPI accessibility bridge.
@@ -57,7 +58,7 @@ sealed class Hello : IRender<Hello>
   - Headless, for tests and screenshots.
 - **No native dependencies** beyond the OS's own libraries:
   - Linux: libX11 and the X extension libraries, or libwayland-client and libxkbcommon.
-  - Windows: user32 and gdi32.
+  - Windows: user32 and gdi32; d3d11, dxgi, dcomp and d3dcompiler_47 for Direct3D 11.
   - macOS: AppKit and CoreGraphics.
   - The Vulkan loader, only when Vulkan is turned on.
 
