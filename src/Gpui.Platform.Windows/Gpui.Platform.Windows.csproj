@@ -9,5 +9,6 @@
   <ItemGroup>
     <ProjectReference Include="../Gpui/Gpui.csproj" />
     <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.D3D11/Gpui.Renderer.D3D11.csproj" />
   </ItemGroup>
 </Project>

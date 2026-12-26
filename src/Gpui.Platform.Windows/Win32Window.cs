@@ -3,8 +3,11 @@ using Gpui.Renderer.Software;
 
 namespace Gpui.Platform.Windows;
 
-/// <summary>A Win32 window that presents software-rendered frames with <c>SetDIBitsToDevice</c>.</summary>
-/// <remarks>UNTESTED. TODO(port): D3D11 renderer (DirectComposition), IME (IMM32/TSF), DirectWrite text, a UI Automation provider
+/// <summary>
+/// A Win32 window that presents Direct3D 11 frames (<see cref="Win32D3D11Presenter"/>, through DirectComposition), or
+/// software-rendered frames with <c>SetDIBitsToDevice</c> when <c>GPUI_RENDERER=software</c> or Direct3D 11 is unavailable.
+/// </summary>
+/// <remarks>UNTESTED. TODO(port): IME (IMM32/TSF), DirectWrite text, a UI Automation provider
 /// (<c>WM_GETOBJECT</c> → <c>IRawElementProviderSimple</c>/<c>Fragment</c>) fed by <see cref="IPlatformWindow.A11yInit"/> and
 /// <see cref="IPlatformWindow.A11yTreeUpdate"/> (the defaults do nothing, so no tree is built yet).</remarks>
 [SupportedOSPlatform("windows")]
@@ -13,6 +16,10 @@ internal sealed unsafe class Win32Window : IPlatformWindow
     private readonly SoftwareRenderer _renderer = new();
     private readonly Framebuffer _framebuffer = new();
     private readonly Queue<Action> _pending = new();
+    /// <summary>Null when the window draws with the software renderer.</summary>
+    private Win32D3D11Presenter? _d3d11;
+    // Set when the renderer's atlas was replaced: the next frame request renders cached views again.
+    private bool _forceRender;
     private Bounds<Pixels> _bounds;
     private float _scale;
     private bool _frameRequested = true;
@@ -42,8 +49,11 @@ internal sealed unsafe class Win32Window : IPlatformWindow
             Right = (int)(_bounds.Right.Value * _scale),
             Bottom = (int)(_bounds.Bottom.Value * _scale),
         };
-        User32.AdjustWindowRectExForDpi(&rect, User32.WS_OVERLAPPEDWINDOW, false, 0, dpi);
-        Hwnd = User32.CreateWindowEx(0, Win32Platform.WindowClassName, options.Options.Titlebar?.Title ?? "", User32.WS_OVERLAPPEDWINDOW,
+        // A window presented through DirectComposition has no redirection surface (Rust's WS_EX_NOREDIRECTIONBITMAP).
+        Renderer.D3D11.D3D11Session? session = Win32D3D11Presenter.Session();
+        uint exStyle = session is { UsesDirectComposition: true } ? Win32D3D11Presenter.WsExNoRedirectionBitmap : 0;
+        User32.AdjustWindowRectExForDpi(&rect, User32.WS_OVERLAPPEDWINDOW, false, exStyle, dpi);
+        Hwnd = User32.CreateWindowEx(exStyle, Win32Platform.WindowClassName, options.Options.Titlebar?.Title ?? "", User32.WS_OVERLAPPEDWINDOW,
             rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, 0, 0, platform.Instance, 0);
         if (Hwnd == 0)
         {
@@ -51,6 +61,10 @@ internal sealed unsafe class Win32Window : IPlatformWindow
         }
         Win32Platform.Register(Hwnd, this);
         _scale = User32.GetDpiForWindow(Hwnd) / 96f;
+        if (session is not null)
+        {
+            _d3d11 = Win32D3D11Presenter.TryCreate(session, Hwnd);
+        }
         if (_clientDecorations)
         {
             // WM_NCCALCSIZE ran during CreateWindowEx, before the window was registered: recompute the frame now.
@@ -88,7 +102,18 @@ internal sealed unsafe class Win32Window : IPlatformWindow
 
     public bool IsHovered { get; private set; }
 
-    public IPlatformAtlas SpriteAtlas => _renderer.Atlas;
+    public IPlatformAtlas SpriteAtlas => _d3d11?.Atlas ?? _renderer.Atlas;
+
+    /// <summary>
+    /// What renders the window (Rust's <c>gpu_specs</c>): the Direct3D adapter, or GPUI's software renderer (software
+    /// emulated by definition; Rust has no software renderer to report).
+    /// </summary>
+    public GpuSpecs? GpuSpecs => _d3d11?.GpuSpecs ?? SoftwareRendererSpecs;
+
+    internal static readonly GpuSpecs SoftwareRendererSpecs = new(true, "GPUI software renderer", "Gpui.Renderer.Software", "");
+
+    /// <summary>The window presents with Direct3D 11 (diagnostics and tests).</summary>
+    internal bool UsesD3D11 => _d3d11 is not null;
 
     private void UpdateClientSize()
     {
@@ -271,17 +296,56 @@ internal sealed unsafe class Win32Window : IPlatformWindow
             return false;
         }
         _frameRequested = false;
-        Callbacks.RequestFrame?.Invoke(default);
+        // A pending forced render (after a device recovery) goes with the next frame request, as in Rust.
+        bool force = _forceRender;
+        _forceRender = false;
+        Callbacks.RequestFrame?.Invoke(new RequestFrameOptions { ForceRender = force });
         return _frameRequested;
     }
 
+    private (int Width, int Height) DeviceSize() =>
+        (Math.Max(1, (int)MathF.Round(_bounds.Size.Width.Value * _scale)), Math.Max(1, (int)MathF.Round(_bounds.Size.Height.Value * _scale)));
+
     public void Draw(Scene scene)
     {
-        int width = Math.Max(1, (int)MathF.Round(_bounds.Size.Width.Value * _scale));
-        int height = Math.Max(1, (int)MathF.Round(_bounds.Size.Height.Value * _scale));
+        if (_disposed)
+        {
+            return;
+        }
+        (int width, int height) = DeviceSize();
+        if (_d3d11 is { } d3d11)
+        {
+            if (d3d11.TryDraw(scene, width, height, out bool repaint))
+            {
+                if (repaint)
+                {
+                    // The device was recreated with a new atlas (or is retried): render everything again with it (cached
+                    // views too, whose replayed sprites point at the old atlas).
+                    _forceRender = true;
+                    RequestFrame();
+                }
+                return;
+            }
+            // This scene's sprites live in the Direct3D atlas: render again next frame with the software atlas. A window
+            // made for DirectComposition has no GDI surface, so software frames may not show (see TODO.md).
+            _d3d11 = null;
+            d3d11.Dispose();
+            _forceRender = true;
+            RequestFrame();
+            return;
+        }
         _framebuffer.Resize(width, height);
         _renderer.Draw(scene, _framebuffer);
         Present();
+    }
+
+    /// <summary>Renders <paramref name="scene"/> offscreen at the window's size without presenting it (Rust's <c>render_to_image</c>).</summary>
+    public BgraImage RenderToImage(Scene scene)
+    {
+        (int width, int height) = DeviceSize();
+        return _d3d11 is { } d3d11
+            ? d3d11.RenderToImage(scene, width, height)
+            : _renderer.RenderToImage(scene, new Size<DevicePixels>(width, height));
     }
 
     private void Present()
@@ -356,7 +420,8 @@ internal sealed unsafe class Win32Window : IPlatformWindow
                 PAINTSTRUCT ps;
                 User32.BeginPaint(Hwnd, &ps);
                 User32.EndPaint(Hwnd, &ps);
-                if (_framebuffer.Width > 0)
+                // A swap chain keeps its last frame; the software path repaints its framebuffer.
+                if (_d3d11 is null && _framebuffer.Width > 0)
                 {
                     Present();
                 }
@@ -532,6 +597,8 @@ internal sealed unsafe class Win32Window : IPlatformWindow
         }
         _disposed = true;
         _pending.Clear();
+        _d3d11?.Dispose();
+        _d3d11 = null;
         // Unregistered before the HWND goes, so the messages DestroyWindow sends (and hit tests, Rust's b0a2d07) never
         // reach a window GPUI has removed.
         Win32Platform.Unregister(Hwnd);
