@@ -79,6 +79,12 @@ Last updated: 2026-12-25 (Linux container session).
    window's title bar to" set to Zoom, Minimize, Fill and Do Nothing. A window with `AppOwnsTitlebarDrag = true`
    doesn't move from the titlebar unless the app calls `StartWindowMove` (and titlebar clicks arrive without delay);
    `titlebar: null` gives disabled buttons; `IsResizable = false` disables zoom.
+9. System notifications (written blind): bundle `examples/SystemNotifications` as an `.app` (Info.plist with a
+   `CFBundleIdentifier`), run it, accept the authorization prompt; check title/body, buttons (one category per button
+   set), clicking the body (no action id) and a button (its id) on the main thread, a banner while the app is
+   frontmost, same tag replacing, dismiss. Run it unbundled with `dotnet run`: the "not running from an app bundle"
+   message and no crash. Check the global blocks (`_NSConcreteGlobalBlock` isa) are accepted by
+   `requestAuthorizationWithOptions:completionHandler:`.
 
 ## Rust crate → C# project map
 
@@ -673,7 +679,7 @@ default output stays Rust GPUI's.
   zenity/kdialog prompts (`LinuxFileDialogs.Prompt`) are an extension, Wayland draws the fallback as Rust.
 - 🟡 Menus: `Menu`/`MenuItem`/`OsAction`, `App.SetMenus/GetMenus/SetDockMenu`, `IPlatform.InstallMenus` + `AppMenuCallbacks` (validate = availability + highest-precedence binding, dispatch to the active window). ⬜ native NSMenu (macOS), jump lists (Windows); Linux has no global menu bar.
 - n/a Context menus: GPUI has no native context-menu API (apps draw them). 🟡 System notifications: ✅ Linux
-  (`org.freedesktop.Notifications`, see Platforms); 🧪 Windows (toasts), ⬜ macOS. 🟡 File dialogs: Linux via the XDG portal
+  (`org.freedesktop.Notifications`, see Platforms); 🧪 Windows (toasts), 🧪 macOS (`UNUserNotificationCenter`). 🟡 File dialogs: Linux via the XDG portal
   (zenity/kdialog fallback); ⬜ Windows, macOS.
 - 🟡 Window decorations API: `StartWindowMove/StartWindowResize/ShowWindowMenu/SetClientInset/RequestDecorations/TitlebarDoubleClick`,
   `Decorations`/`Tiling`/`WindowControls`, `Div.WindowControlArea` + `PlatformWindowCallbacks.HitTestWindowControl` (default
@@ -1418,8 +1424,16 @@ default output stays Rust GPUI's.
   under the content view), frames/visibility/order from the scene's `NativeViews`, `SetFocusedNativeView`
   (first responder), hit testing through `OnHitTestNativeView`, `OnNativeViewFocused`, `OnKeyDownBeforeNativeView`
   (key equivalents first), then create the `WKWebView`/`NSTextView` in the two native_view examples.
-  ⬜ System notifications (Rust: `UNUserNotificationCenter`, delivered only from an app bundle; the C# backend uses
-  the `IPlatform` defaults). ⬜ `RequestWindowing`/`WithWindowing` (Rust: headless = `Accessory` activation policy, no Dock
+  🧪 System notifications (`Notifications/MacSystemNotifications.cs`, Rust's `system_notifications.rs`): lazy (nothing
+  touches the center until the first show/dismiss/response handler); no `bundleIdentifier` → disabled with Rust's
+  message, as UserNotifications aborts outside a bundle; the response delegate is installed at that point (main thread),
+  a dedicated `system-notifications` session owns the center and runs commands in order, each in an autorelease pool;
+  authorization (alert + sound) is requested once, on the first show; one category per distinct button list
+  (`gpui-system-notification-N`, the union re-registered each time, `NotificationCategories`); the tag is the request
+  identifier (a newer one replaces it); dismiss removes pending and delivered requests; responses map the default
+  action to no id and go to the main thread (dropped while no handler is set, as in Rust); `willPresentNotification:`
+  answers banner + list. Completion handlers are global blocks (`ObjCBlocks`). Category/response logic tested
+  (`NotificationTests`). ⬜ `RequestWindowing`/`WithWindowing` (Rust: headless = `Accessory` activation policy, no Dock
   icon or menu bar; windowed = `Regular`).
   ⬜ Accessibility: NSAccessibility elements (an `NSAccessibilityElement` subclass per node under the content view,
   `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).

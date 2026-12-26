@@ -12,7 +12,7 @@ namespace Gpui.Platform.MacOS;
 /// </summary>
 /// <remarks>UNTESTED: written on Linux; validate in a macOS session. TODO(port): Metal renderer, CoreText, menus, IME.</remarks>
 [SupportedOSPlatform("macos")]
-public sealed unsafe class MacPlatform : IPlatform
+public sealed unsafe partial class MacPlatform : IPlatform
 {
     private readonly MainThreadDispatcher _dispatcher = new();
     private readonly List<MacWindow> _windows = [];
