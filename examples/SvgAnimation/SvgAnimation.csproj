@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <None Include="../../.references/gpui/crates/gpui/examples/image/arrow_circle.svg" Link="Assets/image/arrow_circle.svg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 64" width="96" height="64">
+  <defs>
+    <path id="curve" d="M6 30 C 26 4, 60 4, 90 28"/>
+    <path id="line" d="M6 54 H 60" pathLength="100" transform="translate(0 2)"/>
+  </defs>
+  <use href="#curve" fill="none" stroke="#ccc"/>
+  <text font-size="9" fill="#08f"><textPath href="#curve">Text on a <tspan fill="#e03" dy="-2">curved</tspan> path that runs out</textPath></text>
+  <text font-size="7" text-anchor="middle"><textPath href="#curve" startOffset="50%" text-decoration="underline">middle</textPath></text>
+  <text font-size="7" fill="#2a2"><textPath href="#line" startOffset="50">offset</textPath></text>
+  <text font-size="6" fill="#606"><textPath path="M64 60 Q 78 40 92 60">inline</textPath></text>
+  <path id="short" d="M20 0 H40"/>
+  <text font-size="6" transform="translate(0 44)"><textPath href="#short">clipped overflow</textPath></text>
+  <text x="4" y="12" font-size="6" textLength="40">Spacing spread</text>
+  <text x="52" y="12" font-size="6" textLength="40" lengthAdjust="spacingAndGlyphs">Glyph scaling</text>
+</svg>

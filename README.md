@@ -1,97 +1,104 @@
-# GPUI
+# GPUI for .NET
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/zed-industries/gpui/blob/main/LICENSE-APACHE)
-[![Crates.io](https://img.shields.io/crates/v/gpui.svg)](https://crates.io/crates/gpui)
-[![Downloads](https://img.shields.io/crates/d/gpui.svg)](https://crates.io/crates/gpui)
-[![Docs](https://docs.rs/gpui/badge.svg)](https://docs.rs/gpui)
-[![Discord](https://img.shields.io/badge/discord-%23gpui-7389D8.svg?logo=discord&logoColor=ffffff)](https://discord.com/invite/zedindustries)
+A pure C# port of [GPUI](https://github.com/zed-industries/gpui), the GPU-accelerated UI framework behind
+[Zed](https://zed.dev), on .NET 11, for Windows, Linux and macOS. It keeps GPUI's model and API shape (in
+PascalCase) and its behaviour, with no Rust or other native code of its own.
 
-## What is GPUI?
+This is not the Rust crate. The original Rust sources are kept, unmodified, in [`.references/gpui`](.references/gpui)
+as the specification.
 
-GPUI is a GPU-accelerated UI framework for Rust from the creators of [Zed](https://zed.dev) and [Delta](https://delta.dev). It runs natively on macOS, Windows, Linux, and FreeBSD, and in the browser via WebAssembly. iOS support is experimental. GPUI is free and open source under Apache-2.0.
+**Status:** Linux is fully validated: X11, Wayland, headless, and the software and Vulkan renderers, covered by about
+3,900 tests. The Windows and macOS backends compile on every OS but haven't been run yet. [TODO.md](TODO.md) tracks
+what's left on each platform.
 
-## Pre-1.0 Status
+```csharp
+using Gpui;
+using Gpui.Platform;
+using static Gpui.ColorFunctions;
+using static Gpui.Elements;
+using static Gpui.Units;
 
-GPUI is pre-1.0 and evolves actively alongside Zed and Delta, so releases can include breaking API changes.
+Application.Create().Run(cx =>
+    cx.OpenWindow(new WindowOptions(), (_, app) => app.New(() => new Hello())));
 
-**Rust version:** GPUI makes no guarantees about a minimum supported Rust version (MSRV) and tracks the latest stable release (`rustup update stable`). [Multithreaded web builds](https://gpui.rs/docs/platforms/web/), the default on web, require nightly Rust.
+sealed class Hello : IRender<Hello>
+{
+    public IIntoElement Render(Window window, Context<Hello> cx) =>
+        Div().Flex().Size(Px(300)).JustifyCenter().ItemsCenter()
+             .Bg(Rgb(0x505050)).TextColor(White()).TextXl()
+             .Child("Hello, World!");
+}
+```
 
-## Design Goals
+## What's in it
 
-* **Fast:** Draws directly on each platform's graphics API (`Metal`, `DirectX 11`, `wgpu`, WebAssembly) at 120fps.
-* **Familiar layout & styling:** Flexbox layout alongside spacing, colors, borders, and hover states written as Rust method calls that read like Tailwind classes.
-* **Declarative views, explicit state:** Views build element trees from state like React, without a Virtual DOM or hooks: update a plain Rust struct, call `cx.notify()`, and GPUI draws the next frame.
-* **Proven in production:** Powers [Zed](https://zed.dev) and [Delta](https://delta.dev) every millisecond across desktop and the web.
+- **The same model as GPUI.** It has entities and contexts, and views that render element trees every frame, with
+  cached views reused across frames. Styling is Tailwind-like. The port also covers:
+  - actions and key bindings, focus and tab navigation;
+  - drag and drop, tooltips and popovers, animations;
+  - lists and virtualized lists, scrolling;
+  - an inspector and a profiler, and accessibility.
 
-## Start a desktop app
+  API names follow Rust in PascalCase (`cx.Notify()`, `cx.Observe(...)`).
+- **Layout:** a full port of [Taffy](https://github.com/DioxusLabs/taffy) 0.16.1, the version GPUI uses, covering
+  flexbox, block and CSS grid. It passes all 1,449 of Taffy's fixture tests.
+- **Text:** shaping (OpenType and Apple AAT), font fallback, bidirectional text, color emoji, variable fonts, and
+  hinted glyphs like GPUI's swash rasterizer. These come from
+  [HarfBuzz.Net](https://github.com/curiosity-ai/harfbuzz), a pure C# port of HarfBuzz.
+- **Images and SVG:** PNG, APNG, JPEG, GIF, BMP and WebP decoders, and an SVG renderer, all in C#. Images can also
+  load over HTTP.
+- **Renderers:** a SIMD software renderer, which can also draw on several threads, a Vulkan renderer, a Direct3D 11
+  renderer and a Metal renderer. Turn Vulkan on with `GPUI_RENDERER=vulkan`. Direct3D 11 is the default on Windows and
+  Metal on macOS, as in Rust (neither run on its OS yet); `GPUI_RENDERER=software` keeps the software renderer.
+- **Platforms:**
+  - Linux: X11 and Wayland (`GPUI_PLATFORM=wayland|x11|headless` forces one). A pure C# D-Bus client handles file
+    dialogs and other portals, notifications, the secret service and the AT-SPI accessibility bridge.
+  - Windows: Win32.
+  - macOS: AppKit.
+  - Headless, for tests and screenshots.
+- **No native dependencies** beyond the OS's own libraries:
+  - Linux: libX11 and the X extension libraries, or libwayland-client and libxkbcommon.
+  - Windows: user32 and gdi32; d3d11, dxgi, dcomp and d3dcompiler_47 for Direct3D 11.
+  - macOS: AppKit, CoreGraphics, QuartzCore and Metal.
+  - The Vulkan loader, only when Vulkan is turned on.
 
-Install the [system dependencies](https://gpui.rs/docs/installation/#system-dependencies) for your OS, then run:
+  No reflection-based serialization and no runtime code generation, so apps can be trimmed and AOT-compiled.
+- **All 50 GPUI examples** are ported under [`examples/`](examples).
+- **Sample apps** under [`samples/`](samples): a database explorer, file explorer, disk usage viewer, video editor and
+  paint app, plus a gallery of their shared controls. Each can be drawn in a macOS-like or a Windows 11 style
+  (`--style macos|windows`). See [samples/README.md](samples/README.md) for screenshots.
+- **Port-only extensions,** all opt-in, so defaults stay identical to Rust GPUI: fractional line heights and text
+  widths, per-side border colours, multi-stop, radial and repeating gradients, letter-spacing, text shadows,
+  transforms (including percentage translation), `calc()` lengths, sticky positioning, CSS-style shadow clipping,
+  aspect ratio for content-sized boxes, CSS `overflow-wrap` and soft hyphens, WOFF/WOFF2 fonts, background images
+  (`background-size`/`-position`/`-repeat`/`-origin`/`-clip`), `border-image`, conic gradients, Chromium's line
+  breaking and baselines, CSS min-content widths for wrapping text, variable font axes (`font-variation-settings`) and optical sizing, and offscreen effect layers
+  for CSS `filter`, `backdrop-filter` and `mask-image` (both renderers, compared with Chromium in `tests/Gpui.Tests/Chromium`). They
+  exist for [Tesserae on GPUI](https://github.com/curiosity-ai/tesserae-gpui), which draws a CSS component library
+  with them. The list, with the API for each, is in [TODO.md](TODO.md#port-only-extensions-not-in-rust-gpui-opt-in-defaults-unchanged).
+
+## Faithfulness and performance
+
+- **Benchmarks:** [`benchmarks/`](benchmarks) runs the same workloads, through the same timing harness, against the
+  original Rust GPUI. Every benchmark (frames, layout, text shaping, glyph rasterization) is within 10% of the original
+  or faster. Steady-state frames allocate only a few kilobytes. The latest numbers are in
+  [benchmarks/README.md](benchmarks/README.md).
+- **Visual tests:** the original's own visual-test scenes are rendered with Rust GPUI and committed. The port's
+  renderings are held to a per-scene limit against them (`tests/Gpui.VisualTests`).
+
+## Building
 
 ```sh
-cargo new my-app
-cd my-app
-cargo add gpui gpui_platform --features gpui_platform/font-kit,gpui_platform/wayland,gpui_platform/x11
+dotnet build Gpui.slnx
+dotnet test --solution Gpui.slnx                                      # on Linux CI: xvfb-run -a dotnet test ...
+dotnet run --project examples/HelloWorld
+dotnet run --project examples/HelloWorld -- --screenshot hello.png   # headless, writes a PNG
 ```
 
-`gpui` provides the UI types. [`gpui_platform`](https://crates.io/crates/gpui_platform) connects them to your OS. Upgrade both crates together.
+- **Packages:** every library under `src/` is a NuGet package (`Gpui`, `Gpui.Platform`, `Gpui.Text`, ...).
+  `scripts/pack.sh <version>` builds them locally; `.devops/build-nuget.yml` is the Azure DevOps release pipeline.
+- **Project layout:** [CLAUDE.md](CLAUDE.md) gives the project layout, build and test setup (including the Wayland and
+  X11 test environments) and coding conventions.
+- **Port status:** [TODO.md](TODO.md) holds the port's status and the map from Rust crates to C# projects.
 
-To open a window, replace `src/main.rs` with the [quick start example](https://gpui.rs/docs/#write-main) and run `cargo run`.
-
-## Docs
-
-* **[Get Started Guide](https://gpui.rs/get-started):** Set up your platform toolchain and open your first interactive window.
-* **[Documentation](https://gpui.rs/docs/):** Guides on entities, contexts, views and elements, actions, async, accessibility, and testing.
-* **[GPUI Rust API Docs (`docs.rs`)](https://docs.rs/gpui):** Searchable reference for every GPUI type, trait, and styling method.
-* **[Official Examples](https://github.com/zed-industries/gpui/tree/main/crates/gpui/examples):** Runnable examples covering layout, text input, virtualized lists, custom shaders, menus, and AccessKit (`cargo run -p gpui --example hello_world`).
-
-## Optional Dependency Patches
-
-Some of GPUI's transitive dependencies have bugs that are fixed in forks but not in any release GPUI can use yet. GPUI doesn't apply these fixes itself, because Cargo ignores `[patch]` sections from dependencies. If you need a fix, add the matching entry to your application's root `Cargo.toml`:
-
-```toml
-[patch.crates-io]
-# Linux: limits idle callbacks to about 10 ms per event-loop dispatch, so a flood
-# of them can't starve input and display events. Not in any calloop release.
-calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
-
-# Linux and other EGL users: returns an error instead of panicking when an EGL call
-# fails but eglGetError reports EGL_SUCCESS, which some drivers do. Not upstream.
-khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
-
-# Windows with the `screen-capture` feature, GPUI 0.3.0 and earlier only: fixes
-# monitor names in the screen capture source list. Upstream fixed this in
-# windows-capture 2.x (NiiightmareXD/windows-capture#148), but scap still depends
-# on 1.x. Later GPUI versions don't include screen capture.
-windows-capture = { git = "https://github.com/zed-industries/windows-capture.git", rev = "f0d6c1b6691db75461b732f6d5ff56eed002eeb9" }
-
-# Web with the `multithreaded` feature, GPUI 0.3.0 and earlier only: silences
-# wasm-bindgen's "using deprecated parameters for the initialization function"
-# warning that each worker thread logs at startup. Threads work the same without
-# it. Later GPUI versions depend on the fork directly.
-wasm_thread = { git = "https://github.com/zed-industries/wasm_thread", rev = "0cf96c7708dfb97ccf3da50347e25edcf75d6937" }
-```
-
-## Community
-
-Before contributing or participating in community spaces, please read the **[Zed Code of Conduct](https://zed.dev/code-of-conduct)**.
-
-* **[Discord (`#gpui`)](https://discord.com/invite/zedindustries):** Chat with other builders and the Zed team, ask questions, and share screenshots.
-* **[GitHub Discussions](https://github.com/zed-industries/gpui/discussions):** Suggest ideas, ask architectural questions, and share projects.
-* **[Showcase & Ecosystem (`gpui.rs`)](https://gpui.rs/community):** Explore apps, libraries, and tools built with or for GPUI in [Awesome GPUI](https://zed-industries.github.io/awesome-gpui/) or [add your own project](https://github.com/zed-industries/awesome-gpui/blob/main/CONTRIBUTING.md).
-
-### Contributing
-
-If you'd like to help improve GPUI, read the **[Contributing Guide](https://github.com/zed-industries/gpui/blob/main/CONTRIBUTING.md)**:
-
-* For bug fixes, docs, and examples, [open an issue](https://github.com/zed-industries/gpui/issues) and link your pull request to it.
-* For new core features or architectural changes, start a [GitHub Discussion](https://github.com/zed-industries/gpui/discussions) first to align with maintainers.
-
-## Thanks
-
-GPUI is the work of the team at Zed alongside everyone in the community who has contributed code, platform fixes, bug reports, docs, and ecosystem crates.
-
-## License
-
-GPUI is free, open source, and licensed under **[Apache-2.0](https://github.com/zed-industries/gpui/blob/main/LICENSE-APACHE)**.
-
-Bundled fonts have their own licenses in [assets/fonts](https://github.com/zed-industries/gpui/tree/main/assets/fonts). The [SVG example artwork](https://github.com/zed-industries/gpui/blob/main/crates/gpui/examples/svg/dragon.svg) is from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Dragon_clip_art.svg) and is licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). The color-channel fixture is adapted from [Lucide Grip](https://lucide.dev/icons/grip); see its [license notice](https://github.com/zed-industries/gpui/blob/main/crates/gpui/examples/image/color.svg.LICENSE).
+Licensed under Apache-2.0, like GPUI.

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <filter id="e"><feMorphology operator="erode" radius="3"/></filter>
+  <filter id="d" x="-0.5" y="-0.5" width="2" height="2"><feMorphology operator="dilate" radius="4 2"/></filter>
+  <filter id="z"><feMorphology operator="dilate" radius="0 3"/></filter>
+  <g filter="url(#e)"><rect x="5" y="5" width="40" height="40" fill="#e03"/><rect x="20" y="20" width="6" height="30" fill="#08f"/></g>
+  <g filter="url(#d)"><rect x="75" y="15" width="20" height="20" fill="#2a2"/><rect x="85" y="25" width="5" height="5" fill="#ff0"/></g>
+  <rect x="20" y="75" width="30" height="30" fill="#000" filter="url(#z)"/>
+</svg>

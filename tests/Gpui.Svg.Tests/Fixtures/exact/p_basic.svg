@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <pattern id="u" patternUnits="userSpaceOnUse" x="3" y="2" width="12" height="10">
+    <rect width="6" height="5" fill="#e03"/><rect x="6" y="5" width="6" height="5" fill="#08f" fill-opacity="0.6"/>
+  </pattern>
+  <pattern id="b" width="0.25" height="0.5">
+    <rect width="5" height="5" fill="#2a2"/>
+  </pattern>
+  <pattern id="c" patternContentUnits="objectBoundingBox" width="0.5" height="0.5">
+    <rect width="0.25" height="0.25" fill="#fa0"/>
+  </pattern>
+  <pattern id="frac" patternUnits="userSpaceOnUse" width="7.5" height="6.4"><rect width="3.75" height="3.2" fill="#06c"/></pattern>
+  <pattern id="tiny" patternUnits="userSpaceOnUse" width="0.3" height="5"><rect width="3" height="3" fill="#06c"/></pattern>
+  <rect x="0" y="0" width="60" height="60" fill="url(#u)"/>
+  <rect x="106" y="64" width="14" height="56" fill="url(#frac)"/>
+  <rect x="56" y="108" width="40" height="12" fill="url(#tiny) #0f0"/>
+  <rect x="64" y="4" width="48" height="40" fill="url(#b)" fill-opacity="0.8"/>
+  <rect x="4" y="68" width="48" height="48" fill="url(#c)" stroke="url(#u)" stroke-width="4"/>
+  <rect x="64" y="64" width="40" height="40" fill="url(#missing) #555"/>
+</svg>

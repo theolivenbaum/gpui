@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <style>
+    @import url(other.css);
+    @media screen { rect { fill: red } }
+    @font-face { font-family: x; src: url(x.ttf) }
+    rect { fill: #888 }
+    [data-k] { fill: #e03 }
+    rect[data-k="blue"] { fill: #08f }
+    [class~=wide] { stroke: #000; stroke-width: 2 }
+    [lang|=en] { fill: #2a2 }
+    g > rect:first-child { fill: #fa0 }
+    rect + path { fill: #606 }
+    .row rect.cell { fill-opacity: 0.5 }
+    rect:last-child, .ok { fill: #0cc }
+    rect:hover { fill: red }
+    #i1 { fill: #333 }
+    .imp { fill: #f0f !important }
+    * { stroke-dasharray: 4 4 }
+    .t { transform: translate(4, 2) }
+  </style>
+  <style type="text/other">rect { fill: red !important }</style>
+  <rect x="4" y="4" width="20" height="20"/>
+  <rect x="28" y="4" width="20" height="20" data-k="1"/>
+  <rect x="52" y="4" width="20" height="20" data-k="blue"/>
+  <rect x="76" y="4" width="20" height="20" class="a wide b" fill="#ff0"/>
+  <rect x="4" y="30" width="20" height="20" lang="en-US"/>
+  <rect x="28" y="30" width="20" height="20" lang="enx"/>
+  <g><rect x="52" y="30" width="20" height="20"/><rect x="76" y="30" width="20" height="20"/></g>
+  <rect x="4" y="56" width="20" height="20" opacity="0.2"/><path d="M28 56 h20 v20 h-20 z"/>
+  <g class="row"><rect class="cell" x="52" y="56" width="20" height="20"/></g>
+  <rect class="ok" x="76" y="56" width="20" height="20"/>
+  <rect id="i1" class="imp" x="4" y="82" width="20" height="20" style="fill: #000"/>
+  <rect id="i1b" x="28" y="82" width="20" height="20" style="fill: #00f !important; fill: #f00"/>
+  <rect class="imp" x="52" y="82" width="20" height="20" style="fill: #fff !important"/>
+  <rect class="t" x="76" y="82" width="20" height="20"/>
+  <rect x="4" y="106" width="10" height="10" style="fill: #0f0; ; bad value; fill: #f00"/>
+</svg>

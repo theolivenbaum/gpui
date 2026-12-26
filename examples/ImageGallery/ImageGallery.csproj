@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <EmbeddedResource Include="../../.references/gpui/crates/gpui/examples/image/app-icon.png" LogicalName="icon.png" />
+    <EmbeddedResource Include="../../.references/gpui/crates/gpui/examples/image/color.svg" LogicalName="colors.svg" />
+    <EmbeddedResource Include="../../.references/gpui/crates/gpui/examples/image/arrow_circle.svg" LogicalName="arrow.svg" />
+    <EmbeddedResource Include="../../.references/gpui/crates/gpui/examples/image/exif-orientation-rotate-180.jpg" LogicalName="oriented.jpg" />
+  </ItemGroup>
+</Project>

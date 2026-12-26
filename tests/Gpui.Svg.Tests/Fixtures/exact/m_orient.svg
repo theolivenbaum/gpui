@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <defs>
+    <marker id="a" orient="auto" markerWidth="6" markerHeight="4" refX="0" refY="2" markerUnits="userSpaceOnUse"><rect width="6" height="2" fill="#e03"/><rect y="2" width="6" height="2" fill="#08f"/></marker>
+    <marker id="r" orient="auto-start-reverse" markerWidth="6" markerHeight="4" refX="0" refY="2" markerUnits="userSpaceOnUse"><rect width="6" height="2" fill="#e03"/><rect y="2" width="6" height="2" fill="#08f"/></marker>
+    <marker id="f" orient="90deg" markerWidth="6" markerHeight="4" refX="0" refY="2" markerUnits="userSpaceOnUse"><rect width="6" height="2" fill="#2a2"/><rect y="2" width="6" height="2" fill="#000"/></marker>
+    <marker id="ctx" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse"><rect width="4" height="4" fill="context-fill"/><rect width="2" height="2" fill="context-stroke"/></marker>
+  </defs>
+  <path d="M10 20 H25 H40" fill="none" stroke="#ccc" stroke-width="2" marker-start="url(#a)" marker-mid="url(#a)" marker-end="url(#a)"/>
+  <path d="M45 30 V40 V55" fill="none" stroke="#ccc" stroke-width="2" marker-mid="url(#a)" marker-end="url(#a)"/>
+  <path d="M60 20 H90" fill="none" stroke="#ccc" stroke-width="2" marker-start="url(#r)" marker-end="url(#r)"/>
+  <path d="M75 70 H90 V100 H60 V70 Z" fill="none" stroke="#ccc" stroke-width="2" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path d="M10 70 V100" stroke="#ccc" stroke-width="2" marker-start="url(#f)" marker-end="url(#f)"/>
+  <path d="M30 70 H50" stroke="#c0c" fill="#0cc" marker-start="url(#ctx)" marker-end="url(#ctx)" paint-order="markers"/>
+  <path d="M25 110 H55" stroke="#333" fill="#fc0" stroke-width="6" marker-start="url(#ctx)" paint-order="markers stroke"/>
+  <path d="M75 50 H90 V60 H95 V50 Z" fill="none" stroke="#ccc" stroke-width="2" marker-start="url(#a)"/>
+</svg>

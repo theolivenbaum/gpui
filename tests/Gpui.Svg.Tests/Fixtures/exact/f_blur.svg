@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <filter id="a"><feGaussianBlur stdDeviation="2"/></filter>
+  <filter id="b"><feGaussianBlur stdDeviation="6 1"/></filter>
+  <filter id="c" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="9"/></filter>
+  <filter id="d"><feGaussianBlur stdDeviation="0.6"/></filter>
+  <rect x="10" y="10" width="30" height="30" fill="#e03" filter="url(#a)"/>
+  <rect x="70" y="10" width="30" height="30" fill="#08f" fill-opacity="0.6" filter="url(#b)"/>
+  <rect x="20" y="70" width="20" height="20" fill="#2a2" filter="url(#c)"/>
+  <rect x="75" y="70" width="20" height="30" fill="#000" filter="url(#d)"/>
+</svg>

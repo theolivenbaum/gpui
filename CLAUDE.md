@@ -1,0 +1,155 @@
+# GPUI for .NET — working notes
+
+This repository is a port of [GPUI](https://github.com/zed-industries/gpui), Zed's
+GPU-accelerated UI framework, from Rust to pure C# on **.NET 11**, targeting
+**Windows, Linux and macOS**.
+
+The original Rust sources live in [`.references/gpui`](.references/gpui) and are the
+specification. When behavior is unclear, read the Rust code there, not memory.
+Do not edit anything under `.references/` except to refresh it from upstream.
+
+The work plan and status live in [TODO.md](TODO.md). Update it in the same commit
+as the work it tracks.
+
+## Layout
+
+```
+Gpui.slnx                       solution (all projects)
+src/Gpui.Util                   SharedString, pooled collections, hashing, small helpers
+src/Gpui.Scheduler              executors, dispatchers, deterministic test scheduler
+src/Gpui.Layout                 flexbox/block/grid layout engine (port of the subset of Taffy GPUI uses)
+src/Gpui.Imaging                PNG/JPEG/GIF/BMP decoders to premultiplied BGRA (no native libs)
+src/Gpui.Svg                    SVG parser and renderer (alpha masks for icons, BGRA for images)
+src/Gpui.Text                   IPlatformTextSystem over HarfBuzz.Net (font matching, fallback)
+src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
+src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
+src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
+src/Gpui.Renderer.Metal         Metal renderer for macOS (objc_msgSend; MSL compiled at runtime from Shaders/shaders.metal)
+src/Gpui.Renderer.D3D11         Direct3D 11 renderer for Windows (COM vtables; HLSL compiled at runtime with D3DCompile)
+src/Gpui.Platform.Linux         X11 and Wayland backends (Application picks Wayland when WAYLAND_DISPLAY is set)
+src/Gpui.Platform.Windows       Win32 backend; DirectWrite text system (DirectWrite/, the default on Windows)
+src/Gpui.Platform.MacOS         AppKit backend; CoreText text system (CoreText/, the default on macOS)
+src/Gpui.Platform               Application facade (picks the OS backend) and the headless platform
+scripts/GenerateStyled.cs       generates src/Gpui/Styling/Styled.Generated.cs (dotnet run scripts/GenerateStyled.cs)
+tests/*                         xUnit v3 test projects (Microsoft Testing Platform)
+examples/*                      runnable samples (HelloWorld, ...)
+benchmarks/                     C# port vs original Rust GPUI, same workloads and harness (./run.sh)
+```
+
+Rust crate → C# project mapping is in TODO.md.
+
+## Text shaping: HarfBuzz.Net
+
+Font parsing, shaping and glyph rasterization come from **HarfBuzz.Net**, a pure C#
+port of HarfBuzz developed in its own repository,
+[curiosity-ai/harfbuzz](https://github.com/curiosity-ai/harfbuzz) (no native code).
+It is published on nuget.org as `HarfBuzz.Net` (CalVer `yy.M.<build id>`, pushed by that
+repo's Azure DevOps pipeline on every merge to its `main`). To update it, bump `HarfBuzz.Net`
+in `Directory.Packages.props`. To try unreleased harfbuzz changes locally, run its `./pack.sh`
+and restore from its `artifacts/packages` folder (`dotnet restore --source`); don't commit
+`.nupkg` files here. Shaping bugs are fixed there, not here.
+
+On Windows and macOS the default text system is the OS's (DirectWrite, CoreText), as in Rust;
+`GPUI_TEXT_SYSTEM=harfbuzz` forces HarfBuzz.Net there, which is also the fallback and Linux's only text system.
+
+`OpenTypeTextSystem.LayoutLine` itemizes each line with `HarfBuzz.Unicode.TextItemizer`
+(UAX #9 bidi levels, UAX #24 scripts) intersected with the font runs, shapes each run in its
+direction, and lays runs out in visual order. `ShapedRun.Direction` marks right-to-left runs,
+whose glyphs come with decreasing `Index`; `LineLayout.XForIndex`/`ClosestIndexForX` handle
+both directions. Code that walks glyphs must not assume `Index` increases with x.
+
+## Layout: Taffy port
+
+`src/Gpui.Layout` follows Taffy 0.16.1 exactly (fixtures, digests equal to Rust's) except for deliberate deviations
+listed under Layout in TODO.md (e.g. sizing a node that lays out its descendants drops its final-layout cache entry,
+so stale probe layouts don't survive). Keep them; don't revert them to match Rust.
+
+## Building and testing
+
+The container installs the SDK at `/root/.dotnet` (not on PATH by default):
+
+```sh
+export PATH=/root/.dotnet:$PATH DOTNET_CLI_TELEMETRY_OPTOUT=1
+dotnet build Gpui.slnx
+dotnet test --solution Gpui.slnx          # Microsoft Testing Platform runner (see global.json)
+dotnet run --project examples/HelloWorld   # needs a display; on Linux CI use xvfb-run
+dotnet run --project examples/HelloWorld -- --screenshot out.png   # headless, writes a PNG
+```
+
+Wayland check used in this container (Weston is installed; `--debug` enables `weston-screenshooter`):
+`mkdir -m 700 -p /tmp/xdg && XDG_RUNTIME_DIR=/tmp/xdg weston --backend=headless-backend.so --renderer=pixman --socket=wl-test --idle-time=0 --debug &`
+then `XDG_RUNTIME_DIR=/tmp/xdg WAYLAND_DISPLAY=wl-test examples/HelloWorld/bin/Debug/net11.0/HelloWorld`.
+`GPUI_PLATFORM=wayland|x11|headless` forces a Linux backend. `tests/Gpui.Platform.Wayland.Tests` starts its
+own Weston per test class (headless, and the X11 backend inside Xvfb for a seat driven by xdotool/wl-clipboard), and a
+headless Sway (`apt-get install sway`; those tests skip without it) for protocols Weston 13 lacks (primary selection,
+xdg-activation, text-input-v3, xdg-decoration, fractional scale, cursor shape).
+The X11 input-method test drives a real XIM server (`apt-get install uim-xim locales` and
+`localedef -i en_US -f UTF-8 en_US.UTF-8`; it skips without them).
+
+To run a built app host directly (e.g. under `xvfb-run`), also export `DOTNET_ROOT=/root/.dotnet`.
+X11 check used in this container:
+`xvfb-run -a -s "-screen 0 800x600x24" sh -c 'examples/HelloWorld/bin/Debug/net11.0/HelloWorld & sleep 4; import -window root shot.png'`.
+
+All projects target `net11.0`, build with `TreatWarningsAsErrors`, and are
+AOT/trim compatible (no reflection-based serialization, no `dynamic`, no
+runtime code generation). Platform projects compile on every OS: native calls are
+plain `[LibraryImport]` declarations guarded at runtime with
+`OperatingSystem.IsXxx()` and annotated with `[SupportedOSPlatform]`.
+
+Validate on Linux first (this container: build, unit tests, headless rendering,
+X11 under `xvfb-run`). macOS and Windows are validated in separate sessions; when
+you change a platform backend you cannot run, say so in TODO.md under that
+platform.
+
+## Coding rules
+
+These carry over the spirit of the Rust project's `AGENTS.md`.
+
+- **Modern C#.** File-scoped namespaces, `readonly record struct` for small values,
+  primary constructors, collection expressions, `required`/`init`, pattern
+  matching, `static abstract` interface members where generic math helps,
+  `[LibraryImport]` (source-generated P/Invoke), `[InlineArray]` for fixed buffers.
+- **Async.** Anything that can wait is async (`Task`/`ValueTask`). UI state is
+  touched only on the foreground executor; blocking work goes to the background
+  executor. Never block the foreground thread (`.Result`, `.Wait()`, sleeps).
+  Never `std::thread`-style raw threads: use the executors.
+- **Allocations.** Hot paths (layout, paint, scene building, rendering, text
+  shaping, event dispatch) must not allocate per frame in steady state. Use
+  `Span<T>`/`ReadOnlySpan<T>`, `stackalloc` for small bounded buffers,
+  `ArrayPool<T>`/`ObjectPool<T>` (see `Gpui.Util.Pooling`) and reusable
+  `PooledList<T>`. Clear-and-reuse frame buffers instead of reallocating.
+- **SIMD.** Use `System.Numerics.Vector<T>` / `Vector128/256` where it pays off
+  (rasterization, blending, color conversion), with a scalar fallback.
+- **Types.** Prefer types that make incomplete changes fail to compile. Match enums
+  exhaustively with `switch` expressions (no `_` default for GPUI enums). Give
+  identifiers newtypes (`readonly record struct EntityId(ulong Value)`) instead
+  of bare `ulong`/`string`. Prefer enums over `bool` parameters.
+- **Unsafe/FFI.** Write a `// SAFETY:` comment for each `unsafe` block. Don't trust
+  OS nullability. Memory handed to the OS must outlive every use the OS can make
+  of it (pin or use native memory). Structs shared with shaders must match the
+  shader layout exactly (`[StructLayout(LayoutKind.Sequential, Pack = ...)]`,
+  explicit padding fields).
+- **Platform callbacks** never update `App` or a window synchronously; defer to
+  the foreground executor.
+- **Cached views**: anything that changes what a cached view paints must be part of
+  its reuse key. Frame buffers indexed by recorded ranges are append-only.
+- **Callbacks stored on entities** capture `WeakEntity<T>`, not `Entity<T>`.
+- **Tests.** Write the regression test first. Never assert wall-clock durations or
+  sleep to order work; drive the deterministic `TestDispatcher` clock instead.
+  Break the code under test by hand once to see a new test fail.
+
+## Porting conventions
+
+- Rust `snake_case` → C# `PascalCase`; Rust modules → namespaces under `Gpui`.
+- Rust traits → interfaces; associated types → generic parameters.
+- Rust `Option<T>` → nullable (`T?`); `Result<T>` → exceptions for programmer
+  errors, `bool TryXxx(out T)` or a result type for expected failures.
+- Rust `Rc<RefCell<App>>` → a single-threaded `App` owned by the foreground
+  thread; reentrancy is detected and throws like Rust's double-borrow panics.
+- Entities: `Entity<T>` is a strong handle; the entity is released when every
+  strong handle is unreachable and the app flushes effects (GC-assisted; tests
+  can force it with `App.CollectReleasedEntities()`).
+- `cx.notify()` / `cx.emit()` / observers / subscriptions keep their Rust names
+  in PascalCase (`cx.Notify()`, `cx.Emit(evt)`, `cx.Observe(...)`).
+- Tailwind-like style helpers (`.Flex().FlexCol().Gap3().Bg(...)`) are generic
+  extension methods on `IStyled` that return the receiver's type.

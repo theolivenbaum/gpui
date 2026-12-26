@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>X11 and Wayland platform backends for GPUI for .NET.</Description>
+    <RootNamespace>Gpui.Platform.Linux</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Vulkan/Gpui.Renderer.Vulkan.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.Linux.Tests" />
+  </ItemGroup>
+</Project>

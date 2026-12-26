@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>AppKit platform backend for GPUI for .NET.</Description>
+    <RootNamespace>Gpui.Platform.MacOS</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.MacOS.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Metal/Gpui.Renderer.Metal.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <IsExample>true</IsExample>
+  </PropertyGroup>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <!-- Every sample compiles the shared theme, launcher and window chrome, and embeds the Inter font (OFL). -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Shared/**/*.cs" Link="Shared/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Shared/Fonts/*.ttf" LogicalName="Fonts/%(Filename)%(Extension)" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Gpui.Platform/Gpui.Platform.csproj" />
+    <Using Include="Gpui" />
+    <Using Include="Gpui.Samples" />
+    <Using Include="Gpui.ColorFunctions" Static="true" />
+    <Using Include="Gpui.Elements" Static="true" />
+    <Using Include="Gpui.Units" Static="true" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Metal renderer's pure logic and shader checks run on every OS; the pixel tests run on macOS (they skip without a
+       Metal device). -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Metal/Gpui.Renderer.Metal.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The Vulkan renderer's software-parity scenes, run against Metal unchanged: RenderComparison.cs supplies the
+         harness they expect (in their namespace, Gpui.Renderer.Vulkan.Tests) and a MetalFixture aliased as VulkanFixture. -->
+    <Compile Include="../Gpui.Renderer.Vulkan.Tests/PixelParityTests.cs" Link="Shared/PixelParityTests.cs" />
+    <!-- The clang stand-in for <metal_stdlib> (MslSyntaxTests). -->
+    <None Include="MslShim/metal_stdlib" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../src/Gpui.Renderer.Metal/Shaders/shaders.metal" Link="Shaders/shaders.metal" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

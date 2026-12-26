@@ -1,0 +1,39 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build outputs
+dist/
+build/
+target/
+.turbo/
+.clawpatch/
+.superset/
+.amp/portals/*
+
+# editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.log
+
+# env
+.env
+.env.local
+.opencode/plugins/emdash-notifications.js
+
+# updater signing keys (never commit)
+*.updater.key
+*.updater.key.pub
+tauri-signing-key*
+prototypes/target/
+
+# Cellar plugin development and release artifacts
+apps/cellar-browser/bin/
+apps/cellar-browser/.fixtures/
+apps/cellar-browser/.evidence/
+apps/cellar-browser/test-results/
+apps/cellar-browser/playwright-report/
+release-artifacts/
+apps/cellar-browser/assets/*-dark.png
+apps/cellar-browser/assets/*-light.png

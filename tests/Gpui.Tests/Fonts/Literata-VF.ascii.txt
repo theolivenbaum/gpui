@@ -1,0 +1,4 @@
+Literata-VF.ascii.ttf: a subset (U+0020-007E, wght axis 200-900) of Literata's Latin variable font as Tesserae's
+Graustufe theme bundles it (literata-latin-wght-normal), made with fontTools' pyftsubset. Copyright 2017 The Literata
+Project Authors (https://github.com/googlefonts/literata). Licensed under the SIL Open Font License, Version 1.1
+(https://openfontlicense.org), like IBM Plex in license.txt.

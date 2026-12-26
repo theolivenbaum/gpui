@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <filter id="p" primitiveUnits="objectBoundingBox" x="-0.25" y="-0.25" width="1.5" height="1.5">
+    <feOffset dx="0.1" dy="0.2" x="0" y="0" width="0.8" height="90%"/>
+  </filter>
+  <filter id="u" filterUnits="userSpaceOnUse" x="55" y="0" width="60" height="50">
+    <feFlood flood-color="#0a6" flood-opacity="0.4" x="60" y="5" width="30" height="20" result="f"/>
+    <feGaussianBlur in="f" stdDeviation="1" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="base" x="0" y="0" width="1" height="1"/>
+  <filter id="linked" href="#u2"/>
+  <filter id="u2" filterUnits="userSpaceOnUse" x="0" y="60" width="50" height="50"><feOffset dx="5" dy="5"/></filter>
+  <filter id="empty"/>
+  <rect x="10" y="10" width="40" height="40" fill="#e03" filter="url(#p)"/>
+  <rect x="65" y="15" width="40" height="30" fill="#08f" filter="url(#u)"/>
+  <rect x="5" y="65" width="40" height="40" fill="#fa0" filter="url(#linked)"/>
+  <rect x="65" y="65" width="40" height="40" fill="#000" filter="url(#empty)"/>
+  <rect x="80" y="80" width="40" height="40" fill="#0f0" filter="url(#missing)"/>
+  <rect x="60" y="100" width="20" height="20" fill="#f0f" filter="url(#missing) url(#base)"/>
+</svg>

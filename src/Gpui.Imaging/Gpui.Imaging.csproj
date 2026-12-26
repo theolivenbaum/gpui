@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Managed PNG/JPEG/GIF/BMP/WebP decoders to premultiplied BGRA for GPUI for .NET.</Description>
+    <RootNamespace>Gpui.Imaging</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Imaging.Tests" />
+  </ItemGroup>
+</Project>

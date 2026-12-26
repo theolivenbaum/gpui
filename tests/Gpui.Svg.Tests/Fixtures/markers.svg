@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/></marker>
+    <marker id="dot" markerWidth="3" markerHeight="3" refX="0.5" refY="1.5" orient="auto"><rect x="0.5" y="1" width="2.5" height="1" fill="#e03"/></marker>
+  </defs>
+  <path d="M6 40 C 10 10, 30 10, 40 30" fill="none" stroke="#08f" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <polyline points="4,6 14,14 24,6 34,14 44,6" fill="none" stroke="#333" marker-mid="url(#dot)" marker-start="url(#dot)" marker-end="url(#dot)"/>
+  <path d="M20 44 Q 30 34 44 44" fill="none" stroke="#2a2" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>

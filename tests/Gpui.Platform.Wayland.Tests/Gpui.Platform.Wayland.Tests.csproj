@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
+    <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
+    <ProjectReference Include="../../src/Gpui.Platform.Linux/Gpui.Platform.Linux.csproj" />
+    <ProjectReference Include="../../src/Gpui.Platform/Gpui.Platform.csproj" />
+  </ItemGroup>
+</Project>

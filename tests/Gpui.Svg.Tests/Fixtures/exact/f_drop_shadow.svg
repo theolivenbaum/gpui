@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <filter id="a"><feDropShadow dx="4" dy="3" stdDeviation="2" flood-color="#303" flood-opacity="0.7"/></filter>
+  <filter id="b" color-interpolation-filters="sRGB"><feDropShadow/></filter>
+  <rect x="10" y="10" width="40" height="40" fill="#fc0" filter="url(#a)"/>
+  <rect x="70" y="70" width="30" height="30" fill="#0c8" filter="url(#b)"/>
+</svg>

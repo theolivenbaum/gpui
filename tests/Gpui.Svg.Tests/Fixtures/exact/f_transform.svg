@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <filter id="a"><feOffset dx="3" dy="2"/><feGaussianBlur stdDeviation="1"/></filter>
+  <filter id="m"><feMorphology operator="dilate" radius="1.5"/></filter>
+  <g transform="translate(10 10) scale(2)"><rect x="0" y="0" width="15" height="15" fill="#e03" filter="url(#a)"/></g>
+  <g transform="translate(110 10) scale(-1 1)"><rect x="0" y="0" width="30" height="20" fill="#08f" filter="url(#a)"/></g>
+  <g transform="translate(20 70) scale(1 1.5)"><rect x="0" y="0" width="20" height="20" fill="#2a2" filter="url(#m)"/></g>
+  <rect x="70" y="70" width="30" height="30" fill="#000" opacity="0.5" filter="url(#a)"/>
+</svg>

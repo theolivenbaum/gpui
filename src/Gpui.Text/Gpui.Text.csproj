@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Platform text system over HarfBuzz.Net (font matching, fallback, shaping, rasterization) for GPUI for .NET.</Description>
+    <RootNamespace>Gpui.Text</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <PackageReference Include="HarfBuzz.Net" />
+    <InternalsVisibleTo Include="Gpui.Tests" />
+  </ItemGroup>
+</Project>

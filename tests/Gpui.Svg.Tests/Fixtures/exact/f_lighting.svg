@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128">
+  <defs>
+    <radialGradient id="g"><stop offset="0" stop-color="#000"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+  </defs>
+  <filter id="dd" x="0" y="0" width="1" height="1"><feDiffuseLighting surfaceScale="5" diffuseConstant="1.2" lighting-color="#fd8"><feDistantLight azimuth="45" elevation="30"/></feDiffuseLighting></filter>
+  <filter id="dp" x="0" y="0" width="1" height="1"><feDiffuseLighting surfaceScale="3"><fePointLight x="90" y="20" z="30"/></feDiffuseLighting></filter>
+  <filter id="ss" x="0" y="0" width="1" height="1"><feSpecularLighting surfaceScale="4" specularConstant="1.5" specularExponent="12" lighting-color="#8cf"><feSpotLight x="20" y="120" z="40" pointsAtX="32" pointsAtY="96" pointsAtZ="0" specularExponent="2" limitingConeAngle="30"/></feSpecularLighting></filter>
+  <filter id="sd" x="0" y="0" width="1" height="1"><feSpecularLighting surfaceScale="2" specularExponent="5"><feDistantLight azimuth="200" elevation="50"/></feSpecularLighting></filter>
+  <filter id="none" x="0" y="0" width="1" height="1"><feSpecularLighting/></filter>
+  <g filter="url(#dd)"><rect x="4" y="4" width="56" height="56" fill="#000" fill-opacity="0.25"/><rect x="9" y="8" width="46" height="48" fill="#000" fill-opacity="0.25"/><rect x="14" y="12" width="36" height="40" fill="#000" fill-opacity="0.25"/><rect x="19" y="16" width="26" height="32" fill="#000" fill-opacity="0.25"/><rect x="24" y="20" width="16" height="24" fill="#000" fill-opacity="0.25"/><rect x="29" y="24" width="6" height="16" fill="#000" fill-opacity="0.25"/></g>
+  <g filter="url(#dp)"><rect x="68" y="4" width="56" height="56" fill="#000" fill-opacity="0.25"/><rect x="73" y="8" width="46" height="48" fill="#000" fill-opacity="0.25"/><rect x="78" y="12" width="36" height="40" fill="#000" fill-opacity="0.25"/><rect x="83" y="16" width="26" height="32" fill="#000" fill-opacity="0.25"/><rect x="88" y="20" width="16" height="24" fill="#000" fill-opacity="0.25"/><rect x="93" y="24" width="6" height="16" fill="#000" fill-opacity="0.25"/></g>
+  <g filter="url(#ss)"><rect x="4" y="68" width="56" height="56" fill="#000" fill-opacity="0.25"/><rect x="9" y="72" width="46" height="48" fill="#000" fill-opacity="0.25"/><rect x="14" y="76" width="36" height="40" fill="#000" fill-opacity="0.25"/><rect x="19" y="80" width="26" height="32" fill="#000" fill-opacity="0.25"/><rect x="24" y="84" width="16" height="24" fill="#000" fill-opacity="0.25"/><rect x="29" y="88" width="6" height="16" fill="#000" fill-opacity="0.25"/></g>
+  <g filter="url(#sd)"><rect x="68" y="68" width="56" height="56" fill="#000" fill-opacity="0.25"/><rect x="73" y="72" width="46" height="48" fill="#000" fill-opacity="0.25"/><rect x="78" y="76" width="36" height="40" fill="#000" fill-opacity="0.25"/><rect x="83" y="80" width="26" height="32" fill="#000" fill-opacity="0.25"/><rect x="88" y="84" width="16" height="24" fill="#000" fill-opacity="0.25"/><rect x="93" y="88" width="6" height="16" fill="#000" fill-opacity="0.25"/></g>
+  <rect x="100" y="100" width="10" height="10" filter="url(#none)"/>
+</svg>

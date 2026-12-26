@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>SVG parser and renderer (icon alpha masks and BGRA images) for GPUI for .NET.</Description>
+    <RootNamespace>Gpui.Svg</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Svg.Tests" />
+    <InternalsVisibleTo Include="Gpui" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="HarfBuzz.Net" />
+    <ProjectReference Include="../Gpui.Imaging/Gpui.Imaging.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40">
+  <style>
+    rect.x { fill: #e03 }
+    .x { fill: #08f }
+    rect#r2 { fill: #2a2 }
+    rect.x.y { fill: #fa0 }
+    rect { stroke: #000; stroke-width: 4 }
+  </style>
+  <style>.late { fill: #606 } rect.x { stroke: #0cc }</style>
+  <rect class="x" x="4" y="4" width="14" height="14"/>
+  <rect class="x" id="r2" x="22" y="4" width="14" height="14"/>
+  <rect class="x y" x="40" y="4" width="14" height="14"/>
+  <rect class="x late" x="58" y="4" width="14" height="14"/>
+  <rect class="late" x="4" y="22" width="14" height="14" stroke="none"/>
+</svg>

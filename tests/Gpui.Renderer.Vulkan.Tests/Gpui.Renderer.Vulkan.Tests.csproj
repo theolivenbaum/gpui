@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Vulkan/Gpui.Renderer.Vulkan.csproj" />
+    <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
+    <ProjectReference Include="../../src/Gpui.Platform.Linux/Gpui.Platform.Linux.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../Gpui.Tests/Fonts/**" Link="Fonts/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

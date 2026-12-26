@@ -1,0 +1,30 @@
+[package]
+name = "rustcut"
+version = "0.2.1"
+edition = "2024"
+default-run = "rustcut"
+description = "Clean-room open-source video editor — multitrack timeline, realtime streaming preview, visual keyframe editor, 72 effect kinds, motion tracking, auto-captions, FFmpeg export"
+license = "MIT"
+repository = "https://github.com/yakushevhk/Cut"
+keywords = ["video", "editor", "ffmpeg", "timeline", "nonlinear"]
+categories = ["multimedia::video"]
+
+[dependencies]
+gpui-kit = "0.13.0"
+image = "0.25"
+smallvec = "1"
+smol = "2"
+rustface = "0.1.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+eframe = "0.32"
+rodio = "0.20"
+rfd = "0.15"
+
+wgpu = "25"
+pollster = "0.4"
+roxmltree = "0.20"
+libc = "0.2.191"
+rlottie = "0.5.4"
+rgb = "0.8.53"

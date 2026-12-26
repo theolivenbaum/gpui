@@ -1,0 +1,81 @@
+# Builds the GPUI port, packs every library under src/ and pushes them to NuGet (same layout as the other
+# curiosity-ai .devops pipelines: CalVer yy.M.<build id>, the 'nuget-curiosity-org' service connection).
+# Tests are not run here. Replaces .github/workflows/dotnet.yml.disabled.
+# Gpui.Text depends on HarfBuzz.Net from nuget.org (curiosity-ai/harfbuzz).
+
+variables:
+  buildConfiguration: 'Release'
+  targetVersion: yy.M.$(build.buildId)
+
+trigger:
+  branches:
+    include:
+    - main
+  paths:
+    exclude:
+    - .references/*
+    - '*.md'
+
+# Pull requests aren't built here (same as HarfBuzz.Net's pipeline).
+pr: none
+
+pool:
+  vmImage: 'windows-latest'
+
+steps:
+- task: NuGetToolInstaller@1
+  displayName: 'Install NuGet 7.6 or later (API key service connections need it)'
+  inputs:
+    versionSpec: '>=7.6.0'
+    checkLatest: true
+
+- task: PowerShell@2
+  displayName: 'Create CalVer Version'
+  inputs:
+    targetType: 'inline'
+    script: |
+      $dottedDate = (Get-Date).ToString("yy.M")
+      $buildID = $($env:BUILD_BUILDID)
+      $modBuildID = [int]$buildID % 65536  # ensure fits in int16
+      $newTargetVersion = "$dottedDate.$modBuildID"
+      Write-Host "##vso[task.setvariable variable=targetVersion;]$newTargetVersion"
+      Write-Host "Updated targetVersion to '$newTargetVersion'"
+
+- task: UseDotNet@2
+  displayName: 'Use the .NET 11 SDK from global.json'
+  inputs:
+    packageType: sdk
+    useGlobalJson: true
+    includePreviewVersions: true
+
+# Every library under src/ is one package, all with the same version (GpuiVersion, src/Directory.Build.props).
+- task: DotNetCoreCLI@2
+  inputs:
+    command: 'restore'
+    projects: 'src/*/*.csproj'
+  displayName: 'restore nuget'
+
+- task: DotNetCoreCLI@2
+  inputs:
+    command: 'build'
+    projects: 'src/*/*.csproj'
+    arguments: '-c $(buildConfiguration) /p:GpuiVersion=$(targetVersion)'
+  displayName: 'build'
+
+- task: DotNetCoreCLI@2
+  inputs:
+    command: 'pack'
+    packagesToPack: 'src/*/*.csproj'
+    versioningScheme: 'off'
+    configuration: '$(buildConfiguration)'
+    buildProperties: 'GpuiVersion="$(targetVersion)"'
+    nobuild: true
+  displayName: 'pack'
+
+- task: NuGetCommand@2
+  inputs:
+    command: 'push'
+    packagesToPush: '$(Build.ArtifactStagingDirectory)/**/*.nupkg'
+    nuGetFeedType: 'external'
+    publishFeedCredentials: 'nuget-curiosity-org'
+  displayName: 'push nuget'

@@ -1,0 +1,102 @@
+// A stand-in for Metal's <metal_stdlib> that lets clang (as C++17) parse and type-check the port's MSL on Linux,
+// where no Metal compiler exists (MslSyntaxTests). It declares, without defining, the subset of the Metal standard
+// library the shaders use; vectors are clang ext_vector_type vectors, which have MSL's sizes and alignments (float2:
+// 8/8, float3 and float4: 16/16) and its swizzles. Address spaces and the vertex/fragment keywords expand to nothing
+// and Metal attributes are ignored as unknown C++ attributes, so this checks syntax, names and types, not Metal's own
+// rules (address spaces, argument tables, attribute placement). The Metal compiler on a Mac is the real check.
+#pragma once
+
+#define vertex
+#define fragment
+#define kernel
+#define device
+#define thread
+#define threadgroup
+#define constant const
+
+using size_t = decltype(sizeof(0));
+#define offsetof(type, member) __builtin_offsetof(type, member)
+
+namespace metal {
+typedef unsigned int uint;
+typedef unsigned short ushort;
+typedef float float2 __attribute__((ext_vector_type(2)));
+typedef float float3 __attribute__((ext_vector_type(3)));
+typedef float float4 __attribute__((ext_vector_type(4)));
+typedef int int2 __attribute__((ext_vector_type(2)));
+typedef int int3 __attribute__((ext_vector_type(3)));
+typedef int int4 __attribute__((ext_vector_type(4)));
+typedef uint uint2 __attribute__((ext_vector_type(2)));
+typedef uint uint3 __attribute__((ext_vector_type(3)));
+typedef uint uint4 __attribute__((ext_vector_type(4)));
+typedef bool bool2 __attribute__((ext_vector_type(2)));
+typedef bool bool3 __attribute__((ext_vector_type(3)));
+typedef bool bool4 __attribute__((ext_vector_type(4)));
+struct packed_float2 { float x, y; };
+struct packed_float3 { float x, y, z; };
+
+namespace shim {
+template <class V> V make(...);
+}
+
+template <class T> T abs(T);
+template <class T> T floor(T);
+template <class T> T ceil(T);
+template <class T> T trunc(T);
+template <class T> T round(T);
+template <class T> T sqrt(T);
+template <class T> T exp(T);
+template <class T> T sin(T);
+template <class T> T cos(T);
+template <class T> T saturate(T);
+template <class T, class U> T pow(T, U);
+template <class T, class U> T atan2(T, U);
+template <class T, class U> T fmod(T, U);
+template <class T, class U> T min(T, U);
+template <class T, class U> T max(T, U);
+template <class T, class U, class V> T clamp(T, U, V);
+template <class T, class U, class V> T mix(T, U, V);
+template <class T> bool all(T);
+template <class T> bool any(T);
+float dot(float2, float2);
+float dot(float3, float3);
+float dot(float4, float4);
+float length(float2);
+float length(float3);
+float length(float4);
+void discard_fragment();
+
+enum class mag_filter { nearest, linear };
+enum class min_filter { nearest, linear };
+enum class filter { nearest, linear };
+enum class address { clamp_to_edge, clamp_to_zero, repeat };
+enum class coord { normalized, pixel };
+struct sampler {
+    template <class... A> constexpr sampler(A...) {}
+};
+
+enum class access { sample, read, write, read_write };
+template <class T, access A = access::sample> struct texture2d {
+    float4 read(uint2, uint lod = 0) const;
+    float4 sample(sampler, float2) const;
+    uint get_width(uint lod = 0) const;
+    uint get_height(uint lod = 0) const;
+};
+} // namespace metal
+
+using metal::uint;
+
+// Functional-style vector construction (`float4(rgb, a)`, `float2(0.0)`): a function-like macro only expands when the
+// name is followed by `(`, so the same names still work as types.
+#define float2(...) ::metal::shim::make<::metal::float2>(__VA_ARGS__)
+#define float3(...) ::metal::shim::make<::metal::float3>(__VA_ARGS__)
+#define float4(...) ::metal::shim::make<::metal::float4>(__VA_ARGS__)
+#define int2(...) ::metal::shim::make<::metal::int2>(__VA_ARGS__)
+#define int3(...) ::metal::shim::make<::metal::int3>(__VA_ARGS__)
+#define int4(...) ::metal::shim::make<::metal::int4>(__VA_ARGS__)
+#define uint2(...) ::metal::shim::make<::metal::uint2>(__VA_ARGS__)
+#define uint3(...) ::metal::shim::make<::metal::uint3>(__VA_ARGS__)
+#define uint4(...) ::metal::shim::make<::metal::uint4>(__VA_ARGS__)
+#define bool2(...) ::metal::shim::make<::metal::bool2>(__VA_ARGS__)
+#define bool3(...) ::metal::shim::make<::metal::bool3>(__VA_ARGS__)
+#define bool4(...) ::metal::shim::make<::metal::bool4>(__VA_ARGS__)

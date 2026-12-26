@@ -1,0 +1,5 @@
+plex-subset.* : IBM Plex Sans Regular (IBMPlexSans-Regular.ttf here, SIL OFL 1.1, see license.txt), subset with
+fontTools 4.69.1 to "Hamburgefonstiv éÅçñ 0123" with all layout features:
+  python3 -m fontTools.subset IBMPlexSans-Regular.ttf --text="Hamburgefonstiv éÅçñ 0123" --output-file=plex-subset.ttf --layout-features='*'
+then converted with fontTools.ttLib: woff2.compress(ttf, "plex-subset.woff2") (glyf/loca transformed),
+woff2.compress(ttf, "plex-subset-hmtx.woff2", transform_tables={"glyf", "loca", "hmtx"}), and for plex-subset.woff: TTFont(ttf, recalcBBoxes=False, recalcTimestamp=False), flavor="woff", save(reorderTables=False).

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <None Include="../../.references/gpui/crates/gpui/examples/image/black-cat-typing.gif" Link="Assets/image/black-cat-typing.gif" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

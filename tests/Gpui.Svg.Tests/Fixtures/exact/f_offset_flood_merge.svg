@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <filter id="a" x="0" y="0" width="1.5" height="1.5">
+    <feOffset dx="6" dy="4" result="o"/>
+    <feFlood flood-color="gold" flood-opacity="0.5" x="5" y="5" width="20" height="10"/>
+    <feMerge><feMergeNode in="o"/><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="b" filterUnits="userSpaceOnUse" x="60" y="60" width="50" height="50">
+    <feFlood flood-color="rgb(10, 200, 120)"/>
+  </filter>
+  <filter id="c"><feOffset in="SourceAlpha" dx="-3" dy="2"/></filter>
+  <rect x="10" y="10" width="30" height="30" fill="#e03" filter="url(#a)"/>
+  <rect x="70" y="70" width="10" height="10" fill="#08f" filter="url(#b)"/>
+  <rect x="75" y="10" width="30" height="30" fill="#08f" filter="url(#c)"/>
+</svg>

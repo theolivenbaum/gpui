@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="130" font-family="IBM Plex Sans" font-size="13">
+  <defs><text id="src">Referenced</text></defs>
+  <text x="5" y="16">  Text   <tspan> text </tspan>  text  </text>
+  <text x="5" y="34" xml:space="preserve">  a  b  |</text>
+  <text x="5" y="52">a<tspan xml:space="preserve">  b  </tspan>c</text>
+  <text x="5" y="70">
+     multi
+     line	tab
+  </text>
+  <text x="5" y="88"><tref xlink:href="#src"/> tail</text>
+  <text x="5" y="106">x <a><tspan fill="#a00">link</tspan></a> <g>ignored</g>y</text>
+  <text x="5" y="124"><tspan>  </tspan>  lead <tspan> </tspan> end</text>
+</svg>

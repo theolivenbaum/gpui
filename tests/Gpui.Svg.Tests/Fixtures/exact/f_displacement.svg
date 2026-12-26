@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <defs>
+    <linearGradient id="g"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#0f0"/></linearGradient>
+  </defs>
+  <filter id="d" x="0" y="0" width="1" height="1">
+    <feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="2" result="noise"/>
+    <feDisplacementMap in="SourceGraphic" in2="noise" scale="12" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+  <filter id="e" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB">
+    <feImage href="#map" result="m"/>
+    <feDisplacementMap in="SourceGraphic" in2="m" scale="-9" xChannelSelector="A" yChannelSelector="B"/>
+  </filter>
+  <defs><g id="map"><rect x="0" y="0" width="60" height="7" fill="#3cf" fill-opacity="0.6"/><rect x="0" y="7" width="60" height="7" fill="#ff0" fill-opacity="0.9"/><rect x="0" y="14" width="60" height="7" fill="#606" fill-opacity="1"/><rect x="0" y="21" width="60" height="7" fill="#0a4" fill-opacity="0.35"/><rect x="0" y="28" width="60" height="7" fill="#fff" fill-opacity="0.8"/><rect x="0" y="35" width="60" height="7" fill="#000" fill-opacity="0.5"/><rect x="0" y="42" width="60" height="7" fill="#f8a" fill-opacity="0.75"/><rect x="0" y="49" width="60" height="11" fill="#f30" fill-opacity="1"/></g></defs>
+  <g filter="url(#d)"><rect x="0" y="0" width="60" height="60" fill="#fff"/><rect x="10" y="10" width="40" height="8" fill="#000"/><rect x="10" y="30" width="40" height="8" fill="#08f"/><rect x="5" y="42" width="25" height="10" fill="#111" fill-opacity="0.7"/><rect x="30" y="42" width="25" height="10" fill="#0a0a1e"/></g>
+  <g filter="url(#e)"><rect x="60" y="60" width="60" height="60" fill="#fff"/><rect x="70" y="70" width="8" height="40" fill="#e03"/><rect x="90" y="70" width="8" height="40" fill="#000"/></g>
+</svg>

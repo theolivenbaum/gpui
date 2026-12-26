@@ -1,0 +1,4 @@
+NotoSansCJKsc.subset.otf: a subset (U+0020-007E and 中文字日本語あア。、, no layout features) of Noto Sans CJK SC
+Regular (the font the visual tests download), made with fontTools' pyftsubset; its vertical metrics are the full
+font's. Copyright 2014-2021 Adobe (http://www.adobe.com/). Licensed under the SIL Open Font License, Version 1.1
+(https://openfontlicense.org), like IBM Plex in license.txt.

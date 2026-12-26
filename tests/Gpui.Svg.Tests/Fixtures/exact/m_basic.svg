@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">
+  <defs>
+    <marker id="sq" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse"><rect width="4" height="4" fill="#e03"/></marker>
+    <marker id="big" markerWidth="3" markerHeight="3" refX="1" refY="1"><rect width="2" height="2" fill="#08f"/><rect x="2" width="1" height="1" fill="#000"/></marker>
+    <marker id="clip" markerWidth="4" markerHeight="4" refX="0" refY="0" markerUnits="userSpaceOnUse"><rect x="-4" y="-4" width="12" height="12" fill="#2a2" fill-opacity="0.6"/></marker>
+    <marker id="vis" markerWidth="4" markerHeight="4" overflow="visible" markerUnits="userSpaceOnUse"><rect x="-4" y="-4" width="12" height="12" fill="#2a2" fill-opacity="0.6"/></marker>
+    <marker id="vb" viewBox="10 10 20 10" markerWidth="8" markerHeight="8" refX="10" refY="10" markerUnits="userSpaceOnUse"><rect x="10" y="10" width="10" height="10" fill="#fa0"/><rect x="20" y="10" width="10" height="10" fill="#606"/></marker>
+  </defs>
+  <polyline points="10,10 30,10 30,30 50,30" fill="none" stroke="#999" stroke-width="2" marker-start="url(#sq)" marker-mid="url(#big)" marker-end="url(#sq)"/>
+  <path d="M70 10 H100 M70 30 H100" stroke="#999" stroke-width="2" marker-start="url(#clip)" marker-end="url(#vis)"/>
+  <path d="M10 60 H40" stroke="#999" stroke-width="2" marker-end="url(#vb)"/>
+  <g marker-start="url(#sq)" fill="none" stroke="#000" stroke-width="2"><path d="M60 60 H80 V80"/></g>
+  <rect x="90" y="60" width="20" height="20" fill="#ddd" style="marker: url(#sq)"/>
+  <path d="M10 90 H50" stroke="#000" stroke-width="0" marker-start="url(#big)"/>
+  <path d="M60 100 H100" stroke="#000" stroke-width="4" marker-mid="url(#sq)" marker-end="url(#missing)"/>
+</svg>

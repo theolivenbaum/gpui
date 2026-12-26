@@ -1,0 +1,5 @@
+ZeitungSerif-opsz.ascii.ttf: a subset (U+0020-007E; opsz axis 8-60, default 20; wght pinned at 400 with fontTools'
+varLib.instancer) of Zeitung Serif, the variable serif Tesserae's Zeitung theme bundles (a renamed Source Serif 4).
+Copyright 2014 - 2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. Source is a trademark of Adobe
+in the United States and/or other countries. Licensed under the SIL Open Font License, Version 1.1
+(https://openfontlicense.org), like IBM Plex in license.txt.

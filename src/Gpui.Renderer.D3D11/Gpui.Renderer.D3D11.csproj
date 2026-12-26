@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Direct3D 11 renderer for GPUI for .NET scenes (Windows).</Description>
+    <RootNamespace>Gpui.Renderer.D3D11</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Renderer-neutral instance conversion and path binning, shared with the Vulkan renderer (same instance layouts). -->
+    <Compile Include="../Gpui.Renderer.Vulkan/GpuStructs.cs" Link="Shared/GpuStructs.cs" />
+    <Compile Include="../Gpui.Renderer.Vulkan/PathBinning.cs" Link="Shared/PathBinning.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Compiled at run time with D3DCompile (see D3D11Shaders.cs). -->
+    <EmbeddedResource Include="Shaders/shaders.hlsl" LogicalName="Gpui.Renderer.D3D11.shaders.hlsl" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Renderer.D3D11.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Foreground/background executors, dispatchers and the deterministic test scheduler of GPUI for .NET.</Description>
+    <RootNamespace>Gpui.Scheduler</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui.Util/Gpui.Util.csproj" />
+  </ItemGroup>
+</Project>

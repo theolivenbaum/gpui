@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Metal renderer for GPUI for .NET scenes (macOS).</Description>
+    <RootNamespace>Gpui.Renderer.Metal</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Renderer-neutral code shared with the Vulkan renderer: the instance structs and their conversions from scene
+         primitives, path edge binning, the atlas shelf packer (compiled into this assembly too, as internal types). -->
+    <Compile Include="../Gpui.Renderer.Vulkan/GpuStructs.cs" Link="Shared/GpuStructs.cs" />
+    <Compile Include="../Gpui.Renderer.Vulkan/PathBinning.cs" Link="Shared/PathBinning.cs" />
+    <Compile Include="../Gpui.Renderer.Vulkan/ShelfPacker.cs" Link="Shared/ShelfPacker.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Compiled at run time with newLibraryWithSource:options:error: (see MetalLibrary.cs). -->
+    <EmbeddedResource Include="Shaders/shaders.metal" LogicalName="Gpui.Renderer.Metal.shaders.metal" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Renderer.Metal.Tests" />
+  </ItemGroup>
+</Project>

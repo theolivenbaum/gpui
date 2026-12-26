@@ -1,0 +1,169 @@
+name: dotnet
+
+# Build and test the C# port on Linux, Windows and macOS. (The Rust workflows from the original
+# repository are kept as *.yml.disabled for reference.)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+  # Visual regression failures write <stem>.actual.png / <stem>.diff.png here.
+  GPUI_VISUAL_OUTPUT: ${{ github.workspace }}/artifacts/visual-failures
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install .NET (version from global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Install Linux test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # Xvfb + X11 libraries and tools for the X11 end-to-end tests, Weston, sway, wtype and
+          # wl-clipboard for the Wayland tests (without sway those skip), lavapipe for the Vulkan renderer
+          # tests, Noto fonts for the bidi and color-emoji text tests, openbox and dbus for the X11
+          # window-manager and portal tests, ImageMagick and setxkbmap for screenshot and keymap checks, at-spi2-core
+          # (bus launcher + registry) and python3-pyatspi for the AT-SPI accessibility tests.
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth x11-xserver-utils xdotool xclip \
+            libx11-6 libxext6 libxi6 libxcursor1 libxrandr2 libxkbcommon0 \
+            weston sway wtype wl-clipboard libwayland-client0 libwayland-cursor0 \
+            libvulkan1 mesa-vulkan-drivers \
+            fonts-noto-core fonts-noto-color-emoji \
+            openbox dbus imagemagick x11-xkb-utils \
+            at-spi2-core python3-pyatspi
+
+      - name: Fetch the CJK font of the visual test scenes (gitignored, 16 MB)
+        shell: bash
+        run: bash .references/gpui/crates/gpui_visual_tests/fonts/fetch-cjk-font.sh
+
+      - name: Restore
+        run: dotnet restore Gpui.slnx
+
+      - name: Build
+        run: dotnet build Gpui.slnx --no-restore
+
+      - name: Test (Linux, under Xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" dotnet test --solution Gpui.slnx --no-build
+
+      - name: Test
+        if: runner.os != 'Linux'
+        run: dotnet test --solution Gpui.slnx --no-build
+
+      - name: Headless screenshots of the examples
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p artifacts/screenshots
+          # macOS runners have no `timeout`.
+          limit() { if command -v timeout >/dev/null; then timeout 120 "$@"; else "$@"; fi; }
+          status=0
+          for project in examples/*/*.csproj; do
+            name=$(basename "$(dirname "$project")")
+            if ! limit dotnet run --project "$project" --no-build -- --screenshot "artifacts/screenshots/$name.png"; then
+              echo "::warning::$name did not produce a screenshot"
+              status=1
+            fi
+          done
+          exit $status
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: artifacts/screenshots
+          if-no-files-found: warn
+
+      - name: Pack NuGet packages
+        if: runner.os == 'Linux'
+        run: scripts/pack.sh
+
+      - name: Upload NuGet packages
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuget-packages
+          path: artifacts/packages
+          if-no-files-found: error
+
+      - name: Upload visual test failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-failures-${{ matrix.os }}
+          path: artifacts/visual-failures
+          if-no-files-found: ignore
+
+  # The port's side of benchmarks/ (README there): three runs, median of medians, as a job summary and an
+  # artifact to compare across commits. Shared runners are noisy, so this tracks trends rather than gating.
+  # The Rust side (benchmarks/rust, which builds the original GPUI) is left to local runs of run.sh.
+  benchmarks:
+    name: benchmarks (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install .NET (version from global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Install lavapipe for the Vulkan rows
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+
+      - name: Run the C# benchmarks
+        env:
+          RUNS: '3'
+          SKIP_RUST: '1'
+          OUT: ${{ github.workspace }}/artifacts/benchmarks
+          RESULTS: ${{ github.workspace }}/artifacts/benchmarks/RESULTS.md
+        run: benchmarks/run.sh
+
+      - name: Summary
+        run: |
+          {
+            echo "## C# benchmarks (${{ github.sha }})"
+            echo
+            cat artifacts/benchmarks/RESULTS.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks
+          path: artifacts/benchmarks
+          if-no-files-found: error

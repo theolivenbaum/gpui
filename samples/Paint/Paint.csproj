@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Gpui.Samples.Paint</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Gpui.Samples.Ui" />
+    <InternalsVisibleTo Include="Gpui.Samples.Paint.Tests" />
+  </ItemGroup>
+</Project>

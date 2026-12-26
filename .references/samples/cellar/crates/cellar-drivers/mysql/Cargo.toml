@@ -1,0 +1,46 @@
+[package]
+name = "cellar-driver-mysql"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cellar — MySQL driver built on sqlx"
+publish = false
+
+[dependencies]
+cellar-core = { path = "../../cellar-core" }
+cellar-ssh = { path = "../../cellar-ssh" }
+native-tls = "0.2"
+tokio-native-tls = "0.3"
+rcgen = "0.13"
+rsa = "0.9"
+rand = "0.8"
+sha1 = { version = "0.10", features = ["oid"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+cellar-sql = { path = "../../cellar-sql" }
+async-trait = "0.1"
+futures = "0.3"
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+chrono = { version = "0.4", features = ["serde"], default-features = false }
+uuid = { version = "1", features = ["serde"] }
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "tls-rustls",
+    "mysql",
+    "chrono",
+    "uuid",
+    "json",
+] }
+
+[features]
+default = []
+# Enable MySQL-backed integration tests with `cargo test --features integration-tests`.
+# These spin up a MySQL container via testcontainers and require Docker.
+integration-tests = []
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+testcontainers = "0.23"
+testcontainers-modules = { version = "0.11", features = ["mysql"] }

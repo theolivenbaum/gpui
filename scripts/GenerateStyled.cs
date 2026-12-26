@@ -1,0 +1,159 @@
+// Generates src/Gpui/Styling/Styled.Generated.cs: the Tailwind-style method matrix
+// (prefix × suffix) that the Rust crate gpui_macros produces with a proc macro.
+// Run: dotnet run scripts/GenerateStyled.cs
+using System.Text;
+
+var box = new (string Suffix, string Value)[]
+{
+    ("0", "Units.Px(0f)"), ("0p5", "new Rems(0.125f)"), ("1", "new Rems(0.25f)"), ("1p5", "new Rems(0.375f)"),
+    ("2", "new Rems(0.5f)"), ("2p5", "new Rems(0.625f)"), ("3", "new Rems(0.75f)"), ("3p5", "new Rems(0.875f)"),
+    ("4", "new Rems(1f)"), ("5", "new Rems(1.25f)"), ("6", "new Rems(1.5f)"), ("7", "new Rems(1.75f)"),
+    ("8", "new Rems(2f)"), ("9", "new Rems(2.25f)"), ("10", "new Rems(2.5f)"), ("11", "new Rems(2.75f)"),
+    ("12", "new Rems(3f)"), ("16", "new Rems(4f)"), ("20", "new Rems(5f)"), ("24", "new Rems(6f)"),
+    ("32", "new Rems(8f)"), ("40", "new Rems(10f)"), ("48", "new Rems(12f)"), ("56", "new Rems(14f)"),
+    ("64", "new Rems(16f)"), ("72", "new Rems(18f)"), ("80", "new Rems(20f)"), ("96", "new Rems(24f)"),
+    ("112", "new Rems(28f)"), ("128", "new Rems(32f)"),
+    ("Auto", "Length.Auto"), ("Px", "Units.Px(1f)"), ("Full", "DefiniteLength.Fraction(1f)"),
+    ("1_2", "DefiniteLength.Fraction(0.5f)"), ("1_3", "DefiniteLength.Fraction(1f / 3f)"), ("2_3", "DefiniteLength.Fraction(2f / 3f)"),
+    ("1_4", "DefiniteLength.Fraction(0.25f)"), ("2_4", "DefiniteLength.Fraction(0.5f)"), ("3_4", "DefiniteLength.Fraction(0.75f)"),
+    ("1_5", "DefiniteLength.Fraction(0.2f)"), ("2_5", "DefiniteLength.Fraction(0.4f)"), ("3_5", "DefiniteLength.Fraction(0.6f)"),
+    ("4_5", "DefiniteLength.Fraction(0.8f)"), ("1_6", "DefiniteLength.Fraction(1f / 6f)"), ("5_6", "DefiniteLength.Fraction(5f / 6f)"),
+    ("1_12", "DefiniteLength.Fraction(1f / 12f)"),
+};
+
+// (method prefix, value type, auto allowed, fields)
+var boxPrefixes = new (string Prefix, string Type, bool Auto, string[] Fields)[]
+{
+    ("W", "Length", true, ["Width"]),
+    ("H", "Length", true, ["Height"]),
+    ("Size", "Length", true, ["Width", "Height"]),
+    ("MinSize", "Length", true, ["MinWidth", "MinHeight"]),
+    ("MinW", "Length", true, ["MinWidth"]),
+    ("MinH", "Length", true, ["MinHeight"]),
+    ("MaxSize", "Length", true, ["MaxWidth", "MaxHeight"]),
+    ("MaxW", "Length", true, ["MaxWidth"]),
+    ("MaxH", "Length", true, ["MaxHeight"]),
+    ("Gap", "DefiniteLength", false, ["ColumnGap", "RowGap"]),
+    ("GapX", "DefiniteLength", false, ["ColumnGap"]),
+    ("GapY", "DefiniteLength", false, ["RowGap"]),
+    ("M", "Length", true, ["MarginTop", "MarginRight", "MarginBottom", "MarginLeft"]),
+    ("Mt", "Length", true, ["MarginTop"]),
+    ("Mb", "Length", true, ["MarginBottom"]),
+    ("My", "Length", true, ["MarginTop", "MarginBottom"]),
+    ("Mx", "Length", true, ["MarginLeft", "MarginRight"]),
+    ("Ml", "Length", true, ["MarginLeft"]),
+    ("Mr", "Length", true, ["MarginRight"]),
+    ("P", "DefiniteLength", false, ["PaddingTop", "PaddingRight", "PaddingBottom", "PaddingLeft"]),
+    ("Pt", "DefiniteLength", false, ["PaddingTop"]),
+    ("Pb", "DefiniteLength", false, ["PaddingBottom"]),
+    ("Px", "DefiniteLength", false, ["PaddingLeft", "PaddingRight"]),
+    ("Py", "DefiniteLength", false, ["PaddingTop", "PaddingBottom"]),
+    ("Pl", "DefiniteLength", false, ["PaddingLeft"]),
+    ("Pr", "DefiniteLength", false, ["PaddingRight"]),
+    ("Inset", "Length", true, ["InsetTop", "InsetRight", "InsetBottom", "InsetLeft"]),
+    ("Top", "Length", true, ["InsetTop"]),
+    ("Bottom", "Length", true, ["InsetBottom"]),
+    ("Left", "Length", true, ["InsetLeft"]),
+    ("Right", "Length", true, ["InsetRight"]),
+};
+
+var corners = new (string Suffix, string Value)[]
+{
+    ("None", "Units.Px(0f)"), ("Xs", "new Rems(0.125f)"), ("Sm", "new Rems(0.25f)"), ("Md", "new Rems(0.375f)"),
+    ("Lg", "new Rems(0.5f)"), ("Xl", "new Rems(0.75f)"), ("2xl", "new Rems(1f)"), ("3xl", "new Rems(1.5f)"), ("Full", "Units.Px(9999f)"),
+};
+var cornerPrefixes = new (string Prefix, string[] Fields)[]
+{
+    ("Rounded", ["RadiusTopLeft", "RadiusTopRight", "RadiusBottomRight", "RadiusBottomLeft"]),
+    ("RoundedT", ["RadiusTopLeft", "RadiusTopRight"]),
+    ("RoundedB", ["RadiusBottomLeft", "RadiusBottomRight"]),
+    ("RoundedR", ["RadiusTopRight", "RadiusBottomRight"]),
+    ("RoundedL", ["RadiusTopLeft", "RadiusBottomLeft"]),
+    ("RoundedTl", ["RadiusTopLeft"]),
+    ("RoundedTr", ["RadiusTopRight"]),
+    ("RoundedBl", ["RadiusBottomLeft"]),
+    ("RoundedBr", ["RadiusBottomRight"]),
+};
+
+int[] borderWidths = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 20, 24, 32];
+var borderPrefixes = new (string Prefix, string[] Fields)[]
+{
+    ("Border", ["BorderTop", "BorderRight", "BorderBottom", "BorderLeft"]),
+    ("BorderT", ["BorderTop"]),
+    ("BorderR", ["BorderRight"]),
+    ("BorderB", ["BorderBottom"]),
+    ("BorderL", ["BorderLeft"]),
+    ("BorderX", ["BorderLeft", "BorderRight"]),
+    ("BorderY", ["BorderTop", "BorderBottom"]),
+};
+
+var sb = new StringBuilder();
+sb.AppendLine("// <auto-generated> by scripts/GenerateStyled.cs. Do not edit. </auto-generated>");
+sb.AppendLine("#nullable enable");
+sb.AppendLine("namespace Gpui;");
+sb.AppendLine();
+sb.AppendLine("public static partial class StyledExtensions");
+sb.AppendLine("{");
+
+void Setter(string name, string type, string[] fields, string? value)
+{
+    if (value is null)
+    {
+        sb.AppendLine($"    public static T {name}<T>(this T self, {type} value) where T : IStyled");
+    }
+    else
+    {
+        sb.AppendLine($"    public static T {name}<T>(this T self) where T : IStyled");
+    }
+    sb.AppendLine("    {");
+    sb.AppendLine("        StyleRefinement style = self.Style;");
+    string v = value ?? "value";
+    if (value is not null)
+    {
+        sb.AppendLine($"        {type} v = {value};");
+        v = "v";
+    }
+    foreach (string field in fields)
+    {
+        sb.AppendLine($"        style.{field} = {v};");
+    }
+    sb.AppendLine("        return self;");
+    sb.AppendLine("    }");
+    sb.AppendLine();
+}
+
+foreach (var (prefix, type, auto, fields) in boxPrefixes)
+{
+    Setter(prefix, type, fields, null);
+    foreach (var (suffix, value) in box)
+    {
+        if (!auto && suffix == "Auto")
+        {
+            continue;
+        }
+        Setter(prefix + suffix, type, fields, value);
+    }
+}
+
+foreach (var (prefix, fields) in cornerPrefixes)
+{
+    Setter(prefix, "AbsoluteLength", fields, null);
+    foreach (var (suffix, value) in corners)
+    {
+        Setter(prefix + suffix, "AbsoluteLength", fields, value);
+    }
+}
+
+foreach (var (prefix, fields) in borderPrefixes)
+{
+    Setter(prefix + "W", "AbsoluteLength", fields, null);
+    foreach (int width in borderWidths)
+    {
+        Setter(prefix + width, "AbsoluteLength", fields, $"Units.Px({width}f)");
+    }
+}
+
+sb.AppendLine("}");
+string output = Path.Combine(AppContext.GetData("EntryPointFileDirectoryPath") as string ?? "scripts", "..", "src", "Gpui", "Styling", "Styled.Generated.cs");
+File.WriteAllText(output, sb.ToString().Replace("\r\n", "\n"));
+Console.WriteLine($"Wrote {Path.GetFullPath(output)}");
