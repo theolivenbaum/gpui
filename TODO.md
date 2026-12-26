@@ -2,7 +2,7 @@
 
 Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but untested (needs the target OS)
 
-Last updated: 2026-12-25 (Linux container session).
+Last updated: 2026-12-26 (Linux container session).
 
 
 **Reference revision:** `.references/gpui` is zed-industries/gpui `9b5c8f9` (2026-12-25). It was `edf25d5` before; the
@@ -23,8 +23,7 @@ Last updated: 2026-12-25 (Linux container session).
    renders with references made on Linux x64, so a mismatch there is either a determinism bug or a real difference).
 2. `dotnet run --project examples/HelloWorld`: check window opens, DPI scaling, resize redraw, close quits.
 3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes.
-4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs; no UI Automation provider (accessibility
-   seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
+4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs.
 5. App/window APIs that are default no-ops on Windows (Rust implements them): credentials (Credential Manager),
    `Restart`, `SetWindowAppearance` (dark title bars), `RegisterUrlScheme`, `HideCursorUntilMouseMoves`, `WindowStack`;
    window `Visibility` (+ change callback), `SetBackgroundAppearance` (Mica/acrylic), `RenderToImage`.
@@ -43,14 +42,35 @@ Last updated: 2026-12-25 (Linux container session).
    34e7c1c: read `GetWindowPlacement` on demand), the jump list (9294268, use `Win32CommandLine.EncodeArguments`),
    `SPI_GETWHEELSCROLLLINES` with `WHEEL_PAGESCROLL` as a page scroll (520ce4d, needs `ScrollDelta.Pages` in core),
    and IME (7e1c85d: negative `ImmGetCompositionStringW` results are errors, not sizes).
+8. UI Automation provider (`src/Gpui.Platform.Windows/Accessibility`, written blind; its pure mapping is tested on Linux):
+   1. `dotnet run --project examples/Accessibility`. With nothing reading the tree, check no tree is built
+      (`Window.IsA11yActive` stays false: nothing sends `WM_GETOBJECT` for `UiaRootObjectId` until a client asks).
+   2. Open Accessibility Insights for Windows (or `inspect.exe` from the Windows SDK, `UI Automation` mode, *Raw View*).
+      Hover the window: the root should appear under the HWND as a `Window` with the window title, and the next frame's
+      full tree under it. For each control check the control type, `Name`, `AutomationId` (from `AriaId`), `IsEnabled`,
+      `IsKeyboardFocusable`, `HasKeyboardFocus`, `BoundingRectangle` (highlight rectangles must sit on the controls,
+      also at 150 % scaling and on a second monitor with another DPI), and `PositionInSet`/`SizeOfSet`/`HeadingLevel`.
+   3. Patterns, from Accessibility Insights' pattern actions or inspect's *Action* menu: `Invoke` on a button runs its
+      click; `Toggle` on a check box/switch flips it and `ToggleState` follows; `ExpandCollapse` on a disclosure;
+      `SelectionItem.Select` on a tab or list option; `Value.SetValue` on a text field (only when the element offers
+      `SetValue`); `RangeValue` on a slider. Each must run on the UI thread (no cross-thread exceptions, no hangs).
+   4. Events: in Accessibility Insights' *Events* mode record focus, property and structure changes while tabbing,
+      toggling and adding/removing items: `AutomationFocusChanged` on the newly focused node, `ToggleState`/`Name`/
+      `Value`/`IsSelected` property changes, `StructureChanged` (`ChildAdded`/`ChildRemoved`/`ChildrenInvalidated`).
+   5. Narrator (Ctrl+Win+Enter): Tab through the example; Narrator should read each control's name, type and state,
+      Caps+Space should activate buttons and check boxes, and scan mode (Caps+Space toggles it) should walk the tree.
+   6. Things that were guesses: whether providers without `ProviderOptions_UseComThreading` are called correctly from
+      UIA's threads (if calls hang or fail with `RPC_E_WRONG_THREAD`, try adding the flag); whether the root should
+      return `null` from `GetRuntimeId` (it does; the host supplies one); `UiaDisconnectProvider` + `UiaReturnRawElementProvider(hwnd, 0, 0, null)`
+      on close (close a window while inspect is attached: no crash, no leaked providers); a client-decorated window
+      (`samples/Controls --style windows`) shows no native Minimize/Maximize/Close in the tree (`OBJID_TITLEBAR` → `E_NOINTERFACE`).
 
 ### Next session on macOS
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
 3. Verify `objc_msgSend` signatures (NSRect returns use `_stret` on x86-64 only), `isFlipped` coordinates,
    `postEvent:atStart:` wake from background threads, `windowShouldClose:` close flow.
-4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal, no NSAccessibility
-   (accessibility seam `IPlatformWindow.A11yInit/A11yTreeUpdate` is unimplemented).
+4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal.
 5. App/window APIs that are default no-ops on macOS (Rust implements them): `Hide/HideOtherApps/UnhideOtherApps`,
    credentials (Keychain, incl. `WriteCredentialsIfNotExists`), `Restart`, `RegisterUrlScheme`, `OnOpenUrls`,
    `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`, `SetEdited`,
@@ -64,6 +84,28 @@ Last updated: 2026-12-25 (Linux container session).
 7. Test pasteboards (upstream 9c2b72f, written blind): `MacPlatform.TestPasteboardName` swaps the general pasteboard
    for a named one, `UniqueTestPasteboardName()` makes UUID names; check `pasteboardWithName:` with such a name round-trips
    text, and that no test uses `pasteboardWithUniqueName` (its names collide across processes).
+8. NSAccessibility (`src/Gpui.Platform.MacOS/Accessibility`, written blind; its pure mapping is tested on Linux):
+   1. `dotnet run --project examples/Accessibility`. Until something queries it, no tree is built (`Window.IsA11yActive`
+      false); the first `accessibilityChildren`/`accessibilityFocusedUIElement`/`accessibilityHitTest:` on the content
+      view activates it.
+   2. Accessibility Inspector (Xcode → Open Developer Tool): point at the window. The content view's children should be
+      the root's children as `GpuiAccessibilityElement`s; check `AXRole`/`AXSubrole` (switch → `AXCheckBox`/`AXSwitch`,
+      tab → `AXRadioButton`/`AXTabButton`, password → `AXSecureTextField`), `AXDescription` (label), `AXValue`
+      (check state 0/1/2, slider numbers, text), `AXHelp`, `AXIdentifier`, `AXEnabled`, `AXFocused`, `AXParent`,
+      `AXChildren`, `AXWindow`, and that `AXFrame` highlights sit on the controls (Retina and non-Retina displays, a
+      window on a secondary display, a full-size-content window with a transparent titlebar).
+   3. Actions from the Inspector's *Actions* section: `AXPress` on buttons/check boxes, `AXIncrement`/`AXDecrement` on
+      a stepper/slider, `AXShowMenu`; only the node's supported actions should be listed (`isAccessibilitySelectorAllowed:`).
+      Setting `AXFocused`, `AXValue` (text field with `SetValue`) and `AXExpanded` (disclosure) from the Inspector.
+   4. Notifications: in the Inspector's notification view (or `accessibility-inspector` audit), toggling, typing,
+      tabbing and adding/removing items should post `AXValueChanged`, `AXTitleChanged`, `AXFocusedUIElementChanged`,
+      `AXSelectedChildrenChanged`, `AXRowExpanded`/`AXRowCollapsed`, `AXLayoutChanged` and `AXUIElementDestroyed`.
+   5. VoiceOver (Cmd+F5): VO+arrows walk the controls in order with names, roles and states; VO+Space presses; Tab moves
+      focus and VoiceOver follows; the VO rotor lists the headings.
+   6. Things that were guesses: the method type encodings (`c@:` for BOOL getters on arm64, where BOOL is `B`; the
+      runtime only uses them for forwarding), the `accessibilityFrame` struct return through `[UnmanagedCallersOnly]`
+      (x86-64 stret and arm64 HFA), returning autoreleased `NSString`/`NSNumber`/`NSArray` from the callbacks, and
+      releasing elements when nodes go (open the example, toggle items while VoiceOver is on, close the window: no crash).
 
 ## Rust crate → C# project map
 
@@ -651,7 +693,12 @@ default output stays Rust GPUI's.
   on every node (Rust: debug builds only; here three references per node), copied through cached-view reuse
   (`TheDebugJsonDumpNamesNodesShortlyAndRecordsWhereEachCameFrom`, mutation-checked). `DebugA11yTree` stays as a
   text dump. Differences: AccessKit's `access_key`/`tooltip`/`role_description` don't exist in the port's node.
-  Platforms: ✅ Linux AT-SPI2 (below); ⬜ Windows UI Automation and ⬜ macOS NSAccessibility (seam only, see Platforms).
+  Platforms: ✅ Linux AT-SPI2 (below); 🧪 Windows UI Automation and 🧪 macOS NSAccessibility (written blind, see
+  Platforms and the "Next session" checklists). Both serve from ✅ `A11yMirror` (`src/Gpui/Accessibility/A11yMirror.cs`),
+  a platform-neutral copy of the tree that reports each update's changes (properties, children added/removed/reordered,
+  removed nodes, selection per container, focus last; no allocations once warm). Tests: `A11yMirrorTests` (12, incl. a
+  real window's updates becoming changes; mutation-checked), `UiaMappingTests` (12) and `MacA11yMappingTests` (8),
+  which test the platform mappings and how changes become UIA events and NSAccessibility notifications (mutation-checked).
 - ✅ Prompts: `Window.Prompt` (native via `IPlatformWindow.Prompt`, default null), in-window `FallbackPromptRenderer`, `SetPromptBuilder`.
   🟡 Native prompt dialogs: ⬜ NSAlert (macOS), TaskDialog (Windows). Linux: n/a — Rust's X11 and Wayland windows
   return no native prompt (GPUI draws its fallback prompt), and no XDG portal shows message dialogs; the port's X11
@@ -1375,8 +1422,22 @@ default output stays Rust GPUI's.
   against the process's session).
   🧪 `StartWindowMove` (caption drag via `WM_NCLBUTTONDOWN`/`HTCAPTION`) skipped when `IsMovable` is false. ⬜ the rest of
   Rust's `is_movable` handling needs the custom-titlebar hit test (`WM_NCHITTEST`) and the system menu's `SC_MOVE`.
-  ⬜ Accessibility: a UI Automation provider (`WM_GETOBJECT` → `UiaReturnRawElementProvider`, fragment roots per window)
-  implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops today, so Windows windows never build a tree).
+  🧪 Accessibility (`src/Gpui.Platform.Windows/Accessibility`, compiled, not run; checklist item 8): `UiaAdapter` answers
+  `WM_GETOBJECT` for `UiaRootObjectId` with the window's fragment root (`UiaReturnRawElementProvider`), activating the tree
+  on that first request as AccessKit does; `OBJID_TITLEBAR` of client-decorated windows gets `E_NOINTERFACE` (Rust's
+  `hidden_titlebar_getobject_result`). `UiaNode`, one provider per node, implements `IRawElementProviderSimple`/
+  `Fragment`/`FragmentRoot` and the Invoke, Toggle, Value, RangeValue, ExpandCollapse, SelectionItem and Selection
+  patterns, declared with `[GeneratedComInterface]`/`[GeneratedComClass]` (StrategyBasedComWrappers, AOT safe; a
+  blittable `Variant` instead of `ComVariant`, which would need runtime marshalling disabled assembly-wide). Providers
+  read the `A11yMirror` under a lock from UIA's threads; actions go through `A11yCallbacks.Action` to the foreground
+  executor. Properties: control type, localized type (switch, heading, dialog), name, accelerator key, automation id
+  (`AriaId`), help text (description, else placeholder), enabled, focusable, keyboard focus, offscreen, orientation,
+  position/size of set, level, heading level, password, dialog, framework id `GPUI`. Updates raise property changes,
+  structure changes (`ChildAdded`/`ChildRemoved` for one child, else `ChildrenInvalidated`; `ChildrenReordered`),
+  `ElementSelected` and focus (only while the window has focus, and again on `WM_SETFOCUS`) after the lock is released;
+  closing disconnects every provider and calls `UiaReturnRawElementProvider(hwnd, 0, 0, null)`. Not done: the Scroll
+  pattern (GPUI's nodes carry no scroll offsets or ranges) and the Text pattern (GPUI builds no text runs; Value covers
+  text fields), multi-select `Selection` (`CanSelectMultiple` is false), `LabeledBy`/`ControlledBy` (GPUI sets no relations).
 - macOS: 🧪 see checklist above. 🧪 `TitlebarOptions.AppearsTransparent` (or no titlebar) → full-size content view, transparent titlebar, hidden title (Rust's window creation); `Window.SetNativeTitlebarVisibility(false)` hides the titlebar container, traffic lights included (Rust's `set_native_titlebar_visibility`, re-applied on resize). Compiled, not run here. Rust's macOS backend ignores `WindowDecorations.Client`, so the port does too. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
   `MousePressureEvent`). ⬜ `AppOwnsTitlebarDrag` (Rust marks the content view as app-owned titlebar content).
@@ -1387,8 +1448,19 @@ default output stays Rust GPUI's.
   ⬜ System notifications (Rust: `UNUserNotificationCenter`, delivered only from an app bundle; the C# backend uses
   the `IPlatform` defaults). ⬜ `RequestWindowing`/`WithWindowing` (Rust: headless = `Accessory` activation policy, no Dock
   icon or menu bar; windowed = `Regular`).
-  ⬜ Accessibility: NSAccessibility elements (an `NSAccessibilityElement` subclass per node under the content view,
-  `NSAccessibilityPostNotification` for changes) implementing `IPlatformWindow.A11yInit/A11yTreeUpdate` (default no-ops).
+  🧪 Accessibility (`src/Gpui.Platform.MacOS/Accessibility`, compiled, not run; checklist item 8): `MacA11yAdapter`, after
+  AccessKit's `SubclassingAdapter`: the GPUI content view answers `accessibilityChildren`/`accessibilityFocusedUIElement`/
+  `accessibilityHitTest:` for the root node (the first of them activates the tree), and every other node is a
+  `GpuiAccessibilityElement` (an `NSAccessibilityElement` subclass registered with `objc_allocateClassPair`/
+  `class_addMethod` and `[UnmanagedCallersOnly]` methods), made on first use and released when its node goes or the
+  window closes. Role/subrole, label (none for text roles, whose text is their value), value (check state 0/1/2,
+  selected tab/radio 1/0, numbers, text), help, placeholder, identifier, min/max, orientation, frame (device pixels →
+  screen points, flipped), parent (nearest exposed ancestor or the view; generic containers are lifted out), children,
+  window, enabled/focused/selected/expanded; press, increment, decrement, show menu, set focused/value/expanded, with
+  `isAccessibilitySelectorAllowed:` offering only supported actions. Updates post `AXValueChanged`, `AXTitleChanged`,
+  `AXSelectedChildrenChanged`, `AXRowExpanded`/`AXRowCollapsed`, one `AXLayoutChanged`, `AXUIElementDestroyed` and
+  `AXFocusedUIElementChanged` (key window only, and again on `windowDidBecomeKey:`). Not done: text ranges
+  (`accessibilityVisibleCharacterRange` etc.; GPUI builds no text runs), tables' row/column attributes, `AXLinkedUIElements`.
 
 ## Samples (`samples/`)
 - ✅ Five apps in a shared macOS-like style (`samples/Shared`: theme tokens, window chrome, launcher, Inter), each
