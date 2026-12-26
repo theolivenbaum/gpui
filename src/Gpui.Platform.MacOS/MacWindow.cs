@@ -5,9 +5,8 @@ using Gpui.Renderer.Software;
 namespace Gpui.Platform.MacOS;
 
 /// <summary>An NSWindow with a layer-backed GPUI view presenting software-rendered CGImages.</summary>
-/// <remarks>UNTESTED. TODO(port): CAMetalLayer renderer, NSTextInputClient, cursor rects, NSAccessibility (an
-/// <c>NSAccessibilityElement</c> per node under the content view) fed by <see cref="IPlatformWindow.A11yInit"/> and
-/// <see cref="IPlatformWindow.A11yTreeUpdate"/> (the defaults do nothing, so no tree is built yet).</remarks>
+/// <remarks>UNTESTED. TODO(port): CAMetalLayer renderer, NSTextInputClient, cursor rects. Accessibility: see
+/// <see cref="Accessibility.MacA11yAdapter"/>.</remarks>
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class MacWindow : IPlatformWindow
 {
@@ -227,6 +226,18 @@ internal sealed unsafe class MacWindow : IPlatformWindow
     {
     }
 
+    private Accessibility.MacA11yAdapter? _a11y;
+
+    /// <summary>Like Rust's: the content view activates the tree when the accessibility API first queries it.</summary>
+    public void A11yInit(A11yCallbacks callbacks) => _a11y = new Accessibility.MacA11yAdapter(_window, _view, callbacks, IsActive);
+
+    public void A11yTreeUpdate(A11yTreeUpdate update) => _a11y?.Update(update);
+
+    /// <summary>Frames are computed on demand from the content view's screen rectangle, as AccessKit's adapter does.</summary>
+    public void A11yUpdateWindowBounds()
+    {
+    }
+
     internal void ApplyPendingEvents()
     {
         while (_pending.TryDequeue(out Action? action))
@@ -255,6 +266,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         {
             ObjC.AddMethod(view, selector, (delegate* unmanaged<nint, nint, nint, void>)&HandleViewEvent, "v@:@");
         }
+        Accessibility.MacA11yAdapter.AddViewMethods(view);
         ObjC.objc_registerClassPair(view);
         s_viewClass = view;
 
@@ -310,6 +322,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         if (s_byHandle.TryGetValue(self, out MacWindow? window))
         {
             window.IsActive = true;
+            window._a11y?.SetWindowFocused(true);
             window.Defer(() => window.Callbacks.ActiveStatusChange?.Invoke(true));
         }
     }
@@ -320,6 +333,7 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         if (s_byHandle.TryGetValue(self, out MacWindow? window))
         {
             window.IsActive = false;
+            window._a11y?.SetWindowFocused(false);
             window.Defer(() => window.Callbacks.ActiveStatusChange?.Invoke(false));
         }
     }
@@ -456,6 +470,8 @@ internal sealed unsafe class MacWindow : IPlatformWindow
         }
         _disposed = true;
         _platform.Forget(this);
+        _a11y?.Dispose();
+        _a11y = null;
         s_byHandle.Remove(_view);
         s_byHandle.Remove(_delegate);
         ObjC.Send(_window, "setDelegate:", 0);
