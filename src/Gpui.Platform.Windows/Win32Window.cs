@@ -4,9 +4,9 @@ using Gpui.Renderer.Software;
 namespace Gpui.Platform.Windows;
 
 /// <summary>A Win32 window that presents software-rendered frames with <c>SetDIBitsToDevice</c>.</summary>
-/// <remarks>UNTESTED. TODO(port): D3D11 renderer (DirectComposition), IME (IMM32/TSF), DirectWrite text, a UI Automation provider
-/// (<c>WM_GETOBJECT</c> → <c>IRawElementProviderSimple</c>/<c>Fragment</c>) fed by <see cref="IPlatformWindow.A11yInit"/> and
-/// <see cref="IPlatformWindow.A11yTreeUpdate"/> (the defaults do nothing, so no tree is built yet).</remarks>
+/// <remarks>UNTESTED. TODO(port): D3D11 renderer (DirectComposition), IME (IMM32/TSF), DirectWrite text. Accessibility:
+/// a UI Automation provider (<see cref="Accessibility.UiaAdapter"/>), created by <see cref="A11yInit"/> and activated by
+/// the first <c>WM_GETOBJECT</c>.</remarks>
 [SupportedOSPlatform("windows")]
 internal sealed unsafe class Win32Window : IPlatformWindow
 {
@@ -314,6 +314,18 @@ internal sealed unsafe class Win32Window : IPlatformWindow
     {
     }
 
+    private Accessibility.UiaAdapter? _a11y;
+
+    /// <summary>Like Rust's: the adapter waits for a UI Automation client's <c>WM_GETOBJECT</c> before asking for a tree.</summary>
+    public void A11yInit(A11yCallbacks callbacks) => _a11y = new Accessibility.UiaAdapter(Hwnd, callbacks, _clientDecorations, IsActive);
+
+    public void A11yTreeUpdate(A11yTreeUpdate update) => _a11y?.Update(update);
+
+    /// <summary>UI Automation reads bounds on demand (from the client area's screen origin), as AccessKit's adapter does.</summary>
+    public void A11yUpdateWindowBounds()
+    {
+    }
+
     internal void ApplyPendingEvents()
     {
         // An earlier event (a click on a close button) can close the window: GPUI has removed it by then, so the
@@ -387,6 +399,7 @@ internal sealed unsafe class Win32Window : IPlatformWindow
             {
                 bool active = msg == User32.WM_SETFOCUS;
                 IsActive = active;
+                _a11y?.SetWindowFocused(active);
                 Defer(() => Callbacks.ActiveStatusChange?.Invoke(active));
                 return true;
             }
@@ -456,6 +469,18 @@ internal sealed unsafe class Win32Window : IPlatformWindow
             case User32.WM_CHAR:
                 // Text arrives with the key event's KeyChar. TODO(port): IME composition.
                 return true;
+            case Accessibility.UiaAdapter.WM_GETOBJECT:
+                // Answered synchronously (it needs an LRESULT); activating the tree only queues work for GPUI.
+                if (_a11y is not null)
+                {
+                    return _a11y.HandleGetObject(wParam, lParam, out result);
+                }
+                if (Accessibility.UiaMapping.ClassifyGetObject(lParam, _clientDecorations) == Accessibility.GetObjectTarget.HiddenTitlebar)
+                {
+                    result = Accessibility.Uia.E_NOINTERFACE;
+                    return true;
+                }
+                return false;
             case User32.WM_CLOSE:
                 Defer(() =>
                 {
@@ -532,6 +557,9 @@ internal sealed unsafe class Win32Window : IPlatformWindow
         }
         _disposed = true;
         _pending.Clear();
+        // UI Automation drops its references to the window's providers before the HWND goes.
+        _a11y?.Dispose();
+        _a11y = null;
         // Unregistered before the HWND goes, so the messages DestroyWindow sends (and hit tests, Rust's b0a2d07) never
         // reach a window GPUI has removed.
         Win32Platform.Unregister(Hwnd);
