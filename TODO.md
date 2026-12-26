@@ -16,7 +16,7 @@ Last updated: 2026-12-26 (Linux container session).
 | Linux (Wayland) | ✅ | ✅ 117 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.Windows.Tests`' pure logic passes on Linux) | 🧪 | Win32 + GDI `SetDIBitsToDevice` |
-| macOS | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.MacOS.Tests`' pure logic passes on Linux) | 🧪 | AppKit via objc_msgSend + CGImage layer contents |
+| macOS | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.MacOS.Tests`' pure logic passes on Linux) | 🧪 | AppKit via objc_msgSend; 🧪 Metal renderer by default (CAMetalLayer), CGImage layer contents with `GPUI_RENDERER=software` or without Metal |
 
 ### Next session on Windows
 1. `dotnet test --solution Gpui.slnx` (all suites should be platform-neutral; `Gpui.VisualTests` compares software
@@ -77,11 +77,11 @@ Last updated: 2026-12-26 (Linux container session).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
 3. Verify `objc_msgSend` signatures (NSRect returns use `_stret` on x86-64 only), `isFlipped` coordinates,
    `postEvent:atStart:` wake from background threads, `windowShouldClose:` close flow.
-4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient), no Metal.
+4. Known gaps: no menu bar / app menu, no CoreText, no IME (NSTextInputClient).
 5. App/window APIs that are default no-ops on macOS (Rust implements them): `Hide/HideOtherApps/UnhideOtherApps`,
    credentials (Keychain, incl. `WriteCredentialsIfNotExists`), `Restart`, `RegisterUrlScheme`, `OnOpenUrls`,
    `HideCursorUntilMouseMoves`, `WindowStack`; window `Visibility` (occlusion), `DisplayChanged`,
-   `ShowCharacterPalette`, `SetBackgroundAppearance` (vibrancy), `RenderToImage`.
+   `ShowCharacterPalette`, `SetBackgroundAppearance` (vibrancy; the Metal layer's `SetTransparent` is there to call).
 
 6. Upstream sync (edf25d5 → 9b5c8f9), written blind: `WindowAppearance` (app and window) now reads
    `effectiveAppearance` (light/dark/vibrant, high-contrast names keep their side, unknown names via
@@ -139,6 +139,36 @@ Last updated: 2026-12-26 (Linux container session).
    follows clicks into the field, page and window. Check the GPUI view is still first responder after window
    activation changes, that the window's content view is the plain NSView (`[[window contentView] subviews]`: containers
    then `GpuiView`), and that `_opaqueRectForWindowMoveWhenInTitlebar`/titlebar changes still work with it.
+12. Metal renderer (`src/Gpui.Renderer.Metal`, written blind; the default renderer of macOS windows):
+   1. `dotnet test --project tests/Gpui.Renderer.Metal.Tests`: the shader library must compile
+      (`newLibraryWithSource`; a failure names the MSL line) and every `PixelParityTests` case (the Vulkan parity
+      scenes, linked unchanged) must pass against the software renderer, ±3 per channel, at most 0.5% of pixels past it
+      (`GPUI_SAVE_RENDERS=1` writes `renders/<case>.software.png` / `.metal.png` next to the test binary). Watch
+      `OpaqueQuadsOccludeOnlyWhatWasPaintedBeforeThem` (opaque pass + depth), `PathsNonZeroAndEvenOdd` (binned edges),
+      `TiledPolychromeSprites`, `FilledMonochromeSprites`, `FilteredEffectLayers`/`MaskedEffectLayers`/`BackdropFilters`
+      (offscreen passes and the blit), `TranslucentClearColor`.
+   2. `dotnet test --project tests/Gpui.VisualTests -- --filter-class Gpui.VisualTests.MetalVisualTests`: all 83 catalog
+      cases against the committed references (failures saved as `*.metal.png`, see the visual tests README). Compare
+      with `VulkanVisualTests` on Linux: the same scenes should pass with the same budgets.
+   3. `dotnet run --project examples/HelloWorld` (and `samples/Controls`): the window must look like
+      `GPUI_RENDERER=software dotnet run --project examples/HelloWorld`. Look for: an upside-down or mirrored image (the
+      view is flipped and the CAMetalLayer is its backing layer via `makeBackingLayer`; if flipped, set the layer's
+      `geometryFlipped` or drop `isFlipped` handling), a blank window (the view didn't take the layer: stderr says so),
+      stretched content during live resize (Rust sets `presentsWithTransaction` while AppKit asks for frames
+      synchronously; the port has no `displayLayer:` path yet), Retina sharpness (`drawableSize` = content size ×
+      `backingScaleFactor`, set before each frame), opaque vs transparent windows (`WindowBackground`), text with an
+      `Image`/`Svg` (atlas uploads), and `Window.GpuSpecs` (device name, "Metal", the macOS version).
+   4. Run once with `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` (Metal API and shader validation) and fix every
+      message; check Instruments' Metal System Trace for frames waiting on `waitUntilCompleted` (more than three frames
+      in flight) and for allocations per frame.
+   5. objc ABI spots to verify: struct arguments by value (`setViewport:` MTLViewport, `setClearColor:`,
+      `replaceRegion:` / `getBytes:` MTLRegion, `copyFromTexture:…` MTLOrigin/MTLSize, `setScissorRect:`) on arm64 and,
+      if possible, an Intel Mac (managed storage: `didModifyRange:`, `synchronizeResource:` before readback; low-power
+      GPU chosen on dual-GPU MacBooks).
+   6. An Intel/AMD Mac or an eGPU: `MetalDeviceSelection` picks the built-in low-power GPU, as Rust.
+   7. Native views under Metal (merged blind with item 11): `examples/NativeView` with the default renderer. The views sit
+      beneath the GPUI view and the layer turns non-opaque while they show, but Rust's hole-punching for native views
+      isn't ported, so GPUI may paint over them. If the page doesn't show through, port Rust's hole-punching.
 
 ## Rust crate → C# project map
 
@@ -151,7 +181,7 @@ Last updated: 2026-12-26 (Linux container session).
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
 | `sum_tree` | — (`ListState` keeps its own item-height prefix structure, `List.cs`) | n/a: GPUI uses it only for `List`'s item summaries |
-| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan` | 🟡 Vulkan ✅ on Linux/X11, D3D11/Metal ⬜ |
+| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan`, `Gpui.Renderer.Metal` | 🟡 Vulkan ✅ on Linux/X11, Metal 🧪 (macOS default, untested), D3D11 ⬜ |
 | `gpui_platform_linux` | `Gpui.Platform.Linux` (X11, Wayland) | 🟡 |
 | `gpui_platform_windows` | `Gpui.Platform.Windows` | 🧪 |
 | `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` | 🧪 |
@@ -1260,7 +1290,55 @@ default output stays Rust GPUI's.
   - ✅ Fixed: untransformed monochrome sprites whose tile size differs from their bounds (2× SVG masks) were drawn
     1:1 instead of scaled (`UntransformedSpritesWithLargerTilesScaleDown`, found by the visual tests).
   - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
-- ⬜ GPU: D3D11 (Windows) via COM, Metal (macOS) via objc; port the HLSL/MSL shaders from `.references`.
+- 🧪 **Metal** (`src/Gpui.Renderer.Metal`, macOS; written in the Linux container, never run): a port of
+  `gpui_renderer_metal` over the objc runtime (`Interop/Objc.cs`: typed `objc_msgSend` function pointers, selectors
+  registered once, autorelease pools around each frame). The default renderer of macOS windows, as in Rust;
+  `GPUI_RENDERER=software` keeps the CPU path, and so does a Mac without a Metal device.
+  - Device selection as Rust's `create_device` (`MetalDeviceSelection`: built-in before removable, then low power;
+    `MTLCreateSystemDefaultDevice` when `MTLCopyAllDevices` is empty); one shared device per process (`MetalDevice.Shared`),
+    so pipelines compile once. `GpuSpecs`: device name, "Metal", the OS version (Rust's `gpu_specs`).
+  - Shaders (`Shaders/shaders.metal`, embedded): Rust's `build.rs` precompiles a metallib with `xcrun metal` (needs
+    Xcode, macOS only) unless the `runtime_shaders` feature is on; the port compiles the MSL source at run time
+    (`newLibraryWithSource:options:error:`, Rust's `runtime_shaders`), with fast math off (`MTLMathModeSafe`, or
+    `fastMathEnabled = NO` before macOS 15) for parity with the software renderer. ⬜ Optionally ship a metallib built
+    on a Mac (`xcrun -sdk macosx metal -c shaders.metal -o shaders.air && xcrun -sdk macosx metallib shaders.air -o
+    shaders.metallib`, loaded with `newLibraryWithData:error:`) to save the compile at startup.
+  - The MSL follows Rust's structure (a vertex/fragment pair per kind, instanced 4-vertex strips indexed by
+    `[[instance_id]]` from the draw's base instance, quads at `quad_depth`, the opaque-quads pass with a Depth32Float
+    buffer cleared to 0 and tested GREATER, memoryless on Apple GPUs) but the per-pixel math of the port's Vulkan
+    GLSL, because the port's scene has more than Rust's (per-side borders, stop tables, rigid transforms, tiling, sprite
+    fills, exact-area paths over binned edges instead of Rust's path tiles). Premultiplied output, ONE /
+    ONE_MINUS_SOURCE_ALPHA (Rust's straight-alpha shaders use SOURCE_ALPHA). Subpixel sprites: dual-source blending,
+    RGB write mask (macOS windows report no subpixel support, as Rust, so only headless rendering uses it).
+  - Renderer-neutral code is shared with the Vulkan renderer by linking its sources (`GpuStructs.cs`,
+    `PathBinning.cs`, `ShelfPacker.cs`), and `SceneInstances` builds a frame's instance arrays and draw list (every
+    scene: root, effect layer contents, masks) without Metal, so it's tested on Linux.
+  - Atlas (`MetalAtlas`): R8 / BGRA8 textures written from the CPU (`replaceRegion:`; shared storage on Apple GPUs,
+    managed elsewhere), as Rust; removed tiles' space waits until every frame begun before the removal has completed
+    (Rust's `pending_deallocations`); `UpdateTile` writes in place; texture ids unique process-wide.
+  - Instance buffers: Rust's `InstanceBufferPool` (2 MiB, doubling up to 256 MiB; shared + write-combined with unified
+    memory, managed + `didModifyRange:` otherwise) and writer (arrays at 256-byte offsets). Deviation: Rust returns a
+    frame's buffer in the command buffer's completion handler; the port polls command buffer status at the next frame
+    (no Objective-C blocks) and waits for the oldest when three frames are in flight (`FramesInFlight`).
+  - Targets: `MetalLayerRenderer` (CAMetalLayer: BGRA8Unorm, opaque unless the window is transparent, three drawables,
+    display sync left on, `presentsWithTransaction` supported, layer opacity off while native views show, cleared to
+    transparent/opaque black as Rust) and `MetalRenderer` (offscreen into a `Framebuffer`, Rust's headless renderer;
+    `RenderToImage` for both, used by `MacWindow.RenderToImage`).
+  - Port-only effects (CSS filter, backdrop-filter, mask-image), as the Vulkan renderer: layers drawn into an offscreen
+    texture, filter passes (MSL ports of `filter_*.frag`) over three scratch textures, results texture composited as
+    image sprites; a backdrop ends the pass and blits from the target (drawables become readable,
+    `framebufferOnly = NO`, from the first frame with a backdrop).
+  - ⬜ Not ported: `Surface` (CVPixelBuffer video; the port's scene has no surfaces), Rust's native-view hole punching
+    (`native_views` pipeline: the port's scene records `NativeViews` but they aren't batches), the drawable acquired ahead
+    on a render thread (`drawable_request.rs`), `displayLayer:`/live-resize `presentsWithTransaction` wiring in
+    `MacWindow`, Display P3 (`use_display_p3`), bench GPU timings.
+  - Tests that run anywhere (`tests/Gpui.Renderer.Metal.Tests`): MSL layouts written out by hand (`MetalLayoutTests`:
+    `Globals`/`FilterPush` with float2/int2 aligned to 8, packed_float2 to 4; every instance struct whole float4s);
+    `MslSyntaxTests` compiles the MSL with clang as C++17 against a stand-in `<metal_stdlib>` (MslShim/metal_stdlib:
+    syntax, names, vector widths; not Metal's address-space rules) and checks clang's struct offsets against C#, slot
+    defines and entry points (mutation-checked); `SceneInstancesTests`, instance buffer, frames-in-flight, atlas and
+    device selection tests. On macOS the Vulkan parity scenes and `MetalVisualTests` render with Metal.
+- ⬜ GPU: D3D11 (Windows) via COM; port the HLSL shaders from `.references`.
 
 ## Platforms
 - Linux X11 (`src/Gpui.Platform.Linux/X11`, E2E suite `tests/Gpui.Platform.Linux.Tests` runs its own Xvfb per class, injects
@@ -1484,7 +1562,11 @@ default output stays Rust GPUI's.
   closing disconnects every provider and calls `UiaReturnRawElementProvider(hwnd, 0, 0, null)`. Not done: the Scroll
   pattern (GPUI's nodes carry no scroll offsets or ranges) and the Text pattern (GPUI builds no text runs; Value covers
   text fields), multi-select `Selection` (`CanSelectMultiple` is false), `LabeledBy`/`ControlledBy` (GPUI sets no relations).
-- macOS: 🧪 see checklist above. 🧪 `TitlebarOptions.AppearsTransparent` (or no titlebar) → full-size content view, transparent titlebar, hidden title (Rust's window creation); `Window.SetNativeTitlebarVisibility(false)` hides the titlebar container, traffic lights included (Rust's `set_native_titlebar_visibility`, re-applied on resize). Compiled, not run here. Rust's macOS backend ignores `WindowDecorations.Client`, so the port does too. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
+- macOS: 🧪 see checklist above. 🧪 Metal by default (`MacWindow.Metal.cs`): the view's backing layer is the renderer's
+  CAMetalLayer (`makeBackingLayer`, as Rust; NSView's own otherwise), with Rust's top-left contents placement and
+  redraw-during-resize policy; `GPUI_RENDERER=software`, no Metal device, or a view that doesn't take the layer keep the
+  software path; a Metal failure later switches the window to software and forces a full re-render (`ForceRender`).
+  `GpuSpecs`, `RenderToImage` implemented. 🧪 `TitlebarOptions.AppearsTransparent` (or no titlebar) → full-size content view, transparent titlebar, hidden title (Rust's window creation); `Window.SetNativeTitlebarVisibility(false)` hides the titlebar container, traffic lights included (Rust's `set_native_titlebar_visibility`, re-applied on resize). Compiled, not run here. Rust's macOS backend ignores `WindowDecorations.Client`, so the port does too. 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). ⬜ menus, CVDisplayLink pacing, NSTextInputClient, open/save panels.
   🧪 `IsMovable=false` → `setMovable:NO`; pressure events (`pressureChangeWithEvent:`, NSEventTypePressure →
   `MousePressureEvent`). 🧪 Titlebar (`MacWindow.Titlebar.cs`, Rust's `move_traffic_light` and friends): the style mask
   follows `Titlebar`/`IsResizable`/`IsMinimizable` (no titlebar = titled + full-size content only); the traffic lights

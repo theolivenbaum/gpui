@@ -24,6 +24,7 @@ src/Gpui.Text                   IPlatformTextSystem over HarfBuzz.Net (font matc
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
 src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
+src/Gpui.Renderer.Metal         Metal renderer for macOS (objc_msgSend; MSL compiled at runtime from Shaders/shaders.metal)
 src/Gpui.Platform.Linux         X11 and Wayland backends (Application picks Wayland when WAYLAND_DISPLAY is set)
 src/Gpui.Platform.Windows       Win32 backend
 src/Gpui.Platform.MacOS         AppKit backend

@@ -8,6 +8,7 @@
     <ProjectReference Include="../../src/Gpui.Imaging/Gpui.Imaging.csproj" />
     <ProjectReference Include="../../src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
     <ProjectReference Include="../../src/Gpui.Renderer.Vulkan/Gpui.Renderer.Vulkan.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Metal/Gpui.Renderer.Metal.csproj" />
     <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
   </ItemGroup>
   <ItemGroup>
