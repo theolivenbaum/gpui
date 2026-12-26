@@ -66,6 +66,8 @@ public sealed partial class MslSyntaxTests(ITestOutputHelper output)
             ("transform", "Transform"), ("tiling", "Tiling"), ("tiling_step", "TilingStep"));
         Struct<GpuPath>("Path", ("bounds", "Bounds"), ("clip", "Clip"), ("color0", "Color0"), ("color1", "Color1"), ("bg_params", "BackgroundParams"),
             ("flags", "Flags"), ("bands", "Bands"), ("extra", "Extra"));
+        Struct<MetalFilterPush>("FilterPush", ("dst_rect", "DstRect"), ("dst_size", "DstSize"), ("src_delta", "SrcDeltaX"),
+            ("src_bounds", "SrcX0"), ("params", "Param0"), ("color", "Color"));
         // MSL's vector rules, as clang applies them (so the asserts above test MSL's layout, not just C++'s).
         checks.AppendLine("static_assert(sizeof(float2) == 8 && alignof(float2) == 8, \"float2\");");
         checks.AppendLine("static_assert(sizeof(float3) == 16 && alignof(float3) == 16, \"float3\");");
@@ -91,6 +93,10 @@ public sealed partial class MslSyntaxTests(ITestOutputHelper output)
         Assert.Equal(MetalSlots.PathEdges, Define(source, "PATH_EDGES_INDEX"));
         Assert.Equal(MetalSlots.PathBands, Define(source, "PATH_BANDS_INDEX"));
         Assert.Equal(MetalSlots.AtlasTexture, Define(source, "ATLAS_INDEX"));
+        Assert.Equal(MetalFilterSlots.Push, Define(source, "FILTER_PUSH_INDEX"));
+        Assert.Equal(MetalFilterSlots.Params, Define(source, "FILTER_PARAMS_INDEX"));
+        Assert.Equal(MetalFilterSlots.Source, Define(source, "FILTER_SOURCE_INDEX"));
+        Assert.Equal(MetalFilterSlots.Second, Define(source, "FILTER_SECOND_INDEX"));
     }
 
     [Fact]
@@ -99,7 +105,7 @@ public sealed partial class MslSyntaxTests(ITestOutputHelper output)
         string source = MetalShaderSource.Read();
         string pipelines = File.ReadAllText(Path.Combine(SourceRoot(), "src", "Gpui.Renderer.Metal", "MetalPipelines.cs"));
         MatchCollection names = FunctionNames().Matches(pipelines);
-        Assert.True(names.Count >= 16, $"found {names.Count} shader function names");
+        Assert.True(names.Count >= 28, $"found {names.Count} shader function names");
         foreach (Match name in names)
         {
             string fn = name.Groups[1].Value;

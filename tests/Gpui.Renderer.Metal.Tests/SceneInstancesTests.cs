@@ -33,7 +33,6 @@ public sealed class SceneInstancesTests
         Assert.Single(instances.PolySprites.AsReadOnlySpan().ToArray());
         // Subpixel sprites follow the monochrome ones in one array.
         Assert.Equal(2, instances.MonoSprites.Count);
-        Assert.Equal(1, instances.SubpixelStart);
         // Both quads are opaque rectangles (solid, alpha 1, no corners or border).
         Assert.Equal(2, instances.OpaqueQuads);
         Assert.Equal(1f / 4, instances.DepthScale);
@@ -104,19 +103,55 @@ public sealed class SceneInstancesTests
     }
 
     [Fact]
-    public void EffectBatchesAreCountedAndSkipped()
+    public void EffectLayersAndBackdropsArePlannedAsTheVulkanRendererDoes()
     {
         var scene = new Scene();
-        ContentMask<ScaledPixels> mask = Mask(64, 64);
-        scene.Insert(new Quad { Bounds = Rect(0, 0, 64, 64), ContentMask = mask, Background = Rgb(0x223344) });
-        scene.Insert(new BackdropFilter { Bounds = Rect(8, 8, 32, 32), ContentMask = mask, Filter = ElementFilter.Of(FilterFunction.Blur(Px(2))), Scale = 1 });
+        ContentMask<ScaledPixels> mask = Mask(100, 60);
+        scene.Insert(new Quad { Bounds = Rect(0, 0, 100, 60), ContentMask = mask, Background = Rgb(0x223344) });
+        scene.PushEffect(new EffectParams(ElementFilter.Of(FilterFunction.Blur(Px(2)), FilterFunction.Grayscale()), 1, mask));
+        scene.Insert(new Quad { Bounds = Rect(10, 10, 30.5f, 20), ContentMask = mask, Background = Rgb(0xff0000) });
+        scene.Insert(new BackdropFilter { Bounds = Rect(12, 12, 8, 8), ContentMask = mask, Filter = ElementFilter.Of(FilterFunction.Invert(1)), Scale = 1 });
+        scene.PopEffect();
+        scene.Insert(new BackdropFilter { Bounds = Rect(50, 10, 40, 40), ContentMask = mask, Filter = ElementFilter.Of(FilterFunction.Blur(Px(1))), Scale = 1 });
         scene.Finish();
 
         var instances = new SceneInstances();
-        instances.Build(scene, 64, 64);
+        instances.Build(scene, 100, 60);
 
-        Assert.Equal(1, instances.SkippedEffectBatches);
-        Assert.All(instances.Draws.AsReadOnlySpan().ToArray(), d => Assert.NotEqual(PrimitiveKind.Backdrop, d.Kind));
+        Assert.True(instances.HasEffects);
+        // Effects reorder what's drawn: no opaque pass.
+        Assert.Equal(0, instances.OpaqueQuads);
+        // The root and the layer's content.
+        Assert.Equal(2, instances.Scenes.Count);
+        Assert.Equal([-1], instances.MaskScenes.AsReadOnlySpan().ToArray());
+        // The layer's slot: its bounds in whole pixels (the blur widens them), first in the results texture.
+        EffectSlot layer = Assert.Single(instances.LayerSlots.AsReadOnlySpan().ToArray());
+        Assert.Equal((0, 0), (layer.ResultX, layer.ResultY));
+        Assert.False(layer.IsEmpty);
+        // Backdrops: the root's, then the layer content's, each with its filter; shelves left to right.
+        Assert.Equal(2, instances.BackdropSlots.Count);
+        Assert.Equal(FilterFunctionKind.Invert, instances.BackdropFilters[1].Filter!.Functions[0].Kind);
+        EffectSlot rootBackdrop = instances.BackdropSlots[0];
+        Assert.Equal((50, 10, 40, 40), (rootBackdrop.X, rootBackdrop.Y, rootBackdrop.Width, rootBackdrop.Height));
+        Assert.True(instances.ResultsHeight >= 40);
+        // Filter parameters: the layer's blur weights and grayscale matrix, then the backdrops' (blur, invert matrix).
+        Assert.Equal(layer.ParamOffset + (2 * ElementFilter.BlurExtent(2)) + 1 + 20, rootBackdrop.ParamOffset);
+        Assert.Equal(rootBackdrop.ParamOffset + (2 * ElementFilter.BlurExtent(1)) + 1, instances.BackdropSlots[1].ParamOffset);
+        Assert.Equal(instances.BackdropSlots[1].ParamOffset + 20, instances.FilterParams.Count);
+
+        DrawCommand[] root = instances.Draws.AsReadOnlySpan().Slice(instances.Scenes[0].First, instances.Scenes[0].Count).ToArray();
+        DrawCommand composite = Assert.Single(root, d => d.Kind == PrimitiveKind.Effect);
+        GpuPolySprite sprite = instances.PolySprites[composite.First];
+        // The composite samples the layer's slot of the results texture over the slot's pixels.
+        Assert.Equal(new Vector4(layer.ResultX, layer.ResultY, layer.Width, layer.Height), sprite.Tile);
+        Assert.Equal(new Vector4(layer.X, layer.Y, layer.Width, layer.Height), sprite.Bounds);
+        DrawCommand backdrop = Assert.Single(root, d => d.Kind == PrimitiveKind.Backdrop);
+        Assert.Equal(0, backdrop.Backdrop);
+        Assert.Equal(new Vector4(50, 10, 40, 40), instances.PolySprites[backdrop.First].Bounds);
+        DrawCommand[] content = instances.Draws.AsReadOnlySpan().Slice(instances.Scenes[1].First, instances.Scenes[1].Count).ToArray();
+        Assert.Equal(1, Assert.Single(content, d => d.Kind == PrimitiveKind.Backdrop).Backdrop);
+        // The layer's quad follows the root's in the shared array.
+        Assert.Equal(1, Assert.Single(content, d => d.Kind == PrimitiveKind.Quad).First);
     }
 
     [Fact]

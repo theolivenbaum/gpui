@@ -167,6 +167,11 @@ internal static unsafe partial class Objc
     public static void SendDraw(nint encoder, nint sel, MTLPrimitiveType type, nuint vertexStart, nuint vertexCount, nuint instanceCount, nuint baseInstance) =>
         ((delegate* unmanaged<nint, nint, ulong, nuint, nuint, nuint, nuint, void>)s_msgSend)(encoder, sel, (ulong)type, vertexStart, vertexCount, instanceCount, baseInstance);
 
+    // copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:
+    public static void SendCopyTexture(nint blit, nint source, MTLOrigin sourceOrigin, MTLSize size, nint destination, MTLOrigin destinationOrigin) =>
+        ((delegate* unmanaged<nint, nint, nint, nuint, nuint, MTLOrigin, MTLSize, nint, nuint, nuint, MTLOrigin, void>)s_msgSend)(
+            blit, Sel.CopyFromTexture, source, 0, 0, sourceOrigin, size, destination, 0, 0, destinationOrigin);
+
     // newBufferWithLength:options:
     public static nint SendNewBuffer(nint device, nuint length, MTLResourceOptions options) =>
         ((delegate* unmanaged<nint, nint, nuint, ulong, nint>)s_msgSend)(device, Sel.NewBufferWithLengthOptions, length, (ulong)options);
@@ -264,6 +269,8 @@ internal static class Sel
     public static readonly nint CommandBuffer = Objc.Register("commandBuffer");
     public static readonly nint RenderCommandEncoderWithDescriptor = Objc.Register("renderCommandEncoderWithDescriptor:");
     public static readonly nint BlitCommandEncoder = Objc.Register("blitCommandEncoder");
+    public static readonly nint CopyFromTexture = Objc.Register("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:");
+    public static readonly nint SetScissorRect = Objc.Register("setScissorRect:");
     public static readonly nint SynchronizeResource = Objc.Register("synchronizeResource:");
     public static readonly nint EndEncoding = Objc.Register("endEncoding");
     public static readonly nint PresentDrawable = Objc.Register("presentDrawable:");

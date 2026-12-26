@@ -1067,3 +1067,163 @@ fragment float4 path_fragment(InstanceOut in [[stage_in]],
         : background_color(path.color0, path.color1, path.bg_params, path.flags.x, path.flags.y, path.bounds, p, path.extra.yz, gradient_stops);
     return premultiplied(color, coverage * mask_coverage(path.clip, pixel));
 }
+
+// ---- Port-only filter passes (CSS filter, backdrop-filter, mask-image) ----------------------
+//
+// They run over offscreen BGRA8 textures with the software renderer's arithmetic (src/Gpui.Renderer.Software/Filters.cs)
+// on 8-bit premultiplied pixels, like the Vulkan renderer's filter_*.frag. Each pass draws one rectangle of its
+// destination texture; the encoder binds FilterPush with setVertexBytes/setFragmentBytes.
+
+#define FILTER_PUSH_INDEX 0
+#define FILTER_PARAMS_INDEX 1
+#define FILTER_SOURCE_INDEX 0
+#define FILTER_SECOND_INDEX 1
+
+struct FilterPush {
+    float4 dst_rect;    // the pixels written: origin.xy, size.zw (destination texture pixels)
+    float2 dst_size;    // the destination texture's size
+    int2 src_delta;     // source texel = destination pixel + src_delta
+    int4 src_bounds;    // the source rectangle: x0, y0, x1, y1 (blur edges, drop shadow coverage)
+    uint4 params;       // per pass: first float in filter_params, count (radius, matrices), flags, unused
+    float4 color;       // drop shadow color (straight alpha)
+};
+
+struct FilterOut {
+    float4 position [[position]];
+};
+
+vertex FilterOut filter_vertex(uint vertex_id [[vertex_id]], constant FilterPush& pc [[buffer(FILTER_PUSH_INDEX)]]) {
+    float2 position = pc.dst_rect.xy + unit_vertex(vertex_id) * pc.dst_rect.zw;
+    float2 ndc = position / pc.dst_size * 2.0 - 1.0;
+    FilterOut out;
+    out.position = float4(ndc.x, -ndc.y, 0.0, 1.0);
+    return out;
+}
+
+// Premultiplied 8-bit pixels as the software renderer stores them.
+uint4 fetch(texture2d<float> source, int2 p) {
+    return uint4(round(source.read(uint2(p)) * 255.0));
+}
+
+float4 to_output(uint4 c) {
+    return float4(c) / 255.0;
+}
+
+// Filters.Pack: rounds accumulated channels, colors no larger than alpha.
+uint4 pack_channels(float4 acc) {
+    uint a = uint(clamp(int(acc.a + 0.5), 0, 255));
+    uint3 c = uint3(clamp(int3(acc.rgb + 0.5), int3(0), int3(255)));
+    return uint4(min(c, uint3(a)), a);
+}
+
+fragment float4 filter_copy_fragment(FilterOut in [[stage_in]], constant FilterPush& pc [[buffer(FILTER_PUSH_INDEX)]],
+                                     texture2d<float> source [[texture(FILTER_SOURCE_INDEX)]]) {
+    return source.read(uint2(int2(in.position.xy) + pc.src_delta));
+}
+
+// Filters.EdgeIndex: the source index of tap i of n pixels, or -1 for transparent.
+int edge_index(int i, int n, bool mirror) {
+    if (i >= 0 && i < n) {
+        return i;
+    }
+    if (!mirror) {
+        return -1;
+    }
+    int period = 2 * n;
+    int k = ((i % period) + period) % period;
+    return k < n ? k : period - 1 - k;
+}
+
+// One pass of Filters.Blur: params = (first weight, radius, bit 0 horizontal | bit 1 mirror).
+fragment float4 filter_blur_fragment(FilterOut in [[stage_in]], constant FilterPush& pc [[buffer(FILTER_PUSH_INDEX)]],
+                                     const device float* filter_params [[buffer(FILTER_PARAMS_INDEX)]],
+                                     texture2d<float> source [[texture(FILTER_SOURCE_INDEX)]]) {
+    int2 p = int2(in.position.xy) + pc.src_delta;
+    int radius = int(pc.params.y);
+    bool horizontal = (pc.params.z & 1u) != 0u;
+    bool mirror = (pc.params.z & 2u) != 0u;
+    int lo = horizontal ? pc.src_bounds.x : pc.src_bounds.y;
+    int n = horizontal ? pc.src_bounds.z - pc.src_bounds.x : pc.src_bounds.w - pc.src_bounds.y;
+    int at = (horizontal ? p.x : p.y) - lo;
+    float4 acc = float4(0.0);
+    for (int k = -radius; k <= radius; k++) {
+        int s = edge_index(at + k, n, mirror);
+        if (s < 0) {
+            continue;
+        }
+        int2 q = horizontal ? int2(lo + s, p.y) : int2(p.x, lo + s);
+        acc += float4(fetch(source, q)) * filter_params[pc.params.x + uint(k + radius)];
+    }
+    return to_output(pack_channels(acc));
+}
+
+// Filters.ColorMatrixPixel: params = (first matrix, matrix count).
+fragment float4 filter_matrix_fragment(FilterOut in [[stage_in]], constant FilterPush& pc [[buffer(FILTER_PUSH_INDEX)]],
+                                       const device float* filter_params [[buffer(FILTER_PARAMS_INDEX)]],
+                                       texture2d<float> source [[texture(FILTER_SOURCE_INDEX)]]) {
+    uint4 t = fetch(source, int2(in.position.xy) + pc.src_delta);
+    float a = float(t.a) / 255.0;
+    float r = 0.0, g = 0.0, b = 0.0;
+    if (a > 0.0) {
+        r = float(t.r) / 255.0 / a;
+        g = float(t.g) / 255.0 / a;
+        b = float(t.b) / 255.0 / a;
+    }
+    for (uint k = 0u; k < pc.params.y; k++) {
+        const device float* m = filter_params + pc.params.x + k * 20u;
+        float nr = (m[0] * r) + (m[1] * g) + (m[2] * b) + (m[3] * a) + m[4];
+        float ng = (m[5] * r) + (m[6] * g) + (m[7] * b) + (m[8] * a) + m[9];
+        float nb = (m[10] * r) + (m[11] * g) + (m[12] * b) + (m[13] * a) + m[14];
+        float na = (m[15] * r) + (m[16] * g) + (m[17] * b) + (m[18] * a) + m[19];
+        r = clamp(nr, 0.0, 1.0);
+        g = clamp(ng, 0.0, 1.0);
+        b = clamp(nb, 0.0, 1.0);
+        a = clamp(na, 0.0, 1.0);
+    }
+    uint ai = uint((a * 255.0) + 0.5);
+    uint3 c = uint3(uint((r * a * 255.0) + 0.5), uint((g * a * 255.0) + 0.5), uint((b * a * 255.0) + 0.5));
+    return to_output(uint4(min(c, uint3(ai)), ai));
+}
+
+// Filters.ShadowPixel of the source's alpha at the destination pixel minus the offset (src_delta), transparent outside
+// src_bounds.
+fragment float4 filter_shadow_fragment(FilterOut in [[stage_in]], constant FilterPush& pc [[buffer(FILTER_PUSH_INDEX)]],
+                                       texture2d<float> source [[texture(FILTER_SOURCE_INDEX)]]) {
+    int2 p = int2(in.position.xy) + pc.src_delta;
+    uint alpha = 0u;
+    if (p.x >= pc.src_bounds.x && p.y >= pc.src_bounds.y && p.x < pc.src_bounds.z && p.y < pc.src_bounds.w) {
+        alpha = fetch(source, p).a;
+    }
+    float k = float(alpha) / 255.0 * pc.color.a;
+    uint a = uint((k * 255.0) + 0.5);
+    uint3 c = uint3(uint((pc.color.r * k * 255.0) + 0.5), uint((pc.color.g * k * 255.0) + 0.5), uint((pc.color.b * k * 255.0) + 0.5));
+    return to_output(uint4(min(c, uint3(a)), a));
+}
+
+// Blend.Over in integers: the source over the second texture, at the same texel.
+fragment float4 filter_over_fragment(FilterOut in [[stage_in]], constant FilterPush& pc [[buffer(FILTER_PUSH_INDEX)]],
+                                     texture2d<float> source [[texture(FILTER_SOURCE_INDEX)]],
+                                     texture2d<float> below [[texture(FILTER_SECOND_INDEX)]]) {
+    int2 p = int2(in.position.xy) + pc.src_delta;
+    uint4 s = fetch(source, p);
+    uint4 d = fetch(below, p);
+    if (s.a == 255u) {
+        return to_output(s);
+    }
+    if (s.a == 0u) {
+        return to_output(d);
+    }
+    uint4 v = d * (255u - s.a) + 128u;
+    v = (v + (v >> 8)) >> 8;
+    return to_output(s + v);
+}
+
+// Port-only CSS mask-image (Filters.MaskRow): the source times the mask's alpha, rounded to nearest.
+fragment float4 filter_mask_fragment(FilterOut in [[stage_in]], constant FilterPush& pc [[buffer(FILTER_PUSH_INDEX)]],
+                                     texture2d<float> source [[texture(FILTER_SOURCE_INDEX)]],
+                                     texture2d<float> mask [[texture(FILTER_SECOND_INDEX)]]) {
+    int2 p = int2(in.position.xy) + pc.src_delta;
+    uint4 s = fetch(source, p);
+    uint m = uint(round(mask.read(uint2(p)).a * 255.0));
+    return to_output((s * m + 127u) / 255u);
+}

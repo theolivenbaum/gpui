@@ -4,8 +4,7 @@ namespace Gpui.VisualTests;
 
 /// <summary>
 /// Renders every catalog scene with the Metal renderer (macOS) and compares it with the committed reference the
-/// software renderer must match, with the Vulkan tests' tolerance. Skips on other OSes, and for scenes with port-only
-/// CSS filters or backdrop filters, which the Metal renderer doesn't draw yet.
+/// software renderer must match, with the Vulkan tests' tolerance. Skips on other OSes.
 /// </summary>
 public sealed class MetalVisualTests(ITestOutputHelper output)
 {
@@ -25,20 +24,14 @@ public sealed class MetalVisualTests(ITestOutputHelper output)
         SceneSpec spec = Catalog.Find(scene);
         Assert.SkipWhen(spec.NeedsCjkFont && !SceneRenderer.HasCjkFont, SceneRenderer.MissingCjkFont);
         List<RenderedImage> images;
-        bool hadEffects = false;
         lock (s_lock)
         {
             s_device ??= s_error is null ? MetalDevice.Shared(out s_error) : null;
             Assert.SkipWhen(s_device is null, $"No Metal device: {s_error}");
             // A renderer per case: every scene's sprites go into a fresh atlas, as in a new window.
             using var renderer = new MetalRenderer(s_device!) { ClearColor = 0xFFFFFFFF };
-            images = SceneRenderer.Render(spec, new Variant(scale, backdrop), renderer.Atlas, (s, target) =>
-            {
-                hadEffects |= s.EffectLayers.Count > 0 || s.Backdrops.Count > 0;
-                renderer.Draw(s, target);
-            });
+            images = SceneRenderer.Render(spec, new Variant(scale, backdrop), renderer.Atlas, renderer.Draw);
         }
-        Assert.SkipWhen(hadEffects, "the Metal renderer doesn't draw CSS filters and backdrop filters yet");
         var failures = new List<string>();
         foreach (RenderedImage image in images)
         {

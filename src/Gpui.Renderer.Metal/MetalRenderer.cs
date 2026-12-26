@@ -61,7 +61,7 @@ public sealed unsafe class MetalRenderer : IDisposable
         // Headless callers have no AppKit event loop to drain autoreleased command buffers and descriptors.
         using var pool = new AutoreleasePool();
         nint texture = EnsureTarget(width, height);
-        nint commandBuffer = _encoder.Encode(scene, texture, width, height, ClearColor);
+        nint commandBuffer = _encoder.Encode(scene, texture, width, height, ClearColor, targetReadable: true);
         if (Device.CpuTextureStorage == MTLStorageMode.Managed)
         {
             // Managed textures need a blit synchronize before the CPU reads them (else getBytes returns stale texels).
@@ -147,6 +147,7 @@ public sealed unsafe class MetalLayerRenderer : IDisposable
     private bool _opaque;
     private bool _showsNativeViews;
     private bool _presentsWithTransaction;
+    private bool _readableDrawables;
     private int _drawableWidth, _drawableHeight;
     private bool _disposed;
 
@@ -262,6 +263,14 @@ public sealed unsafe class MetalLayerRenderer : IDisposable
                 Objc.SendVoid(flush, Sel.WaitUntilCompleted);
             }
         }
+        // Port-only backdrop filters copy from the drawable, which a framebuffer-only layer forbids: drawables stay
+        // readable from the first frame that has one on (Core Animation's default, YES, is faster).
+        bool readable = _readableDrawables;
+        if (!readable && MetalSceneEncoder.NeedsReadableTarget(scene))
+        {
+            Objc.SendBool(Layer, Sel.SetFramebufferOnly, false);
+            _readableDrawables = readable = true;
+        }
         nint drawable = Objc.Send(Layer, Sel.NextDrawable);
         if (drawable == 0)
         {
@@ -277,7 +286,7 @@ public sealed unsafe class MetalLayerRenderer : IDisposable
         try
         {
             // Rust clears to transparent black, opaque when the window is.
-            commandBuffer = _encoder.Encode(scene, texture, width, height, _opaque ? 0xFF000000u : 0u);
+            commandBuffer = _encoder.Encode(scene, texture, width, height, _opaque ? 0xFF000000u : 0u, readable);
         }
         catch (MetalException e)
         {
@@ -315,7 +324,7 @@ public sealed unsafe class MetalLayerRenderer : IDisposable
         }
         try
         {
-            nint commandBuffer = _encoder.Encode(scene, texture, target.Width, target.Height, _opaque ? 0xFF000000u : 0u);
+            nint commandBuffer = _encoder.Encode(scene, texture, target.Width, target.Height, _opaque ? 0xFF000000u : 0u, targetReadable: true);
             if (Device.CpuTextureStorage == MTLStorageMode.Managed)
             {
                 nint blit = Objc.Send(commandBuffer, Sel.BlitCommandEncoder);

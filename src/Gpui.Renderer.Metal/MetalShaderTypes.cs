@@ -44,3 +44,36 @@ internal static class MetalSlots
     public const int PathBands = 4;
     public const int AtlasTexture = 0;
 }
+
+/// <summary>
+/// <c>FilterPush</c> in shaders.metal (80 bytes, as the Vulkan renderer's push constants): <c>float2 dst_size</c> and
+/// <c>int2 src_delta</c> align to 8, <c>int4 src_bounds</c> to 16.
+/// </summary>
+[StructLayout(LayoutKind.Explicit, Size = Size)]
+internal struct MetalFilterPush
+{
+    public const int Size = 80;
+
+    [FieldOffset(0)] public Vector4 DstRect;
+    [FieldOffset(16)] public Vector2 DstSize;
+    [FieldOffset(24)] public int SrcDeltaX;
+    [FieldOffset(28)] public int SrcDeltaY;
+    [FieldOffset(32)] public int SrcX0;
+    [FieldOffset(36)] public int SrcY0;
+    [FieldOffset(40)] public int SrcX1;
+    [FieldOffset(44)] public int SrcY1;
+    [FieldOffset(48)] public uint Param0;
+    [FieldOffset(52)] public uint Param1;
+    [FieldOffset(56)] public uint Param2;
+    [FieldOffset(60)] public uint Param3;
+    [FieldOffset(64)] public Vector4 Color;
+}
+
+/// <summary>The filter passes' argument slots (the <c>FILTER_*</c> defines in shaders.metal).</summary>
+internal static class MetalFilterSlots
+{
+    public const int Push = 0;
+    public const int Params = 1;
+    public const int Source = 0;
+    public const int Second = 1;
+}

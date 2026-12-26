@@ -61,8 +61,7 @@ namespace Gpui.Renderer.Vulkan.Tests
     /// <summary>
     /// The harness the shared parity scenes (../Gpui.Renderer.Vulkan.Tests/PixelParityTests.cs) expect, rendering with
     /// Metal instead of Vulkan: each scene is built once per renderer (sprites need tiles in each renderer's atlas), drawn
-    /// by the software and Metal renderers, and compared per channel. Scenes with port-only effect layers or backdrop
-    /// filters skip: the Metal renderer doesn't draw them yet.
+    /// by the software and Metal renderers, and compared per channel.
     /// </summary>
     public sealed class RenderComparison(MetalFixture fixture, ITestOutputHelper output)
     {
@@ -88,10 +87,7 @@ namespace Gpui.Renderer.Vulkan.Tests
             var software = new SoftwareRenderer { ClearColor = clearColor, SubpixelLayoutIsBgr = subpixelBgr };
             var expected = new Framebuffer();
             expected.Resize(width, height);
-            Scene softwareScene = sceneFor(software.Atlas);
-            Assert.SkipWhen(softwareScene.EffectLayers.Count > 0 || softwareScene.Backdrops.Count > 0,
-                "the Metal renderer doesn't draw CSS filters and backdrop filters yet");
-            software.Draw(softwareScene, expected);
+            software.Draw(sceneFor(software.Atlas), expected);
 
             var actual = new Framebuffer();
             actual.Resize(width, height);

@@ -31,6 +31,23 @@ public sealed class MetalLayoutTests
         Assert.Equal(0, MetalGlobals.Size % 8);
     }
 
+    [Fact]
+    public void FilterPushMatchesTheShaderStruct()
+    {
+        // struct FilterPush { float4 dst_rect; float2 dst_size; int2 src_delta; int4 src_bounds; uint4 params; float4 color; };
+        Assert.Equal(0, Offset<MetalFilterPush>(nameof(MetalFilterPush.DstRect)));
+        Assert.Equal(16, Offset<MetalFilterPush>(nameof(MetalFilterPush.DstSize)));
+        // int2 aligns to 8, like float2.
+        Assert.Equal(24, Offset<MetalFilterPush>(nameof(MetalFilterPush.SrcDeltaX)));
+        Assert.Equal(28, Offset<MetalFilterPush>(nameof(MetalFilterPush.SrcDeltaY)));
+        // int4 and uint4 align to 16.
+        Assert.Equal(32, Offset<MetalFilterPush>(nameof(MetalFilterPush.SrcX0)));
+        Assert.Equal(44, Offset<MetalFilterPush>(nameof(MetalFilterPush.SrcY1)));
+        Assert.Equal(48, Offset<MetalFilterPush>(nameof(MetalFilterPush.Param0)));
+        Assert.Equal(64, Offset<MetalFilterPush>(nameof(MetalFilterPush.Color)));
+        Assert.Equal(80, Unsafe.SizeOf<MetalFilterPush>());
+    }
+
     // Why the explicit offsets: a sequential C# struct places a Vector2 after one float at 4 (packed_float2's rule);
     // MSL's float2 goes to 8.
     [StructLayout(LayoutKind.Sequential)]

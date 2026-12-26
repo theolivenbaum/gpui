@@ -51,6 +51,12 @@ internal sealed class MetalPipelines : IDisposable
         MonochromeSprite = Build(deviceHandle, "monochrome_sprites", "monochrome_sprite_vertex", "monochrome_sprite_fragment", Blend.Premultiplied);
         SubpixelSprite = Build(deviceHandle, "subpixel_sprites", "monochrome_sprite_vertex", "subpixel_sprite_fragment", Blend.Subpixel);
         PolychromeSprite = Build(deviceHandle, "polychrome_sprites", "polychrome_sprite_vertex", "polychrome_sprite_fragment", Blend.Premultiplied);
+        FilterCopy = Build(deviceHandle, "filter_copy", "filter_vertex", "filter_copy_fragment", Blend.Filter);
+        FilterBlur = Build(deviceHandle, "filter_blur", "filter_vertex", "filter_blur_fragment", Blend.Filter);
+        FilterMatrix = Build(deviceHandle, "filter_matrix", "filter_vertex", "filter_matrix_fragment", Blend.Filter);
+        FilterShadow = Build(deviceHandle, "filter_shadow", "filter_vertex", "filter_shadow_fragment", Blend.Filter);
+        FilterOver = Build(deviceHandle, "filter_over", "filter_vertex", "filter_over_fragment", Blend.Filter);
+        FilterMask = Build(deviceHandle, "filter_mask", "filter_vertex", "filter_mask_fragment", Blend.Filter);
         DepthWrite = BuildDepthState(deviceHandle, write: true);
         DepthTest = BuildDepthState(deviceHandle, write: false);
     }
@@ -63,6 +69,14 @@ internal sealed class MetalPipelines : IDisposable
     public nint MonochromeSprite { get; }
     public nint SubpixelSprite { get; }
     public nint PolychromeSprite { get; }
+
+    // Port-only filter passes (CSS filter, backdrop-filter, mask-image): no blending, no depth attachment.
+    public nint FilterCopy { get; }
+    public nint FilterBlur { get; }
+    public nint FilterMatrix { get; }
+    public nint FilterShadow { get; }
+    public nint FilterOver { get; }
+    public nint FilterMask { get; }
 
     /// <summary>GREATER, writing depth (the opaque pass).</summary>
     public nint DepthWrite { get; }
@@ -86,6 +100,8 @@ internal sealed class MetalPipelines : IDisposable
         None,
         Premultiplied,
         Subpixel,
+        /// <summary>No blending and no depth attachment (filter passes into offscreen textures).</summary>
+        Filter,
     }
 
     private nint Build(nint device, string label, string vertexName, string fragmentName, Blend blend)
@@ -103,7 +119,7 @@ internal sealed class MetalPipelines : IDisposable
         Objc.SendVoid(descriptor, Sel.SetFragmentFunction, fragmentFn);
         nint attachment = Objc.SendIndex(Objc.Send(descriptor, Sel.ColorAttachments), Sel.ObjectAtIndexedSubscript, 0);
         Objc.SendULong(attachment, Sel.SetPixelFormat, (ulong)MTLPixelFormat.BGRA8Unorm);
-        Objc.SendBool(attachment, Sel.SetBlendingEnabled, blend != Blend.None);
+        Objc.SendBool(attachment, Sel.SetBlendingEnabled, blend is Blend.Premultiplied or Blend.Subpixel);
         Objc.SendULong(attachment, Sel.SetRgbBlendOperation, (ulong)MTLBlendOperation.Add);
         Objc.SendULong(attachment, Sel.SetAlphaBlendOperation, (ulong)MTLBlendOperation.Add);
         bool subpixel = blend == Blend.Subpixel;
@@ -112,7 +128,10 @@ internal sealed class MetalPipelines : IDisposable
         Objc.SendULong(attachment, Sel.SetSourceAlphaBlendFactor, (ulong)MTLBlendFactor.One);
         Objc.SendULong(attachment, Sel.SetDestinationAlphaBlendFactor, (ulong)MTLBlendFactor.OneMinusSourceAlpha);
         Objc.SendULong(attachment, Sel.SetWriteMask, (ulong)(subpixel ? MTLColorWriteMask.Rgb : MTLColorWriteMask.All));
-        Objc.SendULong(descriptor, Sel.SetDepthAttachmentPixelFormat, (ulong)MTLPixelFormat.Depth32Float);
+        if (blend != Blend.Filter)
+        {
+            Objc.SendULong(descriptor, Sel.SetDepthAttachmentPixelFormat, (ulong)MTLPixelFormat.Depth32Float);
+        }
         nint state = Objc.SendWithError(device, Sel.NewRenderPipelineState, descriptor, out nint error);
         Objc.Release(descriptor);
         Release(vertexFn, fragmentFn);
@@ -147,7 +166,8 @@ internal sealed class MetalPipelines : IDisposable
 
     public void Dispose()
     {
-        foreach (nint state in (ReadOnlySpan<nint>)[OpaqueQuad, Shadow, Quad, Path, Underline, MonochromeSprite, SubpixelSprite, PolychromeSprite, DepthWrite, DepthTest])
+        foreach (nint state in (ReadOnlySpan<nint>)[OpaqueQuad, Shadow, Quad, Path, Underline, MonochromeSprite, SubpixelSprite, PolychromeSprite,
+            FilterCopy, FilterBlur, FilterMatrix, FilterShadow, FilterOver, FilterMask, DepthWrite, DepthTest])
         {
             if (state != 0)
             {
