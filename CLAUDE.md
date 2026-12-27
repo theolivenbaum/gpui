@@ -96,6 +96,16 @@ runtime code generation). Platform projects compile on every OS: native calls ar
 plain `[LibraryImport]` declarations guarded at runtime with
 `OperatingSystem.IsXxx()` and annotated with `[SupportedOSPlatform]`.
 
+Windows code can be exercised under Wine on Linux (`apt-get install wine64`): `scripts/wine-test.sh` publishes the
+Windows-relevant test projects and HelloWorld as self-contained win-x64 apps, runs them in a Wine prefix inside Xvfb
+(D3D11 on wined3d, with Microsoft's `d3dcompiler_47` fetched from the Windows Desktop runtime pack because Wine 9's
+can't compile our HLSL) and writes logs and screenshots to `GPUI_WINE_DIR` (default `/tmp/gpui-wine`); `--no-publish`
+reruns, project names narrow it. For other apps, `dotnet publish <project> -c Release -r win-x64 --self-contained` and
+run the `.exe` with `wine64`, or with `wine64 explorer /desktop=gpui,1920x1300 <exe>` for a desktop with Wine-drawn
+title bars (without a window manager the caption isn't drawn). Wine 9.0 aborts at startup if `/run/user/<uid>` is
+missing; the script creates it. Wine is evidence, not Windows:
+what it lacks is listed under "Checked under Wine 9.0" in TODO.md.
+
 Validate on Linux first (this container: build, unit tests, headless rendering,
 X11 under `xvfb-run`). macOS and Windows are validated in separate sessions; when
 you change a platform backend you cannot run, say so in TODO.md under that

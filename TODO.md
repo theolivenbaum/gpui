@@ -2,7 +2,7 @@
 
 Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but untested (needs the target OS)
 
-Last updated: 2026-12-26 (Linux container session).
+Last updated: 2026-12-27 (Linux container session; Windows backends run under Wine 9.0).
 
 
 **Reference revision:** `.references/gpui` is zed-industries/gpui `9b5c8f9` (2026-12-25). It was `edf25d5` before; the
@@ -15,15 +15,49 @@ Last updated: 2026-12-26 (Linux container session).
 | Linux (X11) | ✅ | ✅ all passing, incl. 203 in `Gpui.Platform.Linux.Tests` (Xvfb end-to-end, Openbox, private dbus-daemon, at-spi2-core) | ✅ HelloWorld under Xvfb | Software renderer + MIT-SHM (XPutImage fallback); Vulkan with `GPUI_RENDERER=vulkan` (lavapipe) |
 | Linux (Wayland) | ✅ | ✅ 117 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
-| Windows | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.Windows.Tests`' and `Gpui.Renderer.D3D11.Tests`' pure logic pass on Linux) | 🧪 | Win32 + Direct3D 11 through DirectComposition (default, 🧪), or GDI `SetDIBitsToDevice` (`GPUI_RENDERER=software`, and the fallback) |
+| Windows | ✅ (cross-compiled) | 🟡 run under Wine 9.0 only (`scripts/wine-test.sh`): `Gpui.Platform.Windows.Tests`, `Gpui.Renderer.D3D11.Tests` (incl. `RenderingTests`), `Gpui.Tests` and `Gpui.VisualTests` (incl. `D3D11VisualTests`) pass; not yet on Windows | 🧪 (under Wine: HelloWorld, samples/Controls, Input, WindowDemo, Accessibility with D3D11 and GDI) | Win32 + Direct3D 11 through DirectComposition (default, 🧪), or GDI `SetDIBitsToDevice` (`GPUI_RENDERER=software`, and the fallback) |
 | macOS | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.MacOS.Tests`' pure logic passes on Linux) | 🧪 | AppKit via objc_msgSend; 🧪 Metal renderer by default (CAMetalLayer), CGImage layer contents with `GPUI_RENDERER=software` or without Metal |
 
 ### Next session on Windows
+**Checked under Wine 9.0** (2026-12-27, this container; `scripts/wine-test.sh`, see CLAUDE.md). Wine is not Windows: a pass
+there exercises our vtable slots, struct layouts, message handling and HLSL against Wine's implementations, so the 🧪
+marks stay; items below say what Wine covered. Self-contained win-x64 publishes of .NET 11 run unchanged. D3D11 runs on
+wined3d (OpenGL, llvmpipe) with Microsoft's shader compiler (`D3DCompiler_47_cor3.dll` from the Windows Desktop runtime
+pack, the script fetches it; Wine 9's own vkd3d-shader can't parse `StructuredBuffer`, which fxc accepts and Rust uses).
+- Passed: `Gpui.Platform.Windows.Tests` (all), `Gpui.Renderer.D3D11.Tests` (`RenderingTests` and `ReportsTheAdapter` run;
+  `ShaderCompileTests` skip: they need glslangValidator), `Gpui.Tests` (all), `Gpui.VisualTests` (all 79 `D3D11VisualTests`
+  scenes within tolerance; Metal and the CJK scenes skip; `VulkanVisualTests` pass too, through winevulkan).
+- Ran in a window (Wine virtual desktop, xdotool input): HelloWorld (D3D11, `GPUI_RENDERER=software` GDI and D3D11 differ in
+  152 antialiased text pixels), `samples/Controls --style windows` (client decorations: no native caption, caption drag,
+  double-click maximize/restore, hover on the caption buttons, maximize and close buttons), Input (typing, Backspace,
+  shift+Home/Right, Ctrl+A/C/V with the X11 clipboard both ways, mouse clicks, corner-drag resize redraws at the new size),
+  wheel scrolling (down scrolls content down), WindowDemo (several windows on one D3D11 session; closing one keeps the app),
+  150 % DPI (`LogPixels`=144: 500 px window opens 750 px with scaled content), close quits.
+- Port bugs found and fixed: `--screenshot` hung everywhere (OpenWindow presents the first frame before the handler was
+  added; `HeadlessWindow.WhenPresented`); DirectWrite found no font when `IDWriteFontCollection1::GetFontSet` fails (falls
+  back to `FindFamilyName`/`GetFirstMatchingFont`); `DWRITE_COLOR_GLYPH_RUN1`'s format was read from the base's padding
+  (offset 84, not 88), so COLR layers would be skipped; a client-decorated window opened a caption height above its
+  requested bounds (the frame is now measured after creation); the HarfBuzz.Net last-resort face ignored weight (bold
+  text); `BoundsTree` ordered NaN-sized bounds by whichever NaN the JIT's operand order returned (`NodeBounds.FarEdge`
+  now picks it); two file-drag tests assumed Unix paths.
+- Wine limitations (not port bugs): DirectComposition (`CreateSwapChainForComposition` is a stub: the HWND swap chain
+  fallback runs, so the DirectComposition path and `GPUI_DISABLE_DIRECT_COMPOSITION=1` look the same there);
+  `IDWriteFontCollection1::GetFontSet` and `IDWriteFontFallbackBuilder::AddMappings` (stubs: `Font.Fallbacks` are not
+  applied, typographic family names not found); Wine leaves `DWRITE_COLOR_GLYPH_RUN1.glyphImageFormat` NONE, so COLR
+  glyphs are not drawn; UIA patterns (`IUIAutomationElement::GetCurrentPattern(As)` return E_NOTIMPL, as do `AutomationId`
+  and `IsEnabled`); toasts (`Windows.UI.Notifications.ToastNotificationManager` isn't registered: "system notification
+  failed: RoGetActivationFactory … 0x80040154" and the app carries on); Wine 9.0 aborts at startup without
+  `/run/user/<uid>`; its `C:\windows\Fonts` has no TrueType fonts for HarfBuzz.Net (the script links DejaVu/Liberation).
+- Not covered by Wine: IME, device loss, Narrator, snap layouts, `WS_EX_NOREDIRECTIONBITMAP` behaviour, DirectWrite's system
+  rendering parameters (Wine reports grayscale), real fonts (Segoe UI is absent; the system UI font is Tahoma).
+
 1. `dotnet test --solution Gpui.slnx` (all suites should be platform-neutral; `Gpui.VisualTests` compares software
    renders with references made on Linux x64, so a mismatch there is either a determinism bug or a real difference).
    On Windows the Direct3D 11 tests run instead of skipping (see item 11).
-2. `dotnet run --project examples/HelloWorld`: check window opens, DPI scaling, resize redraw, close quits.
-3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes.
+2. `dotnet run --project examples/HelloWorld`: check window opens, DPI scaling, resize redraw, close quits. (Wine: all four
+   held; check again on Windows.)
+3. Check key names/`KeyChar` from `ToUnicode`, mouse capture, wheel direction, cursor shapes. (Wine: key names, `KeyChar`
+   for shifted keys, wheel direction and clicks right; cursor shapes not checked.)
 4. Known gaps: no redraw during the modal resize loop; no IME; no file dialogs.
 5. App/window APIs that are default no-ops on Windows (Rust implements them): credentials (Credential Manager),
    `Restart`, `SetWindowAppearance` (dark title bars), `RegisterUrlScheme`, `HideCursorUntilMouseMoves`, `WindowStack`;
@@ -33,7 +67,9 @@ Last updated: 2026-12-26 (Linux container session).
    `HTMAXBUTTON`/`HTCLOSE` in `WM_NCHITTEST`, forwards `WM_NCMOUSEMOVE` over the caption buttons for hover, and runs the
    buttons on `WM_NCLBUTTONUP`. Check with `dotnet run --project samples/Controls`: caption drag, double-click maximize,
    the three buttons, hover, snap layouts on the maximize button, top-edge resize, maximized insets; whether
-   `WM_NCACTIVATE` needs handling; that `Segoe UI Variable` is picked up as the Windows 11 style font.
+   `WM_NCACTIVATE` needs handling; that `Segoe UI Variable` is picked up as the Windows 11 style font. (Wine virtual
+   desktop: caption drag, double-click maximize/restore, button hover, maximize and close work; the window used to open a
+   caption height too high, fixed. Snap layouts, top-edge resize and `WM_NCACTIVATE` not checked.)
 
 7. Upstream sync (edf25d5 → 9b5c8f9), written blind: copying an image (e.g. Paint, Snipping Tool) and pasting reads the
    `CF_DIB` as a BMP `Image` when there is no text; `WindowBounds.Maximized` opens maximized (also when launched from
@@ -60,6 +96,10 @@ Last updated: 2026-12-26 (Linux container session).
       `Value`/`IsSelected` property changes, `StructureChanged` (`ChildAdded`/`ChildRemoved`/`ChildrenInvalidated`).
    5. Narrator (Ctrl+Win+Enter): Tab through the example; Narrator should read each control's name, type and state,
       Caps+Space should activate buttons and check boxes, and scan mode (Caps+Space toggles it) should walk the tree.
+   Wine 9 (a raw-COM `IUIAutomation` client in another process): `ElementFromHandle` + `FindAll(Descendants)` returned the
+   whole tree (16 nodes for examples/Accessibility) with the right control types (Window, Pane, Text, Spinner, Button,
+   List, ListItem), names and screen bounding rectangles, repeatedly, with no hang; patterns, `AutomationId` and
+   `IsEnabled` are unimplemented in Wine's client, so Invoke/Toggle are still untested.
    6. Things that were guesses: whether providers without `ProviderOptions_UseComThreading` are called correctly from
       UIA's threads (if calls hang or fail with `RPC_E_WRONG_THREAD`, try adding the flag); whether the root should
       return `null` from `GetRuntimeId` (it does; the host supplies one); `UiaDisconnectProvider` + `UiaReturnRawElementProvider(hwnd, 0, 0, null)`
@@ -71,10 +111,14 @@ Last updated: 2026-12-26 (Linux container session).
    buttons and no sound; clicking the body reports no action id and a button its id (on the main thread); posting the
    same tag twice replaces the first toast; dismiss removes it from the Action Center; without `SetAppIdentity` the
    warning is printed and nothing shows. Watch for `E_NOINTERFACE` from `add_Activated` (the handler's IID is derived,
-   `ab54de2d-…`) and for COM refcount leaks or crashes when a toast is activated after the app replaced it.
+   `ab54de2d-…`) and for COM refcount leaks or crashes when a toast is activated after the app replaced it. (Wine has no
+   toast activation factory: the failure is printed and the app carries on.)
 10. DirectWrite text system (🧪 written blind; the default on Windows, `src/Gpui.Platform.Windows/DirectWrite`):
    - Smoke test: `dotnet run --project examples/HelloWorld` (no `GPUI_TEXT_SYSTEM`) must draw text; stderr must not say
-     "the native text system failed to start". Then with `GPUI_TEXT_SYSTEM=harfbuzz` for comparison.
+     "the native text system failed to start". Then with `GPUI_TEXT_SYSTEM=harfbuzz` for comparison. (Wine: draws text
+     after the GetFontSet fallback; `DirectWriteSystemTests` pass. Under `GPUI_VISUAL_TEXT_SYSTEM=native`, text_shaping's
+     ligatures, combining marks, kerning and mixed runs match HarfBuzz.Net's; color glyphs and fallbacks differ for Wine's
+     reasons above.)
    - COM slots are hand-written (`DWriteInterop.cs`, `Slot`, taken from windows-rs 0.61's vtables). A wrong slot crashes or
      returns E_NOINTERFACE/garbage: if anything fails, first check the slot of the failing call.
    - `GPUI_VISUAL_TEXT_SYSTEM=native GPUI_VISUAL_OUTPUT=out dotnet test --project tests/Gpui.VisualTests`: text scenes
@@ -123,6 +167,8 @@ Last updated: 2026-12-26 (Linux container session).
       runs: expect "Direct3D device lost; recreated it in place" on stderr and the window repainting with text (atlas
       rebuilt, forced render). If the device stays lost for 120 frames the window switches to software, which can't
       show in a DirectComposition window (no GDI surface): note what happens.
+   (Wine: 1–3 pass, with Microsoft's compiler, so fxc accepts every entry point; resizing, two windows and closing work
+   on the HWND swap chain. DirectComposition and device loss can't be exercised there.)
    5. Rust's default is D3D11 too; once the above holds, drop the 🧪 marks below. Open questions to settle there: whether
       an HWND swap chain on a window created with `WS_EX_NOREDIRECTIONBITMAP` (the fallback when DirectComposition
       setup fails) shows anything, and the run-time cost of compiling the 23 entry points with `D3DCompile` at the
@@ -165,6 +211,10 @@ Last updated: 2026-12-26 (Linux container session).
       `AXSelectedChildrenChanged`, `AXRowExpanded`/`AXRowCollapsed`, `AXLayoutChanged` and `AXUIElementDestroyed`.
    5. VoiceOver (Cmd+F5): VO+arrows walk the controls in order with names, roles and states; VO+Space presses; Tab moves
       focus and VoiceOver follows; the VO rotor lists the headings.
+   Wine 9 (a raw-COM `IUIAutomation` client in another process): `ElementFromHandle` + `FindAll(Descendants)` returned the
+   whole tree (16 nodes for examples/Accessibility) with the right control types (Window, Pane, Text, Spinner, Button,
+   List, ListItem), names and screen bounding rectangles, repeatedly, with no hang; patterns, `AutomationId` and
+   `IsEnabled` are unimplemented in Wine's client, so Invoke/Toggle are still untested.
    6. Things that were guesses: the method type encodings (`c@:` for BOOL getters on arm64, where BOOL is `B`; the
       runtime only uses them for forwarding), the `accessibilityFrame` struct return through `[UnmanagedCallersOnly]`
       (x86-64 stret and arm64 HFA), returning autoreleased `NSString`/`NSNumber`/`NSArray` from the callbacks, and
@@ -227,7 +277,10 @@ Last updated: 2026-12-26 (Linux container session).
       isn't ported, so GPUI may paint over them. If the page doesn't show through, port Rust's hole-punching.
 13. CoreText text system (🧪 written blind; the default on macOS, `src/Gpui.Platform.MacOS/CoreText`):
    - Smoke test: `dotnet run --project examples/HelloWorld` (no `GPUI_TEXT_SYSTEM`) must draw text; stderr must not say
-     "the native text system failed to start". Then with `GPUI_TEXT_SYSTEM=harfbuzz` for comparison.
+     "the native text system failed to start". Then with `GPUI_TEXT_SYSTEM=harfbuzz` for comparison. (Wine: draws text
+     after the GetFontSet fallback; `DirectWriteSystemTests` pass. Under `GPUI_VISUAL_TEXT_SYSTEM=native`, text_shaping's
+     ligatures, combining marks, kerning and mixed runs match HarfBuzz.Net's; color glyphs and fallbacks differ for Wine's
+     reasons above.)
    - Interop to check first if it crashes: `CTFontGetBoundingRectsForGlyphs`/`CTFontGetBoundingBox` return a `CGRect`
      by value; `CTFontCopyAvailableTables` returns raw tags in the array (not CFNumbers); the exported `CFStringRef`
      constants are read through `NativeLibrary.GetExport` (`CoreTextInterop.cs`).
@@ -1672,7 +1725,7 @@ default output stays Rust GPUI's.
   basic `Text` is an extension), `Table` and `Cache.GetItems` (AccessKit's Unix adapter implements neither), relations
   (GPUI sets no labelled-by/controls), registered-event filtering (AccessKit doesn't filter either).
   🧪 against Orca itself (not installed here).
-- Windows: 🧪 see checklist above. 🧪 DirectWrite text system, the default (checklist item 10). 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). 🧪 Direct3D 11 through DirectComposition, the default renderer (Renderers; checklist item 11). ⬜ TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
+- Windows: 🧪 see checklist above (and its "Checked under Wine 9.0" note). 🧪 DirectWrite text system, the default (checklist item 10). 🧪 `RequestFrame` now passes `RequestFrameOptions` (default; compiled, not run here). 🧪 Direct3D 11 through DirectComposition, the default renderer (Renderers; checklist item 11). ⬜ TSF/IMM32, IFileDialog, dark mode, per-monitor displays.
   🧪 System notifications (`Notifications/`, `Win32Platform.Notifications.cs`): Rust's toasts. `SetAppIdentity` sets
   `SetCurrentProcessExplicitAppUserModelID` unless the process has package identity (`GetCurrentPackageFullName`);
   one dedicated `system-notifications` session in the MTA owns the notifier and runs show/dismiss in order;
