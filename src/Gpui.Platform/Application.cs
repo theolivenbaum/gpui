@@ -12,7 +12,7 @@ public enum PlatformKind : byte
 /// <summary>Which text system <see cref="Application.CreateTextSystem()"/> uses.</summary>
 public enum TextSystemKind : byte
 {
-    /// <summary>The OS's: DirectWrite on Windows, CoreText on macOS, HarfBuzz.Net on Linux.</summary>
+    /// <summary>The OS's: DirectWrite on Windows, CoreText on macOS and iOS, HarfBuzz.Net on Linux.</summary>
     Native,
     /// <summary>HarfBuzz.Net, the pure C# OpenType text system, on every OS.</summary>
     HarfBuzz,
@@ -82,8 +82,9 @@ public sealed class Application
     }
 
     /// <summary>
-    /// Picks the backend. On Linux a <see cref="LinuxPlatform"/> that starts on Wayland when <c>WAYLAND_DISPLAY</c> is
-    /// set, else X11 when <c>DISPLAY</c> is set, else headless, and can switch at run time.
+    /// Picks the backend: Win32 on Windows, AppKit on macOS, UIKit on iOS. On Linux a <see cref="LinuxPlatform"/> that
+    /// starts on Wayland when <c>WAYLAND_DISPLAY</c> is set, else X11 when <c>DISPLAY</c> is set, else headless, and can
+    /// switch at run time.
     /// <c>GPUI_PLATFORM=wayland|x11</c> allows only that display server; <c>GPUI_PLATFORM=headless</c> or
     /// <c>GPUI_HEADLESS=1</c> forces the headless platform everywhere.
     /// </summary>
@@ -110,6 +111,10 @@ public sealed class Application
         if (OperatingSystem.IsMacOS())
         {
             return new Gpui.Platform.MacOS.MacPlatform(textSystem);
+        }
+        if (OperatingSystem.IsIOS())
+        {
+            return new Gpui.Platform.iOS.IosPlatform(textSystem);
         }
         return new HeadlessPlatform(textSystem);
     }
@@ -146,7 +151,7 @@ public sealed class Application
         new LinuxPlatform(textSystem, LinuxWindowingModes(forced));
 
     /// <summary>
-    /// The OS's text system, as in Rust: DirectWrite on Windows, CoreText on macOS; HarfBuzz.Net (the pure C# OpenType
+    /// The OS's text system, as in Rust: DirectWrite on Windows, CoreText on macOS and iOS; HarfBuzz.Net (the pure C# OpenType
     /// text system) on Linux and elsewhere. <c>GPUI_TEXT_SYSTEM=harfbuzz</c> forces HarfBuzz.Net everywhere, and a native
     /// text system that fails to start falls back to it.
     /// </summary>
@@ -161,7 +166,7 @@ public sealed class Application
             {
                 case TextSystemKind.Native when OperatingSystem.IsWindows():
                     return new Gpui.Platform.Windows.DirectWrite.DirectWriteTextSystem();
-                case TextSystemKind.Native when OperatingSystem.IsMacOS():
+                case TextSystemKind.Native when OperatingSystem.IsMacOS() || OperatingSystem.IsIOS():
                     return new Gpui.Platform.Apple.CoreText.CoreTextTextSystem();
                 case TextSystemKind.Native or TextSystemKind.HarfBuzz:
                     break;
