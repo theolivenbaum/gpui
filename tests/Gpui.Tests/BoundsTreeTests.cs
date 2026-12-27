@@ -78,10 +78,19 @@ public class BoundsTreeTests
     }
 
     /// <summary><c>Bounds::intersects</c> under <c>ScaledPixels</c>'s total order.</summary>
+    private static (float Right, float Bottom) FarEdges(Bounds<ScaledPixels> bounds)
+    {
+        NodeBounds node = NodeBounds.FromBounds(bounds);
+        return (DecodeScaledPixels(node.MaxX), DecodeScaledPixels(node.MaxY));
+    }
+
     private static bool Intersects(Bounds<ScaledPixels> a, Bounds<ScaledPixels> b)
     {
-        float aRight = a.Origin.X.Value + a.Size.Width.Value, aBottom = a.Origin.Y.Value + a.Size.Height.Value;
-        float bRight = b.Origin.X.Value + b.Size.Width.Value, bBottom = b.Origin.Y.Value + b.Size.Height.Value;
+        // The far edges are the tree's own sums. When origin and size are both NaN, which of the two `origin + size`
+        // returns, and so its sign and order, follows the operand order the JIT picks, which differs between calling
+        // conventions: summing here as well disagreed with the tree on Windows x64 (seen under Wine) only.
+        (float aRight, float aBottom) = FarEdges(a);
+        (float bRight, float bBottom) = FarEdges(b);
         return OrderKey(a.Origin.X.Value) < OrderKey(bRight)
             && OrderKey(aRight) > OrderKey(b.Origin.X.Value)
             && OrderKey(a.Origin.Y.Value) < OrderKey(bBottom)
