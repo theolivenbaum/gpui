@@ -633,12 +633,12 @@ public sealed partial class Window
     internal void SyncPlatformInputHandler()
     {
         IInputHandler? handler = _renderedFrame.InputHandler;
-        if (ReferenceEquals(handler, _platformInputHandler))
+        if (!ReferenceEquals(handler, _platformInputHandler))
         {
-            return;
+            _platformInputHandler = handler;
+            PlatformWindow.SetInputHandler(handler is null ? null : new PlatformInputHandlerAdapter(this, handler, _focusedId));
         }
-        _platformInputHandler = handler;
-        PlatformWindow.SetInputHandler(handler is null ? null : new PlatformInputHandlerAdapter(this, handler));
+        SyncTextInputState(handler);
     }
 
     /// <summary>
