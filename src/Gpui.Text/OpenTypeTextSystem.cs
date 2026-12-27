@@ -32,8 +32,22 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     private readonly Dictionary<(FontId, uint), bool> _colorGlyphs = [];
     private readonly Dictionary<(FontId, char, char), bool> _punctuationLigatures = [];
 
+    // Port-only: the OS's own generic families and fallback order, where the collection's built-in lists don't know the OS
+    // (Android's fonts.xml). Null: the collection decides.
+    private readonly SystemFontSettings? _system;
+
     public OpenTypeTextSystem(FontCollection? collection = null)
+        : this(collection, null)
     {
+    }
+
+    /// <summary>
+    /// A text system over <paramref name="collection"/> whose generic families and fallback order come from
+    /// <paramref name="system"/> (port-only; Android reads them from <c>/system/etc/fonts.xml</c>).
+    /// </summary>
+    public OpenTypeTextSystem(FontCollection? collection, SystemFontSettings? system)
+    {
+        _system = system;
         _collection = collection ?? FontCollection.CreateSystem();
         // Bitmap color glyphs (sbix, CBDT) are PNGs; HarfBuzz.Net decodes no images itself.
         ColorGlyphRasterizer.ImageDecoder ??= PngImageDecoder.Instance;
@@ -101,8 +115,8 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             string family = font.Family;
             if (family == TextStyle.SystemUiFont)
             {
-                family = _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SystemUi)
-                    ?? _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif)
+                family = Generic(HarfBuzz.Collection.GenericFontFamily.SystemUi)
+                    ?? Generic(HarfBuzz.Collection.GenericFontFamily.SansSerif)
                     ?? family;
             }
             var query = new FontQuery(family, new OT.FontWeight((ushort)Math.Clamp(font.Weight.Value, 1, 1000)), ToStyle(font.Style), FontStretch.Normal);
@@ -118,7 +132,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                     }
                 }
             }
-            face ??= _collection.MatchFace(query with { Family = _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif) ?? family });
+            face ??= _collection.MatchFace(query with { Family = Generic(HarfBuzz.Collection.GenericFontFamily.SansSerif) ?? family });
             // Last resort: some family's face closest to the requested weight and style (its first face could be bold).
             face ??= _collection.Descriptors.Count > 0
                 ? _collection.MatchFace(query with { Family = _collection.Descriptors[0].FamilyName }) ?? _collection.LoadFace(_collection.Descriptors[0])
@@ -140,8 +154,8 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             string family = font.Family;
             if (family == TextStyle.SystemUiFont)
             {
-                family = _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SystemUi)
-                    ?? _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif)
+                family = Generic(HarfBuzz.Collection.GenericFontFamily.SystemUi)
+                    ?? Generic(HarfBuzz.Collection.GenericFontFamily.SansSerif)
                     ?? family;
             }
             var query = new FontQuery(family, new OT.FontWeight((ushort)Math.Clamp(font.Weight.Value, 1, 1000)), ToStyle(font.Style), FontStretch.Normal);
@@ -180,7 +194,8 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
             {
                 return IdFor(candidate, _faceFeatures[(int)baseFont.Value]);
             }
-            return _collection.FindFallback(codepoint, face.Weight, face.Style, faces) is { } fallback ? IdFor(fallback) : null;
+            FontFace? fallback = SystemFallback(face, codepoint, faces) ?? _collection.FindFallback(codepoint, face.Weight, face.Style, faces);
+            return fallback is null ? null : IdFor(fallback);
         }
     }
 
@@ -190,14 +205,35 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
         {
             return family switch
             {
-                Gpui.GenericFontFamily.Serif => _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.Serif),
-                Gpui.GenericFontFamily.SansSerif => _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif),
-                Gpui.GenericFontFamily.Monospace => _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.Monospace),
+                Gpui.GenericFontFamily.Serif => Generic(HarfBuzz.Collection.GenericFontFamily.Serif),
+                Gpui.GenericFontFamily.SansSerif => Generic(HarfBuzz.Collection.GenericFontFamily.SansSerif),
+                Gpui.GenericFontFamily.Monospace => Generic(HarfBuzz.Collection.GenericFontFamily.Monospace),
                 // Rust's platforms map these to their sans-serif default too.
-                Gpui.GenericFontFamily.Cursive or Gpui.GenericFontFamily.Fantasy => _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif),
+                Gpui.GenericFontFamily.Cursive or Gpui.GenericFontFamily.Fantasy => Generic(HarfBuzz.Collection.GenericFontFamily.SansSerif),
             };
         }
     }
+
+    /// <summary>The installed family for a generic name: the OS settings' first, else the collection's list.</summary>
+    private string? Generic(HarfBuzz.Collection.GenericFontFamily family)
+    {
+        string? configured = _system is null ? null : family switch
+        {
+            HarfBuzz.Collection.GenericFontFamily.SystemUi => _system.SystemUi ?? _system.SansSerif,
+            HarfBuzz.Collection.GenericFontFamily.SansSerif => _system.SansSerif,
+            HarfBuzz.Collection.GenericFontFamily.Serif => _system.Serif,
+            HarfBuzz.Collection.GenericFontFamily.Monospace => _system.Monospace,
+        };
+        if (configured is not null && _collection.Match(new FontQuery(configured)) is not null)
+        {
+            return configured;
+        }
+        return _collection.ResolveGenericFamily(family);
+    }
+
+    /// <summary>The OS's fallback families (in their order) for a codepoint the font's own chain doesn't cover.</summary>
+    private FontFace? SystemFallback(FontFace primary, int codepoint, IReadOnlyCollection<FontFace> excluded) =>
+        _system is { Fallbacks.Count: > 0 } system ? ChainFace(system.FallbackArray, primary, codepoint, excluded) : null;
 
     private void RecordFallbackChain(FontId id, IReadOnlyList<string>? fallbacks)
     {
@@ -357,6 +393,18 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
     /// with <paramref name="primary"/>'s style first, then by distance from its weight (Rust's
     /// <c>fallback_chain_for_face</c>).
     /// </summary>
+    private FontFace? TryLoadFace(FontDescriptor descriptor)
+    {
+        try
+        {
+            return _collection.LoadFace(descriptor);
+        }
+        catch (FontFormatException)
+        {
+            return null;
+        }
+    }
+
     private FontFace? ChainFace(string[] chain, FontFace primary, int codepoint, IReadOnlyCollection<FontFace> excluded)
     {
         foreach (string family in chain)
@@ -373,7 +421,11 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 .ThenBy(d => Math.Abs(d.Weight.Value - primary.Weight.Value))];
             foreach (FontDescriptor descriptor in ordered)
             {
-                FontFace candidate = _collection.LoadFace(descriptor);
+                // A file that fails to load (unsupported or damaged) is skipped, as the collection's own fallback does.
+                if (TryLoadFace(descriptor) is not { } candidate)
+                {
+                    continue;
+                }
                 if (!excluded.Contains(candidate) && candidate.HasGlyph(codepoint))
                 {
                     return candidate;
@@ -1124,6 +1176,7 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 fallback = candidate;
                 features = _faceFeatures[(int)primary.Value];
             }
+            fallback ??= SystemFallback(face, codepoint, [face]);
             fallback ??= _collection.FindFallback(codepoint, face.Weight, face.Style, [face]);
             FontId? id = fallback is null ? null : IdFor(fallback, features);
             _fallbacks[(primary, key)] = id;
