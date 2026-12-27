@@ -130,11 +130,13 @@ internal static class Slot
     // IDWriteFontCollection, IDWriteFontCollection1
     public const int Collection_GetFontFamilyCount = 3;
     public const int Collection_GetFontFamily = 4;
+    public const int Collection_FindFamilyName = 5; // (familyName, UINT32* index, BOOL* exists)
     public const int Collection1_GetFontSet = 7;
 
     // IDWriteFontList, IDWriteFontFamily, IDWriteFont
     public const int FontList_GetFontCollection = 3;
     public const int Family_GetFamilyNames = 6;
+    public const int Family_GetFirstMatchingFont = 7; // (weight, stretch, style, IDWriteFont**)
     public const int Font_GetFontFamily = 3;
     public const int Font_CreateFontFace = 13;
 

@@ -326,7 +326,9 @@ public sealed unsafe class DirectWriteTextSystem : IPlatformTextSystem, IDisposa
         nint set;
         if (Com.Call(collection, Slot.Collection1_GetFontSet, (nint)(&set)) < 0)
         {
-            return null;
+            return FaceFromFamily(collection, family, WeightOf(font.Weight), StyleOf(font.Style)) is { } familyFace
+                ? NewFontInfoOwningCollection(familyFace, family, collection, font)
+                : null;
         }
         try
         {
@@ -372,6 +374,55 @@ public sealed unsafe class DirectWriteTextSystem : IPlatformTextSystem, IDisposa
         {
             Com.Release(set);
         }
+    }
+
+    private FontInfo NewFontInfoOwningCollection(nint face, string family, nint collection, Font font)
+    {
+        Com.AddRef(collection);
+        return NewFontInfo(face, family, collection, font.Features, font.Fallbacks);
+    }
+
+    /// <summary>
+    /// The face of <paramref name="family"/> closest to <paramref name="weight"/> and <paramref name="style"/> through
+    /// the older family API (<c>FindFamilyName</c>, <c>GetFirstMatchingFont</c>), as an <c>IDWriteFontFace3</c>, or
+    /// null. Used when the collection has no font set (<c>IDWriteFontCollection1::GetFontSet</c> failed; Wine 9 doesn't
+    /// implement it), so it finds weight-stretch-style family names only, not typographic ones.
+    /// </summary>
+    private static nint? FaceFromFamily(nint collection, string family, int weight, int style)
+    {
+        uint index = 0;
+        int exists = 0;
+        fixed (char* name = family)
+        {
+            int hr = ((delegate* unmanaged[Stdcall]<nint, char*, uint*, int*, int>)Com.Vtbl(collection)[Slot.Collection_FindFamilyName])(collection, name, &index, &exists);
+            if (hr < 0 || exists == 0)
+            {
+                return null;
+            }
+        }
+        nint fontFamily;
+        if (Com.Call(collection, Slot.Collection_GetFontFamily, index, (nint)(&fontFamily)) < 0)
+        {
+            return null;
+        }
+        nint font;
+        int matched = ((delegate* unmanaged[Stdcall]<nint, int, int, int, nint*, int>)Com.Vtbl(fontFamily)[Slot.Family_GetFirstMatchingFont])(
+            fontFamily, weight, DWrite.FONT_STRETCH_NORMAL, style, &font);
+        Com.Release(fontFamily);
+        if (matched < 0)
+        {
+            return null;
+        }
+        nint face;
+        int created = Com.Call(font, Slot.Font_CreateFontFace, (nint)(&face));
+        Com.Release(font);
+        if (created < 0)
+        {
+            return null;
+        }
+        nint face3 = Com.Query(face, Com.IID_IDWriteFontFace3);
+        Com.Release(face);
+        return face3 == 0 ? null : face3;
     }
 
     /// <summary>A font's state; takes ownership of <paramref name="face"/> and <paramref name="collection"/>.</summary>
