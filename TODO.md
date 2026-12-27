@@ -2025,8 +2025,8 @@ default output stays Rust GPUI's.
     could close the app: with "Close app" focused, keys sent as the dialog went away reached the busy app, timed out, and the
     next dialog took the Enter (`am_kill … user request after error`). It now taps the dialog's Wait button, found with
     `uiautomator dump` (which works on the dialog's window though not on the busy app's), and checks for the dialog before
-    every tap, key and swipe (`tap`/`key`/`swipe`); the skill says why. ⬜ Not rerun on the demo after that change (the
-    emulator was busy with the Tesserae run).
+    every tap, key and swipe (`tap`/`key`/`swipe`); the skill says why. Rerun on the demo after that change: all 15 steps
+    passed (2026-12-27, same emulator).
 - macOS: 🧪 see checklist above (and its "Checked under Darling" note). 🧪 CoreText text system, the default (checklist item 13). 🧪 Metal by default (`MacWindow.Metal.cs`): the view's backing layer is the renderer's
   CAMetalLayer (`makeBackingLayer`, as Rust; NSView's own otherwise), with Rust's top-left contents placement and
   redraw-during-resize policy; `GPUI_RENDERER=software`, no Metal device, or a view that doesn't take the layer keep the
