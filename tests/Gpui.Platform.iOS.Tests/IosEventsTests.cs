@@ -13,7 +13,7 @@ public sealed class IosEventsTests
     public void TouchPhasesMapAsInRust(long native, TouchPhase expected) => Assert.Equal(expected, IosEvents.TouchPhaseFromNative(native));
 
     [Fact]
-    public void ATouchIdIsTheTouchsAddress() => Assert.Equal(new TouchId(0x1234_5678_9abcUL), IosEvents.TouchIdFromNative((nint)0x1234_5678_9abc));
+    public void ATouchIdIsTheTouchsAddress() => Assert.Equal(new TouchId(0x1234_5678_9abcUL), IosEvents.TouchIdFromNative(unchecked((nint)0x1234_5678_9abc)));
 
     [Fact]
     public void ForceIsNormalizedAndAbsentWithoutHardwareSupport()
