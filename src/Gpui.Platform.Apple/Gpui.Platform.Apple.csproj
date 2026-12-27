@@ -4,6 +4,7 @@
     <RootNamespace>Gpui.Platform.Apple</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.Apple.Tests" />
     <InternalsVisibleTo Include="Gpui.Platform.MacOS" />
     <InternalsVisibleTo Include="Gpui.Platform.MacOS.Tests" />
     <InternalsVisibleTo Include="Gpui.Platform.iOS" />
