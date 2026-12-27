@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
-namespace Gpui.Platform.MacOS.CoreText;
+namespace Gpui.Platform.Apple.CoreText;
 
 [StructLayout(LayoutKind.Sequential)]
 internal struct CFRange(nint location, nint length)
@@ -12,6 +12,7 @@ internal struct CFRange(nint location, nint length)
 
 /// <summary>The CoreFoundation, CoreText and CoreGraphics functions the CoreText text system calls.</summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal static unsafe partial class CT
 {
     private const string CF = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";

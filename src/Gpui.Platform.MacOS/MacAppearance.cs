@@ -50,7 +50,7 @@ internal static class MacAppearance
             return known;
         }
         // A name we don't list: AppKit says which of light and dark it resembles.
-        nint aqua = ObjC.AppKitString("NSAppearanceNameAqua"), darkAqua = ObjC.AppKitString("NSAppearanceNameDarkAqua");
+        nint aqua = AppKit.AppKitString("NSAppearanceNameAqua"), darkAqua = AppKit.AppKitString("NSAppearanceNameDarkAqua");
         if (aqua == 0 || darkAqua == 0)
         {
             return WindowAppearance.Light;
@@ -61,5 +61,5 @@ internal static class MacAppearance
     }
 
     [SupportedOSPlatform("macos")]
-    private static string? Constant(string symbol) => ObjC.ToManagedString(ObjC.AppKitString(symbol));
+    private static string? Constant(string symbol) => ObjC.ToManagedString(AppKit.AppKitString(symbol));
 }

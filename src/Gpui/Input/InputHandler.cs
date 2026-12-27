@@ -24,6 +24,35 @@ public interface IEntityInputHandler<TSelf> where TSelf : class, IEntityInputHan
     Bounds<Pixels>? BoundsForRange(Range rangeUtf16, Bounds<Pixels> elementBounds, Window window, Context<TSelf> cx);
 
     int? CharacterIndexForPoint(Point<Pixels> point, Window window, Context<TSelf> cx);
+
+    /// <summary>Moves the selection to <paramref name="rangeUtf16"/> (Rust's <c>set_selected_text_range</c>), as touch selection handles do.</summary>
+    void SetSelectedTextRange(Range rangeUtf16, Window window, Context<TSelf> cx)
+    {
+    }
+
+    /// <summary>
+    /// One rectangle per visual line of <paramref name="rangeUtf16"/>, for native selection UI (Rust's
+    /// <c>selection_bounds_for_range</c>); empty when unavailable.
+    /// </summary>
+    IReadOnlyList<Bounds<Pixels>> SelectionBoundsForRange(Range rangeUtf16, Bounds<Pixels> elementBounds, Window window, Context<TSelf> cx) => [];
+
+    /// <summary>The document's length in UTF-16 code units, if known (Rust's <c>text_length_utf16</c>).</summary>
+    int? TextLengthUtf16(Window window, Context<TSelf> cx) => null;
+
+    /// <summary>Whether the handler accepts text input now (Rust's <c>accepts_text_input</c>).</summary>
+    bool AcceptsTextInput(Window window, Context<TSelf> cx) => true;
+
+    /// <summary>
+    /// The contiguous UTF-16 range around the selection that platform text input may read and edit (Rust's
+    /// <c>text_input_editable_range</c>); null places no bound.
+    /// </summary>
+    Range? TextInputEditableRange(Window window, Context<TSelf> cx) => null;
+
+    /// <summary>
+    /// Preferences for platform text assistance (Rust's <c>text_input_configuration</c>): queried every frame and
+    /// forwarded when it changes, so keep it cheap.
+    /// </summary>
+    TextInputConfiguration TextInputConfiguration(Window window, Context<TSelf> cx) => default;
 }
 
 /// <summary>Type-erased text input target registered with <see cref="Window.HandleInput"/>.</summary>
@@ -44,6 +73,26 @@ public interface IInputHandler
     Bounds<Pixels>? BoundsForRange(Range rangeUtf16, Window window, App cx);
 
     int? CharacterIndexForPoint(Point<Pixels> point, Window window, App cx);
+
+    /// <inheritdoc cref="IEntityInputHandler{TSelf}.SetSelectedTextRange"/>
+    void SetSelectedTextRange(Range rangeUtf16, Window window, App cx)
+    {
+    }
+
+    /// <inheritdoc cref="IEntityInputHandler{TSelf}.SelectionBoundsForRange"/>
+    IReadOnlyList<Bounds<Pixels>> SelectionBoundsForRange(Range rangeUtf16, Window window, App cx) => [];
+
+    /// <inheritdoc cref="IEntityInputHandler{TSelf}.TextLengthUtf16"/>
+    int? TextLengthUtf16(Window window, App cx) => null;
+
+    /// <inheritdoc cref="IEntityInputHandler{TSelf}.AcceptsTextInput"/>
+    bool AcceptsTextInput(Window window, App cx) => true;
+
+    /// <inheritdoc cref="IEntityInputHandler{TSelf}.TextInputEditableRange"/>
+    Range? TextInputEditableRange(Window window, App cx) => null;
+
+    /// <inheritdoc cref="IEntityInputHandler{TSelf}.TextInputConfiguration"/>
+    TextInputConfiguration TextInputConfiguration(Window window, App cx) => default;
 }
 
 /// <summary>Routes text input to a view entity, as Rust's <c>ElementInputHandler</c>.</summary>
@@ -79,12 +128,28 @@ public sealed class ElementInputHandler<TView>(Entity<TView> view, Bounds<Pixels
 
     public int? CharacterIndexForPoint(Point<Pixels> point, Window window, App cx) =>
         view.Update(cx, (v, vcx) => v.CharacterIndexForPoint(point, window, vcx));
+
+    public void SetSelectedTextRange(Range rangeUtf16, Window window, App cx) =>
+        view.Update(cx, (v, vcx) => v.SetSelectedTextRange(rangeUtf16, window, vcx));
+
+    public IReadOnlyList<Bounds<Pixels>> SelectionBoundsForRange(Range rangeUtf16, Window window, App cx) =>
+        view.Update(cx, (v, vcx) => v.SelectionBoundsForRange(rangeUtf16, elementBounds, window, vcx));
+
+    public int? TextLengthUtf16(Window window, App cx) => view.Update(cx, (v, vcx) => v.TextLengthUtf16(window, vcx));
+
+    public bool AcceptsTextInput(Window window, App cx) => view.Update(cx, (v, vcx) => v.AcceptsTextInput(window, vcx));
+
+    public Range? TextInputEditableRange(Window window, App cx) => view.Update(cx, (v, vcx) => v.TextInputEditableRange(window, vcx));
+
+    public TextInputConfiguration TextInputConfiguration(Window window, App cx) => view.Update(cx, (v, vcx) => v.TextInputConfiguration(window, vcx));
 }
 
 /// <summary>Adapts the window's current input handler for the platform (IME, text services).</summary>
-internal sealed class PlatformInputHandlerAdapter(Window window, IInputHandler handler) : IPlatformInputHandler
+internal sealed class PlatformInputHandlerAdapter(Window window, IInputHandler handler, FocusId? focusId = null) : IPlatformInputHandler
 {
     public IInputHandler Handler { get; } = handler;
+
+    public FocusId? FocusId { get; } = focusId;
 
     private T Update<T>(Func<T> f) => window.App.Updating(f);
 
@@ -112,4 +177,15 @@ internal sealed class PlatformInputHandlerAdapter(Window window, IInputHandler h
     }
 
     public int? CharacterIndexForPoint(Point<Pixels> point) => Update(() => Handler.CharacterIndexForPoint(point, window, window.App));
+
+    public void SetSelectedTextRange(Range range) => Update(() => { Handler.SetSelectedTextRange(range, window, window.App); return 0; });
+
+    public IReadOnlyList<Bounds<Pixels>> SelectionBoundsForRange(Range range) => Update(() => Handler.SelectionBoundsForRange(range, window, window.App));
+
+    public int? TextLengthUtf16() => Update(() => Handler.TextLengthUtf16(window, window.App));
+
+    public Range? TextInputEditableRange() => Update(() => Handler.TextInputEditableRange(window, window.App));
+
+    public bool QueryAcceptsFocusedTextInput() =>
+        FocusId is { } id && window.FocusedId == id && Update(() => Handler.AcceptsTextInput(window, window.App));
 }

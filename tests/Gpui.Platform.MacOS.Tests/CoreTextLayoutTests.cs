@@ -1,4 +1,4 @@
-using Gpui.Platform.MacOS.CoreText;
+using Gpui.Platform.Apple.CoreText;
 using Gpui.Text;
 using HarfBuzz.Collection;
 

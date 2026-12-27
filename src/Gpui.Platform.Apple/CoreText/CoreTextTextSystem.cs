@@ -1,6 +1,6 @@
 using System.Runtime.Versioning;
 
-namespace Gpui.Platform.MacOS.CoreText;
+namespace Gpui.Platform.Apple.CoreText;
 
 /// <summary>
 /// <see cref="IPlatformTextSystem"/> over CoreText (port of Rust's <c>AppleTextSystem</c>,
@@ -12,6 +12,7 @@ namespace Gpui.Platform.MacOS.CoreText;
 /// the <c>CTFont</c>. Thread-safe: every call takes one lock.
 /// </summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 public sealed unsafe class CoreTextTextSystem : IPlatformTextSystem, IDisposable
 {
     /// <summary>The glyphs Core Text draws in color, which include COLR version 1 paint graphs and bitmap images.</summary>
@@ -50,9 +51,9 @@ public sealed unsafe class CoreTextTextSystem : IPlatformTextSystem, IDisposable
 
     public CoreTextTextSystem()
     {
-        if (!OperatingSystem.IsMacOS())
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsIOS())
         {
-            throw new PlatformNotSupportedException("The CoreText text system runs on macOS.");
+            throw new PlatformNotSupportedException("The CoreText text system runs on macOS and iOS.");
         }
         // Touch CoreText so a missing framework fails here, where the caller falls back.
         _ = CT.kCTFontAttributeName;
@@ -905,7 +906,7 @@ public sealed unsafe class CoreTextTextSystem : IPlatformTextSystem, IDisposable
                     CT.CGContextSetShouldSubpixelPositionFonts(context, true);
                     CT.CGContextSetAllowsFontSubpixelQuantization(context, false);
                     CT.CGContextSetShouldSubpixelQuantizeFonts(context, false);
-                    if (glyph.Dilation > 0)
+                    if (glyph.Dilation > 0 && OperatingSystem.IsMacOS())
                     {
                         CT.CGContextSetShouldSmoothFonts(context, true);
                         CT.CGContextSetGrayFillColor(context, glyph.Dilation * 0.25, 1);

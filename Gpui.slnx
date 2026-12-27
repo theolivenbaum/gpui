@@ -3,6 +3,8 @@
     <Project Path="src/Gpui.Imaging/Gpui.Imaging.csproj" />
     <Project Path="src/Gpui.Layout/Gpui.Layout.csproj" />
     <Project Path="src/Gpui.Platform.Android/Gpui.Platform.Android.csproj" />
+    <Project Path="src/Gpui.Platform.Apple/Gpui.Platform.Apple.csproj" />
+    <Project Path="src/Gpui.Platform.iOS/Gpui.Platform.iOS.csproj" />
     <Project Path="src/Gpui.Platform.Linux/Gpui.Platform.Linux.csproj" />
     <Project Path="src/Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
     <Project Path="src/Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
@@ -28,11 +30,13 @@
     <Project Path="tests/Gpui.Imaging.Tests/Gpui.Imaging.Tests.csproj" />
     <Project Path="tests/Gpui.Layout.Tests/Gpui.Layout.Tests.csproj" />
     <Project Path="tests/Gpui.Platform.Android.Tests/Gpui.Platform.Android.Tests.csproj" />
+    <Project Path="tests/Gpui.Platform.iOS.Tests/Gpui.Platform.iOS.Tests.csproj" />
     <Project Path="tests/Gpui.Platform.Linux.Tests/Gpui.Platform.Linux.Tests.csproj" />
     <Project Path="tests/Gpui.Renderer.Metal.Tests/Gpui.Renderer.Metal.Tests.csproj" />
     <Project Path="tests/Gpui.Renderer.D3D11.Tests/Gpui.Renderer.D3D11.Tests.csproj" />
     <Project Path="tests/Gpui.Renderer.Vulkan.Tests/Gpui.Renderer.Vulkan.Tests.csproj" />
     <Project Path="tests/Gpui.Platform.Wayland.Tests/Gpui.Platform.Wayland.Tests.csproj" />
+    <Project Path="tests/Gpui.Platform.Apple.Tests/Gpui.Platform.Apple.Tests.csproj" />
     <Project Path="tests/Gpui.Platform.MacOS.Tests/Gpui.Platform.MacOS.Tests.csproj" />
     <Project Path="tests/Gpui.Platform.Windows.Tests/Gpui.Platform.Windows.Tests.csproj" />
     <Project Path="tests/Gpui.Scheduler.Tests/Gpui.Scheduler.Tests.csproj" />

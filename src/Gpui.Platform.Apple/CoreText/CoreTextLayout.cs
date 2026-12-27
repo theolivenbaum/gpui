@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace Gpui.Platform.MacOS.CoreText;
+namespace Gpui.Platform.Apple.CoreText;
 
 /// <summary>A face's weight, style and stretch for CSS font matching (font-kit's <c>Properties</c>).</summary>
 internal readonly record struct FaceProperties(float Weight, FontStyle Style, float Stretch = 1f);

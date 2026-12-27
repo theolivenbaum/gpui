@@ -220,6 +220,15 @@ public sealed class PlatformWindowCallbacks
 
     /// <summary>Which window control (drag area, close, maximize, minimize) the app drew under the mouse, for native hit testing.</summary>
     public Func<WindowControlArea?>? HitTestWindowControl;
+
+    /// <summary>
+    /// The window's insets changed (Rust's <c>on_insets_changed</c>): continuously during animated transitions (the iOS
+    /// keyboard, Android's inset animations), exactly at rest.
+    /// </summary>
+    public Action<WindowInsets>? InsetsChanged;
+
+    /// <summary>The visible viewport may have changed (Rust's <c>on_visual_viewport_changed</c>); the window draws again.</summary>
+    public Action? VisualViewportChanged;
 }
 
 /// <summary>A native window, as GPUI sees it.</summary>
@@ -422,6 +431,29 @@ public interface IPlatformInputHandler
     }
 
     int? CharacterIndexForPoint(Point<Pixels> point);
+
+    /// <summary>The focus handle whose element registered this handler (Rust's <c>focus_id</c>); null if unknown.</summary>
+    FocusId? FocusId => null;
+
+    /// <summary>Moves the selection (Rust's <c>set_selected_text_range</c>).</summary>
+    void SetSelectedTextRange(Range range)
+    {
+    }
+
+    /// <summary>One rectangle per visual line of <paramref name="range"/> (Rust's <c>selection_bounds_for_range</c>).</summary>
+    IReadOnlyList<Bounds<Pixels>> SelectionBoundsForRange(Range range) => [];
+
+    /// <summary>The document's length in UTF-16 code units, if known (Rust's <c>text_length_utf16</c>).</summary>
+    int? TextLengthUtf16() => null;
+
+    /// <summary>The range platform text input may read and edit; null places no bound (Rust's <c>text_input_editable_range</c>).</summary>
+    Range? TextInputEditableRange() => null;
+
+    /// <summary>
+    /// Whether the handler's element is still focused and accepts text now, even before the next frame (Rust's
+    /// <c>query_accepts_focused_text_input</c>); fails closed.
+    /// </summary>
+    bool QueryAcceptsFocusedTextInput() => false;
 }
 
 /// <summary>The OS integration: run loop, windows, displays, clipboard, text system.</summary>

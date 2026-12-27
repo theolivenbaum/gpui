@@ -12,6 +12,7 @@ namespace Gpui.Renderer.Metal.Interop;
 /// the enclosing <see cref="AutoreleasePool"/> drains, unless retained.
 /// </summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal static unsafe partial class Objc
 {
     private const string Lib = "/usr/lib/libobjc.A.dylib";
@@ -191,6 +192,7 @@ internal static unsafe partial class Objc
 
 /// <summary>An autorelease pool scope (<c>@autoreleasepool</c>): frames encoded outside AppKit's event loop need one.</summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal readonly ref struct AutoreleasePool
 {
     private readonly nint _pool;
@@ -202,6 +204,7 @@ internal readonly ref struct AutoreleasePool
 
 /// <summary>The selectors the renderer sends, registered once.</summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal static class Sel
 {
     public static readonly nint Alloc = Objc.Register("alloc");

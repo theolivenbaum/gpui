@@ -2,7 +2,7 @@
 
 Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but untested (needs the target OS)
 
-Last updated: 2026-12-27 (Linux container session; Windows backends run under Wine 9.0).
+Last updated: 2026-12-27 (Linux container session; Windows backends run under Wine 9.0; iOS backend written, untested).
 
 
 **Reference revision:** `.references/gpui` is zed-industries/gpui `9b5c8f9` (2026-12-25). It was `edf25d5` before; the
@@ -16,6 +16,7 @@ Last updated: 2026-12-27 (Linux container session; Windows backends run under Wi
 | Linux (Wayland) | ✅ | ✅ 117 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | 🟡 run under Wine 9.0 only (`scripts/wine-test.sh`): `Gpui.Platform.Windows.Tests`, `Gpui.Renderer.D3D11.Tests` (incl. `RenderingTests`), `Gpui.Tests` and `Gpui.VisualTests` (incl. `D3D11VisualTests`) pass; not yet on Windows | 🧪 (under Wine: HelloWorld, samples/Controls, Input, WindowDemo, Accessibility with D3D11 and GDI) | Win32 + Direct3D 11 through DirectComposition (default, 🧪), or GDI `SetDIBitsToDevice` (`GPUI_RENDERER=software`, and the fallback) |
+| iOS | 🟡 libraries build everywhere (plain net11.0, raw objc interop); `examples/HelloWorld.iOS` needs the iOS workload on a Mac | 🟡 the UIKit-free logic only: `Gpui.Platform.iOS.Tests` and `Gpui.Platform.Apple.Tests` pass on Linux; nothing on a simulator or device yet | 🧪 (never launched: no simulator off macOS, and Darling has no UIKit) | UIKit via objc_msgSend (`Gpui.Platform.iOS`), 🧪 Metal (`CAMetalLayer` backing a `UIView`) and 🧪 CoreText shared with macOS (`Gpui.Platform.Apple`); see "Next session on macOS: iOS simulator" |
 | macOS | ✅ (cross-compiled) | 🟡 run under Darling only (`scripts/darling-test.sh`): `Gpui.Platform.MacOS.Tests`, `Gpui.Renderer.Metal.Tests` (incl. `PixelParityTests` on Darling's Metal), `Gpui.Tests` and `Gpui.VisualTests` (incl. `MetalVisualTests`) pass; not yet on a Mac | 🧪 (under Darling: HelloWorld, samples/Controls, Input, WindowDemo, Accessibility, NativeView, SystemNotifications with Metal and CGImage contents) | AppKit via objc_msgSend; 🧪 Metal renderer by default (CAMetalLayer), CGImage layer contents with `GPUI_RENDERER=software` or without Metal |
 
 ### Next session on Windows
@@ -318,7 +319,9 @@ runner can't (SHA-256 needs .NET's Apple crypto library, which doesn't load: Dar
    7. Native views under Metal (merged blind with item 11): `examples/NativeView` with the default renderer. The views sit
       beneath the GPUI view and the layer turns non-opaque while they show, but Rust's hole-punching for native views
       isn't ported, so GPUI may paint over them. If the page doesn't show through, port Rust's hole-punching.
-13. CoreText text system (🧪 written blind; the default on macOS, `src/Gpui.Platform.MacOS/CoreText`):
+13. CoreText text system (🧪 written blind; the default on macOS and iOS, `src/Gpui.Platform.Apple/CoreText`, shared
+    with the iOS backend since it moved out of `Gpui.Platform.MacOS`; the move changed namespaces only, and kept glyph
+    dilation macOS-only as Rust does; not rerun under Darling after the move):
    - Smoke test: `dotnet run --project examples/HelloWorld` (no `GPUI_TEXT_SYSTEM`) must draw text; stderr must not say
      "the native text system failed to start". Then with `GPUI_TEXT_SYSTEM=harfbuzz` for comparison. (Wine: draws text
      after the GetFontSet fallback; `DirectWriteSystemTests` pass. Under `GPUI_VISUAL_TEXT_SYSTEM=native`, text_shaping's
@@ -345,6 +348,70 @@ runner can't (SHA-256 needs .NET's Apple crypto library, which doesn't load: Dar
    - Rasterization at 1x and 2x: glyph bitmaps not clipped (bounds padded by a pixel; one more column for subpixel
      variants), emoji tiles not color-swapped (premultiplied RGBA → BGRA), grayscale text at the subpixel offsets.
 
+### Next session on macOS: iOS simulator
+The iOS backend (`src/Gpui.Platform.iOS`, a port of Rust's `gpui_platform_ios`) and the code it shares with macOS
+(`src/Gpui.Platform.Apple`) were written on Linux and have never run: there is no iOS simulator off macOS and Darling has
+no UIKit. Only their UIKit-free logic is tested (`tests/Gpui.Platform.iOS.Tests`, `tests/Gpui.Platform.Apple.Tests`). Work
+through this on a Mac with Xcode and an iOS 15+ simulator runtime (and a device if one is at hand):
+1. **Build.** `dotnet workload install ios`, then in `examples/HelloWorld.iOS`:
+   `dotnet build -f net11.0-ios -p:RuntimeIdentifier=iossimulator-arm64` (`iossimulator-x64` on an Intel Mac). Fix any
+   SDK warnings the project's `TreatWarningsAsErrors` turns into errors. Also try `-p:PublishAot=true` (NativeAOT) once
+   it runs on the Mono interpreter: `UnmanagedCallersOnly` method pointers and `NativeLibrary.Load` of framework paths
+   must work under both.
+2. **Launch.** `dotnet build -t:Run …` (see `examples/HelloWorld.iOS/README.md`) or `xcrun simctl install/launch`. Expect
+   UIKit to call `GPUIIosAppDelegate`, then `GPUIIosSceneDelegate scene:willConnectToSession:options:`, then GPUI's launch
+   callback on the next main-queue turn (`AppleDispatcher` drains on GCD's main queue). If nothing draws: check stderr
+   (`xcrun simctl spawn booted log stream`), that `UIApplicationMain` got the delegate class name, that the scene
+   manifest in `Info.plist` names `GPUIIosSceneDelegate`, that the display link was unpaused (`sceneWillEnterForeground:`),
+   and that `IosWindow` got a `CAMetalLayer` (`+layerClass` is added to the metaclass).
+3. **Metal.** The view's layer must be a `CAMetalLayer` configured by `MetalLayerRenderer.TryCreateForLayer` (no
+   `setAutoresizingMask:` on iOS; shared storage for everything; `MTLCreateSystemDefaultDevice`). Check the drawable
+   size equals the view size × `UIScreen.scale` (sharp text, no letterboxing), colors match macOS, and run once with
+   `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` (scheme environment) for validation messages. `Window.GpuSpecs` should name
+   the simulator's GPU.
+4. **CoreText.** Text must draw (no "the native text system failed to start"): system font resolution on iOS
+   (`.AppleSystemUIFont`), emoji (Apple Color Emoji), and that dilation stays off (macOS-only, as Rust). Compare with
+   `GPUI_TEXT_SYSTEM=harfbuzz` (set it in the scheme's environment or `SIMCTL_CHILD_GPUI_TEXT_SYSTEM`).
+5. **Touch.** A tap on "Taps" increments the counter once (a synthesized left click; `click 1`, then `click 2` for a
+   quick double tap). Dragging the log scrolls it with the 8 px slop held back; a flick keeps scrolling with momentum and
+   a touch stops it. Long press: nothing claims it in the example, so a long touch still taps. Check the touch
+   timestamps (`UITouch.timestamp` vs `systemUptime`) give flings the finger's speed, and that coalesced samples aren't
+   needed. With a hardware trackpad/mouse (Simulator → I/O → Pointer, or an iPad with a trackpad), two-finger scrolling
+   arrives through the scroll-type `UIPanGestureRecognizer`.
+6. **Back gesture.** Swipe from the left edge: the root div claims it (`back Started`, `Progressed` values, then
+   `Committed` past halfway or after a flick, else `Cancelled`), and the touches it took over are cancelled
+   (`touchesCancelled:withEvent:` → `TouchPhase.Cancelled`, so the log must not scroll). With a right-to-left language the
+   edge must be the right one.
+7. **Text input and keyboard.** Tap the field: GPUI focus, `RequestVirtualKeyboard`, then (deferred) the hidden
+   `GPUITextInputView` becomes first responder and the keyboard slides up with Done as its return key, sentence
+   capitalization, autocorrect and suggestions (from `TextInputConfiguration`). Type, delete (a whole emoji or accented
+   letter per backspace), use autocorrect and predictions (they call `replaceRange:withText:`/`setMarkedText:`), Japanese
+   or Chinese marked text (underlined composition, then commit), dictation, and the hardware keyboard. Move the caret with
+   the loupe (`closestPositionToPoint:`, `caretRectForPosition:`, `selectionRectsForRange:`). Swipe down 24 px over the
+   content: the keyboard hides. Tapping elsewhere and back must not lose or duplicate text, and positions from a field
+   that lost focus must be ignored (session check). Watch for `-[GPUITextInputView …]: unrecognized selector` in the
+   log: add any `UITextInput` method UIKit asks for that Rust also leaves out.
+8. **Insets, rotation and appearance.** The content must avoid the notch/Dynamic Island and the home indicator (safe
+   area) and the keyboard (`Ime.Bottom` follows `UIKeyboardWillChangeFrameNotification`). Rotate (⌘← / ⌘→): `Resize` with
+   the new size, the safe area moves to the sides, no stretched frame. iPad split view and Stage Manager resize the scene.
+   On iOS 26, `CornerRadii` reports the display's corners. Toggle dark mode (Settings → Developer → Dark Appearance):
+   `AppearanceChanged` → `Window.Appearance`. The status bar text is light (`StatusBar.SetStyle`).
+9. **Lifecycle.** Home (⇧⌘H) and back: `lifecycle Inactive`, `Background` (the display link pauses, windows hidden),
+   `Foreground`, `Active`; Simulator → Debug → Simulate Memory Warning: `memory warning`. Open a universal link or a URL
+   scheme registered in `Info.plist` with `xcrun simctl openurl booted <url>`: `App.OnOpenUrls` gets it, also when the app
+   was not running (connection options).
+10. **Everything else.** `cx.OpenUrl("https://…")` presents an `SFSafariViewController`, `Activate` dismisses it; the
+    clipboard round-trips text; keychain credentials write/read/delete (the simulator has a keychain; a device needs no
+    entitlement for the app's own items); `App.ThermalState` and `PowerMode` (Low Power Mode on a device); a second
+    `UIScreen` (Simulator → I/O → External Displays) appears in `cx.Displays`.
+
+Not ported from Rust's iOS crate (follow-ups): replaying UIKit's coalesced and predicted touches
+(`TouchEvent.PredictedPosition` is never set), pinch recognition, `prevent_app_nap` (Rust's `AppleActivity`), the iOS
+tooltip-on-long-press, file pickers (Rust errors too), more than one scene, `raw-window-handle`. Rust's
+`AppleDispatcher` and `display_link.rs` (macOS's CVDisplayLink replacement) have no C# macOS counterpart to share: macOS
+keeps its own event loop; iOS uses `AppleDispatcher` (GCD) and a `CADisplayLink` as Rust does. The macOS backend could
+adopt `Keychain` and `ProcessInfo` from `Gpui.Platform.Apple` (it still answers with `IPlatform`'s defaults).
+
 ## Rust crate → C# project map
 
 | Rust crate (`.references/gpui/crates`) | C# project | Status |
@@ -356,13 +423,15 @@ runner can't (SHA-256 needs .NET's Apple crypto library, which doesn't load: Dar
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
 | `sum_tree` | — (`ListState` keeps its own item-height prefix structure, `List.cs`) | n/a: GPUI uses it only for `List`'s item summaries |
-| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan`, `Gpui.Renderer.D3D11`, `Gpui.Renderer.Metal` | 🟡 Vulkan ✅ on Linux/X11, D3D11 🧪 (Windows default, untested), Metal 🧪 (macOS default, untested) |
+| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan`, `Gpui.Renderer.D3D11`, `Gpui.Renderer.Metal` | 🟡 Vulkan ✅ on Linux/X11, D3D11 🧪 (Windows default, untested), Metal 🧪 (macOS and iOS default, untested) |
 | `gpui_platform_linux` | `Gpui.Platform.Linux` (X11, Wayland) | 🟡 |
 | `gpui_platform_windows` | `Gpui.Platform.Windows` (DirectWrite text system in `DirectWrite/`) | 🧪 |
-| `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` (CoreText text system in `CoreText/`) | 🧪 |
+| `gpui_platform_apple` | `Gpui.Platform.Apple` (objc runtime helpers, CoreText text system in `CoreText/`, `AppleDispatcher`, `Keychain`, `ProcessInfo`, `NotificationObserver`) | 🧪 (pure logic tested on Linux) |
+| `gpui_platform_macos` | `Gpui.Platform.MacOS` (AppKit) | 🧪 |
+| `gpui_platform_ios` | `Gpui.Platform.iOS` (UIKit; `examples/HelloWorld.iOS`) | 🧪 (UIKit-free logic tested on Linux; never launched) |
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` (Linux, and `GPUI_TEXT_SYSTEM=harfbuzz` elsewhere) | 🟡 |
-| `gpui_platform_web`, `_ios` | — | out of scope for now |
+| `gpui_platform_web` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
 | `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net; filters via a port of `filtra`) | 🟡 |
 | `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
@@ -1096,8 +1165,8 @@ default output stays Rust GPUI's.
   `ImageReadsFollowTheClipboardImagePreferences` against a fake multi-format owner, mutation-checked). ⬜ Windows/macOS
   clipboards ignore them (`IPlatform` default).
   ✅ `Window.DropImage`, `TextEllipsisMiddle` (`TextOverflow.TruncateMiddle`), action JSON schemas (above). ⬜ still
-  missing, core: window: virtual keyboard, native tabs (macOS); elements: pressure/touch/back
-  gestures (only the macOS, iOS and web backends produce them; none on Linux). ✅ Uniform child bounds for `UniformList`
+  missing, core: native tabs (macOS); elements: the tooltip shown on a long press (touch, back gestures
+  and the virtual keyboard are in, below). ✅ Uniform child bounds for `UniformList`
   scroll handles (Rust's `ScrollHandle::set_uniform_children`): `UniformListScrollHandle.BaseHandle` is a `ScrollHandle`
   holding the list's offset, bounds and max offset, whose `BoundsForItem`/`ChildrenCount`/`LogicalScrollTop`/`Bottom`
   answer for every row (rendered or not) from the first row's bounds, and whose `ScrollToItem`/`ScrollToTopOfItem`
@@ -1144,8 +1213,29 @@ default output stays Rust GPUI's.
   the new text without restarting.
 - ⬜ Complex-UI test bed: Zed's `ui` crate was considered but is GPL-3.0-or-later (removed from `.references` pending
   the owner's decision). Don't fetch or port it without that decision.
-- 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
-  back gesture (Rust's come from the iOS and web backends only; n/a on Linux, which has no touch events).
+- 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`). ✅ Touch
+  (`Input/Touch.cs`, `Input/Gestures.cs`, `Window/Window.Touch.cs`; Rust's `gestures.rs` and window touch dispatch):
+  `TouchEvent`/`TouchId`, `TouchPhase.Cancelled`, `ScrollWheelEvent.Source` (`ScrollSource.Touch` for recognized pans);
+  `TouchGestureRecognizer` turns touches into taps (synthesized left mouse down/up with multi-tap counts), pans (slop held
+  back from the first step, axis locking, predicted positions without false reversals), flings (closed-form
+  `ScrollPhysics.Ios` exponential decay or `ScrollPhysics.Android` OverScroller spline, frame-rate independent, caught by
+  a new touch), long presses (`LongPressEvent`, offered after `GestureTuning.LongPressDuration` on the dispatcher clock,
+  claimed with `PreventDefault`, `Window.CaptureLongPress`) and touch drags (`TouchDragEvent`, offered at touch start);
+  `BackGestureEvent` with `Div.OnBackGesture` (innermost claims); `IPlatform.Gestures` supplies tuning;
+  `Window.TouchPredictionEnabled`, `LastInputWasTouch`. Tests: `TouchGestureRecognizerTests` (ports of the recognizer
+  tests), `WindowTouchTests` (taps click, back-gesture claims, long-press timer, a fling scrolling a container),
+  mutation-checked. Not ported: pinch recognition from touches, `OngoingScroll` axis filtering of scroll containers,
+  multi-touch (other touches are ignored while one is tracked, as in Rust).
+- ✅ Mobile window and app services (`Platform/Platform.Mobile.cs`, `Window/Window.Mobile.cs`, `App/App.Lifecycle.cs`):
+  `AppLifecyclePhase` + `App.OnAppLifecycle`/`OnMemoryWarning` (`IPlatform.OnAppLifecycle`/`OnMemoryWarning`);
+  `PlatformWindowCallbacks.InsetsChanged`/`VisualViewportChanged` (the window redraws), `Window.VisualViewportBounds`,
+  `FullyVisibleBounds`; `Window.RequestVirtualKeyboard`/`DismissVirtualKeyboard`; `TextInputConfiguration`
+  (`Autocapitalize`, `TextInputAction`) forwarded after each frame when it changes, `TextInputStateChange` FocusGained/
+  FocusLost after each frame and `Window.NotifyTextInputChanged`/`NotifyTextSelectionChanged`; input handler members
+  (default interface methods): `SetSelectedTextRange`, `SelectionBoundsForRange`, `TextLengthUtf16`, `AcceptsTextInput`,
+  `TextInputEditableRange`, `TextInputConfiguration`, and `IPlatformInputHandler.FocusId`/`QueryAcceptsFocusedTextInput`.
+  The test platform records and simulates all of it (`MobilePlatformTests`, mutation-checked). Not ported: Android's back
+  handler (`set_back_handler`/`set_back_enabled`), `prepare_frame`.
 - ✅ Platform settings and shell hooks (`App.PlatformSettings.cs`): `App.OnKeyboardLayoutChange` (`IPlatform.OnKeyboardLayoutChange`),
   `TextScaleFactor`/`OnTextScaleFactorChange`, `ButtonLayout`/`OnButtonLayoutChange` (`WindowButtonLayout.TryParse`, GNOME
   syntax, ported tests), `RevealPath`/`OpenWithSystem`, `Window.SetInputRegion`/`PlaySystemBell`, `ClipboardItem.Image`.
@@ -1375,7 +1465,7 @@ default output stays Rust GPUI's.
   are the defaults on their OS (as in Rust) but untested there; `GPUI_TEXT_SYSTEM=harfbuzz` forces HarfBuzz.Net, and a
   native system that fails to start falls back to it (`Application.CreateTextSystem`). Linux stays HarfBuzz.Net only.
   They live in the platform projects, as Rust's live in `gpui_platform_windows` and `gpui_platform_apple`, so neither
-  depends on HarfBuzz.Net: `src/Gpui.Platform.Windows/DirectWrite`, `src/Gpui.Platform.MacOS/CoreText`. Shared, in core:
+  depends on HarfBuzz.Net: `src/Gpui.Platform.Windows/DirectWrite`, `src/Gpui.Platform.Apple/CoreText` (macOS and iOS). Shared, in core:
   `FontFaceInfo` (Rust's `font_face_info.rs`: which glyphs the rasterizer draws in color, from COLR/CPAL, sbix,
   CBDT/CBLC) and `NativeTextSupport` (paragraph direction, line separators, by-value font keys). Checklists: "Next
   session on Windows" and "Next session on macOS". Tested on Linux: the pure logic (`DirectWriteLayoutTests`,
@@ -1482,10 +1572,13 @@ default output stays Rust GPUI's.
   - ✅ Fixed: untransformed monochrome sprites whose tile size differs from their bounds (2× SVG masks) were drawn
     1:1 instead of scaled (`UntransformedSpritesWithLargerTilesScaleDown`, found by the visual tests).
   - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
-- 🧪 **Metal** (`src/Gpui.Renderer.Metal`, macOS; written in the Linux container, never run): a port of
+- 🧪 **Metal** (`src/Gpui.Renderer.Metal`, macOS and iOS; written in the Linux container, never run): a port of
   `gpui_renderer_metal` over the objc runtime (`Interop/Objc.cs`: typed `objc_msgSend` function pointers, selectors
   registered once, autorelease pools around each frame). The default renderer of macOS windows, as in Rust;
   `GPUI_RENDERER=software` keeps the CPU path, and so does a Mac without a Metal device.
+  - 🧪 iOS (Rust's `target_os = "ios"` cfgs): the system default device (no `MTLCopyAllDevices`), shared storage for
+    every CPU-written buffer and texture (`MetalDeviceSelection.UsesSharedStorage`; iOS has no managed storage),
+    `MetalLayerRenderer.TryCreateForLayer` for the `CAMetalLayer` backing a `UIView`, no layer autoresizing mask.
   - Device selection as Rust's `create_device` (`MetalDeviceSelection`: built-in before removable, then low power;
     `MTLCreateSystemDefaultDevice` when `MTLCopyAllDevices` is empty); one shared device per process (`MetalDevice.Shared`),
     so pipelines compile once. `GpuSpecs`: device name, "Metal", the OS version (Rust's `gpu_specs`).
@@ -1799,6 +1892,30 @@ default output stays Rust GPUI's.
   closing disconnects every provider and calls `UiaReturnRawElementProvider(hwnd, 0, 0, null)`. Not done: the Scroll
   pattern (GPUI's nodes carry no scroll offsets or ranges) and the Text pattern (GPUI builds no text runs; Value covers
   text fields), multi-select `Selection` (`CanSelectMultiple` is false), `LabeledBy`/`ControlledBy` (GPUI sets no relations).
+- Apple shared (`src/Gpui.Platform.Apple`, Rust's `gpui_platform_apple`): 🧪 the objc runtime helpers (`ObjC`,
+  `ObjCBlocks`, CoreGraphics/CoreFoundation shapes; AppKit's own shapes stayed in the macOS backend as `AppKit`) and the
+  CoreText text system moved here from `Gpui.Platform.MacOS`, unchanged but for namespaces and macOS-only dilation. New,
+  from Rust: `AppleDispatcher` (a `MainThreadDispatcher` draining on GCD's main queue, one coalesced drain at a time with
+  an 8 ms budget), `Keychain` (internet passwords keyed by server, Rust's status handling), `ProcessInfo` (thermal state,
+  Low Power Mode, deferred change observers), `NotificationObserver` (NSNotificationCenter without heap blocks). Tested
+  on Linux: keychain statuses (ported), drain coalescing and budget, process-info mapping (`Gpui.Platform.Apple.Tests`).
+- iOS (`src/Gpui.Platform.iOS`, Rust's `gpui_platform_ios`): 🧪 written on Linux, never launched; see "Next session on
+  macOS: iOS simulator". A plain net11.0 library over the objc runtime (no Microsoft.iOS bindings), picked by
+  `Application.Create()` when `OperatingSystem.IsIOS()`. `IosPlatform`/`IosApplication`: `UIApplicationMain` with
+  `GPUIIosAppDelegate`/`GPUIIosSceneDelegate`, one window scene, a `CADisplayLink` (paused in the background) asking
+  every window for a frame, lifecycle phases, memory warnings, URL contexts and universal links, displays (`UIScreen`),
+  clipboard (text), Safari for web links, keychain credentials, thermal state and Low Power Mode, status bar style.
+  `IosWindow`: full-screen `UIWindow` + `GPUIViewController` + `GPUIMetalView` (`+layerClass` = `CAMetalLayer`, drawn by
+  `MetalLayerRenderer.TryCreateForLayer`); touches (force, sample timestamps) into GPUI's recognizer; trackpad/wheel
+  scrolling through a scroll-type pan recognizer; the leading-edge back gesture, which begins only when an element claims
+  it; safe-area, keyboard and (iOS 26) display-corner insets; rotation; appearance changes; swipe-down keyboard
+  dismissal. `IosTextInputView` + `TextInputSession`: `UIKeyInput`, `UITextInputTraits` and `UITextInput` over GPUI's
+  input handler in UTF-16, positions and ranges stamped with a session (indexed ivars) so stale ones are rejected,
+  deferred first-responder reconciliation and input-delegate notifications. UIKit callbacks record native state and
+  defer GPUI's part to the main queue (the back gesture's begin decision and the display link's frame are synchronous).
+  Deviation: composed character sequences come from .NET's UAX #29 segmentation, not `NSString`. Tested on Linux: event
+  mapping, back-gesture commit rules, keyboard insets and dismissal, the text input session (Rust's text-input tests and
+  the UIKit-free half of its protocol smoke test), application state (Rust's tests), `CallbackSlot`, struct layouts.
 - macOS: 🧪 see checklist above (and its "Checked under Darling" note). 🧪 CoreText text system, the default (checklist item 13). 🧪 Metal by default (`MacWindow.Metal.cs`): the view's backing layer is the renderer's
   CAMetalLayer (`makeBackingLayer`, as Rust; NSView's own otherwise), with Rust's top-left contents placement and
   redraw-during-resize policy; `GPUI_RENDERER=software`, no Metal device, or a view that doesn't take the layer keep the

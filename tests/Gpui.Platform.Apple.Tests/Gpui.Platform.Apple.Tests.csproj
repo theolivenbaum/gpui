@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The pure logic of the code macOS and iOS share (keychain statuses, the main-queue dispatcher, process info); runs on every OS. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui.Platform.Apple/Gpui.Platform.Apple.csproj" />
+  </ItemGroup>
+</Project>

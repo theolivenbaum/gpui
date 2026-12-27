@@ -11,6 +11,7 @@
     <ProjectReference Include="../Gpui.Platform.Linux/Gpui.Platform.Linux.csproj" />
     <ProjectReference Include="../Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
     <ProjectReference Include="../Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
+    <ProjectReference Include="../Gpui.Platform.iOS/Gpui.Platform.iOS.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Gpui.Platform.Linux.Tests" />
