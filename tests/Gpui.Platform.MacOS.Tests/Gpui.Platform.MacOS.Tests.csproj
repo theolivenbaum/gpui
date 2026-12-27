@@ -2,6 +2,10 @@
   <!-- The AppKit backend's pure logic (appearance, CoreText run mapping); runs on every OS. -->
   <ItemGroup>
     <ProjectReference Include="../../src/Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
+    <ProjectReference Include="../../src/Gpui.Platform.Apple/Gpui.Platform.Apple.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Gpui.Platform.Apple" />
     <!-- HarfBuzz.Net shapes the lines the CoreText mapping is compared with. -->
     <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
   </ItemGroup>

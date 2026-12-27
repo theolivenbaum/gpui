@@ -162,7 +162,7 @@ public sealed class Application
                 case TextSystemKind.Native when OperatingSystem.IsWindows():
                     return new Gpui.Platform.Windows.DirectWrite.DirectWriteTextSystem();
                 case TextSystemKind.Native when OperatingSystem.IsMacOS():
-                    return new Gpui.Platform.MacOS.CoreText.CoreTextTextSystem();
+                    return new Gpui.Platform.Apple.CoreText.CoreTextTextSystem();
                 case TextSystemKind.Native or TextSystemKind.HarfBuzz:
                     break;
             }

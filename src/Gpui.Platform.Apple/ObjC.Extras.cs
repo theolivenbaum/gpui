@@ -2,10 +2,11 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 
-namespace Gpui.Platform.MacOS;
+namespace Gpui.Platform.Apple;
 
 /// <summary>The <c>objc_msgSend</c> shapes for window chrome, native views and notifications.</summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal static unsafe partial class ObjC
 {
     [LibraryImport(Lib)] private static partial nint objc_getProtocol(byte* name);
@@ -65,22 +66,11 @@ internal static unsafe partial class ObjC
     public static nint SendWithULong(nint receiver, string selector, ulong a, nint b) =>
         ((delegate* unmanaged<nint, nint, ulong, nint, nint>)s_msgSend)(receiver, Sel(selector), a, b);
 
-    /// <summary><c>addSubview:positioned:relativeTo:</c>, whose middle argument is an <c>NSWindowOrderingMode</c>.</summary>
-    public static void SendAddSubview(nint view, nint subview, long ordering, nint relativeTo) =>
-        ((delegate* unmanaged<nint, nint, nint, long, nint, void>)s_msgSend)(view, Sel("addSubview:positioned:relativeTo:"), subview, ordering, relativeTo);
-
     public static CGPoint SendConvertPointToView(nint view, CGPoint point, nint toView) =>
         ((delegate* unmanaged<nint, nint, CGPoint, nint, CGPoint>)s_msgSend)(view, Sel("convertPoint:toView:"), point, toView);
 
     public static nint SendHitTest(nint view, CGPoint point) =>
         ((delegate* unmanaged<nint, nint, CGPoint, nint>)s_msgSend)(view, Sel("hitTest:"), point);
-
-    public static nint SendColor(double r, double g, double b, double a) =>
-        ((delegate* unmanaged<nint, nint, double, double, double, double, nint>)s_msgSend)(Class("NSColor"), Sel("colorWithSRGBRed:green:blue:alpha:"), r, g, b, a);
-
-    /// <summary><c>sortSubviewsUsingFunction:context:</c>, with a comparison function returning an <c>NSComparisonResult</c>.</summary>
-    public static void SendSortSubviews(nint view, delegate* unmanaged<nint, nint, nint, long> compare, nint context) =>
-        ((delegate* unmanaged<nint, nint, delegate* unmanaged<nint, nint, nint, long>, nint, void>)s_msgSend)(view, Sel("sortSubviewsUsingFunction:context:"), compare, context);
 
     /// <summary>Sends a message to <paramref name="receiver"/>'s implementation in <paramref name="superClass"/> (Rust's <c>msg_send![super(this, ...)]</c>).</summary>
     public static nint SendSuper(nint receiver, nint superClass, string selector, nint arg)

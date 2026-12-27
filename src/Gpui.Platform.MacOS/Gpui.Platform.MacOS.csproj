@@ -7,7 +7,12 @@
     <InternalsVisibleTo Include="Gpui.Platform.MacOS.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The Objective-C runtime helpers and the CoreText text system are shared with the iOS backend. -->
+    <Using Include="Gpui.Platform.Apple" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Platform.Apple/Gpui.Platform.Apple.csproj" />
     <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
     <ProjectReference Include="../Gpui.Renderer.Metal/Gpui.Renderer.Metal.csproj" />
   </ItemGroup>

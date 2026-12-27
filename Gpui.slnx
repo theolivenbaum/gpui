@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Gpui.Imaging/Gpui.Imaging.csproj" />
     <Project Path="src/Gpui.Layout/Gpui.Layout.csproj" />
+    <Project Path="src/Gpui.Platform.Apple/Gpui.Platform.Apple.csproj" />
     <Project Path="src/Gpui.Platform.Linux/Gpui.Platform.Linux.csproj" />
     <Project Path="src/Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
     <Project Path="src/Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />

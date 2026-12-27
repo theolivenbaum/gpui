@@ -45,7 +45,7 @@ internal sealed unsafe partial class MacWindow : IPlatformWindow
         InitTitlebar(options.Options);
         ulong style = MacTitlebar.StyleMask(titlebar, options.Options.IsResizable, options.Options.IsMinimizable);
         _backgroundAppearance = options.Options.WindowBackground;
-        _window = ObjC.SendInitWindow(ObjC.Send(s_windowClass, "alloc"), rect, style, 2 /* buffered */, false);
+        _window = AppKit.SendInitWindow(ObjC.Send(s_windowClass, "alloc"), rect, style, 2 /* buffered */, false);
         ObjC.SendBool(_window, "setReleasedWhenClosed:", false);
         _contentView = ObjC.Send(ObjC.Send(ObjC.Class("NSView"), "alloc"), "init");
         ObjC.Send(_window, "setContentView:", _contentView);
@@ -270,7 +270,7 @@ internal sealed unsafe partial class MacWindow : IPlatformWindow
         {
             return;
         }
-        ObjC.LoadAppKit();
+        AppKit.LoadAppKit();
         nint view = ObjC.AllocateClass("NSView", "GpuiView");
         ObjC.AddMethod(view, "isFlipped", (delegate* unmanaged<nint, nint, byte>)&ReturnYes, "c@:");
         ObjC.AddMethod(view, "makeBackingLayer", (delegate* unmanaged<nint, nint, nint>)&MakeBackingLayer, "@@:");

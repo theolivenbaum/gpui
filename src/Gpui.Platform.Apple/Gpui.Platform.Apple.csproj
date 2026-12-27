@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Code GPUI for .NET's macOS and iOS backends share (Rust's gpui_platform_apple): the Objective-C runtime helpers, the CoreText text system, the GCD main-thread dispatcher, the keychain and process-info services.</Description>
+    <RootNamespace>Gpui.Platform.Apple</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.MacOS" />
+    <InternalsVisibleTo Include="Gpui.Platform.MacOS.Tests" />
+    <InternalsVisibleTo Include="Gpui.Platform.iOS" />
+    <InternalsVisibleTo Include="Gpui.Platform.iOS.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+  </ItemGroup>
+</Project>
