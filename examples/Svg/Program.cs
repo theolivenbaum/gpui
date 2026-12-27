@@ -20,12 +20,12 @@ application.Run(cx =>
     if (screenshot is not null && application.Platform is HeadlessPlatform headless)
     {
         // SVG icons render synchronously, so the first frame is complete.
-        headless.Windows[^1].Presented += presented =>
+        headless.Windows[^1].WhenPresented(presented =>
         {
             presented.SavePng(screenshot);
             Console.WriteLine($"Saved {Path.GetFullPath(screenshot)}");
             cx.Quit();
-        };
+        });
     }
     _ = open;
 });

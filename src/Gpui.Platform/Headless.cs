@@ -105,8 +105,32 @@ public sealed class HeadlessWindow(WindowParams options) : IPlatformWindow
 
     public int FramesPresented { get; private set; }
 
-    /// <summary>Raised after each presented frame.</summary>
+    /// <summary>
+    /// Raised after each presented frame. Opening a window already draws and presents its first frame (Rust's
+    /// <c>open_window_sync</c>), so a handler added after <c>OpenWindow</c> sees only later frames, and an idle window
+    /// presents none: to act on the first frame use <see cref="WhenPresented"/>.
+    /// </summary>
     public event Action<HeadlessWindow>? Presented;
+
+    /// <summary>
+    /// Runs <paramref name="callback"/> once, on the main thread: now if a frame was already presented, else after the
+    /// next one. Screenshots use it: the frame drawn by <c>OpenWindow</c> is presented before the caller can subscribe
+    /// to <see cref="Presented"/>.
+    /// </summary>
+    public void WhenPresented(Action<HeadlessWindow> callback)
+    {
+        if (FramesPresented > 0)
+        {
+            callback(this);
+            return;
+        }
+        void Once(HeadlessWindow window)
+        {
+            Presented -= Once;
+            callback(window);
+        }
+        Presented += Once;
+    }
 
     public PlatformWindowCallbacks Callbacks { get; } = new();
 

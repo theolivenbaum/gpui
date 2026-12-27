@@ -22,14 +22,8 @@ internal static class ExampleApp
             if (screenshot is not null && application.Platform is HeadlessPlatform headless && headless.Windows.Count > 0)
             {
                 HeadlessWindow window = headless.Windows[0];
-                bool scheduled = false;
-                window.Presented += presented =>
+                window.WhenPresented(presented =>
                 {
-                    if (scheduled)
-                    {
-                        return;
-                    }
-                    scheduled = true;
                     _ = cx.Spawn(async acx =>
                     {
                         await acx.Timer(s_screenshotDelay);
@@ -37,7 +31,7 @@ internal static class ExampleApp
                         Console.WriteLine($"Saved {Path.GetFullPath(screenshot)}");
                         acx.Update(app => app.Quit());
                     });
-                };
+                });
             }
         });
     }
