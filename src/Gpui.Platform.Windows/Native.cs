@@ -75,6 +75,7 @@ internal static unsafe partial class User32
     public const int HTCLIENT = 1, HTMINBUTTON = 8, HTMAXBUTTON = 9, HTTOP = 12, HTCLOSE = 20;
     public const int SM_CXFRAME = 32, SM_CYFRAME = 33, SM_CXPADDEDBORDER = 92;
     [LibraryImport(Lib)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool ScreenToClient(nint hwnd, POINT* point);
+    [LibraryImport(Lib)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool ClientToScreen(nint hwnd, POINT* point);
     [LibraryImport(Lib)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool IsZoomed(nint hwnd);
     [LibraryImport(Lib)] public static partial int GetSystemMetricsForDpi(int index, uint dpi);
     public const uint CF_DIB = 8;
@@ -135,6 +136,21 @@ internal struct MSG
 internal struct RECT
 {
     public int Left, Top, Right, Bottom;
+
+    /// <summary>
+    /// The window rectangle that puts a client area of <paramref name="client"/> (screen coordinates) inside the frame a
+    /// window has now: <paramref name="window"/> is its window rectangle and the client area spans
+    /// <paramref name="clientOrigin"/> to <paramref name="clientOrigin"/> + <paramref name="clientSize"/>. Measuring the
+    /// frame (Rust's border offset) instead of <c>AdjustWindowRectEx</c> counts what <c>WM_NCCALCSIZE</c> changed, e.g.
+    /// the caption a client-decorated window removes.
+    /// </summary>
+    public static RECT AroundClient(RECT client, RECT window, POINT clientOrigin, POINT clientSize) => new()
+    {
+        Left = client.Left - (clientOrigin.X - window.Left),
+        Top = client.Top - (clientOrigin.Y - window.Top),
+        Right = client.Right + (window.Right - (clientOrigin.X + clientSize.X)),
+        Bottom = client.Bottom + (window.Bottom - (clientOrigin.Y + clientSize.Y)),
+    };
 }
 
 internal struct POINT
