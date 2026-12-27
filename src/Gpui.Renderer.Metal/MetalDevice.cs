@@ -8,6 +8,13 @@ namespace Gpui.Renderer.Metal;
 internal static class MetalDeviceSelection
 {
     /// <summary>
+    /// Whether CPU-written resources use shared storage (Rust's <c>is_unified_memory</c>/<c>supports_shared_storage</c>):
+    /// always on iOS, which has no managed storage (its simulator may report a non-unified host GPU), else where the
+    /// device has unified memory (buffers) or is an Apple GPU (textures, which only Apple GPUs share on macOS).
+    /// </summary>
+    public static bool UsesSharedStorage(bool isIos, bool deviceSaysShared) => isIos || deviceSaysShared;
+
+    /// <summary>
     /// The index of the device to use among <paramref name="devices"/>, or -1 for none: the first that minimizes
     /// (removable, not low power) — built-in before external GPUs, then the low-power (integrated) GPU of an Intel Mac,
     /// as Rust's <c>min_by_key(|device| (device.isRemovable(), !device.isLowPower()))</c>. On Apple silicon there is one GPU.
@@ -34,6 +41,7 @@ internal static class MetalDeviceSelection
 /// process (<see cref="Shared"/>), so the shader source compiles once.
 /// </summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 public sealed unsafe partial class MetalDevice : IDisposable
 {
     private const string MetalLib = "/System/Library/Frameworks/Metal.framework/Metal";
@@ -51,8 +59,9 @@ public sealed unsafe partial class MetalDevice : IDisposable
         Handle = device;
         Name = Objc.ToManagedString(Objc.Send(device, Sel.Name)) ?? "Metal device";
         // Shared memory only where CPU and GPU share it; only Apple GPUs create shared-storage textures on macOS.
-        HasUnifiedMemory = Objc.SendReturnBool(device, Sel.HasUnifiedMemory);
+        HasUnifiedMemory = MetalDeviceSelection.UsesSharedStorage(OperatingSystem.IsIOS(), Objc.SendReturnBool(device, Sel.HasUnifiedMemory));
         IsAppleGpu = Objc.SendReturnBool(device, Sel.SupportsFamily, (long)MTLGpuFamily.Apple1);
+        SharesTextures = MetalDeviceSelection.UsesSharedStorage(OperatingSystem.IsIOS(), IsAppleGpu);
         CommandQueue = Objc.Send(device, Sel.NewCommandQueue);
         if (CommandQueue == 0)
         {
@@ -74,7 +83,11 @@ public sealed unsafe partial class MetalDevice : IDisposable
 
     public string Name { get; }
 
+    /// <summary>CPU and GPU share memory, so buffers use shared storage (always on iOS).</summary>
     public bool HasUnifiedMemory { get; }
+
+    /// <summary>CPU-written textures use shared storage: on Apple GPUs and always on iOS (Rust's <c>supports_shared_storage</c>).</summary>
+    public bool SharesTextures { get; }
 
     /// <summary>An Apple GPU (Apple silicon): shared-storage textures and memoryless depth buffers.</summary>
     public bool IsAppleGpu { get; }
@@ -84,7 +97,7 @@ public sealed unsafe partial class MetalDevice : IDisposable
     internal MetalPipelines Pipelines { get; }
 
     /// <summary>Storage for textures the CPU writes or reads: shared on Apple GPUs, managed on others (Intel and AMD Macs).</summary>
-    internal MTLStorageMode CpuTextureStorage => IsAppleGpu ? MTLStorageMode.Shared : MTLStorageMode.Managed;
+    internal MTLStorageMode CpuTextureStorage => SharesTextures ? MTLStorageMode.Shared : MTLStorageMode.Managed;
 
     /// <summary>The device every window renders with, created on first use; null (with <paramref name="error"/>) without Metal.</summary>
     public static MetalDevice? Shared(out string? error)
@@ -112,9 +125,9 @@ public sealed unsafe partial class MetalDevice : IDisposable
     {
         device = null;
         error = null;
-        if (!OperatingSystem.IsMacOS())
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsIOS())
         {
-            error = "Metal needs macOS";
+            error = "Metal needs macOS or iOS";
             return false;
         }
         using var pool = new AutoreleasePool();
@@ -146,9 +159,14 @@ public sealed unsafe partial class MetalDevice : IDisposable
         }
     }
 
-    /// <summary>Rust's <c>create_device</c>: the preferred device of <c>MTLCopyAllDevices</c>, else the system default (retained).</summary>
+    /// <summary>Rust's <c>create_device</c>: the preferred device of <c>MTLCopyAllDevices</c>, else the system default; the system default on iOS (retained).</summary>
     private static nint ChooseDevice()
     {
+        if (OperatingSystem.IsIOS())
+        {
+            // iOS has one GPU and no MTLCopyAllDevices (Rust's iOS create_device).
+            return MTLCreateSystemDefaultDevice();
+        }
         nint all = MTLCopyAllDevices();
         if (all != 0)
         {

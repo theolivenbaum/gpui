@@ -275,4 +275,14 @@ public sealed class MetalDeviceSelectionTests
         Assert.Equal(0, MetalDeviceSelection.Choose([(false, true), (false, true)]));
         Assert.Equal(-1, MetalDeviceSelection.Choose([]));
     }
+
+    // Rust: iOS has no managed storage (and its simulator may report a non-unified host GPU), so CPU-written buffers
+    // and textures are always shared there; on macOS they follow the device.
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public void IosAlwaysUsesSharedStorage(bool isIos, bool deviceSaysShared, bool expected) =>
+        Assert.Equal(expected, MetalDeviceSelection.UsesSharedStorage(isIos, deviceSaysShared));
 }

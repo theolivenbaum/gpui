@@ -5,6 +5,7 @@ namespace Gpui.Renderer.Metal;
 
 /// <summary>Atlas textures as Metal textures written from the CPU (shared storage on Apple GPUs, managed elsewhere).</summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal sealed unsafe class MetalTextureBackend(MetalDevice device) : IAtlasTextureBackend
 {
     private byte[] _zeros = [];
@@ -56,6 +57,7 @@ internal sealed unsafe class MetalTextureBackend(MetalDevice device) : IAtlasTex
 
 /// <summary>Instance buffers as <c>MTLBuffer</c>s: shared and write-combined with unified memory, managed otherwise (Rust's <c>acquire</c>).</summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal sealed class MetalBufferAllocator(MetalDevice device) : IInstanceBufferAllocator
 {
     public IInstanceBuffer Allocate(int size)
@@ -74,6 +76,8 @@ internal sealed class MetalBufferAllocator(MetalDevice device) : IInstanceBuffer
 }
 
 [SupportedOSPlatform("macos")]
+
+[SupportedOSPlatform("ios")]
 internal sealed class MetalInstanceBuffer(nint buffer, int size) : IInstanceBuffer
 {
     private nint _buffer = buffer;

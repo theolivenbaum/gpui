@@ -10,6 +10,7 @@ namespace Gpui.Renderer.Metal;
 /// <c>render_scene_to_image</c>). Used for tests, screenshots and comparing against <see cref="SoftwareRenderer"/>.
 /// </summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 public sealed unsafe class MetalRenderer : IDisposable
 {
     private readonly MetalSceneEncoder _encoder;
@@ -141,6 +142,7 @@ public sealed unsafe class MetalRenderer : IDisposable
 /// three drawables, display sync left on (Core Animation's default, as in Rust), resized with its superlayer.
 /// </summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 public sealed unsafe class MetalLayerRenderer : IDisposable
 {
     private readonly MetalSceneEncoder _encoder;
@@ -180,20 +182,60 @@ public sealed unsafe class MetalLayerRenderer : IDisposable
                 error = "creating CAMetalLayer";
                 return null;
             }
-            // Rust's configure_layer.
-            Objc.SendVoid(layer, Sel.SetDevice, device.Handle);
-            Objc.SendULong(layer, Sel.SetPixelFormat, (ulong)MTLPixelFormat.BGRA8Unorm);
-            // Direct-to-display presentation needs an opaque layer.
-            Objc.SendBool(layer, Sel.SetOpaque, !transparent);
-            Objc.SendULong(layer, Sel.SetMaximumDrawableCount, 3);
-            Objc.SendBool(layer, Sel.SetNeedsDisplayOnBoundsChange, true);
-            Objc.SendULong(layer, Sel.SetAutoresizingMask, (ulong)(CAAutoresizingMask.WidthSizable | CAAutoresizingMask.HeightSizable));
+            Configure(layer, device, transparent);
             return new MetalLayerRenderer(device, layer, transparent);
         }
         catch (MetalException e)
         {
             error = e.Message;
             return null;
+        }
+    }
+
+    /// <summary>
+    /// A renderer drawing into <paramref name="layer"/>, a <c>CAMetalLayer</c> the platform made (Rust's
+    /// <c>MetalRenderer::from_layer</c>): on iOS a <c>UIView</c> whose <c>layerClass</c> is <c>CAMetalLayer</c> backs
+    /// itself with one. The renderer retains the layer. Null (with <paramref name="error"/>) without Metal.
+    /// </summary>
+    public static MetalLayerRenderer? TryCreateForLayer(nint layer, bool transparent, out string? error)
+    {
+        MetalDevice? device = MetalDevice.Shared(out error);
+        if (device is null)
+        {
+            return null;
+        }
+        if (layer == 0)
+        {
+            error = "no CAMetalLayer";
+            return null;
+        }
+        try
+        {
+            using var pool = new AutoreleasePool();
+            Configure(Objc.Retain(layer), device, transparent);
+            return new MetalLayerRenderer(device, layer, transparent);
+        }
+        catch (MetalException e)
+        {
+            error = e.Message;
+            return null;
+        }
+    }
+
+    /// <summary>Rust's <c>configure_layer</c>.</summary>
+    private static void Configure(nint layer, MetalDevice device, bool transparent)
+    {
+        Objc.SendVoid(layer, Sel.SetDevice, device.Handle);
+        Objc.SendULong(layer, Sel.SetPixelFormat, (ulong)MTLPixelFormat.BGRA8Unorm);
+        // Direct-to-display presentation needs an opaque layer.
+        Objc.SendBool(layer, Sel.SetOpaque, !transparent);
+        Objc.SendULong(layer, Sel.SetMaximumDrawableCount, 3);
+        Objc.SendBool(layer, Sel.SetNeedsDisplayOnBoundsChange, true);
+        // UIKit sizes a view's backing layer itself (and CALayer has no autoresizingMask there); only AppKit-hosted
+        // layers track their superlayer's bounds.
+        if (OperatingSystem.IsMacOS())
+        {
+            Objc.SendULong(layer, Sel.SetAutoresizingMask, (ulong)(CAAutoresizingMask.WidthSizable | CAAutoresizingMask.HeightSizable));
         }
     }
 
@@ -359,6 +401,8 @@ public sealed unsafe class MetalLayerRenderer : IDisposable
 }
 
 [SupportedOSPlatform("macos")]
+
+[SupportedOSPlatform("ios")]
 internal static class NativeLibraryLoader
 {
     private static bool s_quartzCoreLoaded;

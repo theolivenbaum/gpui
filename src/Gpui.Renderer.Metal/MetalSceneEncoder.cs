@@ -21,6 +21,7 @@ namespace Gpui.Renderer.Metal;
 /// </para>
 /// </summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal sealed unsafe class MetalSceneEncoder : IDisposable
 {
     private readonly MetalDevice _device;

@@ -20,6 +20,7 @@ namespace Gpui.Renderer.Metal;
 /// </para>
 /// </summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal sealed class MetalPipelines : IDisposable
 {
     private readonly nint _library;
