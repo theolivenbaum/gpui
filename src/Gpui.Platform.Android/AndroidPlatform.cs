@@ -12,7 +12,11 @@ namespace Gpui.Platform.Android;
 /// loop: <see cref="Run"/> launches the app and returns, as Rust's iOS backend does under UIKit, and foreground work runs
 /// in looper messages the dispatcher posts. The activity (<c>Gpui.Platform.Android.Host</c>) forwards its lifecycle,
 /// surface, input, IME and vsync callbacks to the <c>On…</c> methods. Those run inside Java callbacks, so they never
-/// update the app synchronously: input is queued and dispatched from a looper message of its own.
+/// update the app synchronously: input is queued and dispatched from a looper message of its own. Touches reach GPUI as
+/// raw <see cref="TouchEvent"/>s for its gesture recognizer (tuned by <see cref="Gestures"/>), the back gesture as
+/// <see cref="BackGestureEvent"/>s, insets through <see cref="PlatformWindowCallbacks.InsetsChanged"/>, the activity's
+/// lifecycle through <see cref="OnAppLifecycle"/>, and the focused text input's state drives the soft keyboard and the
+/// input method (<see cref="Ime"/>).
 /// </summary>
 /// <remarks>
 /// Android shows one activity window, so GPUI windows form a stack: the newest window gets the surface and input, and
@@ -41,8 +45,13 @@ public sealed class AndroidPlatform : IPlatform
     private Edges<Pixels> _ime;
     private bool _nightMode;
     private IPlatformInputHandler? _inputHandler;
-    private TimeSpan? _longPressDeadline;
+    private bool _textInputFocused;
+    private bool _applyingImeEdits;
     private Modifiers _modifiers;
+    private Action<AppLifecyclePhase>? _lifecycle;
+    private Action? _memoryWarning;
+    private bool _backClaimed;
+    private Point<Pixels> _backStart;
 
     /// <summary>The host the next <see cref="Create"/> uses; the activity sets it before starting the app.</summary>
     public static IAndroidHost? CurrentHost { get; set; }
@@ -81,8 +90,10 @@ public sealed class AndroidPlatform : IPlatform
         _nightMode = host.IsNightMode;
         Ime = new ImeSession();
         Ime.EditsQueued += () => Defer(ApplyImeEdits);
-        Touch = new TouchTranslator(new TouchSettings());
-        Mouse = new MouseTranslator(Touch.Settings);
+        Touch = new TouchEventMapper();
+        Gestures = new AndroidGestures(AndroidGestures.DefaultTuning);
+        Mouse = new MouseTranslator(Gestures.Tuning);
+        SetGestureTuning(host.GestureTuning);
         Current = this;
     }
 
@@ -102,16 +113,29 @@ public sealed class AndroidPlatform : IPlatform
     /// <summary>The input method's view of the focused text input, for the host's <c>InputConnection</c>.</summary>
     public ImeSession Ime { get; }
 
-    internal TouchTranslator Touch { get; private set; }
+    internal TouchEventMapper Touch { get; }
 
     internal MouseTranslator Mouse { get; private set; }
 
-    /// <summary>Takes the device's gesture thresholds (<c>ViewConfiguration</c>).</summary>
-    public void SetTouchSettings(TouchSettings settings)
+    /// <summary>Android's gesture tuning for GPUI's recognizers; pinches are recognized here.</summary>
+    public AndroidGestures Gestures { get; private set; }
+
+    IPlatformGestures? IPlatform.Gestures => Gestures;
+
+    /// <summary>The focused text input's preferences for the soft keyboard (<see cref="IPlatformWindow.SetTextInputConfiguration"/>).</summary>
+    public TextInputConfiguration TextInputConfiguration { get; private set; }
+
+    /// <summary>Takes the device's gesture thresholds; windows read them when their first touch arrives.</summary>
+    private void SetGestureTuning(GestureTuning tuning)
     {
-        Touch = new TouchTranslator(settings);
-        Mouse = new MouseTranslator(settings);
+        Gestures = new AndroidGestures(tuning);
+        Mouse = new MouseTranslator(tuning);
+        Touch.TapSlop = tuning.TouchSlop;
     }
+
+    public void OnAppLifecycle(Action<AppLifecyclePhase> callback) => _lifecycle = callback;
+
+    public void OnMemoryWarning(Action callback) => _memoryWarning = callback;
 
     /// <summary>The windows, oldest first; the last one is on screen.</summary>
     public IReadOnlyList<AndroidWindow> Windows => _windows;
@@ -310,7 +334,7 @@ public sealed class AndroidPlatform : IPlatform
         Defer(() =>
         {
             ApplyConfiguration();
-            Ime.Reset(_inputHandler);
+            Ime.Reset(_textInputFocused ? _inputHandler : null);
         });
     }
 
@@ -320,6 +344,7 @@ public sealed class AndroidPlatform : IPlatform
         _started = visible;
         Defer(() =>
         {
+            _lifecycle?.Invoke(visible ? AppLifecyclePhase.Foreground : AppLifecyclePhase.Background);
             foreach (AndroidWindow window in _windows)
             {
                 window.SetVisible(visible && ReferenceEquals(window, Top));
@@ -335,7 +360,11 @@ public sealed class AndroidPlatform : IPlatform
     public void OnResumed(bool resumed)
     {
         _resumed = resumed;
-        Defer(() => Top?.SetActive(resumed));
+        Defer(() =>
+        {
+            Top?.SetActive(resumed);
+            _lifecycle?.Invoke(resumed ? AppLifecyclePhase.Active : AppLifecyclePhase.Inactive);
+        });
     }
 
     /// <summary>
@@ -346,6 +375,8 @@ public sealed class AndroidPlatform : IPlatform
     {
         if (!finishing)
         {
+            // Its windows wait for the next activity, as an iOS scene's do when it disconnects.
+            Defer(() => _lifecycle?.Invoke(AppLifecyclePhase.Disconnected));
             return;
         }
         Defer(() =>
@@ -356,6 +387,9 @@ public sealed class AndroidPlatform : IPlatform
             }
         });
     }
+
+    /// <summary><c>onTrimMemory</c> at a level that asks for memory back, or <c>onLowMemory</c>.</summary>
+    public void OnLowMemory() => Defer(() => _memoryWarning?.Invoke());
 
     /// <summary><c>onConfigurationChanged</c>: rotation, density, dark mode or font scale changed.</summary>
     public void OnConfigurationChanged() => Defer(ApplyConfiguration);
@@ -390,8 +424,6 @@ public sealed class AndroidPlatform : IPlatform
             return;
         }
         (_safeArea, _ime) = (safe, keyboard);
-        // The core has no insets callback yet (Rust's on_insets_changed): a resize makes views that read
-        // Window.Insets render again.
         Defer(() => Top?.NotifyInsetsChanged());
     }
 
@@ -440,10 +472,10 @@ public sealed class AndroidPlatform : IPlatform
     // ---- Input --------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// A touch-screen <c>MotionEvent</c>: <paramref name="pointers"/> in physical pixels, <paramref name="time"/> its
-    /// <c>getEventTime</c>.
+    /// A touch-screen <c>MotionEvent</c>: <paramref name="pointers"/> in physical pixels, <paramref name="age"/> how long
+    /// ago it was sampled (<c>SystemClock.uptimeMillis() - getEventTime()</c>), which dates it on GPUI's clock.
     /// </summary>
-    public void OnTouch(TouchAction action, int actionPointer, ReadOnlySpan<TouchPointer> pointers, TimeSpan time, AndroidMetaState meta)
+    public void OnTouch(TouchAction action, int actionPointer, ReadOnlySpan<TouchPointer> pointers, TimeSpan age, AndroidMetaState meta)
     {
         float scale = 1 / Density;
         Span<TouchPointer> logical = pointers.Length <= 16 ? stackalloc TouchPointer[pointers.Length] : new TouchPointer[pointers.Length];
@@ -452,37 +484,21 @@ public sealed class AndroidPlatform : IPlatform
             logical[i] = pointers[i] with { Position = pointers[i].Position * scale };
         }
         _modifiers = AndroidKeyMap.Modifiers(meta);
-        Touch.Handle(action, actionPointer, logical, time, _modifiers, _scratch);
-        bool tapped = action == TouchAction.Up && _scratch.Exists(e => e is MouseUpEvent);
+        TimeSpan timestamp = _dispatcher.Now - (age > TimeSpan.Zero ? age : TimeSpan.Zero);
+        Touch.Handle(action, actionPointer, logical, timestamp, _modifiers, _scratch);
+        bool tapped = action == TouchAction.Up && Touch.LastTouchWasTap;
         DeferInputs();
         if (tapped)
         {
-            // Tapping a focused text input brings back a keyboard the user dismissed.
+            // Tapping the focused text input again brings back a keyboard the user dismissed (as tapping an EditText does).
             Defer(() =>
             {
-                if (_inputHandler is not null)
+                if (_textInputFocused && _inputHandler?.QueryAcceptsFocusedTextInput() == true)
                 {
                     Host.SetSoftKeyboardVisible(true);
                 }
             });
         }
-        ScheduleLongPress();
-    }
-
-    private void ScheduleLongPress()
-    {
-        if (Touch.LongPressDeadline is not { } deadline || deadline == _longPressDeadline)
-        {
-            return;
-        }
-        _longPressDeadline = deadline;
-        Host.PostDelayed(Touch.Settings.LongPressTimeout, () =>
-        {
-            if (Touch.LongPressDeadline == deadline && Touch.Tick(deadline, _modifiers, _scratch))
-            {
-                DeferInputs();
-            }
-        });
     }
 
     /// <summary>A <c>MotionEvent</c> from a mouse or touchpad, in physical pixels.</summary>
@@ -508,7 +524,7 @@ public sealed class AndroidPlatform : IPlatform
 
     /// <summary>
     /// A hardware (or input method) key. Returns whether GPUI takes it: the system's keys (back, home, volume) stay with
-    /// Android; back arrives through <see cref="OnBackPressed"/>.
+    /// Android; back arrives through <see cref="OnBackStarted"/> and friends.
     /// </summary>
     public bool OnKey(bool down, int keyCode, AndroidMetaState meta, int unicodeChar, int baseChar, int repeatCount)
     {
@@ -534,57 +550,147 @@ public sealed class AndroidPlatform : IPlatform
         return true;
     }
 
+    // ---- Back gesture -------------------------------------------------------------------------------------------
+
     /// <summary>
-    /// The system's back gesture or key. GPUI sees escape (until the core has Rust's <c>BackGestureEvent</c>); when nothing
-    /// handles it the task goes to the background, as Android does for a root activity.
+    /// The system's back gesture started (<c>OnBackAnimationCallback.onBackStarted</c>, API 34+), at
+    /// <paramref name="position"/> in physical pixels (null: the leading edge). GPUI offers a
+    /// <see cref="BackGestureEvent"/> to the element under it; an element that claims it gets the progress and the outcome,
+    /// and otherwise back does what Android does for a root activity (<see cref="OnBackInvoked"/>).
     /// </summary>
-    public void OnBackPressed() => Defer(() =>
+    public void OnBackStarted(Point<Pixels>? position) => Defer(() => BeginBack(position));
+
+    /// <summary><c>onBackProgressed</c>: how far the gesture went toward going back, 0 to 1.</summary>
+    public void OnBackProgressed(float progress) => Defer(() =>
     {
-        if (Top is not { } window)
+        if (_backClaimed)
         {
-            Host.MoveToBack();
-            return;
-        }
-        var escape = new Keystroke(Modifiers.None, "escape");
-        DispatchEventResult? result = window.Dispatch(new KeyDownEvent(escape));
-        window.Dispatch(new KeyUpEvent(escape));
-        if (result is not { Propagate: false } && result is not { DefaultPrevented: true })
-        {
-            Host.MoveToBack();
+            Top?.Dispatch(new BackGestureEvent(BackGesturePhase.Progressed, _backStart, Math.Clamp(progress, 0, 1)));
         }
     });
+
+    /// <summary><c>onBackCancelled</c>: the user let go without going back.</summary>
+    public void OnBackCancelled() => Defer(() =>
+    {
+        if (_backClaimed)
+        {
+            _backClaimed = false;
+            Top?.Dispatch(new BackGestureEvent(BackGesturePhase.Cancelled, _backStart, 0));
+        }
+    });
+
+    /// <summary>
+    /// <c>onBackInvoked</c> (or <c>onBackPressed</c> before API 33, which has no start): back happened. The claiming
+    /// element sees <see cref="BackGesturePhase.Committed"/>; with none, the task goes to the background.
+    /// </summary>
+    public void OnBackInvoked(bool started) => Defer(() =>
+    {
+        if (!started)
+        {
+            BeginBack(null);
+        }
+        if (_backClaimed && Top is { } window)
+        {
+            _backClaimed = false;
+            window.Dispatch(new BackGestureEvent(BackGesturePhase.Committed, _backStart, 1));
+            return;
+        }
+        Host.MoveToBack();
+    });
+
+    private void BeginBack(Point<Pixels>? position)
+    {
+        float scale = 1 / Density;
+        _backStart = position is { } p ? p * scale : new Point<Pixels>(0, Top?.ContentSize.Height.Value / 2 ?? 0);
+        _backClaimed = Top?.Dispatch(new BackGestureEvent(BackGesturePhase.Started, _backStart, 0)) is { DefaultPrevented: true };
+    }
 
     // ---- Text input ---------------------------------------------------------------------------------------------
 
     internal void SetInputHandler(AndroidWindow window, IPlatformInputHandler? handler)
     {
+        if (ReferenceEquals(window, Top))
+        {
+            _inputHandler = handler;
+        }
+    }
+
+    /// <summary>GPUI asked for the soft keyboard (<see cref="Window.RequestVirtualKeyboard"/>) or to hide it.</summary>
+    internal void SetSoftKeyboardVisible(AndroidWindow window, bool visible)
+    {
+        if (ReferenceEquals(window, Top))
+        {
+            Defer(() => Host.SetSoftKeyboardVisible(visible));
+        }
+    }
+
+    internal void SetTextInputConfiguration(AndroidWindow window, TextInputConfiguration configuration)
+    {
+        if (!ReferenceEquals(window, Top) || configuration == TextInputConfiguration)
+        {
+            return;
+        }
+        TextInputConfiguration = configuration;
+        // The EditorInfo the input method got for the focused field is out of date (a field gaining focus restarts anyway).
+        bool focused = _textInputFocused;
+        Defer(() =>
+        {
+            if (focused && _textInputFocused)
+            {
+                Host.RestartInput();
+            }
+        });
+    }
+
+    /// <summary>
+    /// The focused text input's state changed (called while the window draws, so handled in a looper message of its
+    /// own): focus starts or ends an input session and shows or hides the keyboard; selection and content changes the
+    /// app made are passed on to the input method.
+    /// </summary>
+    internal void TextInputStateChanged(AndroidWindow window, TextInputStateChange change)
+    {
         if (!ReferenceEquals(window, Top))
         {
             return;
         }
-        bool focused = handler is not null;
-        bool wasFocused = _inputHandler is not null;
-        _inputHandler = handler;
-        if (focused == wasFocused)
+        switch (change)
         {
-            return;
+            case TextInputStateChange.FocusGained:
+            case TextInputStateChange.FocusLost:
+                bool focused = change == TextInputStateChange.FocusGained;
+                _textInputFocused = focused;
+                Defer(() =>
+                {
+                    if (_textInputFocused != focused)
+                    {
+                        return;
+                    }
+                    Ime.Reset(focused ? _inputHandler : null);
+                    Host.RestartInput();
+                    Host.SetSoftKeyboardVisible(focused);
+                });
+                break;
+            case TextInputStateChange.SelectionChanged:
+            case TextInputStateChange.ContentChanged:
+                if (!_applyingImeEdits)
+                {
+                    Defer(SyncIme);
+                }
+                break;
         }
-        // Called while the window draws: tell the input method from a looper message of its own.
-        Defer(() =>
-        {
-            if ((_inputHandler is not null) != focused)
-            {
-                return;
-            }
-            Ime.Reset(_inputHandler);
-            Host.RestartInput();
-            Host.SetSoftKeyboardVisible(focused);
-        });
     }
 
     private void ApplyImeEdits()
     {
-        Ime.Apply(_inputHandler, TypeText);
+        _applyingImeEdits = true;
+        try
+        {
+            Ime.Apply(_textInputFocused ? _inputHandler : null, TypeText);
+        }
+        finally
+        {
+            _applyingImeEdits = false;
+        }
     }
 
     /// <summary>Text an input method committed while no text input is focused: key presses, so key bindings still see it.</summary>
@@ -603,10 +709,13 @@ public sealed class AndroidPlatform : IPlatform
         }
     }
 
-    /// <summary>After input: tell the input method about selection or text changes it didn't make.</summary>
+    /// <summary>
+    /// Tells the input method about selection or text changes it didn't make: after its own edits (it expects
+    /// <c>updateSelection</c>), after input that may have edited (hardware keys), and when the app reports a change.
+    /// </summary>
     private void SyncIme()
     {
-        if (_inputHandler is null || Ime.HasPendingEdits)
+        if (!_textInputFocused || _inputHandler is null || Ime.HasPendingEdits)
         {
             return;
         }

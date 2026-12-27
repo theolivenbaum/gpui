@@ -60,7 +60,7 @@ public sealed class RenderingTests
     [InlineData(1080)]
     public void SwizzleSwapsRedAndBlueForEveryLength(int length)
     {
-        uint[] bgra = [.. Enumerable.Range(0, length).Select(i => (uint)(0x80000000 | (i << 16) | ((i * 7) & 0xFF) << 8 | ((i * 13) & 0xFF)))];
+        uint[] bgra = [.. Enumerable.Range(0, length).Select(i => 0x80000000u | ((uint)i << 16) | (((uint)i * 7) & 0xFF) << 8 | (((uint)i * 13) & 0xFF))];
         uint[] rgba = new uint[length + 2];
         rgba[^1] = 0xDEADBEEF;
         PixelSwizzle.BgraToRgba(bgra, rgba);

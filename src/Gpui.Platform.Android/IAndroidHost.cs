@@ -36,14 +36,17 @@ public interface IAndroidHost
     /// <summary>The user's font scale (<c>Configuration.fontScale</c>).</summary>
     float FontScale { get; }
 
+    /// <summary>
+    /// The device's gesture thresholds (<c>ViewConfiguration</c>: touch slop, double-tap timeout and slop, long-press
+    /// timeout, minimum fling velocity) in logical pixels, with <see cref="ScrollPhysics.Android"/>.
+    /// </summary>
+    GestureTuning GestureTuning { get; }
+
     /// <summary>Runs <paramref name="callback"/> on the UI thread soon, outside the current callback (<c>Handler.post</c>). Callable from any thread.</summary>
     void Post(Action callback);
 
     /// <summary>Calls back <see cref="AndroidPlatform.OnVsync"/> at the next vsync (<c>Choreographer.postFrameCallback</c>); repeated calls before it fires coalesce.</summary>
     void RequestVsync();
-
-    /// <summary>Runs <paramref name="callback"/> on the UI thread after <paramref name="delay"/> (<c>Handler.postDelayed</c>).</summary>
-    void PostDelayed(TimeSpan delay, Action callback);
 
     /// <summary>Shows or hides the soft keyboard for the GPUI view (<c>InputMethodManager.showSoftInput</c>/<c>hideSoftInputFromWindow</c>).</summary>
     void SetSoftKeyboardVisible(bool visible);

@@ -3,6 +3,7 @@ using Android.Runtime;
 using Android.Text;
 using Android.Views;
 using Android.Views.InputMethods;
+using Gpui.Platform.Android.Ime;
 using Gpui.Platform.Android.Input;
 using Gpui.Platform.Android.Native;
 using AWindowInsets = Android.Views.WindowInsets;
@@ -121,7 +122,9 @@ public sealed class GpuiSurfaceView : SurfaceView, ISurfaceHolderCallback, View.
         {
             _pointers[i] = new TouchPointer(e.GetPointerId(i), new Point<Pixels>(e.GetX(i), e.GetY(i)));
         }
-        platform.OnTouch(touch, e.GetPointerId(e.ActionIndex), _pointers.AsSpan(0, count), TimeSpan.FromMilliseconds(e.EventTime), (AndroidMetaState)(int)e.MetaState);
+        // Dated by age: event times count from boot (uptimeMillis), GPUI's clock from the app's start.
+        TimeSpan age = TimeSpan.FromMilliseconds(global::Android.OS.SystemClock.UptimeMillis() - e.EventTime);
+        platform.OnTouch(touch, e.GetPointerId(e.ActionIndex), _pointers.AsSpan(0, count), age, (AndroidMetaState)(int)e.MetaState);
         return true;
     }
 
@@ -186,10 +189,9 @@ public sealed class GpuiSurfaceView : SurfaceView, ISurfaceHolderCallback, View.
         {
             return null;
         }
-        // Single line: the enter key reaches GPUI as "enter" (sendKeyEvent or performEditorAction) for its key bindings.
-        // The core can't say what kind of field is focused yet (Rust's TextInputConfiguration; TODO.md, Android).
-        outAttrs.InputType = InputTypes.ClassText | InputTypes.TextFlagAutoCorrect;
-        outAttrs.ImeOptions = ImeFlags.NoFullscreen | ImeFlags.NoExtractUi | (ImeFlags)ImeAction.None;
+        EditorAttributes attributes = EditorAttributes.For(platform.TextInputConfiguration);
+        outAttrs.InputType = (InputTypes)attributes.InputType;
+        outAttrs.ImeOptions = (ImeFlags)attributes.ImeOptions;
         outAttrs.InitialSelStart = platform.Ime.SelectionStart;
         outAttrs.InitialSelEnd = platform.Ime.SelectionEnd;
         return new GpuiInputConnection(this, platform.Ime);

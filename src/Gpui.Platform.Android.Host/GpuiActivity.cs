@@ -37,7 +37,7 @@ public abstract class GpuiActivity : Activity
     // The app outlives activities; this keeps it reachable.
     private static ApplicationHandle? s_application;
 
-    private BackCallback? _backCallback;
+    private IOnBackInvokedCallback? _backCallback;
 
     /// <summary>The running app, if any.</summary>
     protected static ApplicationHandle? RunningApplication => s_application;
@@ -69,26 +69,13 @@ public abstract class GpuiActivity : Activity
             AndroidPlatform.CurrentHost = host;
             s_application = CreateApplication().RunEmbedded(OnLaunch);
         }
-        AndroidPlatform.Current?.SetTouchSettings(TouchSettings());
 
         if (OperatingSystem.IsAndroidVersionAtLeast(33))
         {
-            _backCallback = new BackCallback();
+            // API 34+ reports the predictive back gesture's start and progress; API 33 only that it happened.
+            _backCallback = OperatingSystem.IsAndroidVersionAtLeast(34) ? new BackAnimationCallback() : new BackCallback();
             OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(IOnBackInvokedDispatcher.PriorityDefault, _backCallback);
         }
-    }
-
-    private TouchSettings TouchSettings()
-    {
-        ViewConfiguration configuration = ViewConfiguration.Get(this)!;
-        float density = Resources!.DisplayMetrics!.Density;
-        return new TouchSettings
-        {
-            TouchSlop = configuration.ScaledTouchSlop / density,
-            DoubleTapSlop = configuration.ScaledDoubleTapSlop / density,
-            LongPressTimeout = TimeSpan.FromMilliseconds(ViewConfiguration.LongPressTimeout),
-            DoubleTapTimeout = TimeSpan.FromMilliseconds(ViewConfiguration.DoubleTapTimeout),
-        };
     }
 
     /// <summary>Lays the window out behind the system bars and the keyboard; GPUI reports them as insets.</summary>
@@ -153,6 +140,23 @@ public abstract class GpuiActivity : Activity
         base.OnDestroy();
     }
 
+    public override void OnTrimMemory([global::Android.Runtime.GeneratedEnum] global::Android.Content.TrimMemory level)
+    {
+        base.OnTrimMemory(level);
+        // Memory is short while running, or the process is near the top of the kill list (iOS's memory warning).
+        if (level is global::Android.Content.TrimMemory.RunningLow or global::Android.Content.TrimMemory.RunningCritical
+            || level >= global::Android.Content.TrimMemory.Moderate)
+        {
+            AndroidPlatform.Current?.OnLowMemory();
+        }
+    }
+
+    public override void OnLowMemory()
+    {
+        base.OnLowMemory();
+        AndroidPlatform.Current?.OnLowMemory();
+    }
+
     public override void OnConfigurationChanged(Configuration newConfig)
     {
         base.OnConfigurationChanged(newConfig);
@@ -164,7 +168,7 @@ public abstract class GpuiActivity : Activity
     {
         if (AndroidPlatform.Current is { } platform)
         {
-            platform.OnBackPressed();
+            platform.OnBackInvoked(started: false);
             return;
         }
         base.OnBackPressed();
@@ -173,6 +177,34 @@ public abstract class GpuiActivity : Activity
 
     private sealed class BackCallback : Java.Lang.Object, IOnBackInvokedCallback
     {
-        public void OnBackInvoked() => AndroidPlatform.Current?.OnBackPressed();
+        public void OnBackInvoked() => AndroidPlatform.Current?.OnBackInvoked(started: false);
+    }
+
+    /// <summary>The predictive back gesture (API 34+): GPUI sees its start, progress and outcome.</summary>
+    private sealed class BackAnimationCallback : Java.Lang.Object, IOnBackAnimationCallback
+    {
+        private bool _started;
+
+        public void OnBackStarted(BackEvent backEvent)
+        {
+            _started = true;
+            AndroidPlatform.Current?.OnBackStarted(new Point<Pixels>(backEvent.TouchX, backEvent.TouchY));
+        }
+
+        public void OnBackProgressed(BackEvent backEvent) => AndroidPlatform.Current?.OnBackProgressed(backEvent.Progress);
+
+        public void OnBackCancelled()
+        {
+            _started = false;
+            AndroidPlatform.Current?.OnBackCancelled();
+        }
+
+        // A back key press invokes without starting.
+        public void OnBackInvoked()
+        {
+            bool started = _started;
+            _started = false;
+            AndroidPlatform.Current?.OnBackInvoked(started);
+        }
     }
 }

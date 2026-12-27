@@ -1,4 +1,5 @@
 using Gpui.Examples.Input;
+using Gpui.Platform.Android.Ime;
 using Gpui.Platform.Android.Input;
 using Gpui.Platform.Android.Rendering;
 using Gpui.Renderer.Software;
@@ -11,8 +12,6 @@ internal sealed class FakeHost : IAndroidHost
 {
     private readonly Queue<Action> _posted = new();
 
-    public List<(TimeSpan Delay, Action Callback)> Delayed { get; } = [];
-
     public int ApiLevel { get; set; } = 34;
 
     public AndroidDisplayMetrics DisplayMetrics { get; set; } = new(1080, 1920, 2, 60);
@@ -20,6 +19,8 @@ internal sealed class FakeHost : IAndroidHost
     public bool IsNightMode { get; set; }
 
     public float FontScale => 1;
+
+    public GestureTuning GestureTuning => AndroidGestures.DefaultTuning;
 
     public bool VsyncRequested { get; set; }
 
@@ -36,8 +37,6 @@ internal sealed class FakeHost : IAndroidHost
     public bool Finished { get; private set; }
 
     public void Post(Action callback) => _posted.Enqueue(callback);
-
-    public void PostDelayed(TimeSpan delay, Action callback) => Delayed.Add((delay, callback));
 
     public void RequestVsync() => VsyncRequested = true;
 
@@ -134,25 +133,29 @@ public sealed class AndroidPlatformTests
         public int Presses;
         public int Pinches;
         public float Scrolled;
-        public bool ConsumeEscape;
+        public bool ClaimBack;
+        public readonly List<BackGesturePhase> BackPhases = [];
+        public readonly List<float> BackProgress = [];
+        public readonly List<Point<Pixels>> BackStarts = [];
         public readonly List<string> Keys = [];
         public required FocusHandle Focus { get; init; }
 
+        // An element with a back gesture listener claims the gestures that start over it.
+        private Div WithBack(Div div) => !ClaimBack ? div : div.OnBackGesture((e, _, _) =>
+        {
+            BackPhases.Add(e.Phase);
+            BackProgress.Add(e.Progress);
+            BackStarts.Add(e.StartPosition);
+        });
+
         public IIntoElement Render(Window window, Context<DemoView> cx) =>
-            Div()
+            WithBack(Div())
                 .WithId("root")
                 .TrackFocus(Focus)
                 .Flex()
                 .FlexCol()
                 .SizeFull()
-                .OnKeyDown((e, w, _) =>
-                {
-                    Keys.Add(e.Keystroke.ToString());
-                    if (ConsumeEscape && e.Keystroke.Key == "escape")
-                    {
-                        w.StopPropagation();
-                    }
-                })
+                .OnKeyDown((e, _, _) => Keys.Add(e.Keystroke.ToString()))
                 .OnScrollWheel((e, _, _) => Scrolled += e.Delta.Y)
                 .OnPinch((_, _, _) => Pinches++)
                 .Child(Div().WithId("button").H(Units.Px(100)).WFull()
@@ -180,7 +183,10 @@ public sealed class AndroidPlatformTests
         }));
         _host.Pump();
         Assert.True(_opening!.IsCompletedSuccessfully);
+        _handle = _opening.Result;
     }
+
+    private readonly WindowHandle<DemoView> _handle;
 
     private AndroidWindow Window => _platform.Windows[^1];
 
@@ -201,8 +207,8 @@ public sealed class AndroidPlatformTests
     private void Tap(float x, float y, double ms = 0)
     {
         // Physical pixels; the density is 2.
-        _platform.OnTouch(TouchAction.Down, 0, [new TouchPointer(0, new Point<Pixels>(x, y))], TimeSpan.FromMilliseconds(ms), AndroidMetaState.None);
-        _platform.OnTouch(TouchAction.Up, 0, [new TouchPointer(0, new Point<Pixels>(x, y))], TimeSpan.FromMilliseconds(ms + 50), AndroidMetaState.None);
+        _platform.OnTouch(TouchAction.Down, 0, [new TouchPointer(0, new Point<Pixels>(x, y))], TimeSpan.Zero, AndroidMetaState.None);
+        _platform.OnTouch(TouchAction.Up, 0, [new TouchPointer(0, new Point<Pixels>(x, y))], TimeSpan.Zero, AndroidMetaState.None);
         _host.Pump();
     }
 
@@ -293,27 +299,13 @@ public sealed class AndroidPlatformTests
     {
         ShowSurface();
         _platform.OnTouch(TouchAction.Down, 0, [new TouchPointer(0, new Point<Pixels>(100, 100))], TimeSpan.Zero, AndroidMetaState.None);
-        _platform.OnTouch(TouchAction.Up, 0, [new TouchPointer(0, new Point<Pixels>(100, 100))], TimeSpan.FromMilliseconds(50), AndroidMetaState.None);
+        _platform.OnTouch(TouchAction.Up, 0, [new TouchPointer(0, new Point<Pixels>(100, 100))], TimeSpan.Zero, AndroidMetaState.None);
         // Not inside the Java callback...
         Assert.Equal(0, _view!.Clicks);
         _host.Pump();
         // ...but right after it.
         Assert.Equal(1, _view.Clicks);
         Assert.Equal(new Point<Pixels>(-1, -1), Window.MousePosition);
-    }
-
-    [Fact]
-    public void LongPressPressesTheButton()
-    {
-        ShowSurface();
-        _platform.OnTouch(TouchAction.Down, 0, [new TouchPointer(0, new Point<Pixels>(100, 100))], TimeSpan.Zero, AndroidMetaState.None);
-        _host.Pump();
-        Assert.Equal(0, _view!.Presses);
-        (TimeSpan delay, Action longPress) = Assert.Single(_host.Delayed);
-        Assert.Equal(TimeSpan.FromMilliseconds(400), delay);
-        longPress();
-        _host.Pump();
-        Assert.Equal(1, _view.Presses);
     }
 
     [Fact]
@@ -325,7 +317,8 @@ public sealed class AndroidPlatformTests
         _platform.OnTouch(TouchAction.Move, 0, [new TouchPointer(0, new Point<Pixels>(500, 1300))], t, AndroidMetaState.None);
         _platform.OnTouch(TouchAction.Up, 0, [new TouchPointer(0, new Point<Pixels>(500, 1300))], t, AndroidMetaState.None);
         _host.Pump();
-        Assert.Equal(-100f, _view!.Scrolled);
+        // The window's gesture recognizer turned the drag into a touch pan.
+        Assert.True(_view!.Scrolled < 0);
         Assert.Equal(0, _view.Clicks);
 
         _platform.OnTouch(TouchAction.Down, 0, [new TouchPointer(0, new Point<Pixels>(400, 1000))], t, AndroidMetaState.None);
@@ -348,20 +341,33 @@ public sealed class AndroidPlatformTests
     }
 
     [Fact]
-    public void UnhandledBackSendsTheAppToTheBackground()
+    public void UnclaimedBackSendsTheAppToTheBackground()
     {
         ShowSurface();
-        _platform.OnBackPressed();
+        _platform.OnBackInvoked(started: false);
         _host.Pump();
-        Assert.Contains("escape", _view!.Keys);
         Assert.True(_host.MovedToBack);
+    }
 
-        // An app that handles escape keeps the back gesture.
-        _host.MovedToBack = false;
-        _view.ConsumeEscape = true;
-        _platform.OnBackPressed();
+    [Fact]
+    public void ClaimedBackGestureFollowsProgressToTheOutcome()
+    {
+        _view!.ClaimBack = true;
+        ShowSurface();
+        _platform.OnBackStarted(new Point<Pixels>(0, 800));
+        _platform.OnBackProgressed(0.4f);
+        _platform.OnBackCancelled();
+        _platform.OnBackStarted(null);
+        _platform.OnBackInvoked(started: true);
         _host.Pump();
         Assert.False(_host.MovedToBack);
+        Assert.Equal(
+            [BackGesturePhase.Started, BackGesturePhase.Progressed, BackGesturePhase.Cancelled, BackGesturePhase.Started, BackGesturePhase.Committed],
+            _view.BackPhases);
+        Assert.Equal(0.4f, _view.BackProgress[1]);
+        // Physical pixels at density 2; without a position, the leading edge halfway down.
+        Assert.Equal(new Point<Pixels>(0, 400), _view.BackStarts[0]);
+        Assert.Equal(new Point<Pixels>(0, 480), _view.BackStarts[3]);
     }
 
     [Fact]
@@ -383,7 +389,7 @@ public sealed class AndroidPlatformTests
         ShowSurface();
         Assert.Null(_host.KeyboardVisible);
         // Focus the input, then draw so the window publishes its input handler.
-        _opening!.Result.Update(AppOf(), (window, app) => window.Focus(_view!.Input.Read(app).FocusHandle));
+        _handle.Update(AppOf(), (window, app) => window.Focus(_view!.Input.Read(app).FocusHandle));
         Frame();
         Assert.True(_host.KeyboardVisible);
         Assert.True(_platform.Ime.IsActive);
@@ -402,6 +408,64 @@ public sealed class AndroidPlatformTests
         _host.Pump();
         Assert.Equal("hellox", _view.Input.Read(AppOf()).Content);
         Assert.Equal(restarts + 1, _host.Restarts);
+
+        // The input method moves the selection through the handler's SetSelectedTextRange.
+        _platform.Ime.SetSelection(0, 5);
+        _host.Pump();
+        Assert.Equal(new Range(0, 5), _view.Input.Read(AppOf()).SelectedRange);
+        Assert.Equal("hellox", _view.Input.Read(AppOf()).Content);
+
+        // The field asked for sentence capitalization, corrections and a Done key.
+        EditorAttributes attributes = EditorAttributes.For(_platform.TextInputConfiguration);
+        Assert.Equal(EditorAttributes.TypeClassText | EditorAttributes.FlagCapSentences | EditorAttributes.FlagAutoCorrect, attributes.InputType);
+        Assert.Equal(EditorAttributes.ActionDone, attributes.ImeOptions & 0xFF);
+
+        // Focus moves away: the input session ends and the keyboard hides.
+        _handle.Update(AppOf(), (window, app) => window.Focus(_view.Focus));
+        Frame();
+        Assert.False(_host.KeyboardVisible);
+        Assert.False(_platform.Ime.IsActive);
+    }
+
+    [Fact]
+    public void AppRequestsShowAndHideTheKeyboard()
+    {
+        ShowSurface();
+        _handle.Update(AppOf(), (window, _) => window.RequestVirtualKeyboard());
+        _host.Pump();
+        Assert.True(_host.KeyboardVisible);
+        _handle.Update(AppOf(), (window, _) => window.DismissVirtualKeyboard());
+        _host.Pump();
+        Assert.False(_host.KeyboardVisible);
+    }
+
+    [Fact]
+    public void LifecycleAndMemoryWarningsReachTheApp()
+    {
+        var phases = new List<AppLifecyclePhase>();
+        int warnings = 0;
+        AppOf().OnAppLifecycle((phase, _) => phases.Add(phase));
+        AppOf().OnMemoryWarning(_ => warnings++);
+        _platform.OnResumed(false);
+        _platform.OnVisibilityChanged(false);
+        _platform.OnLowMemory();
+        _platform.OnVisibilityChanged(true);
+        _platform.OnResumed(true);
+        _platform.OnDestroyed(finishing: false);
+        _host.Pump();
+        Assert.Equal([AppLifecyclePhase.Inactive, AppLifecyclePhase.Background, AppLifecyclePhase.Foreground, AppLifecyclePhase.Active, AppLifecyclePhase.Disconnected], phases);
+        Assert.Equal(1, warnings);
+    }
+
+    [Fact]
+    public void InsetChangesAreAnnouncedToTheWindow()
+    {
+        ShowSurface();
+        WindowInsets? announced = null;
+        Window.Callbacks.InsetsChanged += insets => announced = insets;
+        _platform.OnInsetsChanged(default, default, new AndroidInsets(0, 0, 0, 500));
+        _host.Pump();
+        Assert.Equal(new Edges<Pixels>(0, 0, 250, 0), announced?.Ime);
     }
 
     [Fact]

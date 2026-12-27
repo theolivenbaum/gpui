@@ -32,7 +32,7 @@ public enum AndroidButtons
 }
 
 /// <summary>Turns mouse samples (a mouse or touchpad attached to the device) into GPUI's pointer events.</summary>
-public sealed class MouseTranslator(TouchSettings settings)
+public sealed class MouseTranslator(GestureTuning tuning)
 {
     private TimeSpan? _lastPressTime;
     private MouseButton _lastPressButton;
@@ -56,9 +56,9 @@ public sealed class MouseTranslator(TouchSettings settings)
             case MouseAction.Drag:
                 return new MouseMoveEvent(position, Pressed(buttons), modifiers);
             case MouseAction.Press when Button(actionButton) is { } pressed:
-                bool repeat = pressed == _lastPressButton && _lastPressTime is { } lastPress && time - lastPress <= settings.DoubleTapTimeout
-                    && MathF.Abs(position.X.Value - _lastPressPosition.X.Value) <= settings.TouchSlop.Value
-                    && MathF.Abs(position.Y.Value - _lastPressPosition.Y.Value) <= settings.TouchSlop.Value;
+                bool repeat = pressed == _lastPressButton && _lastPressTime is { } lastPress && time - lastPress <= tuning.MultiTapInterval
+                    && MathF.Abs(position.X.Value - _lastPressPosition.X.Value) <= tuning.TouchSlop.Value
+                    && MathF.Abs(position.Y.Value - _lastPressPosition.Y.Value) <= tuning.TouchSlop.Value;
                 _clickCount = repeat ? _clickCount + 1 : 1;
                 (_lastPressTime, _lastPressButton, _lastPressPosition) = (time, pressed, position);
                 return new MouseDownEvent(pressed, position, modifiers, _clickCount);

@@ -38,9 +38,10 @@ public enum ImeSyncResult : byte
 /// units on each side), and every offset is a document offset, as <c>InputConnection</c> uses them.
 /// </summary>
 /// <remarks>
-/// GPUI's input handler can't set a selection without editing, and replacing text ends its composition. Until the core
-/// gains Rust's <c>set_selected_text_range</c> (TODO.md), selecting re-marks the selected text and unmarks it, and a
-/// composition the input method keeps across an edit is marked again when the selection is inside it.
+/// Replacing text ends a GPUI composition, so a composition the input method keeps across an edit is marked again when
+/// the selection is inside it. Edits apply only while the handler's element still accepts text
+/// (<see cref="IPlatformInputHandler.QueryAcceptsFocusedTextInput"/>), and the mirror stays inside the handler's
+/// <see cref="IPlatformInputHandler.TextInputEditableRange"/>, as iOS's text input does.
 /// </remarks>
 public sealed class ImeSession
 {
@@ -255,7 +256,7 @@ public sealed class ImeSession
                 typeText(op.Text);
                 continue;
             }
-            if (handler is null)
+            if (handler is null || !handler.QueryAcceptsFocusedTextInput())
             {
                 continue;
             }
@@ -271,7 +272,7 @@ public sealed class ImeSession
                     handler.UnmarkText();
                     break;
                 case ImeOpKind.Select:
-                    Select(handler, op.Start, op.End);
+                    handler.SetSelectedTextRange(new Range(op.Start, op.End));
                     break;
                 case ImeOpKind.Type:
                     break;
@@ -329,7 +330,13 @@ public sealed class ImeSession
         }
         (int start, int end) = Order(selection.Range.Start.Value, selection.Range.End.Value);
         int from = Math.Max(0, start - WindowRadius);
-        string? text = handler.TextForRange(new Range(from, end + WindowRadius), out Range adjusted);
+        int to = end + WindowRadius;
+        if (handler.TextInputEditableRange() is { } editable)
+        {
+            from = Math.Max(from, editable.Start.Value);
+            to = Math.Min(to, editable.End.Value);
+        }
+        string? text = handler.TextForRange(new Range(from, Math.Max(from, to)), out Range adjusted);
         _text = text ?? "";
         _offset = text is null ? start : adjusted.Start.Value;
         _selectionStart = Clamp(start);
@@ -360,19 +367,6 @@ public sealed class ImeSession
         // A window that holds the whole document (short fields) must also keep its length.
         bool whole = aOffset == 0 && bOffset == 0 && a.Length < WindowRadius && b.Length < WindowRadius;
         return !whole || a.Length == b.Length;
-    }
-
-    private static void Select(IPlatformInputHandler handler, int start, int end)
-    {
-        if (handler.MarkedTextRange() is { } marked && start >= marked.Start.Value && end <= marked.End.Value)
-        {
-            string composing = handler.TextForRange(marked) ?? "";
-            handler.ReplaceAndMarkTextInRange(marked, composing, new Range(start - marked.Start.Value, end - marked.Start.Value));
-            return;
-        }
-        string selected = start == end ? "" : handler.TextForRange(new Range(start, end)) ?? "";
-        handler.ReplaceAndMarkTextInRange(new Range(start, end), selected, new Range(0, selected.Length));
-        handler.UnmarkText();
     }
 
     /// <summary>Marks the composing region again, or ends it when the selection left it (GPUI keeps the selection inside).</summary>

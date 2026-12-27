@@ -5,7 +5,8 @@ namespace Gpui.Platform.Android;
 
 /// <summary>
 /// A GPUI window on Android: it fills the activity, which draws edge to edge, so its bounds are the surface's and
-/// <see cref="Insets"/> reports the system bars, display cutout and soft keyboard. It draws with the platform's preferred
+/// <see cref="Insets"/> reports the system bars, display cutout and soft keyboard (announced through
+/// <see cref="PlatformWindowCallbacks.InsetsChanged"/>). It draws with the platform's preferred
 /// renderer (<see cref="AndroidRendererChoice"/>) while it holds the surface, and keeps a software renderer whose atlas
 /// serves frames painted while there is no surface (before <c>surfaceCreated</c>, while stopped) and after a Vulkan
 /// failure.
@@ -116,6 +117,14 @@ public sealed class AndroidWindow : IPlatformWindow
         InputHandler = handler;
         _platform.SetInputHandler(this, handler);
     }
+
+    public void ShowSoftKeyboard() => _platform.SetSoftKeyboardVisible(this, true);
+
+    public void HideSoftKeyboard() => _platform.SetSoftKeyboardVisible(this, false);
+
+    public void SetTextInputConfiguration(TextInputConfiguration configuration) => _platform.SetTextInputConfiguration(this, configuration);
+
+    public void TextInputStateChanged(TextInputStateChange change) => _platform.TextInputStateChanged(this, change);
 
     // ---- Frames -------------------------------------------------------------------------------------------------
 
@@ -239,7 +248,7 @@ public sealed class AndroidWindow : IPlatformWindow
 
     internal void NotifyInsetsChanged()
     {
-        Callbacks.Resize?.Invoke(_size, _scale);
+        Callbacks.InsetsChanged?.Invoke(Insets);
         RequestFrame();
     }
 

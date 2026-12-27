@@ -11,6 +11,8 @@ public sealed class AndroidDemo : IRender<AndroidDemo>
 {
     public required Entity<TextInput> Input { get; init; }
 
+    public required FocusHandle Focus { get; init; }
+
     public int Taps { get; set; }
 
     public static void Launch(App cx)
@@ -30,11 +32,13 @@ public sealed class AndroidDemo : IRender<AndroidDemo>
             KeyBinding.Create("home", new Home()),
             KeyBinding.Create("end", new End()));
         cx.ObserveKeystrokes((ev, _, _) => Console.WriteLine($"gpui-demo: key {ev.Keystroke}")).Detach();
+        cx.OnAppLifecycle((phase, _) => Console.WriteLine($"gpui-demo: lifecycle {phase}")).Detach();
+        cx.OnMemoryWarning(_ => Console.WriteLine("gpui-demo: memory warning")).Detach();
         Task<WindowHandle<AndroidDemo>> opening = cx.OpenWindow(new WindowOptions { Titlebar = new TitlebarOptions("GPUI Hello") }, (window, app) =>
         {
             Entity<TextInput> input = app.New(() => new TextInput { FocusHandle = app.FocusHandle(), Placeholder = "Tap to type..." });
             app.Observe(input, (i, a) => Console.WriteLine($"gpui-demo: text \"{i.Read(a).Content}\"")).Detach();
-            return app.New(() => new AndroidDemo { Input = input });
+            return app.New(() => new AndroidDemo { Input = input, Focus = app.FocusHandle() });
         });
         _ = cx.Spawn(async acx =>
         {
@@ -48,7 +52,20 @@ public sealed class AndroidDemo : IRender<AndroidDemo>
         WindowInsets insets = window.Insets;
         Edges<Pixels> inset = insets.Effective;
         GpuSpecs? gpu = window.GpuSpecs;
-        return Div()
+        Div root = Div().TrackFocus(Focus);
+        if (Input.Read(cx.App).FocusHandle.IsFocused(window))
+        {
+            // While typing, the back gesture leaves the field (the keyboard hides with it); otherwise Android's default.
+            root = root.OnBackGesture((e, w, _) =>
+            {
+                Console.WriteLine($"gpui-demo: back {e.Phase}");
+                if (e.Phase == BackGesturePhase.Committed)
+                {
+                    w.Focus(Focus);
+                }
+            });
+        }
+        return root
             .Flex()
             .FlexCol()
             .SizeFull()

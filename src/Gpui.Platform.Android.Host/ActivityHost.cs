@@ -45,9 +45,23 @@ internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreograph
 
     public float FontScale => _activity.Resources!.Configuration!.FontScale;
 
-    public void Post(Action callback) => _handler.Post(Runnable(callback));
+    public GestureTuning GestureTuning
+    {
+        get
+        {
+            ViewConfiguration configuration = ViewConfiguration.Get(_activity)!;
+            float density = _activity.Resources!.DisplayMetrics!.Density;
+            return new GestureTuning(
+                configuration.ScaledTouchSlop / density,
+                TimeSpan.FromMilliseconds(ViewConfiguration.DoubleTapTimeout),
+                configuration.ScaledDoubleTapSlop / density,
+                TimeSpan.FromMilliseconds(ViewConfiguration.LongPressTimeout),
+                ScrollPhysics.Android,
+                configuration.ScaledMinimumFlingVelocity / density);
+        }
+    }
 
-    public void PostDelayed(TimeSpan delay, Action callback) => _handler.PostDelayed(callback, (long)delay.TotalMilliseconds);
+    public void Post(Action callback) => _handler.Post(Runnable(callback));
 
     public void RequestVsync()
     {

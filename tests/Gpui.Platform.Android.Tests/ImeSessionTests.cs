@@ -58,6 +58,20 @@ internal sealed class FakeInputHandler(string text = "") : IPlatformInputHandler
     }
 
     public int? CharacterIndexForPoint(Point<Pixels> point) => null;
+
+    public void SetSelectedTextRange(Range range)
+    {
+        Calls.Add($"select {range}");
+        Selection = Clamp(range);
+    }
+
+    public bool Accepts { get; set; } = true;
+
+    public bool QueryAcceptsFocusedTextInput() => Accepts;
+
+    public Range? Editable { get; set; }
+
+    public Range? TextInputEditableRange() => Editable;
 }
 
 public sealed class ImeSessionTests
@@ -161,7 +175,7 @@ public sealed class ImeSessionTests
         Apply(handler);
         Assert.Equal("hello world", handler.Text);
         Assert.Equal(new Range(0, 6), handler.Selection);
-        Assert.Null(handler.Marked);
+        Assert.Equal(["select 0..6"], handler.Calls);
 
         _session.SetSelection(3, 3);
         Apply(handler);
@@ -227,6 +241,27 @@ public sealed class ImeSessionTests
         Apply(handler);
         Assert.Equal('y', handler.Text[6000]);
         Assert.Equal(ImeSyncResult.SelectionChanged, _session.Sync(handler));
+    }
+
+    [Fact]
+    public void EditsSkipAHandlerThatNoLongerAcceptsText()
+    {
+        FakeInputHandler handler = Start("abc", 3);
+        handler.Accepts = false;
+        _session.CommitText("d", 1);
+        Apply(handler);
+        Assert.Equal("abc", handler.Text);
+    }
+
+    [Fact]
+    public void TheMirrorStaysInsideTheEditableRange()
+    {
+        var handler = new FakeInputHandler("prompt> cmd") { Selection = new Range(11, 11), Editable = new Range(8, 11) };
+        _session.Reset(handler);
+        Assert.Equal(("cmd", 8), _session.Window);
+        _session.DeleteSurroundingText(100, 0);
+        Apply(handler);
+        Assert.Equal("prompt> ", handler.Text);
     }
 
     [Fact]

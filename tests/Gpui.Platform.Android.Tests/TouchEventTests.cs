@@ -2,10 +2,9 @@ using Gpui.Platform.Android.Input;
 
 namespace Gpui.Platform.Android.Tests;
 
-public sealed class TouchTranslatorTests
+public sealed class TouchEventMapperTests
 {
-    private static readonly TouchSettings Settings = new();
-    private readonly TouchTranslator _touch = new(Settings);
+    private readonly TouchEventMapper _touch = new();
     private readonly List<PlatformInput> _events = [];
 
     private static TouchPointer P(int id, float x, float y) => new(id, new Point<Pixels>(x, y));
@@ -14,80 +13,39 @@ public sealed class TouchTranslatorTests
         _touch.Handle(action, pointer, pointers, TimeSpan.FromMilliseconds(ms), Modifiers.None, _events);
 
     [Fact]
-    public void TapIsALeftClickAtTheTouchPointFollowedByAnExit()
+    public void FingersBecomeRawTouchesWithFreshIds()
     {
         Send(TouchAction.Down, 0, 0, P(0, 10, 20));
-        Send(TouchAction.Move, 0, 10, P(0, 12, 21)); // within the slop
+        Send(TouchAction.Move, 0, 10, P(0, 12, 21));
         Send(TouchAction.Up, 0, 50, P(0, 12, 21));
+        // Android reuses pointer id 0; GPUI's touch ids are never reused.
+        Send(TouchAction.Down, 0, 100, P(0, 30, 30));
 
-        Assert.Collection(_events,
-            e => Assert.Equal(new MouseMoveEvent(new(10, 20), null, Modifiers.None), e),
-            e => Assert.Equal(new MouseDownEvent(MouseButton.Left, new(10, 20), Modifiers.None, 1), e),
-            e => Assert.Equal(new MouseUpEvent(MouseButton.Left, new(10, 20), Modifiers.None, 1), e),
-            e => Assert.IsType<MouseExitEvent>(e));
-        Assert.False(_touch.IsActive);
+        TouchEvent[] touches = [.. _events.Cast<TouchEvent>()];
+        Assert.Equal([TouchPhase.Started, TouchPhase.Moved, TouchPhase.Ended, TouchPhase.Started], touches.Select(t => t.Phase));
+        Assert.Equal(new Point<Pixels>(12, 21), touches[2].Position);
+        Assert.Equal(TimeSpan.FromMilliseconds(10), touches[1].Timestamp);
+        Assert.Equal(touches[0].Id, touches[2].Id);
+        Assert.NotEqual(touches[0].Id, touches[3].Id);
     }
 
     [Fact]
-    public void QuickSecondTapNearbyIsADoubleClick()
+    public void ATouchThatStaysWithinTheSlopIsATap()
     {
         Send(TouchAction.Down, 0, 0, P(0, 10, 20));
-        Send(TouchAction.Up, 0, 50, P(0, 10, 20));
-        Send(TouchAction.Down, 0, 200, P(0, 30, 25));
-        Send(TouchAction.Up, 0, 250, P(0, 30, 25));
-        Send(TouchAction.Down, 0, 2000, P(0, 30, 25));
-        Send(TouchAction.Up, 0, 2050, P(0, 30, 25));
+        Send(TouchAction.Move, 0, 10, P(0, 15, 20));
+        Send(TouchAction.Up, 0, 50, P(0, 15, 20));
+        Assert.True(_touch.LastTouchWasTap);
 
-        int[] clicks = [.. _events.OfType<MouseDownEvent>().Select(e => e.ClickCount)];
-        Assert.Equal([1, 2, 1], clicks);
+        Send(TouchAction.Down, 0, 100, P(0, 10, 20));
+        Send(TouchAction.Move, 0, 110, P(0, 10, 60));
+        Send(TouchAction.Move, 0, 120, P(0, 10, 20)); // back where it started: still a pan
+        Send(TouchAction.Up, 0, 150, P(0, 10, 20));
+        Assert.False(_touch.LastTouchWasTap);
     }
 
     [Fact]
-    public void DragPastTheSlopScrollsWithTheFinger()
-    {
-        Send(TouchAction.Down, 0, 0, P(0, 100, 300));
-        Send(TouchAction.Move, 0, 16, P(0, 100, 290)); // 10 > slop 8
-        Send(TouchAction.Move, 0, 32, P(0, 100, 250));
-        Send(TouchAction.Up, 0, 48, P(0, 100, 240));
-
-        ScrollWheelEvent[] scrolls = [.. _events.OfType<ScrollWheelEvent>()];
-        Assert.Equal([TouchPhase.Started, TouchPhase.Moved, TouchPhase.Moved, TouchPhase.Ended], scrolls.Select(s => s.TouchPhase));
-        // Content follows the finger from where it grabbed it: deltas sum to the travel.
-        Assert.Equal(-60f, scrolls.Sum(s => s.Delta.Y));
-        Assert.All(scrolls, s => Assert.Equal(ScrollDeltaKind.Pixels, s.Delta.Kind));
-        Assert.DoesNotContain(_events, e => e is MouseDownEvent or MouseUpEvent);
-    }
-
-    [Fact]
-    public void LongPressPressesTheButtonAndMovesDrag()
-    {
-        Send(TouchAction.Down, 0, 0, P(0, 50, 50));
-        Assert.Equal(TimeSpan.FromMilliseconds(400), _touch.LongPressDeadline);
-        Assert.False(_touch.Tick(TimeSpan.FromMilliseconds(399), Modifiers.None, _events));
-        Assert.True(_touch.Tick(TimeSpan.FromMilliseconds(400), Modifiers.None, _events));
-        Assert.Null(_touch.LongPressDeadline);
-        Send(TouchAction.Move, 0, 500, P(0, 80, 50));
-        Send(TouchAction.Up, 0, 600, P(0, 90, 50));
-
-        Assert.Collection(_events,
-            e => Assert.IsType<MouseMoveEvent>(e),
-            e => Assert.Equal(new MouseDownEvent(MouseButton.Left, new(50, 50), Modifiers.None, 1), e),
-            e => Assert.Equal(new MouseMoveEvent(new(80, 50), MouseButton.Left, Modifiers.None), e),
-            e => Assert.Equal(new MouseUpEvent(MouseButton.Left, new(90, 50), Modifiers.None, 1), e),
-            e => Assert.IsType<MouseExitEvent>(e));
-    }
-
-    [Fact]
-    public void ScrollingFingerNeverBecomesALongPress()
-    {
-        Send(TouchAction.Down, 0, 0, P(0, 50, 50));
-        Send(TouchAction.Move, 0, 100, P(0, 50, 80));
-        Assert.Null(_touch.LongPressDeadline);
-        Assert.False(_touch.Tick(TimeSpan.FromSeconds(5), Modifiers.None, _events));
-    }
-
-    [Fact]
-    public void TwoFingersPinch()
+    public void ASecondFingerCancelsTheTouchAndPinches()
     {
         Send(TouchAction.Down, 0, 0, P(0, 100, 100));
         Send(TouchAction.PointerDown, 1, 10, P(0, 100, 100), P(1, 200, 100));
@@ -96,43 +54,40 @@ public sealed class TouchTranslatorTests
         Send(TouchAction.Move, 0, 40, P(0, 10, 100)); // ignored until every finger is up
         Send(TouchAction.Up, 0, 50, P(0, 10, 100));
 
+        Assert.Equal(TouchPhase.Cancelled, Assert.IsType<TouchEvent>(_events[1]).Phase);
         PinchEvent[] pinches = [.. _events.OfType<PinchEvent>()];
         Assert.Equal([TouchPhase.Started, TouchPhase.Moved, TouchPhase.Ended], pinches.Select(p => p.Phase));
         Assert.Equal(1f, pinches[1].Delta, 3);
         Assert.Equal(new Point<Pixels>(150, 100), pinches[1].Position);
-        Assert.DoesNotContain(_events, e => e is MouseDownEvent or ScrollWheelEvent);
+        Assert.Equal(2, _events.OfType<TouchEvent>().Count());
+        Assert.False(_touch.LastTouchWasTap);
+        Assert.False(_touch.IsActive);
     }
 
     [Fact]
-    public void SecondFingerEndsAScrollBeforePinching()
-    {
-        Send(TouchAction.Down, 0, 0, P(0, 100, 100));
-        Send(TouchAction.Move, 0, 10, P(0, 100, 130));
-        Send(TouchAction.PointerDown, 1, 20, P(0, 100, 130), P(1, 200, 130));
-
-        Assert.Equal(TouchPhase.Ended, _events.OfType<ScrollWheelEvent>().Last().TouchPhase);
-        Assert.IsType<PinchEvent>(_events[^1]);
-    }
-
-    [Fact]
-    public void CancelledTouchDoesNotClickButReleasesAPress()
+    public void SystemCancelCancelsTheTouch()
     {
         Send(TouchAction.Down, 0, 0, P(0, 10, 10));
         Send(TouchAction.Cancel, 0, 20, P(0, 10, 10));
-        Assert.DoesNotContain(_events, e => e is MouseDownEvent or MouseUpEvent);
+        Assert.Equal(TouchPhase.Cancelled, Assert.IsType<TouchEvent>(_events[^1]).Phase);
+        Assert.False(_touch.LastTouchWasTap);
+    }
+}
 
-        _events.Clear();
-        Send(TouchAction.Down, 0, 1000, P(0, 10, 10));
-        _touch.Tick(TimeSpan.FromMilliseconds(1400), Modifiers.None, _events);
-        Send(TouchAction.Cancel, 0, 1500, P(0, 10, 10));
-        Assert.Single(_events.OfType<MouseDownEvent>());
-        Assert.Single(_events.OfType<MouseUpEvent>());
+public sealed class GestureTuningTests
+{
+    [Fact]
+    public void AndroidUsesItsOwnFlingPhysicsAndRecognizesPinches()
+    {
+        var gestures = new AndroidGestures(AndroidGestures.DefaultTuning);
+        Assert.Same(ScrollPhysics.Android, gestures.Tuning.ScrollPhysics);
+        Assert.Equal(GestureKinds.Pinch, gestures.NativeRecognizers);
     }
 }
 
 public sealed class MouseTranslatorTests
 {
-    private readonly MouseTranslator _mouse = new(new TouchSettings());
+    private readonly MouseTranslator _mouse = new(AndroidGestures.DefaultTuning);
 
     private PlatformInput? Send(MouseAction action, AndroidButtons button, AndroidButtons held, double ms, float x = 5, float y = 5, float sx = 0, float sy = 0) =>
         _mouse.Translate(action, button, held, new Point<Pixels>(x, y), sx, sy, TimeSpan.FromMilliseconds(ms), Modifiers.None);
