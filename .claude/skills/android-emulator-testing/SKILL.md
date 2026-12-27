@@ -61,7 +61,12 @@ The emulator must be told it may use TCG: `ANDROID_I_WANT_MY_TCG=yes emulator -a
 
 Emulator gaps (expected here, don't "fix" in the port):
 - **"isn't responding" dialogs**: frames take 2–15 s under TCG, longer than Android's 5 s input timeout. Answer Wait (the
-  script does). With `settings put global hide_error_dialogs 1` the system kills the app instead.
+  script finds the Wait button with `uiautomator dump`, which works on the dialog's window though not on the busy app's,
+  and taps it). Don't answer with keys or a fixed position: "Close app" has the focus, and input sent as the dialog goes
+  away reaches the busy app (a tap at Wait's place presses what the app has there; keys time out and raise another dialog,
+  which a following Enter answers with Close app: `am_kill … user request after error` in `adb logcat -b events`). For the
+  same reason, check for the dialog before every tap or key a script sends. With `settings put global hide_error_dialogs 1`
+  the system kills the app instead.
 - **Vulkan**: gfxstream exposes Vulkan (host SwiftShader). With the default direct memory, mapping host memory fails
   (`goldfish-address-space: mmap: host memory map failed … errno 1`) and `vkMapMemory` returns a pointer that faults:
   the app dies with an `AccessViolationException` in `SceneRenderer.Upload`, which no port code can catch. With

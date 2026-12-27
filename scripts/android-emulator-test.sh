@@ -15,7 +15,7 @@
 #
 # Without /dev/kvm the emulator runs on QEMU's TCG (ANDROID_I_WANT_MY_TCG=yes, -accel off): an x86_64 API 30 image
 # boots in 5 to 10 minutes on 4 cores, and a software-rendered 720x1280 frame takes 2 to 15 s, so Android shows
-# "isn't responding" dialogs, which the script answers with Wait. The coordinates below assume the AVD --setup makes
+# "isn't responding" dialogs, which the script answers with Wait (a tap on it, found with uiautomator). The coordinates below assume the AVD --setup makes
 # (720x1280 at 280 dpi) and the image's LatinIME keyboard. The emulator is evidence, not a device (see TODO.md).
 set -uo pipefail
 
@@ -67,15 +67,31 @@ passed=() failed=()
 check() { if [ "$2" = 0 ]; then passed+=("$1"); echo "PASS $1"; else failed+=("$1"); echo "FAIL $1"; fi; }
 shot() { "$adb" exec-out screencap -p >"$out/screenshots/$1.png"; }
 
-# Android's "isn't responding" dialog: answer Wait (the second button) so the app keeps running.
+# Android's "isn't responding" dialog: tap its Wait button, found in the dialog's own view tree (uiautomator), so the app
+# keeps running. Not keys, nor a fixed position: "Close app" has the focus, and keys or a tap sent as the dialog goes away
+# reach the busy app (a tap at Wait's place presses whatever the app has there; keys time out and raise the next dialog,
+# where a following Enter closes the app).
 dismiss_anr() {
+    local bounds
     for _ in 1 2 3; do
         case $("$adb" shell dumpsys window 2>/dev/null | grep mCurrentFocus) in
-            *"Not Responding"*) "$adb" shell input keyevent KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_ENTER; sleep 2 ;;
+            *"Not Responding"*)
+                bounds=$("$adb" shell "uiautomator dump /sdcard/anr.xml >/dev/null 2>&1 && cat /sdcard/anr.xml" 2>/dev/null \
+                    | grep -o 'text="Wait"[^>]*bounds="[^"]*"' | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
+                if [ -n "$bounds" ]; then
+                    read -r x1 y1 x2 y2 <<<"$bounds"
+                    "$adb" shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+                fi
+                sleep 3 ;;
             *) return ;;
         esac
     done
 }
+
+# Input only once no dialog is up: a tap or key sent while Android's dialog shows would answer it ("Close app").
+tap() { dismiss_anr; "$adb" shell input tap "$@"; }
+key() { dismiss_anr; "$adb" shell input keyevent "$@"; }
+swipe() { dismiss_anr; "$adb" shell input swipe "$@"; }
 
 # Waits until the app's log has a line matching $1 (seconds: $2), answering dialogs meanwhile.
 wait_log() {
@@ -143,10 +159,10 @@ wait_log "gpui: frame [0-9]* .* Presented" 600; check "draw a frame" $?
 wait_log "gpui-demo: lifecycle Active" 60; check "lifecycle: Active" $?
 sleep 20; dismiss_anr; shot 01-started
 
-"$adb" shell input tap 360 380
+tap 360 380
 wait_log "gpui-demo: tapped 1" 120; check "tap the button" $?
 
-"$adb" shell input tap 360 470
+tap 360 470
 deadline=$((SECONDS + 120)); shown=1
 while [ $SECONDS -lt $deadline ]; do
     "$adb" shell dumpsys input_method | grep -q "mInputShown=true" && { shown=0; break; }
@@ -157,22 +173,22 @@ sleep 15; dismiss_anr; shot 02-keyboard
 
 # LatinIME keys at 720x1280: H, i, space (composing, then committing).
 for key in "430 912" "540 803" "360 1133"; do
-    "$adb" shell input tap $key
+    tap $key
     sleep 12; dismiss_anr
 done
 wait_log 'gpui-demo: text "Hi "' 120; check "type with the input method" $?
-"$adb" shell input tap 650 1022
+tap 650 1022
 wait_log 'gpui-demo: text "Hi"$' 120; check "backspace on the soft keyboard" $?
 sleep 10; dismiss_anr; shot 03-typed
 
 # Back hides the keyboard (Android), then leaves the focused field (a claimed BackGestureEvent).
-"$adb" shell input keyevent KEYCODE_BACK; sleep 10; dismiss_anr
-"$adb" shell input keyevent KEYCODE_BACK
+key KEYCODE_BACK; sleep 10; dismiss_anr
+key KEYCODE_BACK
 wait_log "gpui-demo: back Committed" 120; check "back gesture claimed by the app" $?
 
 frames() { "$adb" logcat -d -s DOTNET:I | grep -c "gpui: frame"; }
 before=$(frames)
-"$adb" shell input swipe 360 1100 360 700 800
+swipe 360 1100 360 700 800
 sleep 30; dismiss_anr; shot 04-scrolled
 [ "$(frames)" -gt "$before" ]; check "scroll by touch: the list redraws (see 04-scrolled.png)" $?
 
@@ -183,7 +199,7 @@ sleep 10; dismiss_anr; shot 05-landscape
 wait_log "gpui: frame [0-9]* [A-Za-z]* 720x1280 .*" 180
 
 # Unclaimed back sends the app to the background; launching it again resumes the same app.
-"$adb" shell input keyevent KEYCODE_BACK
+key KEYCODE_BACK
 wait_log "gpui-demo: lifecycle Background" 120; check "unclaimed back: to the background" $?
 "$adb" logcat -c
 "$adb" shell am start -n "$activity" >/dev/null

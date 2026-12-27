@@ -2010,6 +2010,23 @@ default output stays Rust GPUI's.
     and the window falls back to software as designed. So the Vulkan renderer has not drawn on Android yet.
     Port bugs found by running: symlinked fonts (above); `TimeSpan.MinValue` arithmetic overflowed on the first tap
     (caught by the Linux tests first).
+  - **Checked in the Android emulator with a real app** (2026-12-27, same emulator and AVD): Tesserae's samples gallery
+    (curiosity-ai/tesserae-gpui, `samples/Tesserae.Samples.Android`, on the `0.1.0-local.9` packages of this branch, including
+    `Gpui.Platform.Android.Host`) ran in mobile mode: `PlatformInfo.Os` is Android, the window's insets (status bar 30, navigation
+    bar 48 at 280 dpi) reach the app, frames draw with the software renderer (Vulkan falls back as above), taps through the core
+    recognizer press buttons and sidebar rows, a slow drag scrolls (with a fling), tapping a Tesserae text field shows LatinIME,
+    back (`BackGestureEvent` claimed by the app's layers and shell; unclaimed on its sidebar, to the background, then resumed)
+    and rotation (the window relays out at 1280x720 with the navigation bar's inset at the side) behave as with the demo. Its
+    script (tesserae-gpui's `scripts/android-emulator-test.sh`) follows this one's approach, 21 of 23 steps passing on its last
+    full run (two script mistakes, fixed); see its TODO.md, "Mobile". Not a GPUI defect but worth knowing: a tap leaves the
+    synthesized pointer where it was (as in Rust GPUI), so `:hover` styles stay on whatever is under the last tap; and GPUI
+    doesn't scroll a focused field the soft keyboard covers into view (the app has to; Chrome does it for a page).
+    No GPUI library bug was found by it. The emulator script answered "isn't responding" with keys (down, down, Enter), which
+    could close the app: with "Close app" focused, keys sent as the dialog went away reached the busy app, timed out, and the
+    next dialog took the Enter (`am_kill … user request after error`). It now taps the dialog's Wait button, found with
+    `uiautomator dump` (which works on the dialog's window though not on the busy app's), and checks for the dialog before
+    every tap, key and swipe (`tap`/`key`/`swipe`); the skill says why. ⬜ Not rerun on the demo after that change (the
+    emulator was busy with the Tesserae run).
 - macOS: 🧪 see checklist above (and its "Checked under Darling" note). 🧪 CoreText text system, the default (checklist item 13). 🧪 Metal by default (`MacWindow.Metal.cs`): the view's backing layer is the renderer's
   CAMetalLayer (`makeBackingLayer`, as Rust; NSView's own otherwise), with Rust's top-left contents placement and
   redraw-during-resize policy; `GPUI_RENDERER=software`, no Metal device, or a view that doesn't take the layer keep the
