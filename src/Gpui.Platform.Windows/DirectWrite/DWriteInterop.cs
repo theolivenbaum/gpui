@@ -246,7 +246,7 @@ internal struct DWriteColorF
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal unsafe struct DWriteColorGlyphRun1
+internal unsafe struct DWriteColorGlyphRun
 {
     public DWriteGlyphRun GlyphRun;
     public DWriteGlyphRunDescription* GlyphRunDescription;
@@ -254,6 +254,16 @@ internal unsafe struct DWriteColorGlyphRun1
     public float BaselineOriginY;
     public DWriteColorF RunColor;
     public ushort PaletteIndex;
+}
+
+/// <summary>
+/// <c>DWRITE_COLOR_GLYPH_RUN1</c>, which derives from <c>DWRITE_COLOR_GLYPH_RUN</c> in C++: its own members follow the
+/// base's padded size (88 bytes on x64), not the base's last member (windows-rs nests it as <c>Base</c> the same way).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct DWriteColorGlyphRun1
+{
+    public DWriteColorGlyphRun Base;
     public uint GlyphImageFormat;
     public int MeasuringMode;
 }

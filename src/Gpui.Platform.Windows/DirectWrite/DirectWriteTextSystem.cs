@@ -1164,9 +1164,9 @@ public sealed unsafe class DirectWriteTextSystem : IPlatformTextSystem, IDisposa
                 }
                 nint analysis;
                 Com.Check(((delegate* unmanaged[Stdcall]<nint, DWriteGlyphRun*, DWriteMatrix*, int, int, int, int, float, float, nint*, int>)Com.Vtbl(_factory)[Slot.Factory3_CreateGlyphRunAnalysis])(
-                    _factory, &color->GlyphRun, null, mode.Mode, DWrite.MEASURING_MODE_NATURAL, mode.GridFit, DWrite.TEXT_ANTIALIAS_MODE_GRAYSCALE,
-                    color->BaselineOriginX, color->BaselineOriginY, &analysis), "CreateGlyphRunAnalysis");
-                DWriteColorF c = color->RunColor;
+                    _factory, &color->Base.GlyphRun, null, mode.Mode, DWrite.MEASURING_MODE_NATURAL, mode.GridFit, DWrite.TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                    color->Base.BaselineOriginX, color->Base.BaselineOriginY, &analysis), "CreateGlyphRunAnalysis");
+                DWriteColorF c = color->Base.RunColor;
                 layers.Add(new ColorLayer((c.R, c.G, c.B, c.A), analysis));
             }
         }
