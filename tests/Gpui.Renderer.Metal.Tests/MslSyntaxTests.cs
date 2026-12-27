@@ -136,7 +136,7 @@ public sealed partial class MslSyntaxTests(ITestOutputHelper output)
 
     private static (int Exit, string Errors) Clang(string source)
     {
-        string? clang = FindClang();
+        string? clang = s_clang.Value;
         Assert.SkipWhen(clang is null, "clang++ is not installed (the MSL check needs it)");
         string dir = Path.Combine(Path.GetTempPath(), "gpui-msl-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -166,6 +166,12 @@ public sealed partial class MslSyntaxTests(ITestOutputHelper output)
         }
     }
 
+    private static readonly Lazy<string?> s_clang = new(FindClang);
+
+    /// <summary>
+    /// The first clang++ on PATH that runs. macOS without the Command Line Tools (and Darling) has a /usr/bin/clang++ that
+    /// only fails ("xcrun: error: …"), which must count as no clang.
+    /// </summary>
     private static string? FindClang()
     {
         foreach (string name in new[] { "clang++", "clang++-18", "clang++-19", "clang++-17" })
@@ -173,12 +179,33 @@ public sealed partial class MslSyntaxTests(ITestOutputHelper output)
             foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
             {
                 string path = Path.Combine(dir, name);
-                if (File.Exists(path))
+                if (File.Exists(path) && Runs(path))
                 {
                     return path;
                 }
             }
         }
         return null;
+    }
+
+    private static bool Runs(string path)
+    {
+        try
+        {
+            using Process process = Process.Start(new ProcessStartInfo(path, "--version")
+            {
+                RedirectStandardError = true,
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+            })!;
+            process.StandardOutput.ReadToEnd();
+            process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            return process.ExitCode == 0;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
     }
 }
