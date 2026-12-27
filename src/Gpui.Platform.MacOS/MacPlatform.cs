@@ -126,6 +126,9 @@ public sealed unsafe partial class MacPlatform : IPlatform
 
     internal void Forget(MacWindow window) => _windows.Remove(window);
 
+    /// <summary>Ends the event loop's wait for the next event, so it applies the windows' deferred work.</summary>
+    internal void WakeEventLoop() => PostWakeEvent();
+
     public void WriteClipboard(ClipboardKind kind, ClipboardItem item)
     {
         if (Pasteboard(kind) is not { } pasteboard || pasteboard == 0)
