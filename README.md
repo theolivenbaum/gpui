@@ -8,8 +8,8 @@ This is not the Rust crate. The original Rust sources are kept, unmodified, in [
 as the specification.
 
 **Status:** Linux is fully validated: X11, Wayland, headless, and the software and Vulkan renderers, covered by about
-3,900 tests. The Windows and macOS backends compile on every OS but haven't been run yet. [TODO.md](TODO.md) tracks
-what's left on each platform.
+3,900 tests. The Windows and macOS backends compile on every OS but haven't been run yet, nor has the experimental iOS
+backend. [TODO.md](TODO.md) tracks what's left on each platform.
 
 ```csharp
 using Gpui;
@@ -55,11 +55,14 @@ sealed class Hello : IRender<Hello>
     dialogs and other portals, notifications, the secret service and the AT-SPI accessibility bridge.
   - Windows: Win32.
   - macOS: AppKit.
+  - iOS (experimental, as in Rust): UIKit, with touch gestures, the soft keyboard and native text input, safe-area
+    insets and the back gesture; see [`examples/HelloWorld.iOS`](examples/HelloWorld.iOS).
   - Headless, for tests and screenshots.
 - **No native dependencies** beyond the OS's own libraries:
   - Linux: libX11 and the X extension libraries, or libwayland-client and libxkbcommon.
   - Windows: user32 and gdi32; d3d11, dxgi, dcomp and d3dcompiler_47 for Direct3D 11.
   - macOS: AppKit, CoreGraphics, QuartzCore and Metal.
+  - iOS: UIKit, CoreGraphics, QuartzCore and Metal.
   - The Vulkan loader, only when Vulkan is turned on.
 
   No reflection-based serialization and no runtime code generation, so apps can be trimmed and AOT-compiled.
