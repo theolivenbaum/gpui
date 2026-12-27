@@ -14,6 +14,8 @@ Wine and Darling are **evidence, not the OS**. A pass checks our vtable slots, s
 signatures, selectors, message handling, event loops and shaders against another implementation. It does not prove
 the code works on Windows or macOS. So:
 
+For the Android backend, the emulator plays the same role: see the `android-emulator-testing` skill.
+
 - Keep the 🧪 marks in `TODO.md`. Note under "Checked under Wine 9.0" / "Checked under Darling" what the run
   covered and what it couldn't.
 - Never add a Wine- or Darling-only workaround that would change behaviour on the real OS. The exception is a fallback

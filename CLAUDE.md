@@ -2,7 +2,8 @@
 
 This repository is a port of [GPUI](https://github.com/zed-industries/gpui), Zed's
 GPU-accelerated UI framework, from Rust to pure C# on **.NET 11**, targeting
-**Windows, Linux and macOS**, with an experimental **iOS** backend (as Rust's).
+**Windows, Linux and macOS**, with an experimental **iOS** backend (as Rust's) and an experimental **Android**
+backend (port-only: Rust has none; it follows the iOS backend).
 
 The original Rust sources live in [`.references/gpui`](.references/gpui) and are the
 specification. When behavior is unclear, read the Rust code there, not memory.
@@ -32,10 +33,13 @@ src/Gpui.Platform.Apple         shared by macOS and iOS: objc runtime helpers, C
                                 on both), GCD dispatcher, keychain, process info (Rust's gpui_platform_apple)
 src/Gpui.Platform.MacOS         AppKit backend
 src/Gpui.Platform.iOS           UIKit backend (Rust's gpui_platform_ios); plain net11.0 over the objc runtime
+src/Gpui.Platform.Android       Android platform logic behind IAndroidHost (plain net11.0: window, touch, keys, IME, fonts.xml)
+src/Gpui.Platform.Android.Host  the activity, SurfaceView and InputConnection (.NET for Android workload; not in Gpui.slnx)
 src/Gpui.Platform               Application facade (picks the OS backend) and the headless platform
 scripts/GenerateStyled.cs       generates src/Gpui/Styling/Styled.Generated.cs (dotnet run scripts/GenerateStyled.cs)
 tests/*                         xUnit v3 test projects (Microsoft Testing Platform)
-examples/*                      runnable samples (HelloWorld, ...); examples/HelloWorld.iOS needs the iOS workload (Mac only, not in Gpui.slnx)
+examples/*                      runnable samples (HelloWorld, ...); examples/HelloWorld.iOS needs the iOS workload (Mac only, not in Gpui.slnx),
+                                examples/HelloWorld.Android the Android workload (an APK; not in Gpui.slnx)
 benchmarks/                     C# port vs original Rust GPUI, same workloads and harness (./run.sh)
 ```
 
@@ -125,8 +129,17 @@ iOS code can't run here: the simulator needs Xcode on macOS and Darling has no U
 classes (`TextInputSession`, `IosEvents`, `KeyboardInsets`, `IosApplicationState`) tested by `tests/Gpui.Platform.iOS.Tests`.
 UIKit callbacks record native state and defer GPUI's part with `IosPlatform.Defer`. How to run it in the simulator is
 in `examples/HelloWorld.iOS/README.md` and TODO.md ("Next session on macOS: iOS simulator").
-The `wine-darling-testing` skill (`.claude/skills/wine-darling-testing/SKILL.md`) walks through both, and how to
-tell a port bug from a Wine or Darling gap.
+Android code runs in the Android emulator here, without KVM: `scripts/android-emulator-test.sh --setup` downloads the
+SDK command-line tools, emulator, platform tools and an x86_64 API 30 image into `GPUI_ANDROID_DIR` (default
+`/tmp/gpui-android`, about 6 GB) and creates the AVD; `scripts/android-emulator-test.sh` boots it on QEMU's TCG
+(`ANDROID_I_WANT_MY_TCG=yes -accel off`, 5–10 minutes), builds `examples/HelloWorld.Android` (needs
+`dotnet workload install android` and a JDK), installs it and drives it with adb (tap, soft keyboard and IME typing,
+back, scroll, rotation, background/resume), checking its logcat lines and saving screenshots. Frames take seconds under
+TCG and Vulkan can't present there (it falls back to software), so it is evidence, not a device: see "Checked in the
+Android emulator" in TODO.md. Keep Android logic in `Gpui.Platform.Android` (tested by `tests/Gpui.Platform.Android.Tests`
+with a fake `IAndroidHost`) and the Java-facing host thin; Java callbacks defer GPUI's part with `AndroidPlatform.Defer`.
+The `wine-darling-testing` skill (`.claude/skills/wine-darling-testing/SKILL.md`) walks through Wine and Darling, and how
+to tell a port bug from a Wine or Darling gap; the `android-emulator-testing` skill does the same for the emulator.
 
 Validate on Linux first (this container: build, unit tests, headless rendering,
 X11 under `xvfb-run`). macOS and Windows are validated in separate sessions; when

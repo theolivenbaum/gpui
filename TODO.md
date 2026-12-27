@@ -2,7 +2,8 @@
 
 Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but untested (needs the target OS)
 
-Last updated: 2026-12-27 (Linux container session; Windows backends run under Wine 9.0; iOS backend written, untested).
+Last updated: 2026-12-27 (Linux container session; Windows backends run under Wine 9.0; iOS backend written, untested;
+Android backend run in the Android emulator without KVM).
 
 
 **Reference revision:** `.references/gpui` is zed-industries/gpui `9b5c8f9` (2026-12-25). It was `edf25d5` before; the
@@ -17,6 +18,7 @@ Last updated: 2026-12-27 (Linux container session; Windows backends run under Wi
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | 🟡 run under Wine 9.0 only (`scripts/wine-test.sh`): `Gpui.Platform.Windows.Tests`, `Gpui.Renderer.D3D11.Tests` (incl. `RenderingTests`), `Gpui.Tests` and `Gpui.VisualTests` (incl. `D3D11VisualTests`) pass; not yet on Windows | 🧪 (under Wine: HelloWorld, samples/Controls, Input, WindowDemo, Accessibility with D3D11 and GDI) | Win32 + Direct3D 11 through DirectComposition (default, 🧪), or GDI `SetDIBitsToDevice` (`GPUI_RENDERER=software`, and the fallback) |
 | iOS | 🟡 libraries build everywhere (plain net11.0, raw objc interop); `examples/HelloWorld.iOS` needs the iOS workload on a Mac | 🟡 the UIKit-free logic only: `Gpui.Platform.iOS.Tests` and `Gpui.Platform.Apple.Tests` pass on Linux; nothing on a simulator or device yet | 🧪 (never launched: no simulator off macOS, and Darling has no UIKit) | UIKit via objc_msgSend (`Gpui.Platform.iOS`), 🧪 Metal (`CAMetalLayer` backing a `UIView`) and 🧪 CoreText shared with macOS (`Gpui.Platform.Apple`); see "Next session on macOS: iOS simulator" |
+| Android | 🟡 `Gpui.Platform.Android` (plain net11.0, in `Gpui.slnx`) builds everywhere; `Gpui.Platform.Android.Host` and `examples/HelloWorld.Android` need the .NET for Android workload (outside `Gpui.slnx`) | 🟡 `Gpui.Platform.Android.Tests` pass on Linux (platform, window, touch, keys, IME session, fonts.xml, rendering choice, with a fake activity) | 🧪 ran in the Android emulator (API 30 x86_64 on TCG, no KVM; `scripts/android-emulator-test.sh`): software renderer only, not on a device | Activity + `SurfaceView` + `InputConnection` through .NET for Android; Vulkan (`VK_KHR_android_surface`, default from API 29) or the software renderer through `ANativeWindow_lock`; HarfBuzz.Net over `/system/fonts` + `fonts.xml`; see "Next session on an Android device" |
 | macOS | ✅ (cross-compiled) | 🟡 run under Darling only (`scripts/darling-test.sh`): `Gpui.Platform.MacOS.Tests`, `Gpui.Renderer.Metal.Tests` (incl. `PixelParityTests` on Darling's Metal), `Gpui.Tests` and `Gpui.VisualTests` (incl. `MetalVisualTests`) pass; not yet on a Mac | 🧪 (under Darling: HelloWorld, samples/Controls, Input, WindowDemo, Accessibility, NativeView, SystemNotifications with Metal and CGImage contents) | AppKit via objc_msgSend; 🧪 Metal renderer by default (CAMetalLayer), CGImage layer contents with `GPUI_RENDERER=software` or without Metal |
 
 ### Next session on Windows
@@ -412,6 +414,32 @@ tooltip-on-long-press, file pickers (Rust errors too), more than one scene, `raw
 keeps its own event loop; iOS uses `AppleDispatcher` (GCD) and a `CADisplayLink` as Rust does. The macOS backend could
 adopt `Keychain` and `ProcessInfo` from `Gpui.Platform.Apple` (it still answers with `IPlatform`'s defaults).
 
+### Next session on an Android device
+The Android backend ran only in an emulator without KVM (software rendering, very slow frames; see "Checked in the Android
+emulator" under Platforms). On a real device (Android 10+ arm64, plus an older 7–9 device if possible), with the
+workload installed (`dotnet workload install android`) and the device on `adb`:
+1. **Build and install.** `dotnet build examples/HelloWorld.Android -c Release -p:RuntimeIdentifier=android-arm64
+   -p:AndroidSdkDirectory=<sdk>`, `adb install -r …/dev.gpui.helloworld-Signed.apk`, `adb shell setprop debug.gpui.trace 1`.
+2. **Vulkan.** The demo's "renderer:" line should name the GPU's driver, not "ANativeWindow". Check colors (no red/blue
+   swap), text, rounded corners, shadows; then `setprop debug.gpui.renderer software` and compare. Frame times from
+   `adb logcat -s DOTNET` should be a few ms. Check the swapchain survives rotation and background/resume (surface
+   destroyed and recreated) without leaks or validation errors.
+3. **Touch.** Tap, double tap, long press (nothing should click), drag-scroll with fling momentum (Android's spline),
+   pinch (`PinchEvent`), tapping during a fling stops it, a system edge swipe cancels touches cleanly.
+4. **Keyboard and IME.** Gboard and Samsung Keyboard: autocorrect replacing a word (`setComposingRegion` + commit),
+   suggestions, gesture typing, voice input, emoji, backspace held down, moving the cursor with the space-bar drag
+   (`setSelection`), select-all/cut/copy/paste from the IME toolbar; a CJK IME (composition with candidates); a hardware
+   keyboard (shortcuts, arrows, shift-selection) with the soft keyboard hidden.
+5. **Back.** Predictive back on Android 14+ (`onBackStarted`/`Progressed` reach a claiming element; an unclaimed back
+   goes home with the system animation missing is acceptable), the back key on older versions.
+6. **Insets.** Gesture navigation vs. three-button bar, a display cutout in portrait and landscape, split screen and
+   freeform windows (surface size changes), the keyboard's inset animating (the demo prints it).
+7. **Lifecycle.** Home and back, recents, rotation (state kept), dark mode switch (appearance), font scale, "Don't keep
+   activities" in developer options (the app should reattach to the new activity), low memory (`am send-trim-memory
+   dev.gpui.helloworld RUNNING_LOW` logs a memory warning).
+8. **Performance.** Software rendering at 1080p+ on a real CPU, startup time (fonts.xml parsing and font indexing on the
+   UI thread), and whether NativeAOT (`-p:PublishAot=true`) works.
+
 ## Rust crate → C# project map
 
 | Rust crate (`.references/gpui/crates`) | C# project | Status |
@@ -429,6 +457,7 @@ adopt `Keychain` and `ProcessInfo` from `Gpui.Platform.Apple` (it still answers 
 | `gpui_platform_apple` | `Gpui.Platform.Apple` (objc runtime helpers, CoreText text system in `CoreText/`, `AppleDispatcher`, `Keychain`, `ProcessInfo`, `NotificationObserver`) | 🧪 (pure logic tested on Linux) |
 | `gpui_platform_macos` | `Gpui.Platform.MacOS` (AppKit) | 🧪 |
 | `gpui_platform_ios` | `Gpui.Platform.iOS` (UIKit; `examples/HelloWorld.iOS`) | 🧪 (UIKit-free logic tested on Linux; never launched) |
+| — (no Rust Android backend) | `Gpui.Platform.Android` (platform logic, net11.0) + `Gpui.Platform.Android.Host` (activity, .NET for Android; `examples/HelloWorld.Android`) | 🧪 (logic tested on Linux; ran in the emulator, software rendering) |
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` (Linux, and `GPUI_TEXT_SYSTEM=harfbuzz` elsewhere) | 🟡 |
 | `gpui_platform_web` | — | out of scope for now |
@@ -1916,6 +1945,71 @@ default output stays Rust GPUI's.
   Deviation: composed character sequences come from .NET's UAX #29 segmentation, not `NSString`. Tested on Linux: event
   mapping, back-gesture commit rules, keyboard insets and dismissal, the text input session (Rust's text-input tests and
   the UIKit-free half of its protocol smoke test), application state (Rust's tests), `CallbackSlot`, struct layouts.
+- Android (`src/Gpui.Platform.Android`, `src/Gpui.Platform.Android.Host`; Rust has no Android backend, so this follows
+  the iOS backend's model): 🟡 ran in the emulator, not on a device; see "Next session on an Android device".
+  - Design: .NET for Android (`net11.0-android`) for the Java side, because input methods need a real `View` with
+    `onCreateInputConnection` (NativeActivity has no IME, GameActivity needs its C glue and the NDK). That side is thin
+    (`GpuiActivity`, `GpuiSurfaceView`, `GpuiInputConnection`, `ActivityHost`), outside `Gpui.slnx`; everything else is
+    plain net11.0 behind `IAndroidHost` and tested on Linux with a fake activity. The UI thread is GPUI's foreground
+    thread and the looper its run loop (`IPlatform.Run` launches and returns, as on iOS); Java callbacks queue their work
+    for a looper message of their own (`AndroidPlatform.Defer`); the dispatcher drains in coalesced `Handler.post`s with
+    an 8 ms budget; `Choreographer` frame callbacks are the vsync, requested only while a window wants a frame. The app
+    outlives activities: a destroyed-not-finishing activity hands it to the next (`AttachHost`), and the activity handles
+    rotation, density, dark mode and keyboard changes itself (`GpuiActivity.HandledConfigurationChanges`). GPUI windows
+    form a stack on the one activity window (the newest has the surface).
+  - Rendering: Vulkan through `VK_KHR_android_surface` (`VulkanSurfacePresenter.CreateAndroid`) by default from API 29
+    (Android 10's CDD requires Vulkan 1.1 of 64-bit devices; below it Vulkan is optional and often buggy), else the
+    software renderer copied into `ANativeWindow_lock` buffers (RGBA_8888, red/blue swizzled with SIMD), which Android
+    guarantees everywhere. A Vulkan presenter that can't be created or fails later falls back to software with a full
+    re-render. `GPUI_RENDERER` or `adb shell setprop debug.gpui.renderer vulkan|software` forces one;
+    `debug.gpui.trace 1` logs frame timings.
+  - Text: HarfBuzz.Net over `/system/fonts` (`/product/fonts`), with `system-ui`, the generic families and the fallback
+    order from `/system/etc/fonts.xml` (`font_fallback.xml` on 15+; `AndroidFontConfig`, `SystemFontSettings` in
+    `Gpui.Text`). Symbolic links (`DroidSans.ttf` → `Roboto-Regular.ttf`) are skipped: HarfBuzz.Net indexes them but
+    fails to load them on Android, so "Roboto" matched the link and fell back to `AndroidClock.ttf`. ⬜ report upstream
+    (curiosity-ai/harfbuzz): loading a symlinked font fails on Android, and `MatchFace` returns null instead of trying
+    the next candidate when the best match fails to load.
+  - Input: touches as raw `TouchEvent`s (fresh `TouchId`s, sample times dated by age onto the dispatcher's clock) for the
+    core's recognizer, tuned from `ViewConfiguration` with `ScrollPhysics.Android` (`AndroidGestures`); pinches
+    recognized natively (`GestureKinds.Pinch`: a second finger cancels the first touch, then `PinchEvent`s); mouse and
+    touchpad (`MouseTranslator`: buttons, click counts, wheel lines); hardware keys (`AndroidKeyMap`, the other backends'
+    key names, modifiers as `ModifiersChangedEvent`); the back gesture as `BackGestureEvent`s (API 34+ predictive back
+    with start position and progress, API 33 `OnBackInvokedCallback`, `onBackPressed` below; unclaimed back moves the task
+    to the background as Android does for a root activity).
+  - Text input: `ImeSession` mirrors the text around the selection for the `InputConnection` (its queries need answers at
+    once, GPUI's edits must not run inside the Java callback): edits change the mirror and are replayed on the input
+    handler from a looper message, then `InputMethodManager.updateSelection`/`restartInput` report what changed.
+    `TextInputStateChanged` focus changes start and end the session and show or hide the keyboard; selection and content
+    changes the app reports are synced; `SetSelectedTextRange`, `TextInputEditableRange` and
+    `QueryAcceptsFocusedTextInput` are honoured; `TextInputConfiguration` becomes `EditorInfo.inputType`/`imeOptions`
+    (`EditorAttributes`). Committed text with no focused input is typed as key presses. Tapping the focused input brings
+    back a dismissed keyboard. The input method's select-all/cut/copy/paste become the ctrl shortcuts.
+  - Window services: insets (system bars ∪ display cutout as the safe area, the IME) through `InsetsChanged`; edge to edge
+    with `adjustNothing`; `ShowSoftKeyboard`/`HideSoftKeyboard`; lifecycle (`onStart`/`onResume`/`onPause`/`onStop`, and
+    `Disconnected` for an activity destroyed without finishing) and `onTrimMemory`/`onLowMemory` as memory warnings;
+    clipboard (text), `OpenUrl` (`ACTION_VIEW`), dark mode, density and font scale.
+  - ⬜ Not done: file pickers (Storage Access Framework needs an activity-result round trip; `PromptForPaths` returns
+    null), clipboard images, `ExtractedText` monitoring (`GET_EXTRACTED_TEXT_MONITOR`), `requestCursorUpdates`/cursor
+    anchors for floating keyboards, `VisualViewportBounds` (the default: insets carry the keyboard), predicted touch
+    positions (`MotionEvent` history), display corner radii (`WindowInsets.getRoundedCorner`, API 31), haptics,
+    accessibility (no AccessibilityNodeProvider), multiple displays, NativeAOT (the default runtime was used).
+  - **Checked in the Android emulator** (2026-12-27, this container, no `/dev/kvm`; the script passed all 14 steps: emulator 37.3.10 with
+    `ANDROID_I_WANT_MY_TCG=yes -accel off -gpu swiftshader_indirect -feature -GLDirectMem`, `system-images;android-30;default;x86_64`
+    at 720x1280/280 dpi; boots in about 5 minutes; `scripts/android-emulator-test.sh`): the APK installs and starts;
+    the HarfBuzz.Net text system finds Roboto through fonts.xml; frames draw with the software renderer (2 to 15 s each
+    under TCG, so Android shows "isn't responding" dialogs; the script answers Wait); a tap clicks a button (the core's
+    recognizer); tapping the text input focuses it, shows LatinIME with sentence caps and a Done key, and the IME's
+    insets reach the window (`keyboard 343`); typing on the soft keyboard composes and commits ("Hi "), its backspace
+    deletes; back hides the keyboard, then a claimed `BackGestureEvent` leaves the field, then unclaimed back sends the
+    app to the background (lifecycle Inactive → Background), and launching it again resumes it (Foreground → Active, a
+    new surface, a full redraw); a swipe scrolls the list; rotation relayouts at 1280x720 keeping state, with the
+    navigation bar's inset on the right.
+    Vulkan: gfxstream's guest Vulkan (host SwiftShader) is found and its surface and swapchain created, but with direct
+    memory (the default) mapping host memory fails without KVM and `vkMapMemory`'s pointer faults (an emulator limit:
+    the app crashes in the first upload); with `-feature -GLDirectMem` no memory type is host-visible, presenting fails
+    and the window falls back to software as designed. So the Vulkan renderer has not drawn on Android yet.
+    Port bugs found by running: symlinked fonts (above); `TimeSpan.MinValue` arithmetic overflowed on the first tap
+    (caught by the Linux tests first).
 - macOS: 🧪 see checklist above (and its "Checked under Darling" note). 🧪 CoreText text system, the default (checklist item 13). 🧪 Metal by default (`MacWindow.Metal.cs`): the view's backing layer is the renderer's
   CAMetalLayer (`makeBackingLayer`, as Rust; NSView's own otherwise), with Rust's top-left contents placement and
   redraw-during-resize policy; `GPUI_RENDERER=software`, no Metal device, or a view that doesn't take the layer keep the
