@@ -174,6 +174,24 @@ public sealed unsafe class VulkanSurfacePresenter : IDisposable
         });
     }
 
+    /// <summary>Creates a presenter for an Android <c>ANativeWindow*</c> (<c>VK_KHR_android_surface</c>).</summary>
+    public static VulkanSurfacePresenter CreateAndroid(VulkanDevice device, nint nativeWindow)
+    {
+        if (device.InstanceApi.CreateAndroidSurfaceKhr == null || !device.SupportsSwapchain)
+        {
+            throw new VulkanException(VkResult.ErrorExtensionNotPresent, "VK_KHR_android_surface/VK_KHR_swapchain");
+        }
+        return new VulkanSurfacePresenter(device, d =>
+        {
+            var info = new VkAndroidSurfaceCreateInfoKhr { SType = VkStructureType.AndroidSurfaceCreateInfoKhr, Window = nativeWindow };
+            VkSurfaceKHR handle;
+            // SAFETY: the caller holds a reference on the ANativeWindow (ANativeWindow_fromSurface) until the presenter is
+            // disposed, which happens before SurfaceHolder.Callback.surfaceDestroyed returns.
+            d.InstanceApi.CreateAndroidSurfaceKhr(d.Instance, &info, null, &handle).Check("vkCreateAndroidSurfaceKHR");
+            return handle;
+        });
+    }
+
     /// <summary>The device the presenter currently draws with (replaced after a device loss).</summary>
     public VulkanDevice Device => _device;
 

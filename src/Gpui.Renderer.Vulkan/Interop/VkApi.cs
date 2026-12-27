@@ -28,7 +28,7 @@ internal static class VkCheck
 }
 
 /// <summary>
-/// The Vulkan loader (<c>libvulkan.so.1</c>, <c>vulkan-1.dll</c>, <c>libvulkan.1.dylib</c>) and
+/// The Vulkan loader (<c>libvulkan.so.1</c>, Android's <c>libvulkan.so</c>, <c>vulkan-1.dll</c>, <c>libvulkan.1.dylib</c>) and
 /// its global entry points. Every other function is fetched through
 /// <c>vkGetInstanceProcAddr</c>/<c>vkGetDeviceProcAddr</c>.
 /// </summary>
@@ -40,6 +40,8 @@ internal static unsafe class VkLoader
     {
         string[] names = OperatingSystem.IsWindows() ? ["vulkan-1.dll"]
             : OperatingSystem.IsMacOS() ? ["libvulkan.1.dylib", "libvulkan.dylib", "libMoltenVK.dylib"]
+            // Android's loader has no versioned name.
+            : OperatingSystem.IsAndroid() ? ["libvulkan.so"]
             : ["libvulkan.so.1", "libvulkan.so"];
         foreach (string name in names)
         {
@@ -100,6 +102,7 @@ internal sealed unsafe class VkInstanceApi
     public delegate* unmanaged<VkPhysicalDevice, VkSurfaceKHR, uint*, VkPresentModeKhr*, VkResult> GetPhysicalDeviceSurfacePresentModesKhr;
     public delegate* unmanaged<VkInstance, VkXlibSurfaceCreateInfoKhr*, void*, VkSurfaceKHR*, VkResult> CreateXlibSurfaceKhr;
     public delegate* unmanaged<VkInstance, VkWaylandSurfaceCreateInfoKhr*, void*, VkSurfaceKHR*, VkResult> CreateWaylandSurfaceKhr;
+    public delegate* unmanaged<VkInstance, VkAndroidSurfaceCreateInfoKhr*, void*, VkSurfaceKHR*, VkResult> CreateAndroidSurfaceKhr;
     public delegate* unmanaged<VkInstance, VkDebugUtilsMessengerCreateInfoExt*, void*, VkDebugUtilsMessengerEXT*, VkResult> CreateDebugUtilsMessengerExt;
     public delegate* unmanaged<VkInstance, VkDebugUtilsMessengerEXT, void*, void> DestroyDebugUtilsMessengerExt;
 
@@ -132,6 +135,7 @@ internal sealed unsafe class VkInstanceApi
         GetPhysicalDeviceSurfacePresentModesKhr = (delegate* unmanaged<VkPhysicalDevice, VkSurfaceKHR, uint*, VkPresentModeKhr*, VkResult>)VkLoader.Load(i, "vkGetPhysicalDeviceSurfacePresentModesKHR");
         CreateXlibSurfaceKhr = (delegate* unmanaged<VkInstance, VkXlibSurfaceCreateInfoKhr*, void*, VkSurfaceKHR*, VkResult>)VkLoader.Load(i, "vkCreateXlibSurfaceKHR");
         CreateWaylandSurfaceKhr = (delegate* unmanaged<VkInstance, VkWaylandSurfaceCreateInfoKhr*, void*, VkSurfaceKHR*, VkResult>)VkLoader.Load(i, "vkCreateWaylandSurfaceKHR");
+        CreateAndroidSurfaceKhr = (delegate* unmanaged<VkInstance, VkAndroidSurfaceCreateInfoKhr*, void*, VkSurfaceKHR*, VkResult>)VkLoader.Load(i, "vkCreateAndroidSurfaceKHR");
         CreateDebugUtilsMessengerExt = (delegate* unmanaged<VkInstance, VkDebugUtilsMessengerCreateInfoExt*, void*, VkDebugUtilsMessengerEXT*, VkResult>)VkLoader.Load(i, "vkCreateDebugUtilsMessengerEXT");
         DestroyDebugUtilsMessengerExt = (delegate* unmanaged<VkInstance, VkDebugUtilsMessengerEXT, void*, void>)VkLoader.Load(i, "vkDestroyDebugUtilsMessengerEXT");
     }
