@@ -241,32 +241,8 @@ public sealed unsafe class DirectWriteTextSystem : IPlatformTextSystem, IDisposa
         Gpui.GenericFontFamily.Fantasy => "Impact",
     };
 
-    public FontId FontId(Font font)
-    {
-        if (FindFontId(font) is { } id)
-        {
-            return id;
-        }
-        // Rust's TextSystem falls back through its fallback stack; the port's contract is that FontId never fails.
-        if (font.Fallbacks is { } fallbacks)
-        {
-            foreach (string family in fallbacks)
-            {
-                if (FindFontId(font with { Family = family, Fallbacks = null }) is { } fallback)
-                {
-                    return fallback;
-                }
-            }
-        }
-        foreach (string family in (ReadOnlySpan<string>)[_systemUiFont, "Segoe UI", "Arial"])
-        {
-            if (FindFontId(font with { Family = family, Fallbacks = null }) is { } fallback)
-            {
-                return fallback;
-            }
-        }
-        throw new InvalidOperationException($"No font matches '{font.Family}', and none of the system's fallback fonts were found.");
-    }
+    // Rust's TextSystem falls back through its fallback stack; the port's contract is that FontId never fails.
+    public FontId FontId(Font font) => NativeTextSupport.ResolveFont(font, _systemUiFont, FindFontId);
 
     public FontId? FindFontId(Font font)
     {
