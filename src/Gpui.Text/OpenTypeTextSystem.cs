@@ -119,7 +119,10 @@ public sealed class OpenTypeTextSystem : IPlatformTextSystem
                 }
             }
             face ??= _collection.MatchFace(query with { Family = _collection.ResolveGenericFamily(HarfBuzz.Collection.GenericFontFamily.SansSerif) ?? family });
-            face ??= _collection.Descriptors.Count > 0 ? _collection.LoadFace(_collection.Descriptors[0]) : null;
+            // Last resort: some family's face closest to the requested weight and style (its first face could be bold).
+            face ??= _collection.Descriptors.Count > 0
+                ? _collection.MatchFace(query with { Family = _collection.Descriptors[0].FamilyName }) ?? _collection.LoadFace(_collection.Descriptors[0])
+                : null;
             if (face is null)
             {
                 throw new InvalidOperationException("No fonts are available. Install fonts or call TextSystem.AddFonts.");
