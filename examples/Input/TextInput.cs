@@ -308,9 +308,49 @@ public sealed class TextInput : IRender<TextInput>, IEntityInputHandler<TextInpu
         return layout.Layout.ClosestIndexForX(linePoint.X);
     }
 
+    /// <summary>Selection handles and input methods move the selection (mobile text input).</summary>
+    public void SetSelectedTextRange(Range rangeUtf16, Window window, Context<TextInput> cx)
+    {
+        SelectedRange = ClampRange(rangeUtf16);
+        SelectionReversed = false;
+        cx.Notify();
+    }
+
+    public int? TextLengthUtf16(Window window, Context<TextInput> cx) => Content.Length;
+
+    /// <summary>What a soft keyboard should offer for this field.</summary>
+    public TextInputConfiguration TextInputConfiguration(Window window, Context<TextInput> cx) =>
+        new(Autocorrect: true, Autocapitalize: Autocapitalize.Sentences, Suggestions: true, InputAction: TextInputAction.Done);
+
     // ---- Render ---------------------------------------------------------------------------
 
-    public IIntoElement Render(Window window, Context<TextInput> cx) =>
+    private (string Content, Range Selection)? _reported;
+
+    /// <summary>Tells native text services (mobile input methods) about changes the app made: key bindings, paste, reset.</summary>
+    private void ReportTextInputState(Window window)
+    {
+        (string Content, Range Selection) state = (Content, SelectedRange);
+        if (_reported is { } reported && !reported.Equals(state))
+        {
+            if (reported.Content != state.Content)
+            {
+                window.NotifyTextInputChanged(FocusHandle);
+            }
+            else
+            {
+                window.NotifyTextSelectionChanged(FocusHandle);
+            }
+        }
+        _reported = state;
+    }
+
+    public IIntoElement Render(Window window, Context<TextInput> cx)
+    {
+        ReportTextInputState(window);
+        return RenderField(window, cx);
+    }
+
+    private Div RenderField(Window window, Context<TextInput> cx) =>
         Div()
             .Flex()
             .KeyContext("TextInput")
