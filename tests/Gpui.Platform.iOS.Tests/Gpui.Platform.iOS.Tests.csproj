@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The UIKit backend's logic that needs no UIKit (event mapping, insets, text input sessions, struct layouts); runs on every OS. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui.Platform.iOS/Gpui.Platform.iOS.csproj" />
+    <ProjectReference Include="../../src/Gpui.Platform.Apple/Gpui.Platform.Apple.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Gpui.Platform.Apple" />
+  </ItemGroup>
+</Project>

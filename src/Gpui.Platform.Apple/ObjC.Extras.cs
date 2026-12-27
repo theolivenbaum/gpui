@@ -94,6 +94,13 @@ internal static unsafe partial class ObjC
         return ((delegate* unmanaged<ObjCSuper*, nint, nint, byte>)s_msgSendSuper)(&super, Sel(selector), arg) != 0;
     }
 
+    public static void SendSuperVoid(nint receiver, nint superClass, string selector)
+    {
+        var super = new ObjCSuper { Receiver = receiver, SuperClass = superClass };
+        // SAFETY: as in SendSuper.
+        ((delegate* unmanaged<ObjCSuper*, nint, void>)s_msgSendSuper)(&super, Sel(selector));
+    }
+
     public static void SendSuperVoid(nint receiver, nint superClass, string selector, nint arg)
     {
         var super = new ObjCSuper { Receiver = receiver, SuperClass = superClass };

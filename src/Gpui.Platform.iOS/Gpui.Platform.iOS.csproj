@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>UIKit platform backend for GPUI for .NET (port of Rust's gpui_platform_ios): plain net11.0 over the Objective-C runtime, so it builds on every OS.</Description>
+    <RootNamespace>Gpui.Platform.iOS</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.iOS.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Gpui.Platform.Apple" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Platform.Apple/Gpui.Platform.Apple.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Metal/Gpui.Renderer.Metal.csproj" />
+  </ItemGroup>
+</Project>

@@ -46,6 +46,9 @@ internal static unsafe partial class ObjC
     /// <summary>The address of <c>objc_msgSend</c>, for shapes defined next to their framework (AppKit, UIKit).</summary>
     public static nint MsgSend => s_msgSend;
 
+    /// <summary><c>objc_msgSend_stret</c> on x86-64 (the iOS simulator on Intel Macs too), for structs over 16 bytes; 0 on arm64.</summary>
+    public static nint MsgSendStret => s_msgSendStret;
+
     private static readonly nint s_msgSendStret = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? NativeLibrary.GetExport(s_lib, "objc_msgSend_stret") : 0;
 
     public static nint Class(string name)
