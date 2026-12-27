@@ -16,7 +16,7 @@ Last updated: 2026-12-27 (Linux container session; Windows backends run under Wi
 | Linux (Wayland) | ✅ | ✅ 117 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | 🟡 run under Wine 9.0 only (`scripts/wine-test.sh`): `Gpui.Platform.Windows.Tests`, `Gpui.Renderer.D3D11.Tests` (incl. `RenderingTests`), `Gpui.Tests` and `Gpui.VisualTests` (incl. `D3D11VisualTests`) pass; not yet on Windows | 🧪 (under Wine: HelloWorld, samples/Controls, Input, WindowDemo, Accessibility with D3D11 and GDI) | Win32 + Direct3D 11 through DirectComposition (default, 🧪), or GDI `SetDIBitsToDevice` (`GPUI_RENDERER=software`, and the fallback) |
-| macOS | ✅ (cross-compiled) | ⬜ run them (`Gpui.Platform.MacOS.Tests`' pure logic passes on Linux) | 🧪 | AppKit via objc_msgSend; 🧪 Metal renderer by default (CAMetalLayer), CGImage layer contents with `GPUI_RENDERER=software` or without Metal |
+| macOS | ✅ (cross-compiled) | 🟡 run under Darling only (`scripts/darling-test.sh`): `Gpui.Platform.MacOS.Tests`, `Gpui.Renderer.Metal.Tests` (incl. `PixelParityTests` on Darling's Metal), `Gpui.Tests` and `Gpui.VisualTests` (incl. `MetalVisualTests`) pass; not yet on a Mac | 🧪 (under Darling: HelloWorld, samples/Controls, Input, WindowDemo, Accessibility, NativeView, SystemNotifications with Metal and CGImage contents) | AppKit via objc_msgSend; 🧪 Metal renderer by default (CAMetalLayer), CGImage layer contents with `GPUI_RENDERER=software` or without Metal |
 
 ### Next session on Windows
 **Checked under Wine 9.0** (2026-12-27, this container; `scripts/wine-test.sh`, see CLAUDE.md). Wine is not Windows: a pass
@@ -175,6 +175,49 @@ pack, the script fetches it; Wine 9's own vkd3d-shader can't parse `StructuredBu
       first window (measure; if it's noticeable, compile on a background thread or cache the bytecode on disk).
 
 ### Next session on macOS
+**Checked under Darling** (2026-12-27, this container, nightly 20261225-4f16480bc4 reporting macOS 26.4 on x86-64;
+`scripts/darling-test.sh`, see CLAUDE.md). Darling is not macOS: its AppKit is Cocotron-based, its Metal ("Iridium")
+translates to Vulkan (lavapipe here) with its own MSL compiler, and its CoreText/CoreGraphics are reimplementations, so a
+pass checks our `objc_msgSend` signatures, struct returns, selectors, class registration, CF ownership and event loop
+against another implementation; the 🧪 marks stay. Self-contained osx-x64 publishes of .NET 11 run unchanged, but xUnit's
+runner can't (SHA-256 needs .NET's Apple crypto library, which doesn't load: Darling's Network.framework lacks 41 of the
+44 `nw_*` functions it imports), so the tests run through `scripts/darling-runner`.
+- Passed: `Gpui.Platform.MacOS.Tests` (all), `Gpui.Renderer.Metal.Tests` (all 27 `PixelParityTests` scenes on Darling's
+  Metal, most pixel-identical to the software renderer, plus the atlas/instance/layout tests; the three clang MSL checks
+  skip), `Gpui.Tests` (all but 12 that skip for fonts Darling's `/System/Library/Fonts` lacks), `Gpui.VisualTests`
+  (80 software and 79 `MetalVisualTests` scenes within tolerance; CJK scenes skip, Vulkan and D3D11 skip).
+  With `GPUI_VISUAL_TEXT_SYSTEM=native` the 81 software scenes all lay out through CoreText (`CTLine` runs, RTL,
+  cascade fallback, emoji) without an exception; their pixels differ only because Darling draws glyphs as boxes (below).
+- Ran in a window (Xvfb, with and without Openbox, xdotool input): HelloWorld with Metal (CAMetalLayer, the default),
+  `GPUI_RENDERER=software` (CGImage layer contents) and `GPUI_TEXT_SYSTEM=harfbuzz`, all three alike;
+  `samples/Controls --style macos` and `--style windows`; Input (typing, Backspace); Accessibility (clicks on buttons and
+  the switch update the view); WindowDemo (a second window opens and closes from its button, the first stays); NativeView
+  (a live WKWebView beside GPUI content, keyboard input moves between the GPUI text box and the page's field on click);
+  SystemNotifications unbundled ("not running from an app bundle", no crash) and from a `.app` with a
+  `CFBundleIdentifier` (authorization request, post and dismiss return without error; Darling shows no notification);
+  closing a window from the window manager (`windowShouldClose:` → GPUI's close → `close`); resizing (`windowDidResize:`
+  → a frame at the new size).
+- Port bugs found and fixed: AppKit was never loaded (Rust links it), so every AppKit class was nil and `GpuiView`/
+  `GpuiWindow` became root classes ("Unrecognized selector -[GpuiWindow initialize]"; now `ObjC.LoadAppKit()` and
+  `AllocateClass` refuses a missing superclass); work deferred by AppKit callbacks that run inside
+  `nextEventMatchingMask:` (the window manager's close request) waited for the next input event (`DeferredActions` wakes
+  the loop); CoreText and DirectWrite threw when neither the system UI font nor Helvetica/Arial exists instead of going on
+  through Rust's fallback font stack (`NativeTextSupport.ResolveFont`); conic gradients took their angle from libm's
+  `atan2f`, whose last bit differs between glibc and Apple's libm, so `port_extensions_4@1.5x`'s repeating conic checker
+  moved a column across a hard stop (now double `atan2`, rounded once); the MSL syntax tests failed instead of skipping
+  when `/usr/bin/clang++` is the Command Line Tools stub.
+- Darling limitations (not port bugs): CoreGraphics bitmap contexts with `kCGImageAlphaOnly` fill each glyph's whole
+  bounding box (CoreText text is drawn as boxes; positions and advances match HarfBuzz.Net's, and RGBA/gray contexts draw
+  real outlines); CoreText has no `.AppleSystemUIFont`, Helvetica or Arial (it lists the host's fontconfig fonts plus
+  Helvetica Neue); a frame drawn after `windowDidResize:` reaches the screen only with the next event (an explicit
+  `[CATransaction flush]` shows it at once; on macOS the run loop's Core Animation observer commits it, so check on a Mac
+  that live resize redraws promptly before adding a flush); no titlebar or traffic lights are drawn (Openbox draws the
+  frame); .NET's W^X double mapping fails now and then ("Failed to create RW mapping for RX memory": the script sets
+  `DOTNET_EnableWriteXorExecute=0`); the keyboard layout name is unknown; no Accessibility Inspector or VoiceOver to query
+  the NSAccessibility tree; no notification server; no clang++ (the MSL checks skip).
+- Not covered by Darling: Retina scale factors, IME, real fonts and CoreText rasterization, display changes, full screen,
+  dark mode, the Metal validation layers and Apple's MSL compiler, arm64.
+
 1. `dotnet test --solution Gpui.slnx` (on arm64, watch `Gpui.VisualTests` for SIMD/FMA rounding differences).
 2. `dotnet run --project examples/HelloWorld`: window, Retina scale, layer contents, event loop wakeups.
 3. Verify `objc_msgSend` signatures (NSRect returns use `_stret` on x86-64 only), `isFlipped` coordinates,
@@ -1756,7 +1799,7 @@ default output stays Rust GPUI's.
   closing disconnects every provider and calls `UiaReturnRawElementProvider(hwnd, 0, 0, null)`. Not done: the Scroll
   pattern (GPUI's nodes carry no scroll offsets or ranges) and the Text pattern (GPUI builds no text runs; Value covers
   text fields), multi-select `Selection` (`CanSelectMultiple` is false), `LabeledBy`/`ControlledBy` (GPUI sets no relations).
-- macOS: 🧪 see checklist above. 🧪 CoreText text system, the default (checklist item 13). 🧪 Metal by default (`MacWindow.Metal.cs`): the view's backing layer is the renderer's
+- macOS: 🧪 see checklist above (and its "Checked under Darling" note). 🧪 CoreText text system, the default (checklist item 13). 🧪 Metal by default (`MacWindow.Metal.cs`): the view's backing layer is the renderer's
   CAMetalLayer (`makeBackingLayer`, as Rust; NSView's own otherwise), with Rust's top-left contents placement and
   redraw-during-resize policy; `GPUI_RENDERER=software`, no Metal device, or a view that doesn't take the layer keep the
   software path; a Metal failure later switches the window to software and forces a full re-render (`ForceRender`).

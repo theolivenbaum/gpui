@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    A reflection-based runner for the xUnit v3 test projects, used by scripts/darling-test.sh: under Darling the xUnit
+    runner itself can't start (it hashes test case ids with SHA-256, and .NET's Apple crypto library doesn't load there).
+    Not part of Gpui.slnx; see scripts/darling-test.sh.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAotCompatible>false</IsAotCompatible>
+    <IsTrimmable>false</IsTrimmable>
+  </PropertyGroup>
+</Project>
