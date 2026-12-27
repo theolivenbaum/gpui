@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Gpui.Imaging/Gpui.Imaging.csproj" />
     <Project Path="src/Gpui.Layout/Gpui.Layout.csproj" />
+    <Project Path="src/Gpui.Platform.Android/Gpui.Platform.Android.csproj" />
     <Project Path="src/Gpui.Platform.Linux/Gpui.Platform.Linux.csproj" />
     <Project Path="src/Gpui.Platform.MacOS/Gpui.Platform.MacOS.csproj" />
     <Project Path="src/Gpui.Platform.Windows/Gpui.Platform.Windows.csproj" />
@@ -26,6 +27,7 @@
     <Project Path="tests/Gpui.Samples.VideoEditor.Tests/Gpui.Samples.VideoEditor.Tests.csproj" />
     <Project Path="tests/Gpui.Imaging.Tests/Gpui.Imaging.Tests.csproj" />
     <Project Path="tests/Gpui.Layout.Tests/Gpui.Layout.Tests.csproj" />
+    <Project Path="tests/Gpui.Platform.Android.Tests/Gpui.Platform.Android.Tests.csproj" />
     <Project Path="tests/Gpui.Platform.Linux.Tests/Gpui.Platform.Linux.Tests.csproj" />
     <Project Path="tests/Gpui.Renderer.Metal.Tests/Gpui.Renderer.Metal.Tests.csproj" />
     <Project Path="tests/Gpui.Renderer.D3D11.Tests/Gpui.Renderer.D3D11.Tests.csproj" />

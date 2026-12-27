@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- The back gesture reaches GPUI through OnBackInvokedCallback on API 33+ (onBackPressed below). -->
+  <application android:allowBackup="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="true" />
+</manifest>

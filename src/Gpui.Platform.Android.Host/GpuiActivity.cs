@@ -1,0 +1,178 @@
+using Android.App;
+using Android.Content.Res;
+using Android.OS;
+using Android.Views;
+using Android.Window;
+using Gpui.Platform.Android.Input;
+using AWindow = Android.Views.Window;
+
+namespace Gpui.Platform.Android.Host;
+
+/// <summary>
+/// An activity that runs a GPUI app. Subclass it, mark the subclass <c>[Activity(MainLauncher = true, ConfigurationChanges
+/// = GpuiActivity.HandledConfigurationChanges)]</c>, and open windows in <see cref="OnLaunch"/>:
+/// <code>
+/// [Activity(Label = "Hello", MainLauncher = true, ConfigurationChanges = GpuiActivity.HandledConfigurationChanges)]
+/// public sealed class MainActivity : GpuiActivity
+/// {
+///     protected override void OnLaunch(App cx) =&gt; cx.OpenWindow(new WindowOptions(), (w, cx) =&gt; cx.New(() =&gt; new MyView()));
+/// }
+/// </code>
+/// The app lives as long as the process: an activity destroyed without finishing (the system reclaiming it) hands the
+/// running app to the next one. It draws edge to edge, so views should keep content out of <c>Window.Insets</c>.
+/// </summary>
+public abstract class GpuiActivity : Activity
+{
+    /// <summary>
+    /// The configuration changes the activity handles itself instead of being recreated (rotation, resizing, density,
+    /// dark mode, keyboards): GPUI resizes the window and re-renders, keeping the app's state.
+    /// </summary>
+    public const global::Android.Content.PM.ConfigChanges HandledConfigurationChanges =
+        global::Android.Content.PM.ConfigChanges.Orientation | global::Android.Content.PM.ConfigChanges.ScreenSize
+        | global::Android.Content.PM.ConfigChanges.ScreenLayout | global::Android.Content.PM.ConfigChanges.SmallestScreenSize
+        | global::Android.Content.PM.ConfigChanges.Density | global::Android.Content.PM.ConfigChanges.UiMode
+        | global::Android.Content.PM.ConfigChanges.Keyboard | global::Android.Content.PM.ConfigChanges.KeyboardHidden
+        | global::Android.Content.PM.ConfigChanges.Navigation | global::Android.Content.PM.ConfigChanges.FontScale;
+
+    // The app outlives activities; this keeps it reachable.
+    private static ApplicationHandle? s_application;
+
+    private BackCallback? _backCallback;
+
+    /// <summary>The running app, if any.</summary>
+    protected static ApplicationHandle? RunningApplication => s_application;
+
+    /// <summary>The view GPUI draws into.</summary>
+    protected GpuiSurfaceView? View { get; private set; }
+
+    /// <summary>Opens the app's windows, like the callback of <c>Application.Run</c>.</summary>
+    protected abstract void OnLaunch(App cx);
+
+    /// <summary>The application to run; override to configure it (quit mode, accessibility).</summary>
+    protected virtual Gpui.Platform.Application CreateApplication() => Gpui.Platform.Application.Create();
+
+    protected override void OnCreate(Bundle? savedInstanceState)
+    {
+        base.OnCreate(savedInstanceState);
+        DrawEdgeToEdge();
+        View = new GpuiSurfaceView(this);
+        SetContentView(View);
+        View.RequestFocus();
+        var host = new ActivityHost(this, View);
+
+        if (AndroidPlatform.Current is { HasQuit: false } running)
+        {
+            running.AttachHost(host);
+        }
+        else
+        {
+            AndroidPlatform.CurrentHost = host;
+            s_application = CreateApplication().RunEmbedded(OnLaunch);
+        }
+        AndroidPlatform.Current?.SetTouchSettings(TouchSettings());
+
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            _backCallback = new BackCallback();
+            OnBackInvokedDispatcher.RegisterOnBackInvokedCallback(IOnBackInvokedDispatcher.PriorityDefault, _backCallback);
+        }
+    }
+
+    private TouchSettings TouchSettings()
+    {
+        ViewConfiguration configuration = ViewConfiguration.Get(this)!;
+        float density = Resources!.DisplayMetrics!.Density;
+        return new TouchSettings
+        {
+            TouchSlop = configuration.ScaledTouchSlop / density,
+            DoubleTapSlop = configuration.ScaledDoubleTapSlop / density,
+            LongPressTimeout = TimeSpan.FromMilliseconds(ViewConfiguration.LongPressTimeout),
+            DoubleTapTimeout = TimeSpan.FromMilliseconds(ViewConfiguration.DoubleTapTimeout),
+        };
+    }
+
+    /// <summary>Lays the window out behind the system bars and the keyboard; GPUI reports them as insets.</summary>
+    private void DrawEdgeToEdge()
+    {
+        AWindow window = Window!;
+        window.SetSoftInputMode(SoftInput.AdjustNothing | SoftInput.StateUnspecified);
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            // Edge to edge is the default for apps targeting API 35+, where this is obsolete; apps targeting less need it.
+#pragma warning disable CA1422
+            window.SetDecorFitsSystemWindows(false);
+#pragma warning restore CA1422
+        }
+        else
+        {
+#pragma warning disable CA1422 // The pre-API 30 way, used only there.
+            window.DecorView.SystemUiFlags = SystemUiFlags.LayoutStable | SystemUiFlags.LayoutFullscreen | SystemUiFlags.LayoutHideNavigation;
+#pragma warning restore CA1422
+        }
+        if (OperatingSystem.IsAndroidVersionAtLeast(28))
+        {
+            window.Attributes!.LayoutInDisplayCutoutMode = LayoutInDisplayCutoutMode.ShortEdges;
+        }
+    }
+
+    protected override void OnStart()
+    {
+        base.OnStart();
+        AndroidPlatform.Current?.OnVisibilityChanged(true);
+    }
+
+    protected override void OnResume()
+    {
+        base.OnResume();
+        AndroidPlatform.Current?.OnResumed(true);
+    }
+
+    protected override void OnPause()
+    {
+        AndroidPlatform.Current?.OnResumed(false);
+        base.OnPause();
+    }
+
+    protected override void OnStop()
+    {
+        AndroidPlatform.Current?.OnVisibilityChanged(false);
+        base.OnStop();
+    }
+
+    protected override void OnDestroy()
+    {
+        if (_backCallback is not null && OperatingSystem.IsAndroidVersionAtLeast(33))
+        {
+            OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(_backCallback);
+        }
+        AndroidPlatform.Current?.OnDestroyed(IsFinishing);
+        if (IsFinishing && AndroidPlatform.Current is null)
+        {
+            s_application = null;
+        }
+        base.OnDestroy();
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        AndroidPlatform.Current?.OnConfigurationChanged();
+    }
+
+#pragma warning disable CA1422, CS0672 // Below API 33 (and without the back callback) back still arrives here.
+    public override void OnBackPressed()
+    {
+        if (AndroidPlatform.Current is { } platform)
+        {
+            platform.OnBackPressed();
+            return;
+        }
+        base.OnBackPressed();
+    }
+#pragma warning restore CA1422, CS0672
+
+    private sealed class BackCallback : Java.Lang.Object, IOnBackInvokedCallback
+    {
+        public void OnBackInvoked() => AndroidPlatform.Current?.OnBackPressed();
+    }
+}

@@ -1,0 +1,134 @@
+using Android.App;
+using Android.Content;
+using Android.Content.Res;
+using Android.OS;
+using Android.Views;
+using Android.Views.InputMethods;
+
+namespace Gpui.Platform.Android.Host;
+
+/// <summary>
+/// <see cref="IAndroidHost"/> for a <see cref="GpuiActivity"/>: its looper (a <see cref="Handler"/>), the
+/// <see cref="Choreographer"/>, the input method manager, the clipboard and intents.
+/// </summary>
+internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreographer.IFrameCallback
+{
+    private readonly Activity _activity;
+    private readonly GpuiSurfaceView _view;
+    private readonly Handler _handler = new(Looper.MainLooper!);
+    // One Java runnable per callback, reused: the platform posts the same few callbacks every frame.
+    private readonly Dictionary<Action, Java.Lang.IRunnable> _runnables = new(ReferenceEqualityComparer.Instance);
+    private readonly Lock _runnablesLock = new();
+    private bool _frameCallbackPosted;
+
+    public ActivityHost(Activity activity, GpuiSurfaceView view)
+    {
+        _activity = activity;
+        _view = view;
+    }
+
+    public int ApiLevel => (int)Build.VERSION.SdkInt;
+
+    public AndroidDisplayMetrics DisplayMetrics
+    {
+        get
+        {
+            global::Android.Util.DisplayMetrics metrics = _activity.Resources!.DisplayMetrics!;
+            int width = _view.Width > 0 ? _view.Width : metrics.WidthPixels;
+            int height = _view.Height > 0 ? _view.Height : metrics.HeightPixels;
+            float refresh = (OperatingSystem.IsAndroidVersionAtLeast(30) ? _activity.Display?.RefreshRate : null) ?? 60f;
+            return new AndroidDisplayMetrics(width, height, metrics.Density, refresh);
+        }
+    }
+
+    public bool IsNightMode => (_activity.Resources!.Configuration!.UiMode & UiMode.NightMask) == UiMode.NightYes;
+
+    public float FontScale => _activity.Resources!.Configuration!.FontScale;
+
+    public void Post(Action callback) => _handler.Post(Runnable(callback));
+
+    public void PostDelayed(TimeSpan delay, Action callback) => _handler.PostDelayed(callback, (long)delay.TotalMilliseconds);
+
+    public void RequestVsync()
+    {
+        if (!_frameCallbackPosted)
+        {
+            _frameCallbackPosted = true;
+            Choreographer.Instance!.PostFrameCallback(this);
+        }
+    }
+
+    public void DoFrame(long frameTimeNanos)
+    {
+        _frameCallbackPosted = false;
+        AndroidPlatform.Current?.OnVsync();
+    }
+
+    private InputMethodManager? InputMethods => (InputMethodManager?)_activity.GetSystemService(Context.InputMethodService);
+
+    public void SetSoftKeyboardVisible(bool visible)
+    {
+        if (visible)
+        {
+            _view.RequestFocus();
+            InputMethods?.ShowSoftInput(_view, ShowFlags.Implicit);
+        }
+        else
+        {
+            InputMethods?.HideSoftInputFromWindow(_view.WindowToken, HideSoftInputFlags.None);
+        }
+    }
+
+    public void RestartInput() => InputMethods?.RestartInput(_view);
+
+    public void UpdateSelection(int selectionStart, int selectionEnd, int composingStart, int composingEnd) =>
+        InputMethods?.UpdateSelection(_view, selectionStart, selectionEnd, composingStart, composingEnd);
+
+    private ClipboardManager? Clipboard => (ClipboardManager?)_activity.GetSystemService(Context.ClipboardService);
+
+    public string? ReadClipboardText()
+    {
+        ClipData? clip = Clipboard?.PrimaryClip;
+        if (clip is null || clip.ItemCount == 0)
+        {
+            return null;
+        }
+        return clip.GetItemAt(0)?.CoerceToText(_activity)?.ToString();
+    }
+
+    public void WriteClipboardText(string text)
+    {
+        if (Clipboard is { } clipboard)
+        {
+            clipboard.PrimaryClip = ClipData.NewPlainText("text", text);
+        }
+    }
+
+    public void OpenUrl(string url)
+    {
+        try
+        {
+            _activity.StartActivity(new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(url)));
+        }
+        catch (ActivityNotFoundException e)
+        {
+            Console.Error.WriteLine($"gpui: nothing opens {url}: {e.Message}");
+        }
+    }
+
+    public void MoveToBack() => _activity.MoveTaskToBack(true);
+
+    public void Finish() => _activity.Finish();
+
+    private Java.Lang.IRunnable Runnable(Action callback)
+    {
+        lock (_runnablesLock)
+        {
+            if (!_runnables.TryGetValue(callback, out Java.Lang.IRunnable? runnable))
+            {
+                _runnables[callback] = runnable = new Java.Lang.Runnable(callback);
+            }
+            return runnable;
+        }
+    }
+}

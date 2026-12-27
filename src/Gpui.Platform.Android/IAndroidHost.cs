@@ -1,0 +1,69 @@
+namespace Gpui.Platform.Android;
+
+/// <summary>The device's display as the activity sees it.</summary>
+/// <param name="WidthPixels">The window's width in physical pixels.</param>
+/// <param name="HeightPixels">The window's height in physical pixels.</param>
+/// <param name="Density">Physical pixels per logical pixel (<c>DisplayMetrics.density</c>: 1 at 160 dpi).</param>
+/// <param name="RefreshRate">Frames per second (<c>Display.getRefreshRate</c>).</param>
+public readonly record struct AndroidDisplayMetrics(int WidthPixels, int HeightPixels, float Density, float RefreshRate);
+
+/// <summary>Insets in physical pixels, as <c>android.graphics.Insets</c> reports them.</summary>
+public readonly record struct AndroidInsets(int Left, int Top, int Right, int Bottom)
+{
+    /// <summary>In logical pixels for a window of <paramref name="density"/>.</summary>
+    public Edges<Pixels> ToLogical(float density)
+    {
+        float scale = density > 0 ? 1 / density : 1;
+        return new Edges<Pixels>(Top * scale, Right * scale, Bottom * scale, Left * scale);
+    }
+}
+
+/// <summary>
+/// What the backend needs from the Android activity that hosts it: the Java side, implemented by
+/// <c>Gpui.Platform.Android.Host</c> (the .NET for Android workload) and by a fake in tests. Every member is called on the
+/// activity's UI thread, which is GPUI's foreground thread.
+/// </summary>
+public interface IAndroidHost
+{
+    /// <summary>Android's API level (<c>Build.VERSION.SDK_INT</c>).</summary>
+    int ApiLevel { get; }
+
+    AndroidDisplayMetrics DisplayMetrics { get; }
+
+    /// <summary>Whether the system is in dark mode (<c>Configuration.uiMode</c>).</summary>
+    bool IsNightMode { get; }
+
+    /// <summary>The user's font scale (<c>Configuration.fontScale</c>).</summary>
+    float FontScale { get; }
+
+    /// <summary>Runs <paramref name="callback"/> on the UI thread soon, outside the current callback (<c>Handler.post</c>). Callable from any thread.</summary>
+    void Post(Action callback);
+
+    /// <summary>Calls back <see cref="AndroidPlatform.OnVsync"/> at the next vsync (<c>Choreographer.postFrameCallback</c>); repeated calls before it fires coalesce.</summary>
+    void RequestVsync();
+
+    /// <summary>Runs <paramref name="callback"/> on the UI thread after <paramref name="delay"/> (<c>Handler.postDelayed</c>).</summary>
+    void PostDelayed(TimeSpan delay, Action callback);
+
+    /// <summary>Shows or hides the soft keyboard for the GPUI view (<c>InputMethodManager.showSoftInput</c>/<c>hideSoftInputFromWindow</c>).</summary>
+    void SetSoftKeyboardVisible(bool visible);
+
+    /// <summary>The text changed under the input method: <c>InputMethodManager.restartInput</c>.</summary>
+    void RestartInput();
+
+    /// <summary><c>InputMethodManager.updateSelection</c>; -1 composing offsets for none.</summary>
+    void UpdateSelection(int selectionStart, int selectionEnd, int composingStart, int composingEnd);
+
+    string? ReadClipboardText();
+
+    void WriteClipboardText(string text);
+
+    /// <summary>Opens a URL with an <c>ACTION_VIEW</c> intent.</summary>
+    void OpenUrl(string url);
+
+    /// <summary>Sends the task to the background, as the system's back gesture does for a root activity (<c>moveTaskToBack</c>).</summary>
+    void MoveToBack();
+
+    /// <summary>Ends the activity (<c>finish</c>): the app quit.</summary>
+    void Finish();
+}

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The Java side of GPUI's Android backend: the activity, its SurfaceView, the InputConnection for input methods, and the
+    Choreographer vsync. Needs the .NET for Android workload (`dotnet workload install android`), so it is not part of
+    Gpui.slnx; everything that can run without Android lives in Gpui.Platform.Android (net11.0) and is tested on Linux.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <Description>Hosts GPUI for .NET in an Android activity (needs the .NET for Android workload).</Description>
+    <RootNamespace>Gpui.Platform.Android.Host</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui.Platform/Gpui.Platform.csproj" />
+    <ProjectReference Include="../Gpui.Platform.Android/Gpui.Platform.Android.csproj" />
+  </ItemGroup>
+</Project>
