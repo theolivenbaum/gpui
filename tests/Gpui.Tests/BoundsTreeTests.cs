@@ -78,17 +78,14 @@ public class BoundsTreeTests
     }
 
     /// <summary><c>Bounds::intersects</c> under <c>ScaledPixels</c>'s total order.</summary>
-    private static (float Right, float Bottom) FarEdges(Bounds<ScaledPixels> bounds)
-    {
-        NodeBounds node = NodeBounds.FromBounds(bounds);
-        return (DecodeScaledPixels(node.MaxX), DecodeScaledPixels(node.MaxY));
-    }
+    private static (float Right, float Bottom) FarEdges(Bounds<ScaledPixels> bounds) =>
+        (NodeBounds.FarEdge(bounds.Origin.X.Value, bounds.Size.Width.Value), NodeBounds.FarEdge(bounds.Origin.Y.Value, bounds.Size.Height.Value));
 
     private static bool Intersects(Bounds<ScaledPixels> a, Bounds<ScaledPixels> b)
     {
-        // The far edges are the tree's own sums. When origin and size are both NaN, which of the two `origin + size`
-        // returns, and so its sign and order, follows the operand order the JIT picks, which differs between calling
-        // conventions: summing here as well disagreed with the tree on Windows x64 (seen under Wine) only.
+        // The far edges come from the tree's FarEdge. A plain `origin + size` with both NaN returns either NaN (so either
+        // sign and order) depending on the operand order the JIT picks, which differs between call sites and calling
+        // conventions: summing here and in the tree disagreed on Windows x64 (seen under Wine) only.
         (float aRight, float aBottom) = FarEdges(a);
         (float bRight, float bBottom) = FarEdges(b);
         return OrderKey(a.Origin.X.Value) < OrderKey(bRight)
@@ -673,5 +670,17 @@ public class BoundsTreeTests
         }
         // Report which path the dispatching helpers take on this machine.
         TestContext.Current.SendDiagnosticMessage($"Vector256 accelerated: {Vector256.IsHardwareAccelerated}, Vector128: {Vector128.IsHardwareAccelerated}");
+    }
+
+    [Fact]
+    public void FarEdgesOfNaNsDoNotDependOnOperandOrder()
+    {
+        float positive = BitConverter.Int32BitsToSingle(0x7fc0_0001), negative = BitConverter.Int32BitsToSingle(unchecked((int)0xffc0_0002));
+        Assert.Equal(0x7fc0_0001, BitConverter.SingleToInt32Bits(NodeBounds.FarEdge(positive, negative)));
+        Assert.Equal(unchecked((int)0xffc0_0002), BitConverter.SingleToInt32Bits(NodeBounds.FarEdge(negative, positive)));
+        Assert.Equal(unchecked((int)0xffc0_0002), BitConverter.SingleToInt32Bits(NodeBounds.FarEdge(1f, negative)));
+        // A signaling NaN comes back quiet, as from the hardware.
+        Assert.Equal(0x7fc0_0005, BitConverter.SingleToInt32Bits(NodeBounds.FarEdge(BitConverter.Int32BitsToSingle(0x7f80_0005), 1f)));
+        Assert.Equal(3f, NodeBounds.FarEdge(1f, 2f));
     }
 }
