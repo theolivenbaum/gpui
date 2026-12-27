@@ -145,6 +145,12 @@ public partial interface IPlatform
     }
 
     /// <summary>Registers the callback invoked when displays may have been connected, removed or changed (Rust's <c>on_displays_changed</c>).</summary>
+    /// <summary>
+    /// The platform's gesture recognition services (Rust's <c>gestures</c>); null means GPUI's default tuning and its
+    /// portable recognizers for everything.
+    /// </summary>
+    IPlatformGestures? Gestures => null;
+
     void OnDisplaysChanged(Action callback)
     {
     }

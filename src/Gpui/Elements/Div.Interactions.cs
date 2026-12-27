@@ -27,6 +27,7 @@ public partial class Div
     private WindowControlArea? _windowControlArea;
     private List<(DispatchPhase Phase, Action<PinchEvent, Window, App> Handler)>? _pinchListeners;
     private List<(DispatchPhase Phase, Action<MousePressureEvent, Window, App> Handler)>? _pressureListeners;
+    private List<Action<BackGestureEvent, Window, App>>? _backGestureListeners;
 
     private sealed record DragListener(object Value, Func<Point<Pixels>, Window, App, IIntoElement> Render)
     {
@@ -52,12 +53,13 @@ public partial class Div
         _windowControlArea = null;
         _pinchListeners = null;
         _pressureListeners = null;
+        _backGestureListeners = null;
     }
 
     private bool HasExtendedInteractivity =>
         _group is not null || _tooltip is not null || _dragListener is not null || _dropListeners is not null
         || _dragOverStyles is not null || _groupDragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null || _windowControlArea is not null
-        || _pinchListeners is not null || _pressureListeners is not null;
+        || _pinchListeners is not null || _pressureListeners is not null || _backGestureListeners is not null;
 
     /// <summary>Whether this div's paint-time style depends on hit testing (and must be recomputed in paint).</summary>
     private bool HasPaintTimeStyles =>
@@ -282,8 +284,33 @@ public partial class Div
         return this;
     }
 
+    /// <summary>
+    /// Runs <paramref name="handler"/> for back gestures (iOS's swipe from the leading edge) that start over this element
+    /// (Rust's <c>on_back_gesture</c>). The innermost such element claims the gesture: the listener prevents the default
+    /// and stops propagation, so the platform runs the gesture and delivers its later phases at the same position.
+    /// </summary>
+    public Div OnBackGesture(Action<BackGestureEvent, Window, App> handler)
+    {
+        (_backGestureListeners ??= []).Add(handler);
+        return this;
+    }
+
     private void RegisterExtendedMouseListeners(Hitbox hitbox, Window window)
     {
+        if (_backGestureListeners is { } backGestures)
+        {
+            window.OnMouseEvent<BackGestureEvent>((e, phase, w, cx) =>
+            {
+                if (phase != DispatchPhase.Bubble || !hitbox.IsHovered(w))
+                {
+                    return;
+                }
+                // The first listener claims it and stops propagation, so later ones (as separate listeners in Rust) don't run.
+                backGestures[0](e, w, cx);
+                w.PreventDefault();
+                cx.StopPropagation();
+            });
+        }
         if (_pressureListeners is { } pressures)
         {
             window.OnMouseEvent<MousePressureEvent>((e, phase, w, cx) =>

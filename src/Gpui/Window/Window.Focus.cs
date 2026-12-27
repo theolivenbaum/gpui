@@ -43,6 +43,7 @@ public sealed partial class Window
     {
         Mouse,
         Keyboard,
+        Touch,
     }
 
     /// <summary>Adds a focus listener; it is removed when it returns false.</summary>
