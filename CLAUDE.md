@@ -117,6 +117,8 @@ other apps, `dotnet publish <project> -c Release -r osx-x64 --self-contained` an
 `darling shell /Volumes/SystemRoot/<host path>/<app>` (Darling sees the host's `/` there) with `DISPLAY` set and
 `DOTNET_EnableWriteXorExecute=0`; start `openbox` in the Xvfb for title bars and window closing. Darling is evidence,
 not macOS: what it lacks is listed under "Checked under Darling" in TODO.md.
+The `wine-darling-testing` skill (`.claude/skills/wine-darling-testing/SKILL.md`) walks through both, and how to
+tell a port bug from a Wine or Darling gap.
 
 Validate on Linux first (this container: build, unit tests, headless rendering,
 X11 under `xvfb-run`). macOS and Windows are validated in separate sessions; when
