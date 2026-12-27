@@ -69,6 +69,7 @@ internal sealed unsafe class Win32Window : IPlatformWindow
             // WM_NCCALCSIZE ran during CreateWindowEx, before the window was registered: recompute the frame now.
             User32.SetWindowPos(Hwnd, 0, 0, 0, 0, 0, User32.SWP_NOMOVE | User32.SWP_NOSIZE | User32.SWP_NOZORDER | User32.SWP_NOACTIVATE | User32.SWP_FRAMECHANGED);
         }
+        FitFrameAroundRequestedBounds();
         UpdateClientSize();
         if (options.Options.Show)
         {
@@ -113,6 +114,35 @@ internal sealed unsafe class Win32Window : IPlatformWindow
 
     /// <summary>The window presents with Direct3D 11 (diagnostics and tests).</summary>
     internal bool UsesD3D11 => _d3d11 is not null;
+
+    /// <summary>
+    /// Moves and resizes the window so its client area is exactly the requested bounds. The window was created from
+    /// <c>AdjustWindowRectExForDpi</c>, which counts a caption that a client-decorated window removes (its client area
+    /// started a caption above the requested top and could come out taller) and uses the system DPI where the window
+    /// may have another.
+    /// </summary>
+    private void FitFrameAroundRequestedBounds()
+    {
+        RECT window, client;
+        var origin = new POINT();
+        // SAFETY: stack structs the calls fill in.
+        if (!User32.GetWindowRect(Hwnd, &window) || !User32.GetClientRect(Hwnd, &client) || !User32.ClientToScreen(Hwnd, &origin))
+        {
+            return;
+        }
+        var requested = new RECT
+        {
+            Left = (int)(_bounds.Left.Value * _scale),
+            Top = (int)(_bounds.Top.Value * _scale),
+            Right = (int)(_bounds.Right.Value * _scale),
+            Bottom = (int)(_bounds.Bottom.Value * _scale),
+        };
+        RECT fitted = RECT.AroundClient(requested, window, origin, new POINT { X = client.Right - client.Left, Y = client.Bottom - client.Top });
+        if (fitted.Left != window.Left || fitted.Top != window.Top || fitted.Right != window.Right || fitted.Bottom != window.Bottom)
+        {
+            User32.SetWindowPos(Hwnd, 0, fitted.Left, fitted.Top, fitted.Right - fitted.Left, fitted.Bottom - fitted.Top, User32.SWP_NOZORDER | User32.SWP_NOACTIVATE);
+        }
+    }
 
     private void UpdateClientSize()
     {

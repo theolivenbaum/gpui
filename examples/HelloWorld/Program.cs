@@ -19,12 +19,12 @@ application.Run(cx =>
     if (screenshot is not null && application.Platform is HeadlessPlatform headless)
     {
         HeadlessWindow window = headless.Windows[^1];
-        window.Presented += presented =>
+        window.WhenPresented(presented =>
         {
             presented.SavePng(screenshot);
             Console.WriteLine($"Saved {Path.GetFullPath(screenshot)}");
             cx.Quit();
-        };
+        });
     }
     _ = open;
 });

@@ -693,8 +693,9 @@ public struct Background : IEquatable<Background>
     /// </summary>
     public static float ConicProgress(float x, float y, float cx, float cy, float fromDegrees)
     {
-        float degrees = MathF.Atan2(x - cx, cy - y) * (180f / MathF.PI);
-        float t = (degrees - fromDegrees) / 360f;
+        // atan2 in double, rounded once: the last bit of the C library's atan2f differs between glibc and Apple's libm,
+        // which moved the pixels on a hard stop at the center's axes from one side to the other (seen under Darling).
+        float t = (float)(((Math.Atan2(x - cx, cy - y) * (180.0 / Math.PI)) - fromDegrees) / 360.0);
         return t - MathF.Floor(t);
     }
 

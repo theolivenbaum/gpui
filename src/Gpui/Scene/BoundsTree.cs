@@ -436,13 +436,30 @@ internal sealed class BoundsTree
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static NodeBounds FromBounds(in Bounds<ScaledPixels> bounds)
         {
-            float maxX = bounds.Origin.X.Value + bounds.Size.Width.Value;
-            float maxY = bounds.Origin.Y.Value + bounds.Size.Height.Value;
+            float maxX = FarEdge(bounds.Origin.X.Value, bounds.Size.Width.Value);
+            float maxY = FarEdge(bounds.Origin.Y.Value, bounds.Size.Height.Value);
             return new(
                 EncodeScaledPixels(bounds.Origin.X.Value),
                 EncodeScaledPixels(bounds.Origin.Y.Value),
                 EncodeScaledPixels(maxX),
                 EncodeScaledPixels(maxY));
+        }
+
+        /// <summary>
+        /// <c>origin + size</c>, with a NaN result made deterministic: the edge orders by its bits (total order), and
+        /// when both operands are NaN, which one x64 returns follows the operand order the JIT picked, which differs
+        /// between call sites and calling conventions. Like <c>addss origin, size</c>: origin's NaN, else size's, quieted.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static float FarEdge(float origin, float size)
+        {
+            float sum = origin + size;
+            if (!float.IsNaN(sum))
+            {
+                return sum;
+            }
+            float nan = float.IsNaN(origin) ? origin : float.IsNaN(size) ? size : sum;
+            return BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(nan) | 0x0040_0000);
         }
 
         public readonly float HeuristicHalfPerimeter() => HeuristicExtent(MinX, MaxX) + HeuristicExtent(MinY, MaxY);

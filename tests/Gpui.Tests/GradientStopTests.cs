@@ -146,4 +146,16 @@ public sealed class GradientStopTests
         Assert.Equal(BackgroundTag.ConicGradient, conic.Tag);
         Assert.False(conic.IsTransparent);
     }
+
+    /// <summary>
+    /// The progress is the correctly rounded angle, not whatever the C library's atan2f returns: glibc's and Apple's
+    /// libm differ in its last bit (glibc's atan2f gives the progress below each of these points), which moved hard
+    /// stops on the center's axes by a pixel between Linux and macOS (seen under Darling).
+    /// </summary>
+    [Theory]
+    [InlineData(17.869501f, 6.422559f, 0x3e9c1dbd)]
+    [InlineData(17.95113f, -12.319675f, 0x3e1df9f8)]
+    [InlineData(0.00036894006f, 3.3048894f, 0x3efffdac)]
+    public void ConicProgressDoesNotDependOnTheCLibrarysAtan2f(float x, float y, int expectedBits) =>
+        Assert.Equal(expectedBits, BitConverter.SingleToInt32Bits(Background.ConicProgress(x, y, 0, 0, 0)));
 }

@@ -45,4 +45,15 @@ public class FontFeatureAndFaceFallbackTests
         FontId bold = text.FontId(Font.Create("GpuiTestFallback") with { Weight = FontWeight.Bold });
         Assert.Equal(bold, text.FallbackFont(primary, 'x', []));
     }
+
+    [Fact]
+    public void TheLastResortFaceMatchesTheRequestedWeight()
+    {
+        // No requested, generic or system UI family installed (Wine's prefix with DejaVu linked in, whose first face
+        // is DejaVuSans-Bold): the last resort used to be the collection's first face, so all text came out bold.
+        OpenTypeTextSystem text = With("GpuiTestFallback-Bold.ttf", "GpuiTestFallback-Regular.ttf");
+        FontId regular = text.FontId(Font.Create("GpuiTestFallback"));
+        Assert.Equal(regular, text.FontId(Font.Create("No Such Family")));
+        Assert.Equal(regular, text.FontId(Font.Create(TextStyle.SystemUiFont)));
+    }
 }

@@ -20,7 +20,7 @@ internal sealed unsafe partial class MacWindow : IPlatformWindow
     private readonly MacPlatform _platform;
     private readonly SoftwareRenderer _renderer = new();
     private readonly Framebuffer _framebuffer = new();
-    private readonly Queue<Action> _pending = new();
+    private readonly DeferredActions _pending;
     private readonly nint _window;
     private readonly nint _view;
     /// <summary>The window's content view, which holds the GPUI view in front of the native views' containers (as in Rust).</summary>
@@ -35,6 +35,7 @@ internal sealed unsafe partial class MacWindow : IPlatformWindow
     public MacWindow(MacPlatform platform, WindowParams options)
     {
         _platform = platform;
+        _pending = new DeferredActions(platform.WakeEventLoop);
         RegisterClasses();
         Bounds<Pixels> b = options.Bounds;
         var rect = new CGRect(b.Origin.X.Value, b.Origin.Y.Value, b.Size.Width.Value, b.Size.Height.Value);
@@ -269,6 +270,7 @@ internal sealed unsafe partial class MacWindow : IPlatformWindow
         {
             return;
         }
+        ObjC.LoadAppKit();
         nint view = ObjC.AllocateClass("NSView", "GpuiView");
         ObjC.AddMethod(view, "isFlipped", (delegate* unmanaged<nint, nint, byte>)&ReturnYes, "c@:");
         ObjC.AddMethod(view, "makeBackingLayer", (delegate* unmanaged<nint, nint, nint>)&MakeBackingLayer, "@@:");

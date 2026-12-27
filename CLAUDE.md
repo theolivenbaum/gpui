@@ -96,6 +96,30 @@ runtime code generation). Platform projects compile on every OS: native calls ar
 plain `[LibraryImport]` declarations guarded at runtime with
 `OperatingSystem.IsXxx()` and annotated with `[SupportedOSPlatform]`.
 
+Windows code can be exercised under Wine on Linux (`apt-get install wine64`): `scripts/wine-test.sh` publishes the
+Windows-relevant test projects and HelloWorld as self-contained win-x64 apps, runs them in a Wine prefix inside Xvfb
+(D3D11 on wined3d, with Microsoft's `d3dcompiler_47` fetched from the Windows Desktop runtime pack because Wine 9's
+can't compile our HLSL) and writes logs and screenshots to `GPUI_WINE_DIR` (default `/tmp/gpui-wine`); `--no-publish`
+reruns, project names narrow it. For other apps, `dotnet publish <project> -c Release -r win-x64 --self-contained` and
+run the `.exe` with `wine64`, or with `wine64 explorer /desktop=gpui,1920x1300 <exe>` for a desktop with Wine-drawn
+title bars (without a window manager the caption isn't drawn). Wine 9.0 aborts at startup if `/run/user/<uid>` is
+missing; the script creates it. Wine is evidence, not Windows:
+what it lacks is listed under "Checked under Wine 9.0" in TODO.md.
+
+macOS code can be exercised under Darling on Linux: install a nightly build from https://downloads.darlinghq.org
+(its `macho` and `host-x86_64` archives, extracted into `/`, giving `/opt/darling`) and, for its Metal (Vulkan
+underneath, lavapipe here), the host's libLLVM 21 (`libllvm21` from apt.llvm.org). `scripts/darling-test.sh` builds
+the macOS-relevant test projects for osx-x64 (self-contained) and runs them in a Darling prefix through
+`scripts/darling-runner` (a reflection runner: xUnit's own runner needs SHA-256, and .NET's Apple crypto library doesn't
+load under Darling), then HelloWorld headless and in Xvfb windows (Metal, software, HarfBuzz.Net), writing logs and
+screenshots to `GPUI_DARLING_DIR` (default `/tmp/gpui-darling`); `--no-build` reruns, project names narrow it. For
+other apps, `dotnet publish <project> -c Release -r osx-x64 --self-contained` and run
+`darling shell /Volumes/SystemRoot/<host path>/<app>` (Darling sees the host's `/` there) with `DISPLAY` set and
+`DOTNET_EnableWriteXorExecute=0`; start `openbox` in the Xvfb for title bars and window closing. Darling is evidence,
+not macOS: what it lacks is listed under "Checked under Darling" in TODO.md.
+The `wine-darling-testing` skill (`.claude/skills/wine-darling-testing/SKILL.md`) walks through both, and how to
+tell a port bug from a Wine or Darling gap.
+
 Validate on Linux first (this container: build, unit tests, headless rendering,
 X11 under `xvfb-run`). macOS and Windows are validated in separate sessions; when
 you change a platform backend you cannot run, say so in TODO.md under that

@@ -391,7 +391,8 @@ public class ElementApiTests
 
         window.SimulateInput(new MouseMoveEvent(new Point<Pixels>(350, 5), MouseButton.Left, Modifiers.None));
         var files = Assert.IsType<ExternalDragPayload.Files>(Assert.Single(window.PlatformWindow.ExternalDrags));
-        Assert.Equal([("/tmp/report.txt", false)], files.Paths.Paths);
+        // Made absolute: on Windows a rooted path without a drive gets the current one.
+        Assert.Equal([(Path.GetFullPath("/tmp/report.txt"), false)], files.Paths.Paths);
         Assert.False(cx.App.HasActiveDrag);
 
         // Back over the window, the native drag is the app's drag again and drops on the target.
@@ -423,6 +424,6 @@ public class ElementApiTests
     public void FileDragPathsAreAbsoluteAndSkipEmptyOnes()
     {
         var paths = new FileDragPaths([("", false), ("relative.txt", false), ("/abs/dir", true)]);
-        Assert.Equal([(Path.GetFullPath("relative.txt"), false), ("/abs/dir", true)], paths.Paths);
+        Assert.Equal([(Path.GetFullPath("relative.txt"), false), (Path.GetFullPath("/abs/dir"), true)], paths.Paths);
     }
 }

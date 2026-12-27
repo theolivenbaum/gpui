@@ -100,4 +100,36 @@ public sealed class HeadlessWindowTests
         Assert.True(textIsProportional);
         Assert.True(quitRan);
     }
+
+    /// <summary>
+    /// Screenshots (<c>--screenshot</c> in the examples and samples) wait for a presented frame. OpenWindow presents the
+    /// first frame before returning, so an idle window presents no other: waiting on <c>Presented</c> hung forever.
+    /// </summary>
+    [Fact]
+    public async Task WhenPresentedRunsForTheFrameOpenWindowAlreadyPresented()
+    {
+        int framesAtOpen = -1, calls = 0;
+        uint pixel = 0;
+        Task app = Task.Factory.StartNew(() =>
+        {
+            var platform = new HeadlessPlatform(new Gpui.Text.OpenTypeTextSystem());
+            Application.Create(platform).Run(cx =>
+            {
+                _ = cx.OpenWindow(new WindowOptions(), (_, a) => a.New(() => new FillView(0x112233)));
+                HeadlessWindow headless = platform.Windows.Single();
+                framesAtOpen = headless.FramesPresented;
+                headless.WhenPresented(w =>
+                {
+                    calls++;
+                    pixel = w.Framebuffer.GetPixel(2, 2);
+                });
+                cx.Quit();
+            });
+        }, TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        await app.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, framesAtOpen);
+        Assert.Equal(1, calls);
+        Assert.Equal(0xFF112233u, pixel);
+    }
 }

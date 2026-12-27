@@ -141,6 +141,9 @@ internal static unsafe partial class ObjC
 
     private static readonly Lazy<nint> s_appKit = new(() => NativeLibrary.Load("/System/Library/Frameworks/AppKit.framework/AppKit"));
 
+    /// <summary>Loads AppKit, so that its classes (NSApplication, NSWindow, NSView, …) exist for <see cref="Class"/>.</summary>
+    public static void LoadAppKit() => _ = s_appKit.Value;
+
     /// <summary>The value of an AppKit <c>NSString *</c> constant such as <c>NSPasteboardNameFind</c>, or 0 if AppKit doesn't export it.</summary>
     public static nint AppKitString(string symbol)
     {
@@ -173,10 +176,16 @@ internal static unsafe partial class ObjC
 
     public static nint AllocateClass(string superclass, string name)
     {
+        // A nil superclass would make a root class that answers nothing, not even +initialize.
+        nint super = Class(superclass);
+        if (super == 0)
+        {
+            throw new InvalidOperationException($"Objective-C class {superclass} not found (is its framework loaded?)");
+        }
         byte[] bytes = Encoding.ASCII.GetBytes(name + "\0");
         fixed (byte* p = bytes)
         {
-            return objc_allocateClassPair(Class(superclass), p, 0);
+            return objc_allocateClassPair(super, p, 0);
         }
     }
 }

@@ -92,6 +92,49 @@ public static class NativeTextSupport
     /// </summary>
     public static bool IsLineSeparator(char c) => c is '\r' or '\u000B' or '\u000C' or '\u0085' or '\u2028' or '\u2029';
 
+    /// <summary>
+    /// The families Rust's <c>TextSystem</c> tries, in order, when a font isn't found (its <c>fallback_font_stack</c>):
+    /// the fonts of each desktop, so text still shows where the system UI font itself is missing.
+    /// </summary>
+    public static IReadOnlyList<string> FallbackFontStack { get; } =
+        ["Lilex", "IBM Plex Sans", "Helvetica", "Segoe UI", "Ubuntu", "Adwaita Sans", "Cantarell", "Noto Sans", "DejaVu Sans", "Arial"];
+
+    /// <summary>
+    /// The face for <paramref name="font"/> (the native text systems' <c>FontId</c>, which never fails while any fallback
+    /// is installed): the font itself, else its <see cref="Font.Fallbacks"/>, the system UI family, then Rust's
+    /// <see cref="FallbackFontStack"/>, each with the request's weight, style and features. <paramref name="find"/> is the
+    /// text system's lookup of one family, without fallbacks.
+    /// </summary>
+    public static FontId ResolveFont(Font font, string systemUiFamily, Func<Font, FontId?> find)
+    {
+        if (find(font) is { } id)
+        {
+            return id;
+        }
+        if (font.Fallbacks is { } fallbacks)
+        {
+            foreach (string family in fallbacks)
+            {
+                if (find(font with { Family = family, Fallbacks = null }) is { } fallback)
+                {
+                    return fallback;
+                }
+            }
+        }
+        if (find(font with { Family = systemUiFamily, Fallbacks = null }) is { } systemUi)
+        {
+            return systemUi;
+        }
+        foreach (string family in FallbackFontStack)
+        {
+            if (find(font with { Family = family, Fallbacks = null }) is { } fallback)
+            {
+                return fallback;
+            }
+        }
+        throw new InvalidOperationException($"No font matches '{font.Family}', and none of the system's fallback fonts were found.");
+    }
+
     /// <summary>A font request's identity: family, weight, style, features and fallbacks, compared by value.</summary>
     public static string FontKey(Font font)
     {

@@ -21,6 +21,9 @@ public sealed unsafe partial class MacPlatform : IPlatform
 
     public MacPlatform(IPlatformTextSystem textSystem)
     {
+        // Nothing else loads AppKit into a .NET process (Rust links it): without this, objc_getClass("NSApplication") and
+        // every other AppKit class are nil, and GPUI's view and window classes would be root classes.
+        ObjC.LoadAppKit();
         TextSystem = textSystem;
         _dispatcher.Wake += PostWakeEvent;
         Displays = [new MacDisplay()];
@@ -122,6 +125,9 @@ public sealed unsafe partial class MacPlatform : IPlatform
     }
 
     internal void Forget(MacWindow window) => _windows.Remove(window);
+
+    /// <summary>Ends the event loop's wait for the next event, so it applies the windows' deferred work.</summary>
+    internal void WakeEventLoop() => PostWakeEvent();
 
     public void WriteClipboard(ClipboardKind kind, ClipboardItem item)
     {
