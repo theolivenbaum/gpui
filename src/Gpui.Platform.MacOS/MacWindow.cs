@@ -269,6 +269,7 @@ internal sealed unsafe partial class MacWindow : IPlatformWindow
         {
             return;
         }
+        ObjC.LoadAppKit();
         nint view = ObjC.AllocateClass("NSView", "GpuiView");
         ObjC.AddMethod(view, "isFlipped", (delegate* unmanaged<nint, nint, byte>)&ReturnYes, "c@:");
         ObjC.AddMethod(view, "makeBackingLayer", (delegate* unmanaged<nint, nint, nint>)&MakeBackingLayer, "@@:");
