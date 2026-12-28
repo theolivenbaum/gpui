@@ -96,9 +96,11 @@ public interface IInputHandler
 }
 
 /// <summary>Routes text input to a view entity, as Rust's <c>ElementInputHandler</c>.</summary>
-public sealed class ElementInputHandler<TView>(Entity<TView> view, Bounds<Pixels> elementBounds) : IInputHandler
+public sealed class ElementInputHandler<TView>(Entity<TView> view, Bounds<Pixels> elementBounds) : IInputHandler, IFocusedInputElementBounds
     where TView : class, IEntityInputHandler<TView>
 {
+    Bounds<Pixels> IFocusedInputElementBounds.ElementBounds => elementBounds;
+
     public string? TextForRange(Range range, out Range? adjustedRange, Window window, App cx)
     {
         (string? text, Range? adjusted) = view.Update(cx, (v, vcx) =>
@@ -153,12 +155,19 @@ internal sealed class PlatformInputHandlerAdapter(Window window, IInputHandler h
 
     private T Update<T>(Func<T> f) => window.App.Updating(f);
 
-    public void ReplaceTextInRange(Range? range, string text) => Update(() => { Handler.ReplaceTextInRange(range, text, window, window.App); return 0; });
+    // Port-only KeepFocusedInputVisible: platform edits move the caret.
+    private T Edit<T>(Func<T> f)
+    {
+        window.NoteTextInputActivity();
+        return window.App.Updating(f);
+    }
+
+    public void ReplaceTextInRange(Range? range, string text) => Edit(() => { Handler.ReplaceTextInRange(range, text, window, window.App); return 0; });
 
     public void ReplaceAndMarkTextInRange(Range? range, string text, Range? newSelectedRange) =>
-        Update(() => { Handler.ReplaceAndMarkTextInRange(range, text, newSelectedRange, window, window.App); return 0; });
+        Edit(() => { Handler.ReplaceAndMarkTextInRange(range, text, newSelectedRange, window, window.App); return 0; });
 
-    public void UnmarkText() => Update(() => { Handler.UnmarkText(window, window.App); return 0; });
+    public void UnmarkText() => Edit(() => { Handler.UnmarkText(window, window.App); return 0; });
 
     public Bounds<Pixels>? BoundsForRange(Range range) => Update(() => Handler.BoundsForRange(range, window, window.App));
 
@@ -178,7 +187,7 @@ internal sealed class PlatformInputHandlerAdapter(Window window, IInputHandler h
 
     public int? CharacterIndexForPoint(Point<Pixels> point) => Update(() => Handler.CharacterIndexForPoint(point, window, window.App));
 
-    public void SetSelectedTextRange(Range range) => Update(() => { Handler.SetSelectedTextRange(range, window, window.App); return 0; });
+    public void SetSelectedTextRange(Range range) => Edit(() => { Handler.SetSelectedTextRange(range, window, window.App); return 0; });
 
     public IReadOnlyList<Bounds<Pixels>> SelectionBoundsForRange(Range range) => Update(() => Handler.SelectionBoundsForRange(range, window, window.App));
 

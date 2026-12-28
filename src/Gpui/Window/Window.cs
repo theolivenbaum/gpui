@@ -263,6 +263,7 @@ public sealed partial class Window : IDisposable
         profiler.RecordPresent(presentStart, profiler.Now, IsActive, _requestAnimationFrame, sceneAnimating: false);
 
         _app.Updating(_dispatchFocusEvents ??= DispatchFocusEvents);
+        RevealFocusedInputAfterFrame();
 
         if (_nextFrameCallbacks.Count > 0)
         {
@@ -291,6 +292,7 @@ public sealed partial class Window : IDisposable
     {
         ScaleFactor = PlatformWindow.ScaleFactor;
         ViewportSize = PlatformWindow.ContentSize;
+        BeginRevealFrame();
         _nextFrame.Clear();
         _requestedAutoscroll = null;
         // Hitbox ids keep increasing across frames: reused cached output keeps its hitboxes' ids.

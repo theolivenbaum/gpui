@@ -862,6 +862,11 @@ public partial class Div : Element, IStyled
             bool pushedMask = window.PushContentMask(mask);
             bool pushedText = window.PushTextStyle(_style.Text);
             bool pushedCache = window.PushImageCache(_imageCache);
+            // Port-only Window.KeepFocusedInputVisible: a focused input painted inside knows this div scrolls it.
+            bool pushedReveal = window.TracksRevealScrollContainers && _state is not null && IsScrollable;
+            int revealParent = pushedReveal
+                ? window.PushRevealScrollContainer(_state!, _scrollHandle, bounds, MaxScroll(bounds), _style.Overflow.X == Overflow.Scroll, _style.Overflow.Y == Overflow.Scroll)
+                : -1;
             try
             {
                 PaintContent(bounds, _style, window, cx);
@@ -880,6 +885,10 @@ public partial class Div : Element, IStyled
             }
             finally
             {
+                if (pushedReveal)
+                {
+                    window.PopRevealScrollContainer(revealParent);
+                }
                 if (pushedCache)
                 {
                     window.PopImageCache();

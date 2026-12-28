@@ -124,6 +124,11 @@ public sealed partial class Window
         {
             Refresh();
         }
+        // Port-only KeepFocusedInputVisible: keys and taps may move the caret (scrolls and moves don't).
+        if (input is KeyDownEvent or MouseDownEvent or MouseUpEvent or TouchEvent { Phase: TouchPhase.Started or TouchPhase.Ended })
+        {
+            NoteTextInputActivity();
+        }
         switch (input)
         {
             case TouchEvent touch:
@@ -621,6 +626,10 @@ public sealed partial class Window
         if (focus.IsFocused(this))
         {
             _nextFrame.InputHandlers.Add(handler);
+            if (_revealTracking)
+            {
+                RecordRevealInput(handler);
+            }
         }
     }
 

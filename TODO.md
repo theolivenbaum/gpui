@@ -621,6 +621,24 @@ default output stays Rust GPUI's.
   (`WebFontTests`: untransformed tables byte for byte, renders identical to the TTF; fixtures in `tests/Gpui.Tests/Fonts/
   plex-subset.*`). Belongs in HarfBuzz.Net eventually.
 - ✅ Visual test `port_extensions` (port-only scene, references at 1x/1.5x, software and Vulkan) shows each of the above.
+- ✅ Keeping the focused input above the soft keyboard: `Window.KeepFocusedInputVisible` (off by default) and
+  `Window.FocusedInputVisibleMargin` (8 px). Rust GPUI only redraws on `on_insets_changed`/`on_visual_viewport_changed`
+  (window.rs) and offers `fully_visible_bounds`, `ScrollHandle` and the input handler's bounds as building blocks; neither
+  it nor `gpui_platform_ios` scrolls a focused input into view, so each app would. With it on, while an IME inset (or a
+  visual viewport smaller than the content) covers part of the window, scrollable divs record themselves as a tree during
+  paint and `HandleInput` records which one the focused input is in; after a frame in which the keyboard opened or moved,
+  focus moved to another input, or input (keys, taps, IME edits, `NotifyTextInputChanged`/`NotifyTextSelectionChanged`)
+  changed the selection, the input's element (its caret, from `BoundsForRange`, when the element is taller than the room
+  left) is scrolled into `FullyVisibleBounds` less the margin by the enclosing `Overflow.Scroll` divs, innermost first,
+  each by as little as needed (a container the keyboard covers entirely brings it inside itself and lets its ancestors
+  bring it up), tracked `ScrollHandle`s included, then the window redraws. Like Chrome on Android: an input already
+  visible doesn't scroll, scrolling by hand isn't undone (only a selection change brings the caret back), and closing the
+  keyboard scrolls nothing back. Element bounds come from `ElementInputHandler`; a handler replayed by a cached view
+  repaints once with every view to learn its containers. No work while it's off or nothing covers the window; steady
+  frames with the keyboard open neither allocate more nor query the input (`FocusedInputRevealTests`: a covered field,
+  default off, an already visible field, nested scroll containers, focus moving to a covered field, a tall input's caret
+  while typing and the user's scroll, steady frames; mutation-checked). Not covered: `UniformList`/`List` scrollers and
+  painted transforms around the input. Tesserae turns it on in `Theme.FollowViewport`.
 - ✅ Full CSS grid on `Style` (the Taffy port already had it): `GridTrackList` (`GridTrackList.Of(Px(200), GridTrack.Fr(1))`,
   `GridTrackList.Repeat(GridRepetition.AutoFill, GridTrack.MinMax(Px(100), GridTrackBreadth.Fr(1)))`), tracks `GridTrack`
   (px/rems, `Percent`, `Fr`, `Auto`, `MinContent`, `MaxContent`, `MinMax`, `FitContent`), `GridTrackEntry.Repeat(n | AutoFill |

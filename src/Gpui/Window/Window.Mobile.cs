@@ -53,6 +53,7 @@ public sealed partial class Window
     {
         if (_focusedTextInput == focus.Id && focus.IsFocused(this))
         {
+            NoteTextInputActivity();
             PlatformWindow.TextInputStateChanged(TextInputStateChange.ContentChanged);
         }
     }
@@ -62,6 +63,7 @@ public sealed partial class Window
     {
         if (_focusedTextInput == focus.Id && focus.IsFocused(this))
         {
+            NoteTextInputActivity();
             PlatformWindow.TextInputStateChanged(TextInputStateChange.SelectionChanged);
         }
     }
