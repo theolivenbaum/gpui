@@ -398,6 +398,10 @@ through this on a Mac with Xcode and an iOS 15+ simulator runtime (and a device 
    the new size, the safe area moves to the sides, no stretched frame. iPad split view and Stage Manager resize the scene.
    On iOS 26, `CornerRadii` reports the display's corners. Toggle dark mode (Settings → Developer → Dark Appearance):
    `AppearanceChanged` → `Window.Appearance`. The status bar text is light (`StatusBar.SetStyle`).
+   With the port-only `Window.KeepFocusedInputVisible` on (Tesserae turns it on), a field low on the page must scroll just
+   above the keyboard as it slides up (one scroll on `UIKeyboardWillChangeFrameNotification`'s final frame), typing a new
+   line under it must keep the caret above it, and hiding the keyboard must not scroll back (checked in the Android
+   emulator only).
 9. **Lifecycle.** Home (⇧⌘H) and back: `lifecycle Inactive`, `Background` (the display link pauses, windows hidden),
    `Foreground`, `Active`; Simulator → Debug → Simulate Memory Warning: `memory warning`. Open a universal link or a URL
    scheme registered in `Info.plist` with `xcrun simctl openurl booted <url>`: `App.OnOpenUrls` gets it, also when the app
@@ -433,7 +437,9 @@ workload installed (`dotnet workload install android`) and the device on `adb`:
 5. **Back.** Predictive back on Android 14+ (`onBackStarted`/`Progressed` reach a claiming element; an unclaimed back
    goes home with the system animation missing is acceptable), the back key on older versions.
 6. **Insets.** Gesture navigation vs. three-button bar, a display cutout in portrait and landscape, split screen and
-   freeform windows (surface size changes), the keyboard's inset animating (the demo prints it).
+   freeform windows (surface size changes), the keyboard's inset animating (the demo prints it). With the port-only
+   `Window.KeepFocusedInputVisible` on (Tesserae's gallery), a tapped field low on the page ends just above Gboard's and
+   Samsung Keyboard's top, also with the inset animating, in split screen and in landscape.
 7. **Lifecycle.** Home and back, recents, rotation (state kept), dark mode switch (appearance), font scale, "Don't keep
    activities" in developer options (the app should reattach to the new activity), low memory (`am send-trim-memory
    dev.gpui.helloworld RUNNING_LOW` logs a memory warning).
@@ -638,7 +644,9 @@ default output stays Rust GPUI's.
   frames with the keyboard open neither allocate more nor query the input (`FocusedInputRevealTests`: a covered field,
   default off, an already visible field, nested scroll containers, focus moving to a covered field, a tall input's caret
   while typing and the user's scroll, steady frames; mutation-checked). Not covered: `UniformList`/`List` scrollers and
-  painted transforms around the input. Tesserae turns it on in `Theme.FollowViewport`.
+  painted transforms around the input. Tesserae turns it on in `Theme.FollowViewport`. Platform-neutral (it reads
+  `WindowInsets.Ime`, which the Android and iOS backends report): checked in the Android emulator with Tesserae's gallery
+  (see Android, "Checked in the Android emulator with a real app"); 🧪 not run on iOS (see the iOS checklist, item 8).
 - ✅ Full CSS grid on `Style` (the Taffy port already had it): `GridTrackList` (`GridTrackList.Of(Px(200), GridTrack.Fr(1))`,
   `GridTrackList.Repeat(GridRepetition.AutoFill, GridTrack.MinMax(Px(100), GridTrackBreadth.Fr(1)))`), tracks `GridTrack`
   (px/rems, `Percent`, `Fr`, `Auto`, `MinContent`, `MaxContent`, `MinMax`, `FitContent`), `GridTrackEntry.Repeat(n | AutoFill |
@@ -2037,8 +2045,11 @@ default output stays Rust GPUI's.
     and rotation (the window relays out at 1280x720 with the navigation bar's inset at the side) behave as with the demo. Its
     script (tesserae-gpui's `scripts/android-emulator-test.sh`) follows this one's approach, 21 of 23 steps passing on its last
     full run (two script mistakes, fixed); see its TODO.md, "Mobile". Not a GPUI defect but worth knowing: a tap leaves the
-    synthesized pointer where it was (as in Rust GPUI), so `:hover` styles stay on whatever is under the last tap; and GPUI
-    doesn't scroll a focused field the soft keyboard covers into view (the app has to; Chrome does it for a page).
+    synthesized pointer where it was (as in Rust GPUI), so `:hover` styles stay on whatever is under the last tap. GPUI didn't
+    scroll a focused field the soft keyboard covers into view (Rust GPUI leaves it to apps; Chrome does it for a page): the
+    port-only `Window.KeepFocusedInputVisible` (Port-only extensions) does now. Rerun on `0.1.0-local.10` (2026-12-28, same
+    emulator, Tesserae's script 24 of 24 steps): a text box tapped at y≈940 of 1280, under LatinIME's frame (from y=680),
+    ends at y=666 once the keyboard is up, and typing into it keeps it there; on `0.1.0-local.9` the keyboard covered it.
     No GPUI library bug was found by it. The emulator script answered "isn't responding" with keys (down, down, Enter), which
     could close the app: with "Close app" focused, keys sent as the dialog went away reached the busy app, timed out, and the
     next dialog took the Enter (`am_kill … user request after error`). It now taps the dialog's Wait button, found with
