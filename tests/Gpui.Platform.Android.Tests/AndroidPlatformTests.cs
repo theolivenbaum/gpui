@@ -326,6 +326,7 @@ public sealed class AndroidPlatformTests
         _platform.OnTouch(TouchAction.Move, 0, [new TouchPointer(0, new Point<Pixels>(300, 1000)), new TouchPointer(1, new Point<Pixels>(700, 1000))], t, AndroidMetaState.None);
         _platform.OnTouch(TouchAction.Up, 0, [new TouchPointer(0, new Point<Pixels>(300, 1000))], t, AndroidMetaState.None);
         _host.Pump();
+        // The window's recognizer pinched (Android turns Window.TouchPinchEnabled on).
         Assert.True(_view.Pinches >= 2);
     }
 

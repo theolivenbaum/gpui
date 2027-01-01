@@ -45,22 +45,36 @@ public sealed class TouchEventMapperTests
     }
 
     [Fact]
-    public void ASecondFingerCancelsTheTouchAndPinches()
+    public void EveryFingerIsARawTouchForTheWindowsRecognizer()
     {
         Send(TouchAction.Down, 0, 0, P(0, 100, 100));
         Send(TouchAction.PointerDown, 1, 10, P(0, 100, 100), P(1, 200, 100));
-        Send(TouchAction.Move, 0, 20, P(0, 50, 100), P(1, 250, 100)); // 100 -> 200 apart
+        Send(TouchAction.Move, 0, 20, P(0, 50, 100), P(1, 250, 100));
         Send(TouchAction.PointerUp, 1, 30, P(0, 50, 100), P(1, 250, 100));
-        Send(TouchAction.Move, 0, 40, P(0, 10, 100)); // ignored until every finger is up
+        Send(TouchAction.Move, 0, 40, P(0, 10, 100));
         Send(TouchAction.Up, 0, 50, P(0, 10, 100));
 
-        Assert.Equal(TouchPhase.Cancelled, Assert.IsType<TouchEvent>(_events[1]).Phase);
-        PinchEvent[] pinches = [.. _events.OfType<PinchEvent>()];
-        Assert.Equal([TouchPhase.Started, TouchPhase.Moved, TouchPhase.Ended], pinches.Select(p => p.Phase));
-        Assert.Equal(1f, pinches[1].Delta, 3);
-        Assert.Equal(new Point<Pixels>(150, 100), pinches[1].Position);
-        Assert.Equal(2, _events.OfType<TouchEvent>().Count());
+        TouchEvent[] touches = [.. _events.Cast<TouchEvent>()];
+        TouchId first = touches[0].Id, second = touches[1].Id;
+        Assert.NotEqual(first, second);
+        Assert.Equal(
+            [(first, TouchPhase.Started), (second, TouchPhase.Started), (first, TouchPhase.Moved), (second, TouchPhase.Moved),
+             (second, TouchPhase.Ended), (first, TouchPhase.Moved), (first, TouchPhase.Ended)],
+            touches.Select(t => (t.Id, t.Phase)));
+        Assert.Equal(new Point<Pixels>(250, 100), touches[3].Position);
+        Assert.Equal(new Point<Pixels>(250, 100), touches[4].Position);
+        // Two fingers are never a tap.
         Assert.False(_touch.LastTouchWasTap);
+        Assert.False(_touch.IsActive);
+    }
+
+    [Fact]
+    public void TheLastFingerUpEndsEveryTouchStillDown()
+    {
+        Send(TouchAction.Down, 0, 0, P(0, 10, 10));
+        Send(TouchAction.PointerDown, 1, 10, P(0, 10, 10), P(1, 50, 50));
+        Send(TouchAction.Cancel, 0, 20, P(0, 10, 10), P(1, 50, 50));
+        Assert.Equal([TouchPhase.Cancelled, TouchPhase.Cancelled], _events.Cast<TouchEvent>().Skip(2).Select(t => t.Phase));
         Assert.False(_touch.IsActive);
     }
 
@@ -77,11 +91,13 @@ public sealed class TouchEventMapperTests
 public sealed class GestureTuningTests
 {
     [Fact]
-    public void AndroidUsesItsOwnFlingPhysicsAndRecognizesPinches()
+    public void AndroidUsesItsOwnFlingPhysicsAndGpuisPinch()
     {
-        var gestures = new AndroidGestures(AndroidGestures.DefaultTuning);
+        IPlatformGestures gestures = new AndroidGestures(AndroidGestures.DefaultTuning);
         Assert.Same(ScrollPhysics.Android, gestures.Tuning.ScrollPhysics);
-        Assert.Equal(GestureKinds.Pinch, gestures.NativeRecognizers);
+        // Pinches come from GPUI's portable recognizer, turned on for Android's windows.
+        Assert.Equal(GestureKinds.None, gestures.NativeRecognizers);
+        Assert.True(gestures.TouchPinchEnabledByDefault);
     }
 }
 

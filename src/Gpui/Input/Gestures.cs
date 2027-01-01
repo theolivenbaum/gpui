@@ -213,6 +213,13 @@ public interface IPlatformGestures
 
     /// <summary>The gestures this platform recognizes natively.</summary>
     GestureKinds NativeRecognizers => GestureKinds.None;
+
+    /// <summary>
+    /// Port-only: whether windows on this platform start with <see cref="Window.TouchPinchEnabled"/> on, so a second
+    /// finger turns a touch into a pinch recognized by GPUI's portable recognizer. Off by default, as in Rust (whose
+    /// recognizer ignores other fingers); Android turns it on.
+    /// </summary>
+    bool TouchPinchEnabledByDefault => false;
 }
 
 /// <summary>A semantic event recognized from raw touches, dispatched through the window's input paths.</summary>
@@ -231,14 +238,19 @@ internal abstract record RecognizedTouchGesture
     public sealed record TouchDrag(TouchDragEvent Event) : RecognizedTouchGesture;
 
     public sealed record LongPress(LongPressEvent Event) : RecognizedTouchGesture;
+
+    /// <summary>Port-only: one step of a two-finger pinch (<see cref="TouchGestureRecognizer.PinchEnabled"/>).</summary>
+    public sealed record Pinch(PinchEvent Event) : RecognizedTouchGesture;
 }
 
 /// <summary>
 /// GPUI's portable recognizer behind raw touch input (Rust's <c>TouchGestureRecognizer</c>): it follows one touch at a
 /// time and resolves it into a tap, a pan (continuing into momentum when it lifts at speed; the window drives that with
 /// <see cref="TickMomentum"/>), a long press or a touch drag. Taps are synthesized mouse presses, so every mouse-driven
-/// behavior works on touch. Pinches are not recognized yet, and other touches are ignored while one is tracked. Times
-/// are on the dispatcher's clock, passed in, so tests drive it deterministically.
+/// behavior works on touch. Other touches are ignored while one is tracked, as in Rust, unless the port-only
+/// <see cref="PinchEnabled"/> is on: then a second finger that lands while the first is still unclaimed (pending, panning
+/// or catching a fling) cancels what the first began and the two pinch until either lifts. Times are on the dispatcher's
+/// clock, passed in, so tests drive it deterministically.
 /// </summary>
 internal sealed class TouchGestureRecognizer(GestureTuning tuning)
 {
@@ -267,6 +279,8 @@ internal sealed class TouchGestureRecognizer(GestureTuning tuning)
         Caught,
         LongPressing,
         TouchDragging,
+        /// <summary>Port-only: two fingers pinching (the tracked touch and <see cref="_pinchPartner"/>).</summary>
+        Pinching,
     }
 
     private sealed class ActiveTouch(TouchId id, Point<Pixels> start)
@@ -305,8 +319,18 @@ internal sealed class TouchGestureRecognizer(GestureTuning tuning)
     private bool _touchDragOffered;
     private Momentum? _momentum;
     private CompletedTap? _lastTap;
+    private TouchId _pinchPartner;
+    private Point<Pixels> _pinchFirst;
+    private Point<Pixels> _pinchSecond;
+    private float _pinchDistance;
 
     public GestureTuning Tuning => _tuning;
+
+    /// <summary>
+    /// Port-only: whether a second finger turns the tracked touch into a pinch (<see cref="RecognizedTouchGesture.Pinch"/>).
+    /// Off by default, as Rust's recognizer, which has no pinch and ignores other fingers.
+    /// </summary>
+    public bool PinchEnabled { get; set; }
 
     public bool HasMomentum => _momentum is not null;
 
@@ -331,6 +355,11 @@ internal sealed class TouchGestureRecognizer(GestureTuning tuning)
         // machine (long-press deadlines, tap timing, momentum start) runs on dispatch time.
         TimeSpan sampledAt = e.Timestamp is { } timestamp && timestamp < now ? timestamp : now;
         bool owns = _touch is { } current && current.Id == e.Id;
+        if (_kind == Kind.Pinching && (owns || e.Id == _pinchPartner))
+        {
+            Pinch(e, owns, recognized);
+            return;
+        }
         switch (e.Phase)
         {
             case TouchPhase.Started:
@@ -361,6 +390,10 @@ internal sealed class TouchGestureRecognizer(GestureTuning tuning)
                         _longPressOffered = false;
                         _touchDragOffered = false;
                     }
+                }
+                else if (PinchEnabled && _kind is Kind.Pending or Kind.Panning or Kind.Caught && !owns)
+                {
+                    StartPinch(e, recognized);
                 }
                 break;
             }
@@ -456,10 +489,67 @@ internal sealed class TouchGestureRecognizer(GestureTuning tuning)
                 touch.LastPosition = e.Position;
                 recognized.Add(new RecognizedTouchGesture.TouchDrag(new TouchDragEvent(TouchPhase.Moved, touch.StartPosition, e.Position)));
                 break;
-            case Kind.Idle:
+            case Kind.Idle or Kind.Pinching:
                 break;
         }
     }
+
+    /// <summary>A second finger landed on an unclaimed touch: unwind what the first began and start pinching.</summary>
+    private void StartPinch(TouchEvent second, List<RecognizedTouchGesture> recognized)
+    {
+        ActiveTouch touch = _touch!;
+        if (_kind is Kind.Panning or Kind.Caught)
+        {
+            recognized.Add(new RecognizedTouchGesture.Scroll(ScrollEvent(touch.StartPosition, default, TouchPhase.Cancelled)));
+        }
+        _kind = Kind.Pinching;
+        _pinchPartner = second.Id;
+        _pinchFirst = touch.LastPosition;
+        _pinchSecond = second.Position;
+        _pinchDistance = Distance(_pinchFirst, _pinchSecond);
+        recognized.Add(new RecognizedTouchGesture.Pinch(new PinchEvent(Midpoint(_pinchFirst, _pinchSecond), 0, Modifiers.None, TouchPhase.Started)));
+    }
+
+    /// <summary>
+    /// A pinching finger moved or lifted: each change of the fingers' distance is a step whose delta is the scale change
+    /// since the last one (<c>distance / previous - 1</c>, like a trackpad's magnification); either finger lifting ends it,
+    /// and the other is ignored until it lifts too.
+    /// </summary>
+    private void Pinch(TouchEvent e, bool first, List<RecognizedTouchGesture> recognized)
+    {
+        if (first)
+        {
+            _pinchFirst = e.Position;
+        }
+        else
+        {
+            _pinchSecond = e.Position;
+        }
+        Point<Pixels> center = Midpoint(_pinchFirst, _pinchSecond);
+        switch (e.Phase)
+        {
+            case TouchPhase.Moved:
+            {
+                float distance = Distance(_pinchFirst, _pinchSecond);
+                if (_pinchDistance > 0 && distance > 0 && distance != _pinchDistance)
+                {
+                    recognized.Add(new RecognizedTouchGesture.Pinch(new PinchEvent(center, (distance / _pinchDistance) - 1, Modifiers.None, TouchPhase.Moved)));
+                }
+                _pinchDistance = distance;
+                break;
+            }
+            case TouchPhase.Ended or TouchPhase.Cancelled:
+                SetIdle();
+                recognized.Add(new RecognizedTouchGesture.Pinch(new PinchEvent(center, 0, Modifiers.None, TouchPhase.Ended)));
+                break;
+            case TouchPhase.Started:
+                break;
+        }
+    }
+
+    private static float Distance(Point<Pixels> a, Point<Pixels> b) => (a - b).Magnitude();
+
+    private static Point<Pixels> Midpoint(Point<Pixels> a, Point<Pixels> b) => new((a.X.Value + b.X.Value) / 2, (a.Y.Value + b.Y.Value) / 2);
 
     private void Ended(TouchEvent e, TimeSpan now, TimeSpan sampledAt, List<RecognizedTouchGesture> recognized)
     {
@@ -539,7 +629,7 @@ internal sealed class TouchGestureRecognizer(GestureTuning tuning)
             case Kind.TouchDragging:
                 recognized.Add(new RecognizedTouchGesture.TouchDrag(new TouchDragEvent(TouchPhase.Ended, touch.StartPosition, e.Position)));
                 break;
-            case Kind.Idle:
+            case Kind.Idle or Kind.Pinching:
                 break;
         }
     }
@@ -560,7 +650,7 @@ internal sealed class TouchGestureRecognizer(GestureTuning tuning)
             case Kind.TouchDragging:
                 recognized.Add(new RecognizedTouchGesture.TouchDrag(new TouchDragEvent(TouchPhase.Cancelled, touch.StartPosition, e.Position)));
                 break;
-            case Kind.Pending or Kind.Idle:
+            case Kind.Pending or Kind.Idle or Kind.Pinching:
                 break;
         }
     }

@@ -22,6 +22,21 @@ public sealed partial class Window
     /// </summary>
     public bool TouchPredictionEnabled { get; set; } = true;
 
+    private bool? _touchPinchEnabled;
+
+    /// <summary>
+    /// Port-only (Rust's recognizer has no pinch and ignores other fingers): whether a second finger that lands while a
+    /// touch is still unclaimed (not yet a tap, or panning) cancels what that touch began and pinches with it, dispatched
+    /// as <see cref="PinchEvent"/>s at the fingers' midpoint (<see cref="Div.OnPinch"/>). Defaults to the platform's
+    /// <see cref="IPlatformGestures.TouchPinchEnabledByDefault"/>: off, as in Rust, except on Android. Ignored where the
+    /// platform recognizes pinches natively (<see cref="IPlatformGestures.NativeRecognizers"/>).
+    /// </summary>
+    public bool TouchPinchEnabled
+    {
+        get => _touchPinchEnabled ?? _app.PlatformCore.Gestures?.TouchPinchEnabledByDefault ?? false;
+        set => _touchPinchEnabled = value;
+    }
+
     /// <summary>Whether the last input event came from a touch screen (Rust's <c>last_input_was_touch</c>).</summary>
     public bool LastInputWasTouch => _lastInputModality == InputModality.Touch;
 
@@ -43,6 +58,8 @@ public sealed partial class Window
             touch = touch with { PredictedPosition = null };
         }
         TouchGestureRecognizer gestures = TouchGestures;
+        gestures.PinchEnabled = TouchPinchEnabled
+            && ((_app.PlatformCore.Gestures?.NativeRecognizers ?? GestureKinds.None) & GestureKinds.Pinch) == GestureKinds.None;
         TimeSpan now = GestureClock;
         _recognizedGestures.Clear();
         gestures.HandleEvent(touch, now, _recognizedGestures);
@@ -112,6 +129,12 @@ public sealed partial class Window
                 }
                 break;
             }
+            case RecognizedTouchGesture.Pinch pinch:
+                // As a platform's pinch: hit-tested at the fingers' midpoint, with the keyboard's modifiers.
+                MousePosition = pinch.Event.Position;
+                _app.Propagate();
+                DispatchMouseEvent(pinch.Event with { Modifiers = Modifiers });
+                break;
             case RecognizedTouchGesture.LongPress press:
             {
                 MousePosition = press.Event.Position;

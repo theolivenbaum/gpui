@@ -521,6 +521,79 @@ public sealed class TouchGestureRecognizerTests
         Assert.Null(recognizer.OfferLongPress(new TouchId(1)));
         Assert.NotNull(recognizer.OfferLongPress(new TouchId(2)));
     }
+
+    // ---- Port-only pinch (Rust's recognizer has none) ---------------------------------------------------------------
+
+    private static PinchEvent[] Pinches(List<RecognizedTouchGesture> recognized) =>
+        [.. recognized.OfType<RecognizedTouchGesture.Pinch>().Select(p => p.Event)];
+
+    [Fact]
+    public void ASecondFingerIsIgnoredWithoutPinch()
+    {
+        // Rust: other touches are ignored while one is tracked; the first still taps.
+        TouchGestureRecognizer recognizer = New();
+        recognizer.HandleEvent(Touch(1, TouchPhase.Started, 10, 10), T0);
+        Assert.Empty(recognizer.HandleEvent(Touch(2, TouchPhase.Started, 100, 10), Ms(10)));
+        Assert.Empty(recognizer.HandleEvent(Touch(2, TouchPhase.Moved, 200, 10), Ms(20)));
+        Assert.Empty(recognizer.HandleEvent(Touch(2, TouchPhase.Ended, 200, 10), Ms(30)));
+        Assert.IsType<RecognizedTouchGesture.Tap>(Assert.Single(recognizer.HandleEvent(Touch(1, TouchPhase.Ended, 10, 10), Ms(40))));
+    }
+
+    [Fact]
+    public void TwoFingersPinchByTheirDistanceAtTheirMidpoint()
+    {
+        TouchGestureRecognizer recognizer = New();
+        recognizer.PinchEnabled = true;
+        recognizer.HandleEvent(Touch(1, TouchPhase.Started, 100, 100), T0);
+        PinchEvent started = Assert.Single(Pinches(recognizer.HandleEvent(Touch(2, TouchPhase.Started, 200, 100), Ms(10))));
+        Assert.Equal((TouchPhase.Started, 0f, P(150, 100)), (started.Phase, started.Delta, started.Position));
+        // The pending touch is no longer a tap or long-press candidate.
+        Assert.Null(recognizer.PendingLongPress(Ms(10)));
+        // 100 -> 200 apart: twice the scale; then 200 -> 150: three quarters.
+        PinchEvent spread = Assert.Single(Pinches(recognizer.HandleEvent(Touch(2, TouchPhase.Moved, 300, 100), Ms(20))));
+        Assert.Equal((TouchPhase.Moved, 1f, P(200, 100)), (spread.Phase, spread.Delta, spread.Position));
+        PinchEvent closer = Assert.Single(Pinches(recognizer.HandleEvent(Touch(1, TouchPhase.Moved, 150, 100), Ms(30))));
+        Assert.Equal(-0.25f, closer.Delta, 4);
+        Assert.Equal(P(225, 100), closer.Position);
+        // A move that keeps the distance is no step.
+        Assert.Empty(recognizer.HandleEvent(Touch(1, TouchPhase.Moved, 150, 100), Ms(35)));
+        // A third finger is ignored; either finger lifting ends the pinch, and the other is ignored until it lifts.
+        Assert.Empty(recognizer.HandleEvent(Touch(3, TouchPhase.Started, 10, 10), Ms(40)));
+        PinchEvent ended = Assert.Single(Pinches(recognizer.HandleEvent(Touch(1, TouchPhase.Ended, 150, 100), Ms(50))));
+        Assert.Equal(TouchPhase.Ended, ended.Phase);
+        Assert.Empty(recognizer.HandleEvent(Touch(2, TouchPhase.Moved, 250, 100), Ms(60)));
+        Assert.Empty(recognizer.HandleEvent(Touch(2, TouchPhase.Ended, 250, 100), Ms(70)));
+    }
+
+    [Fact]
+    public void APinchCancelsThePanTheFirstFingerBegan()
+    {
+        TouchGestureRecognizer recognizer = New();
+        recognizer.PinchEnabled = true;
+        recognizer.HandleEvent(Touch(1, TouchPhase.Started, 100, 100), T0);
+        Assert.Equal(TouchPhase.Started, SingleScroll(recognizer.HandleEvent(Touch(1, TouchPhase.Moved, 100, 140), Ms(16))).TouchPhase);
+        List<RecognizedTouchGesture> recognized = recognizer.HandleEvent(Touch(2, TouchPhase.Started, 100, 240), Ms(32));
+        Assert.Equal(2, recognized.Count);
+        Assert.Equal(TouchPhase.Cancelled, Assert.IsType<RecognizedTouchGesture.Scroll>(recognized[0]).Event.TouchPhase);
+        PinchEvent started = Assert.IsType<RecognizedTouchGesture.Pinch>(recognized[1]).Event;
+        // Measured from where the first finger is now, not where it started.
+        Assert.Equal(P(100, 190), started.Position);
+        // Lifting leaves no fling behind.
+        recognizer.HandleEvent(Touch(1, TouchPhase.Cancelled, 100, 140), Ms(40));
+        Assert.False(recognizer.HasMomentum);
+    }
+
+    [Fact]
+    public void AClaimedLongPressKeepsItsTouchWhenASecondFingerLands()
+    {
+        TouchGestureRecognizer recognizer = New();
+        recognizer.PinchEnabled = true;
+        recognizer.HandleEvent(Touch(1, TouchPhase.Started, 10, 10), T0);
+        Assert.NotNull(recognizer.OfferLongPress(new TouchId(1)));
+        recognizer.ResolveLongPress(true);
+        Assert.Empty(recognizer.HandleEvent(Touch(2, TouchPhase.Started, 100, 10), Ms(510)));
+        Assert.Equal(TouchPhase.Moved, Assert.IsType<RecognizedTouchGesture.LongPress>(Assert.Single(recognizer.HandleEvent(Touch(1, TouchPhase.Moved, 12, 10), Ms(520)))).Event.Phase);
+    }
 }
 
 /// <summary>Touches through a window: taps click, pans scroll, long presses and back gestures reach their listeners.</summary>
@@ -636,6 +709,41 @@ public sealed class WindowTouchTests
         cx.AdvanceClock(TimeSpan.FromSeconds(1));
         cx.RunUntilParked();
         Assert.Equal(["mouse up"], view.Log);
+    }
+
+    private sealed class PinchView : IRender<PinchView>
+    {
+        public readonly List<string> Log = [];
+
+        public IIntoElement Render(Window window, Context<PinchView> cx) =>
+            Div().Size(Px(400))
+                .Child(Div().WithId("zoom").W(Px(400)).H(Px(200)).OnPinch((e, _, _) => Log.Add($"pinch {e.Phase} {e.Delta} {e.Position.X.Value},{e.Position.Y.Value}"))
+                    .OnClick((_, _, _) => Log.Add("click")));
+    }
+
+    [Fact]
+    public void TwoFingersPinchOnlyWhenTouchPinchIsEnabled()
+    {
+        var cx = new TestAppContext(0);
+        PinchView? view = null;
+        var window = cx.OpenWindow((_, app) => app.New(() => view = new PinchView()));
+        // Off by default, as in Rust: the second finger is ignored and the first still taps.
+        Assert.False(window.Window.TouchPinchEnabled);
+        window.SimulateInput(Touch(1, TouchPhase.Started, 100, 100));
+        window.SimulateInput(Touch(2, TouchPhase.Started, 200, 100));
+        window.SimulateInput(Touch(2, TouchPhase.Moved, 300, 100));
+        window.SimulateInput(Touch(2, TouchPhase.Ended, 300, 100));
+        window.SimulateInput(Touch(1, TouchPhase.Ended, 100, 100));
+        Assert.Equal(["click"], view!.Log);
+
+        view.Log.Clear();
+        window.Window.TouchPinchEnabled = true;
+        window.SimulateInput(Touch(3, TouchPhase.Started, 100, 100));
+        window.SimulateInput(Touch(4, TouchPhase.Started, 200, 100));
+        window.SimulateInput(Touch(4, TouchPhase.Moved, 300, 100));
+        window.SimulateInput(Touch(3, TouchPhase.Ended, 100, 100));
+        window.SimulateInput(Touch(4, TouchPhase.Ended, 300, 100));
+        Assert.Equal(["pinch Started 0 150,100", "pinch Moved 1 200,100", "pinch Ended 0 200,100"], view.Log);
     }
 
     private sealed class ScrollView : IRender<ScrollView>

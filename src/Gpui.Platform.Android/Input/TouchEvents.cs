@@ -21,139 +21,124 @@ public enum TouchAction : byte
 public readonly record struct TouchPointer(int Id, Point<Pixels> Position);
 
 /// <summary>
-/// Turns touch-screen <c>MotionEvent</c>s into GPUI's raw <see cref="TouchEvent"/>s, which the window's portable gesture
-/// recognizer turns into taps, pans with momentum, long presses and touch drags. Android reuses pointer ids, GPUI's
-/// <see cref="TouchId"/>s must not be reused, so each touch gets a fresh one. GPUI recognizes one touch at a time and no
-/// pinches, so Android recognizes pinches itself (<see cref="AndroidGestures.NativeRecognizers"/>): a second finger
-/// cancels the first finger's touch (unwinding whatever it began) and the two fingers pinch until they lift.
+/// Turns touch-screen <c>MotionEvent</c>s into GPUI's raw <see cref="TouchEvent"/>s, one touch per finger, which the
+/// window's portable gesture recognizer turns into taps, pans with momentum, long presses, touch drags and (with
+/// <see cref="Window.TouchPinchEnabled"/>, on by default here: <see cref="AndroidGestures.TouchPinchEnabledByDefault"/>)
+/// two-finger pinches. Android reuses pointer ids, GPUI's <see cref="TouchId"/>s must not be reused, so each finger gets
+/// a fresh one.
 /// </summary>
 public sealed class TouchEventMapper
 {
+    private const int MaxFingers = 10;
+
     private ulong _lastId;
-    private int _primary = -1;
-    private TouchId _primaryId;
+    private readonly (int Pointer, TouchId Id)[] _fingers = new (int, TouchId)[MaxFingers];
+    private int _count;
+    private int _first = -1;
     private Point<Pixels> _start;
     private float _travel;
-    private bool _pinching;
-    private int _pinchA = -1;
-    private int _pinchB = -1;
-    private float _pinchDistance;
-    private Point<Pixels> _pinchCenter;
+    private bool _multiFinger;
 
     /// <summary>The slop within which a touch that ends is a tap (<see cref="LastTouchWasTap"/>).</summary>
     public Pixels TapSlop { get; set; } = new(8);
 
-    /// <summary>Whether the last touch that ended stayed within <see cref="TapSlop"/> without pinching: a tap.</summary>
+    /// <summary>Whether the last touch that ended was one finger that stayed within <see cref="TapSlop"/>: a tap.</summary>
     public bool LastTouchWasTap { get; private set; }
 
     /// <summary>Whether a finger is down.</summary>
-    public bool IsActive => _primary >= 0 || _pinching;
+    public bool IsActive => _count > 0;
 
     /// <summary>
     /// Translates one sample. <paramref name="actionPointer"/> is the finger that went down or up (for the pointer
     /// actions); <paramref name="pointers"/> are every finger's position. <paramref name="timestamp"/> is when it was
-    /// sampled on the dispatcher's clock.
+    /// sampled on the dispatcher's clock. Touches carry no modifiers (<paramref name="modifiers"/> is unused): the window
+    /// gives recognized gestures the keyboard's.
     /// </summary>
     public void Handle(TouchAction action, int actionPointer, ReadOnlySpan<TouchPointer> pointers, TimeSpan? timestamp, Modifiers modifiers, List<PlatformInput> output)
     {
         switch (action)
         {
             case TouchAction.Down:
-                Reset();
+                // A new gesture: forget fingers from one whose end never came.
+                _count = 0;
+                _multiFinger = false;
+                _first = actionPointer;
+                _travel = 0;
                 if (TryFind(pointers, actionPointer, out Point<Pixels> down))
                 {
-                    _primary = actionPointer;
-                    _primaryId = new TouchId(++_lastId);
                     _start = down;
-                    _travel = 0;
-                    output.Add(new TouchEvent(_primaryId, TouchPhase.Started, down, Timestamp: timestamp));
+                    Start(actionPointer, down, timestamp, output);
                 }
                 break;
 
             case TouchAction.PointerDown:
-                if (!_pinching && _primary >= 0 && TryFind(pointers, _primary, out Point<Pixels> first) && TryFind(pointers, actionPointer, out Point<Pixels> second))
+                _multiFinger = true;
+                if (TryFind(pointers, actionPointer, out Point<Pixels> added))
                 {
-                    output.Add(new TouchEvent(_primaryId, TouchPhase.Cancelled, first, Timestamp: timestamp));
-                    (_pinching, _pinchA, _pinchB) = (true, _primary, actionPointer);
-                    _primary = -1;
-                    _pinchDistance = Distance(first, second);
-                    _pinchCenter = Center(first, second);
-                    output.Add(new PinchEvent(_pinchCenter, 0, modifiers, TouchPhase.Started));
+                    Start(actionPointer, added, timestamp, output);
                 }
                 break;
 
             case TouchAction.Move:
-                if (_pinching)
+                for (int i = 0; i < _count; i++)
                 {
-                    if (TryFind(pointers, _pinchA, out Point<Pixels> a) && TryFind(pointers, _pinchB, out Point<Pixels> b))
+                    if (TryFind(pointers, _fingers[i].Pointer, out Point<Pixels> moved))
                     {
-                        float distance = Distance(a, b);
-                        _pinchCenter = Center(a, b);
-                        if (_pinchDistance > 0 && distance > 0 && distance != _pinchDistance)
+                        if (_fingers[i].Pointer == _first)
                         {
-                            output.Add(new PinchEvent(_pinchCenter, (distance / _pinchDistance) - 1, modifiers, TouchPhase.Moved));
+                            _travel = MathF.Max(_travel, Distance(moved, _start));
                         }
-                        _pinchDistance = distance;
+                        output.Add(new TouchEvent(_fingers[i].Id, TouchPhase.Moved, moved, Timestamp: timestamp));
                     }
-                }
-                else if (_primary >= 0 && TryFind(pointers, _primary, out Point<Pixels> moved))
-                {
-                    _travel = MathF.Max(_travel, Distance(moved, _start));
-                    output.Add(new TouchEvent(_primaryId, TouchPhase.Moved, moved, Timestamp: timestamp));
                 }
                 break;
 
             case TouchAction.PointerUp:
-                if (_pinching && (actionPointer == _pinchA || actionPointer == _pinchB))
-                {
-                    EndPinch(modifiers, output);
-                }
-                else if (actionPointer == _primary && TryFind(pointers, _primary, out Point<Pixels> lifted))
-                {
-                    End(TouchPhase.Ended, lifted, timestamp, output);
-                }
+                End(actionPointer, TouchPhase.Ended, pointers, timestamp, output);
                 break;
 
             case TouchAction.Up:
             case TouchAction.Cancel:
-                bool cancelled = action == TouchAction.Cancel;
-                if (_pinching)
+                TouchPhase phase = action == TouchAction.Cancel ? TouchPhase.Cancelled : TouchPhase.Ended;
+                if (_count > 0 && TryFind(pointers, _first, out Point<Pixels> last))
                 {
-                    EndPinch(modifiers, output);
-                    LastTouchWasTap = false;
+                    _travel = MathF.Max(_travel, Distance(last, _start));
                 }
-                else if (_primary >= 0)
+                bool tracked = _count > 0;
+                while (_count > 0)
                 {
-                    Point<Pixels> position = TryFind(pointers, _primary, out Point<Pixels> up) ? up : _start;
-                    End(cancelled ? TouchPhase.Cancelled : TouchPhase.Ended, position, timestamp, output);
+                    End(_fingers[_count - 1].Pointer, phase, pointers, timestamp, output);
                 }
-                Reset();
+                LastTouchWasTap = tracked && phase == TouchPhase.Ended && !_multiFinger && _travel <= TapSlop.Value;
+                _first = -1;
                 break;
         }
     }
 
-    private void End(TouchPhase phase, Point<Pixels> position, TimeSpan? timestamp, List<PlatformInput> output)
+    private void Start(int pointer, Point<Pixels> position, TimeSpan? timestamp, List<PlatformInput> output)
     {
-        _travel = MathF.Max(_travel, Distance(position, _start));
-        output.Add(new TouchEvent(_primaryId, phase, position, Timestamp: timestamp));
-        LastTouchWasTap = phase == TouchPhase.Ended && _travel <= TapSlop.Value;
-        _primary = -1;
-    }
-
-    private void EndPinch(Modifiers modifiers, List<PlatformInput> output)
-    {
-        output.Add(new PinchEvent(_pinchCenter, 0, modifiers, TouchPhase.Ended));
-        _pinching = false;
-        _pinchA = _pinchB = -1;
-    }
-
-    private void Reset()
-    {
-        if (_pinching)
+        if (_count == MaxFingers)
         {
-            _pinching = false;
+            return;
         }
-        _primary = _pinchA = _pinchB = -1;
+        var id = new TouchId(++_lastId);
+        _fingers[_count++] = (pointer, id);
+        output.Add(new TouchEvent(id, TouchPhase.Started, position, Timestamp: timestamp));
+    }
+
+    private void End(int pointer, TouchPhase phase, ReadOnlySpan<TouchPointer> pointers, TimeSpan? timestamp, List<PlatformInput> output)
+    {
+        for (int i = 0; i < _count; i++)
+        {
+            if (_fingers[i].Pointer != pointer)
+            {
+                continue;
+            }
+            Point<Pixels> position = TryFind(pointers, pointer, out Point<Pixels> found) ? found : _start;
+            output.Add(new TouchEvent(_fingers[i].Id, phase, position, Timestamp: timestamp));
+            _fingers[i] = _fingers[--_count];
+            return;
+        }
     }
 
     private static bool TryFind(ReadOnlySpan<TouchPointer> pointers, int id, out Point<Pixels> position)
@@ -176,15 +161,13 @@ public sealed class TouchEventMapper
         float dy = a.Y.Value - b.Y.Value;
         return MathF.Sqrt((dx * dx) + (dy * dy));
     }
-
-    private static Point<Pixels> Center(Point<Pixels> a, Point<Pixels> b) =>
-        new((a.X.Value + b.X.Value) / 2, (a.Y.Value + b.Y.Value) / 2);
 }
 
 /// <summary>
 /// Android's gesture feel for GPUI's portable recognizers (Rust's <c>PlatformGestures</c>): the device's
 /// <c>ViewConfiguration</c> thresholds and Android's fling deceleration (<see cref="ScrollPhysics.Android"/>, as
-/// <c>OverScroller</c>). Pinches are recognized natively (<see cref="TouchEventMapper"/>).
+/// <c>OverScroller</c>). Two-finger pinches come from GPUI's portable recognizer, on by default here (port-only: Rust has
+/// no Android backend, and this keeps the pinch Android had when it recognized pinches itself).
 /// </summary>
 public sealed class AndroidGestures(GestureTuning tuning) : IPlatformGestures
 {
@@ -194,5 +177,5 @@ public sealed class AndroidGestures(GestureTuning tuning) : IPlatformGestures
 
     public GestureTuning Tuning { get; } = tuning;
 
-    public GestureKinds NativeRecognizers => GestureKinds.Pinch;
+    public bool TouchPinchEnabledByDefault => true;
 }
