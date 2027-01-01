@@ -103,6 +103,7 @@ public enum VkStructureType
     PresentInfoKhr = 1000001001,
     XlibSurfaceCreateInfoKhr = 1000004000,
     WaylandSurfaceCreateInfoKhr = 1000006000,
+    AndroidSurfaceCreateInfoKhr = 1000008000,
     Win32SurfaceCreateInfoKhr = 1000009000,
     DebugUtilsMessengerCallbackDataExt = 1000128003,
     DebugUtilsMessengerCreateInfoExt = 1000128004,
@@ -1249,6 +1250,16 @@ public unsafe struct VkWaylandSurfaceCreateInfoKhr
     public nint Display;
     /// <summary><c>struct wl_surface*</c>.</summary>
     public nint Surface;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct VkAndroidSurfaceCreateInfoKhr
+{
+    public VkStructureType SType;
+    public void* PNext;
+    public uint Flags;
+    /// <summary><c>struct ANativeWindow*</c>.</summary>
+    public nint Window;
 }
 
 [StructLayout(LayoutKind.Sequential)]

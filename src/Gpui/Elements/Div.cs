@@ -19,6 +19,8 @@ internal sealed class InteractiveState
     public int TooltipGeneration;
     public bool TooltipHidePending;
     public int TooltipHideGeneration;
+    // A long press showed the tooltip: it stays until the touch ends (Rust's long_press_tooltip_active).
+    public bool LongPressTooltipActive;
 }
 
 /// <summary>
@@ -474,7 +476,7 @@ public partial class Div : Element, IStyled
         _hitbox = ownHoverMatters || _groupHoverStyle is not null
             ? window.InsertHitbox(bounds, _occlude ? HitboxBehavior.BlockMouse : _blockMouseExceptScroll ? HitboxBehavior.BlockMouseExceptScroll : HitboxBehavior.Normal,
                 // A group hover style follows the group's hitbox, not this one: entering or leaving it redraws nothing.
-                ownHoverMatters ? HitboxHoverRedraw.Owner : HitboxHoverRedraw.None)
+                ownHoverMatters ? HitboxHoverRedraw.Owner : HitboxHoverRedraw.None, id)
             : null;
         if (_hitbox is { } inserted)
         {
@@ -862,6 +864,11 @@ public partial class Div : Element, IStyled
             bool pushedMask = window.PushContentMask(mask);
             bool pushedText = window.PushTextStyle(_style.Text);
             bool pushedCache = window.PushImageCache(_imageCache);
+            // Port-only Window.KeepFocusedInputVisible: a focused input painted inside knows this div scrolls it.
+            bool pushedReveal = window.TracksRevealScrollContainers && _state is not null && IsScrollable;
+            int revealParent = pushedReveal
+                ? window.PushRevealScrollContainer(_state!, _scrollHandle, bounds, MaxScroll(bounds), _style.Overflow.X == Overflow.Scroll, _style.Overflow.Y == Overflow.Scroll)
+                : -1;
             try
             {
                 PaintContent(bounds, _style, window, cx);
@@ -880,6 +887,10 @@ public partial class Div : Element, IStyled
             }
             finally
             {
+                if (pushedReveal)
+                {
+                    window.PopRevealScrollContainer(revealParent);
+                }
                 if (pushedCache)
                 {
                     window.PopImageCache();

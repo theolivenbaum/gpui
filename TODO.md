@@ -2,7 +2,8 @@
 
 Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but untested (needs the target OS)
 
-Last updated: 2026-12-27 (Linux container session; Windows backends run under Wine 9.0).
+Last updated: 2027-01-01 (Linux container session; iOS follow-ups and port-only touch options; Windows backends run under Wine 9.0; iOS backend written, untested;
+Android backend run in the Android emulator without KVM).
 
 
 **Reference revision:** `.references/gpui` is zed-industries/gpui `9b5c8f9` (2026-12-25). It was `edf25d5` before; the
@@ -16,6 +17,8 @@ Last updated: 2026-12-27 (Linux container session; Windows backends run under Wi
 | Linux (Wayland) | ✅ | ✅ 117 passing (`Gpui.Platform.Wayland.Tests`, private Weston, plus headless Sway for protocols Weston 13 lacks) | ✅ HelloWorld on Weston (software and `GPUI_RENDERER=vulkan`) | Software renderer + wl_shm, or Vulkan (lavapipe); xdg-shell |
 | Linux (headless) | ✅ | ✅ | ✅ `--screenshot` PNG | `GPUI_HEADLESS=1` |
 | Windows | ✅ (cross-compiled) | 🟡 run under Wine 9.0 only (`scripts/wine-test.sh`): `Gpui.Platform.Windows.Tests`, `Gpui.Renderer.D3D11.Tests` (incl. `RenderingTests`), `Gpui.Tests` and `Gpui.VisualTests` (incl. `D3D11VisualTests`) pass; not yet on Windows | 🧪 (under Wine: HelloWorld, samples/Controls, Input, WindowDemo, Accessibility with D3D11 and GDI) | Win32 + Direct3D 11 through DirectComposition (default, 🧪), or GDI `SetDIBitsToDevice` (`GPUI_RENDERER=software`, and the fallback) |
+| iOS | 🟡 libraries build everywhere (plain net11.0, raw objc interop); `examples/HelloWorld.iOS` needs the iOS workload on a Mac | 🟡 the UIKit-free logic only: `Gpui.Platform.iOS.Tests` and `Gpui.Platform.Apple.Tests` pass on Linux; nothing on a simulator or device yet | 🧪 (never launched: no simulator off macOS, and Darling has no UIKit) | UIKit via objc_msgSend (`Gpui.Platform.iOS`), 🧪 Metal (`CAMetalLayer` backing a `UIView`) and 🧪 CoreText shared with macOS (`Gpui.Platform.Apple`); see "Next session on macOS: iOS simulator" |
+| Android | 🟡 `Gpui.Platform.Android` (plain net11.0, in `Gpui.slnx`) builds everywhere; `Gpui.Platform.Android.Host` and `examples/HelloWorld.Android` need the .NET for Android workload (outside `Gpui.slnx`) | 🟡 `Gpui.Platform.Android.Tests` pass on Linux (platform, window, touch, keys, IME session, fonts.xml, rendering choice, with a fake activity) | 🧪 ran in the Android emulator (API 30 x86_64 on TCG, no KVM; `scripts/android-emulator-test.sh`): software renderer only, not on a device | Activity + `SurfaceView` + `InputConnection` through .NET for Android; Vulkan (`VK_KHR_android_surface`, default from API 29) or the software renderer through `ANativeWindow_lock`; HarfBuzz.Net over `/system/fonts` + `fonts.xml`; see "Next session on an Android device" |
 | macOS | ✅ (cross-compiled) | 🟡 run under Darling only (`scripts/darling-test.sh`): `Gpui.Platform.MacOS.Tests`, `Gpui.Renderer.Metal.Tests` (incl. `PixelParityTests` on Darling's Metal), `Gpui.Tests` and `Gpui.VisualTests` (incl. `MetalVisualTests`) pass; not yet on a Mac | 🧪 (under Darling: HelloWorld, samples/Controls, Input, WindowDemo, Accessibility, NativeView, SystemNotifications with Metal and CGImage contents) | AppKit via objc_msgSend; 🧪 Metal renderer by default (CAMetalLayer), CGImage layer contents with `GPUI_RENDERER=software` or without Metal |
 
 ### Next session on Windows
@@ -318,7 +321,9 @@ runner can't (SHA-256 needs .NET's Apple crypto library, which doesn't load: Dar
    7. Native views under Metal (merged blind with item 11): `examples/NativeView` with the default renderer. The views sit
       beneath the GPUI view and the layer turns non-opaque while they show, but Rust's hole-punching for native views
       isn't ported, so GPUI may paint over them. If the page doesn't show through, port Rust's hole-punching.
-13. CoreText text system (🧪 written blind; the default on macOS, `src/Gpui.Platform.MacOS/CoreText`):
+13. CoreText text system (🧪 written blind; the default on macOS and iOS, `src/Gpui.Platform.Apple/CoreText`, shared
+    with the iOS backend since it moved out of `Gpui.Platform.MacOS`; the move changed namespaces only, and kept glyph
+    dilation macOS-only as Rust does; not rerun under Darling after the move):
    - Smoke test: `dotnet run --project examples/HelloWorld` (no `GPUI_TEXT_SYSTEM`) must draw text; stderr must not say
      "the native text system failed to start". Then with `GPUI_TEXT_SYSTEM=harfbuzz` for comparison. (Wine: draws text
      after the GetFontSet fallback; `DirectWriteSystemTests` pass. Under `GPUI_VISUAL_TEXT_SYSTEM=native`, text_shaping's
@@ -345,6 +350,140 @@ runner can't (SHA-256 needs .NET's Apple crypto library, which doesn't load: Dar
    - Rasterization at 1x and 2x: glyph bitmaps not clipped (bounds padded by a pixel; one more column for subpixel
      variants), emoji tiles not color-swapped (premultiplied RGBA → BGRA), grayscale text at the subpixel offsets.
 
+### Next session on macOS: iOS simulator
+The iOS backend (`src/Gpui.Platform.iOS`, a port of Rust's `gpui_platform_ios`) and the code it shares with macOS
+(`src/Gpui.Platform.Apple`) were written on Linux and have never run: there is no iOS simulator off macOS and Darling has
+no UIKit. Only their UIKit-free logic is tested (`tests/Gpui.Platform.iOS.Tests`, `tests/Gpui.Platform.Apple.Tests`). Work
+through this on a Mac with Xcode and an iOS 15+ simulator runtime (and a device if one is at hand):
+1. **Build.** `dotnet workload install ios`, then in `examples/HelloWorld.iOS`:
+   `dotnet build -f net11.0-ios -p:RuntimeIdentifier=iossimulator-arm64` (`iossimulator-x64` on an Intel Mac). Fix any
+   SDK warnings the project's `TreatWarningsAsErrors` turns into errors. Also try `-p:PublishAot=true` (NativeAOT) once
+   it runs on the Mono interpreter: `UnmanagedCallersOnly` method pointers and `NativeLibrary.Load` of framework paths
+   must work under both.
+2. **Launch.** `dotnet build -t:Run …` (see `examples/HelloWorld.iOS/README.md`) or `xcrun simctl install/launch`. Expect
+   UIKit to call `GPUIIosAppDelegate`, then `GPUIIosSceneDelegate scene:willConnectToSession:options:`, then GPUI's launch
+   callback on the next main-queue turn (`AppleDispatcher` drains on GCD's main queue). If nothing draws: check stderr
+   (`xcrun simctl spawn booted log stream`), that `UIApplicationMain` got the delegate class name, that the scene
+   manifest in `Info.plist` names `GPUIIosSceneDelegate`, that the display link was unpaused (`sceneWillEnterForeground:`),
+   and that `IosWindow` got a `CAMetalLayer` (`+layerClass` is added to the metaclass).
+3. **Metal.** The view's layer must be a `CAMetalLayer` configured by `MetalLayerRenderer.TryCreateForLayer` (no
+   `setAutoresizingMask:` on iOS; shared storage for everything; `MTLCreateSystemDefaultDevice`). Check the drawable
+   size equals the view size × `UIScreen.scale` (sharp text, no letterboxing), colors match macOS, and run once with
+   `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1` (scheme environment) for validation messages. `Window.GpuSpecs` should name
+   the simulator's GPU.
+4. **CoreText.** Text must draw (no "the native text system failed to start"): system font resolution on iOS
+   (`.AppleSystemUIFont`), emoji (Apple Color Emoji), and that dilation stays off (macOS-only, as Rust). Compare with
+   `GPUI_TEXT_SYSTEM=harfbuzz` (set it in the scheme's environment or `SIMCTL_CHILD_GPUI_TEXT_SYSTEM`).
+5. **Touch.** A tap on "Taps" increments the counter once (a synthesized left click; `click 1`, then `click 2` for a
+   quick double tap). Dragging the log scrolls it with the 8 px slop held back; a flick keeps scrolling with momentum and
+   a touch stops it. Long press on the log rows: nothing claims it, so a long touch still taps. Long press on "Taps":
+   its tooltip appears at once where the finger is (no 500 ms hover delay), stays while the finger slides off, hides
+   when it lifts, and the button is not tapped. Check the touch timestamps (`UITouch.timestamp` vs `systemUptime`) give
+   flings the finger's speed. Then tap "Port-only options" (it turns on `TouchPinchEnabled`, `TouchSampleReplay.All`,
+   `TouchHover.TappedElements` and `KeepFocusedInputVisible`): pinching the log with two fingers updates "pinch scale"
+   (spread: above 1, together: below 1) and logs `pinch Started`/`Ended`, and a pan that gets a second finger stops
+   scrolling; with the options off the second finger is ignored (Rust). With them on, drags should feel closer to the
+   finger (predicted touches) and fast flicks as fast as before or faster (coalesced samples at 120/240 Hz on a ProMotion
+   device or an Apple Pencil); in a debugger, `coalescedTouchesForTouch:` should return several touches per callback and
+   `predictedTouchesForTouch:` one or more. Tapping a log row highlights it; with the options on the highlight stays
+   on that row when the log scrolls under the finger or new rows push it down, and goes away as the next touch begins;
+   with them off it stays on whatever row is under the last tap (Rust). With a hardware trackpad/mouse (Simulator → I/O → Pointer, or an iPad with a trackpad), two-finger scrolling
+   arrives through the scroll-type `UIPanGestureRecognizer`.
+6. **Back gesture.** Swipe from the left edge: the root div claims it (`back Started`, `Progressed` values, then
+   `Committed` past halfway or after a flick, else `Cancelled`), and the touches it took over are cancelled
+   (`touchesCancelled:withEvent:` → `TouchPhase.Cancelled`, so the log must not scroll). With a right-to-left language the
+   edge must be the right one.
+7. **Text input and keyboard.** Tap the field: GPUI focus, `RequestVirtualKeyboard`, then (deferred) the hidden
+   `GPUITextInputView` becomes first responder and the keyboard slides up with Done as its return key, sentence
+   capitalization, autocorrect and suggestions (from `TextInputConfiguration`). Type, delete (a whole emoji or accented
+   letter per backspace), use autocorrect and predictions (they call `replaceRange:withText:`/`setMarkedText:`), Japanese
+   or Chinese marked text (underlined composition, then commit), dictation, and the hardware keyboard. Move the caret with
+   the loupe (`closestPositionToPoint:`, `caretRectForPosition:`, `selectionRectsForRange:`). Swipe down 24 px over the
+   content: the keyboard hides. Tapping elsewhere and back must not lose or duplicate text, and positions from a field
+   that lost focus must be ignored (session check). Watch for `-[GPUITextInputView …]: unrecognized selector` in the
+   log: add any `UITextInput` method UIKit asks for that Rust also leaves out.
+8. **Insets, rotation and appearance.** The content must avoid the notch/Dynamic Island and the home indicator (safe
+   area) and the keyboard (`Ime.Bottom` follows `UIKeyboardWillChangeFrameNotification`). Rotate (⌘← / ⌘→): `Resize` with
+   the new size, the safe area moves to the sides, no stretched frame. iPad split view and Stage Manager resize the scene.
+   On iOS 26, `CornerRadii` reports the display's corners. Toggle dark mode (Settings → Developer → Dark Appearance):
+   `AppearanceChanged` → `Window.Appearance`. The status bar text is light (`StatusBar.SetStyle`).
+   With the port-only `Window.KeepFocusedInputVisible` on (Tesserae turns it on), a field low on the page must scroll just
+   above the keyboard as it slides up (one scroll on `UIKeyboardWillChangeFrameNotification`'s final frame), typing a new
+   line under it must keep the caret above it, and hiding the keyboard must not scroll back (checked in the Android
+   emulator only). Also with a field in a `UniformList` or `List` row and inside a translated or scaled div (Tesserae's
+   gallery has both): the list scrolls, not its parent, and the field ends where it is drawn, above the keyboard.
+9. **Lifecycle.** Home (⇧⌘H) and back: `lifecycle Inactive`, `Background` (the display link pauses, windows hidden),
+   `Foreground`, `Active`; Simulator → Debug → Simulate Memory Warning: `memory warning`. Open a universal link or a URL
+   scheme registered in `Info.plist` with `xcrun simctl openurl booted <url>`: `App.OnOpenUrls` gets it, also when the app
+   was not running (connection options).
+10. **Everything else.** `cx.OpenUrl("https://…")` presents an `SFSafariViewController`, `Activate` dismisses it; the
+    clipboard round-trips text; keychain credentials write/read/delete (the simulator has a keychain; a device needs no
+    entitlement for the app's own items); `App.ThermalState` and `PowerMode` (Low Power Mode on a device); a second
+    `UIScreen` (Simulator → I/O → External Displays) appears in `cx.Displays`. `cx.PreventAppNap("…")` returns a guard
+    without errors (`beginActivityWithOptions:reason:`; Instruments' activity tracing shows the activity until the guard
+    is disposed); the file pickers fail with "not yet implemented for iOS", as in Rust.
+
+Rust's iOS crate, beyond the above: ✅ `prevent_app_nap` (`AppleActivity` in `Gpui.Platform.Apple`, also used by macOS
+now). ✅ The tooltip shown on a long press: it is core's (Rust's `register_tooltip_mouse_handlers`), so every touch
+platform has it. Same as Rust: file pickers fail with "not yet implemented for iOS"; one connected window scene (a
+second logs an error and is ignored, as Rust's `scene:willConnectToSession:options:`). Rust doesn't replay UIKit's
+coalesced or predicted touches and has no pinch recognition, so those are port-only opt-ins here, off by default
+(`Window.TouchSampleReplay`, `Window.TouchPinchEnabled`; see "Port-only extensions"). Skipped: `raw-window-handle`
+(Rust's `HasWindowHandle`/`HasDisplayHandle` for wgpu and other Rust graphics crates; .NET has no such ecosystem
+interface, and `IPlatformWindow` already hands renderers the native view). Newer upstream iOS commits, past the
+reference revision (to port with the next refresh): the key window as `active_window` (#1234), 120 Hz display links
+(#1213), keyboard insets limited to the covered part of the window (#1214), back-gesture claims answered only for the
+back recognizer (#852). Rust's
+`AppleDispatcher` and `display_link.rs` (macOS's CVDisplayLink replacement) have no C# macOS counterpart to share: macOS
+keeps its own event loop; iOS uses `AppleDispatcher` (GCD) and a `CADisplayLink` as Rust does. The macOS backend could
+adopt `Keychain` and `ProcessInfo` from `Gpui.Platform.Apple` (it still answers with `IPlatform`'s defaults); it uses
+`AppleActivity` for `PreventAppNap` now (🧪 on a Mac: `cx.PreventAppNap("…")` shows the app as "Preventing App Nap: Yes"
+in Activity Monitor's Energy tab until the guard is disposed).
+
+### Next session on an Android device
+The Android backend ran only in an emulator without KVM (software rendering, very slow frames; see "Checked in the Android
+emulator" under Platforms). On a real device (Android 10+ arm64, plus an older 7–9 device if possible), with the
+workload installed (`dotnet workload install android`) and the device on `adb`:
+1. **Build and install.** `dotnet build examples/HelloWorld.Android -c Release -p:RuntimeIdentifier=android-arm64
+   -p:AndroidSdkDirectory=<sdk>`, `adb install -r …/dev.gpui.helloworld-Signed.apk`, `adb shell setprop debug.gpui.trace 1`.
+2. **Vulkan.** The demo's "renderer:" line should name the GPU's driver, not "ANativeWindow". Check colors (no red/blue
+   swap), text, rounded corners, shadows; then `setprop debug.gpui.renderer software` and compare. Frame times from
+   `adb logcat -s DOTNET` should be a few ms. Check the swapchain survives rotation and background/resume (surface
+   destroyed and recreated) without leaks or validation errors.
+3. **Touch.** Tap, double tap, long press (nothing should click), drag-scroll with fling momentum (Android's spline),
+   pinch (`PinchEvent`s from the core's recognizer now: spreading two fingers zooms in smoothly, a pan that gets a second
+   finger stops and pinches), tapping during a fling stops it, a system edge swipe cancels touches cleanly.
+4. **Keyboard and IME.** Gboard and Samsung Keyboard: autocorrect replacing a word (`setComposingRegion` + commit),
+   suggestions, gesture typing, voice input, emoji, backspace held down, moving the cursor with the space-bar drag
+   (`setSelection`), select-all/cut/copy/paste from the IME toolbar; a CJK IME (composition with candidates); a hardware
+   keyboard (shortcuts, arrows, shift-selection) with the soft keyboard hidden.
+5. **Back.** Predictive back on Android 14+ (`onBackStarted`/`Progressed` reach a claiming element; an unclaimed back
+   goes home with the system animation missing is acceptable), the back key on older versions.
+6. **Insets.** Gesture navigation vs. three-button bar, a display cutout in portrait and landscape, split screen and
+   freeform windows (surface size changes), the keyboard's inset animating (the demo prints it). With the port-only
+   `Window.KeepFocusedInputVisible` on (Tesserae's gallery), a tapped field low on the page ends just above Gboard's and
+   Samsung Keyboard's top, also with the inset animating, in split screen and in landscape.
+7. **Lifecycle.** Home and back, recents, rotation (state kept), dark mode switch (appearance), font scale, "Don't keep
+   activities" in developer options (the app should reattach to the new activity), low memory (`am send-trim-memory
+   dev.gpui.helloworld RUNNING_LOW` logs a memory warning).
+8. **Performance.** Software rendering at 1080p+ on a real CPU, startup time (fonts.xml parsing and font indexing on the
+   UI thread), and whether NativeAOT (`dotnet publish … -p:PublishAot=true`, android-arm64) starts and runs as the default
+   runtime does (the emulator result is under "Checked in the Android emulator").
+9. **Accessibility.** TalkBack on: explore by touch over the demo (heading, buttons, check box, text field, list rows
+   are read with their roles), swipe navigation, double tap clicks the button and toggles the check box (TalkBack says
+   "checked"), typing into the field with TalkBack's keyboard and "set text" from Switch Access, two-finger scroll of the
+   list (scroll forward/backward), the focus ring following input focus; Accessibility Scanner finds no unlabeled
+   controls; `uiautomator dump` lists the nodes with their bounds.
+10. **Clipboard and documents.** Copy image, then paste into Gboard's clipboard, Messages or Keep (the image arrives), and
+   copy an image from Photos/Chrome and Paste in the demo (`pasted image image/…`); Open… with Files, Drive and Photos
+   (single and multiple), Save… into Downloads and Drive, then open the saved file elsewhere; both also after "Don't keep
+   activities" (the result reaches the recreated activity).
+11. **Input methods and touch.** Gboard's floating keyboard and handwriting mode follow the caret
+   (`CursorAnchorInfo`); a landscape full-screen extract editor (`ExtractedText` monitoring) shows the field's text and
+   stays in sync while typing; on a 120 Hz+ device with `MotionPredictor` (Pixel 8+), pans look tighter with
+   `Window.TouchPredictionEnabled` on than off; rounded display corners reach `Window.Insets.CornerRadii`; an external
+   display or `adb shell settings put global overlay_display_devices 1920x1080/320` appears in `cx.Displays`.
+
 ## Rust crate → C# project map
 
 | Rust crate (`.references/gpui/crates`) | C# project | Status |
@@ -356,13 +495,16 @@ runner can't (SHA-256 needs .NET's Apple crypto library, which doesn't load: Dar
 | `gpui_macros` | `scripts/GenerateStyled.cs` → `Styled.Generated.cs`; no derive macros needed | 🟡 |
 | `refineable` | hand-written `StyleRefinement`/`TextStyleRefinement` | ✅ |
 | `sum_tree` | — (`ListState` keeps its own item-height prefix structure, `List.cs`) | n/a: GPUI uses it only for `List`'s item summaries |
-| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan`, `Gpui.Renderer.D3D11`, `Gpui.Renderer.Metal` | 🟡 Vulkan ✅ on Linux/X11, D3D11 🧪 (Windows default, untested), Metal 🧪 (macOS default, untested) |
+| `gpui_renderer_wgpu` / `_metal` / `_d3d11` | `Gpui.Renderer.Software` (CPU, SIMD), `Gpui.Renderer.Vulkan`, `Gpui.Renderer.D3D11`, `Gpui.Renderer.Metal` | 🟡 Vulkan ✅ on Linux/X11, D3D11 🧪 (Windows default, untested), Metal 🧪 (macOS and iOS default, untested) |
 | `gpui_platform_linux` | `Gpui.Platform.Linux` (X11, Wayland) | 🟡 |
 | `gpui_platform_windows` | `Gpui.Platform.Windows` (DirectWrite text system in `DirectWrite/`) | 🧪 |
-| `gpui_platform_macos`, `_apple` | `Gpui.Platform.MacOS` (CoreText text system in `CoreText/`) | 🧪 |
+| `gpui_platform_apple` | `Gpui.Platform.Apple` (objc runtime helpers, CoreText text system in `CoreText/`, `AppleDispatcher`, `Keychain`, `ProcessInfo`, `NotificationObserver`) | 🧪 (pure logic tested on Linux) |
+| `gpui_platform_macos` | `Gpui.Platform.MacOS` (AppKit) | 🧪 |
+| `gpui_platform_ios` | `Gpui.Platform.iOS` (UIKit; `examples/HelloWorld.iOS`) | 🧪 (UIKit-free logic tested on Linux; never launched) |
+| — (no Rust Android backend) | `Gpui.Platform.Android` (platform logic, net11.0) + `Gpui.Platform.Android.Host` (activity, .NET for Android; `examples/HelloWorld.Android`) | 🧪 (logic tested on Linux; ran in the emulator, software rendering) |
 | `gpui_platform` | `Gpui.Platform` (`Application`, headless) | 🟡 |
 | cosmic-text / swash / font-kit | `HarfBuzz.Net` (package) + `Gpui.Text` (Linux, and `GPUI_TEXT_SYSTEM=harfbuzz` elsewhere) | 🟡 |
-| `gpui_platform_web`, `_ios` | — | out of scope for now |
+| `gpui_platform_web` | — | out of scope for now |
 | `image` crate (dependency) | `Gpui.Imaging` (PNG/JPEG/GIF/BMP/WebP → premultiplied BGRA, SIMD conversions) | 🟡 |
 | `resvg`/`usvg` (dependency) | `Gpui.Svg` (parser + exact-coverage scanline renderer, alpha mask or BGRA; text via HarfBuzz.Net; filters via a port of `filtra`) | 🟡 |
 | `gpui_visual_tests` | `tests/Gpui.VisualTests` (all 27 scenes, references at 1x/1.5x, software + Vulkan) | 🟡 |
@@ -523,6 +665,63 @@ default output stays Rust GPUI's.
   (`WebFontTests`: untransformed tables byte for byte, renders identical to the TTF; fixtures in `tests/Gpui.Tests/Fonts/
   plex-subset.*`). Belongs in HarfBuzz.Net eventually.
 - ✅ Visual test `port_extensions` (port-only scene, references at 1x/1.5x, software and Vulkan) shows each of the above.
+- ✅ Keeping the focused input above the soft keyboard: `Window.KeepFocusedInputVisible` (off by default) and
+  `Window.FocusedInputVisibleMargin` (8 px). Rust GPUI only redraws on `on_insets_changed`/`on_visual_viewport_changed`
+  (window.rs) and offers `fully_visible_bounds`, `ScrollHandle` and the input handler's bounds as building blocks; neither
+  it nor `gpui_platform_ios` scrolls a focused input into view, so each app would. With it on, while an IME inset (or a
+  visual viewport smaller than the content) covers part of the window, scrollable divs record themselves as a tree during
+  paint and `HandleInput` records which one the focused input is in; after a frame in which the keyboard opened or moved,
+  focus moved to another input, or input (keys, taps, IME edits, `NotifyTextInputChanged`/`NotifyTextSelectionChanged`)
+  changed the selection, the input's element (its caret, from `BoundsForRange`, when the element is taller than the room
+  left) is scrolled into `FullyVisibleBounds` less the margin by the enclosing `Overflow.Scroll` divs, innermost first,
+  each by as little as needed (a container the keyboard covers entirely brings it inside itself and lets its ancestors
+  bring it up), tracked `ScrollHandle`s included, then the window redraws. Like Chrome on Android: an input already
+  visible doesn't scroll, scrolling by hand isn't undone (only a selection change brings the caret back), and closing the
+  keyboard scrolls nothing back. Element bounds come from `ElementInputHandler`; a handler replayed by a cached view
+  repaints once with every view to learn its containers. No work while it's off or nothing covers the window; steady
+  frames with the keyboard open neither allocate more nor query the input (`FocusedInputRevealTests`: a covered field,
+  default off, an already visible field, nested scroll containers, focus moving to a covered field, a tall input's caret
+  while typing and the user's scroll, steady frames; mutation-checked). `UniformList` and `List` record themselves as
+  containers too and scroll through their own state (`UniformListScrollHandle`'s offset; a `ListState` keeps its
+  item-and-offset position, as a wheel scroll does), so a field in a row scrolls the list, not its parent. The input
+  and every container remember the paint transform (`Window.PushPaintTransform`, `Style.Transform`) they were painted
+  under: the input is compared where it is drawn, and a translated or scaled container scrolls by the distance in its
+  own space; a rotated container isn't scrolled (its axes aren't the window's). (`FocusedInputRevealTests`: a field in a
+  uniform list's and a list's row, both off by default; a field drawn under the keyboard by a translation; a container
+  drawn at twice its size; mutation-checked.) Tesserae turns it on in `Theme.FollowViewport`. Platform-neutral (it reads
+  `WindowInsets.Ime`, which the Android and iOS backends report): checked in the Android emulator with Tesserae's gallery
+  (see Android, "Checked in the Android emulator with a real app"), lists and transforms not yet; 🧪 not run on iOS (see
+  the iOS checklist, item 8).
+- ✅ Two-finger pinch from touches: `Window.TouchPinchEnabled` (off by default; `IPlatformGestures.TouchPinchEnabledByDefault`
+  lets a platform turn it on, and Android does). Rust's recognizer has no pinch and ignores other fingers while one is
+  tracked, which stays the default. With it on, a second finger that lands while the first touch is unclaimed (pending,
+  panning or catching a fling; a claimed long press or touch drag keeps its touch) cancels what the first began (a pan
+  ends `Cancelled`, no tap, no long press) and the two pinch until either lifts: `PinchEvent`s at their midpoint, whose
+  `Delta` is the scale change since the last step (`distance / previous - 1`, like a trackpad's magnification), `Started`
+  with 0, `Ended` when a finger lifts (the other is then ignored until it lifts), the keyboard's modifiers; a third
+  finger is ignored. It defers to a platform that lists `GestureKinds.Pinch` in `NativeRecognizers`. iOS delivers every
+  finger already, so apps turn it on there (🧪 see the iOS checklist, item 5) (`TouchGestureRecognizerTests`: ignored
+  when off, scale and midpoint, a cancelled pan, a claimed long press; `WindowTouchTests`; Android's
+  `DraggingScrollsAndTwoFingersPinch`; mutation-checked).
+- ✅ Coalesced and predicted touches: `Window.TouchSampleReplay` (`TouchSampleReplay.None` by default, as Rust's iOS
+  backend, which delivers each touch's newest sample only; `Coalesced`, `Predicted`, `All`), forwarded to the platform by
+  `IPlatformWindow.SetTouchSampleReplay`. iOS: `Coalesced` replays `coalescedTouchesForTouch:`'s earlier samples of a
+  moving or lifting touch as `Moved` events with their own times before the newest (finer pans, better fling
+  velocities); `Predicted` sets the newest sample's `TouchEvent.PredictedPosition` to the furthest of
+  `predictedTouchesForTouch:`, which pans use while `Window.TouchPredictionEnabled` (Rust's default). Other platforms
+  ignore it (Android's historical samples aren't replayed either). (`IosEventsTests`: the sample logic, UIKit-free in
+  `IosEvents.AppendTouchSamples`; `WindowTouchTests`: off by default, forwarded; mutation-checked; 🧪 not run on iOS, see
+  the iOS checklist, item 5.)
+- ✅ Chromium-like touch hover: `Window.TouchHover` (`TouchHover.FollowsPointer` by default: Rust's, where a tap leaves
+  GPUI's pointer where it landed, so whatever ends up under it is hovered, a row that appears there later included).
+  `TouchHover.TappedElements` is Chromium's on a phone: when a touch begins nothing stays hovered; a tap, or a long press
+  or touch drag while it's offered (kept if claimed), hovers the elements it landed on, wherever they move, until the
+  next touch or mouse input. Hitboxes record the id of the element that inserted them (`Frame.HitboxKeys`, replayed by
+  cached views), which tells tapped elements apart across frames; element-less hitboxes follow the pointer as by
+  default, and scroll targets and `IsHoveredIgnoringLastInput` (pinch listeners, file-drop exit) always do. Tesserae
+  will turn it on (`TouchHoverTests`: Rust's default with a row inserted under the tap, the tapped row keeping hover as
+  it moves and losing it at the next touch, a pan hovering nothing, the mouse bringing pointer hover back;
+  `WindowTouchTests`: pinches still reach their element; mutation-checked).
 - ✅ Full CSS grid on `Style` (the Taffy port already had it): `GridTrackList` (`GridTrackList.Of(Px(200), GridTrack.Fr(1))`,
   `GridTrackList.Repeat(GridRepetition.AutoFill, GridTrack.MinMax(Px(100), GridTrackBreadth.Fr(1)))`), tracks `GridTrack`
   (px/rems, `Percent`, `Fr`, `Auto`, `MinContent`, `MaxContent`, `MinMax`, `FitContent`), `GridTrackEntry.Repeat(n | AutoFill |
@@ -893,7 +1092,12 @@ default output stays Rust GPUI's.
   tooltip stays while the mouse is over its drawn bounds, survives clicks and scrolls, and hides
   `HoverableTooltipHideDelay` (500 ms) after the mouse leaves both it and its element; returning cancels the hide.
   Tests in `InteractionTests`. Not ported: GPUI's prepaint-time visibility check for tooltips whose owner stops
-  being painted, and long-press tooltips (no touch input).
+  being painted.
+- ✅ Long-press tooltips (Rust's `LongPressEvent` handler in `register_tooltip_mouse_handlers`): a recognized long press
+  over an element with a tooltip shows it at once at the finger, claims the press (`PreventDefault`, stops propagation)
+  unless a listener claimed it first, keeps it while the finger moves and hides it when the touch ends or is cancelled
+  (`InteractionTests.LongPressShowsTheTooltipUntilTheTouchEnds`, Rust's `long_press_shows_tooltip_until_touch_ends`;
+  `ALongPressClaimedByAnotherListenerShowsNoTooltip`).
 - n/a `Surface`: GPUI's surface element only exists on macOS/iOS (`CVPixelBuffer`); revisit with the Metal renderer.
 - ✅ Elements: external (OS) drag payloads and drag cursor styles (see App/Window API gaps), `focus_visible`/`in_focus`
   styles (`Div.FocusVisible/InFocus`).
@@ -1068,7 +1272,8 @@ default output stays Rust GPUI's.
   case skips) and `WestonPopupTests` (placement and reposition), X11 `WindowPropertyTests.AnchoredPopupsAreNotSupportedOnX11`.
   ✅ Power, thermal and sleep (`Platform.Power.cs`, `App.Power.cs`): `PowerMode`/`App.PowerMode` (updated from the
   platform's change callback, as Rust), `ThermalState`/`OnThermalStateChange`, `OnSystemSleep`/`OnSystemWake`,
-  `ActivityGuard`, `PreventAppNap` (no-op off macOS), `PreventIdleSleep`; the test platform simulates them and counts
+  `ActivityGuard`, `PreventAppNap` (an `NSProcessInfo` activity on macOS and iOS, `AppleActivity` as in Rust; a no-op
+  elsewhere), `PreventIdleSleep`; the test platform simulates them and counts
   idle-sleep guards. Linux (`LinuxPlatform`, session-independent as `LinuxCommon`): logind's `PrepareForSleep` on the
   system bus, power-profiles-daemon's `ActiveProfile` under both names (UPower first; property and owner changes
   re-read it, only changes reported, unknown once the daemons leave; `SystemPower.cs`, Rust's `power.rs`), idle-sleep
@@ -1096,8 +1301,7 @@ default output stays Rust GPUI's.
   `ImageReadsFollowTheClipboardImagePreferences` against a fake multi-format owner, mutation-checked). ⬜ Windows/macOS
   clipboards ignore them (`IPlatform` default).
   ✅ `Window.DropImage`, `TextEllipsisMiddle` (`TextOverflow.TruncateMiddle`), action JSON schemas (above). ⬜ still
-  missing, core: window: virtual keyboard, native tabs (macOS); elements: pressure/touch/back
-  gestures (only the macOS, iOS and web backends produce them; none on Linux). ✅ Uniform child bounds for `UniformList`
+  missing, core: native tabs (macOS). ✅ The tooltip shown on a long press (above). ✅ Uniform child bounds for `UniformList`
   scroll handles (Rust's `ScrollHandle::set_uniform_children`): `UniformListScrollHandle.BaseHandle` is a `ScrollHandle`
   holding the list's offset, bounds and max offset, whose `BoundsForItem`/`ChildrenCount`/`LogicalScrollTop`/`Bottom`
   answer for every row (rendered or not) from the first row's bounds, and whose `ScrollToItem`/`ScrollToTopOfItem`
@@ -1144,8 +1348,32 @@ default output stays Rust GPUI's.
   the new text without restarting.
 - ⬜ Complex-UI test bed: Zed's `ui` crate was considered but is GPL-3.0-or-later (removed from `.references` pending
   the owner's decision). Don't fetch or port it without that decision.
-- 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`); ⬜ touch, long press,
-  back gesture (Rust's come from the iOS and web backends only; n/a on Linux, which has no touch events).
+- 🟡 Gestures: ✅ `PinchEvent` (a `MouseEvent`), `Div.OnPinch`/`CapturePinch` (`PlatformSettingsTests`). ✅ Touch
+  (`Input/Touch.cs`, `Input/Gestures.cs`, `Window/Window.Touch.cs`; Rust's `gestures.rs` and window touch dispatch):
+  `TouchEvent`/`TouchId`, `TouchPhase.Cancelled`, `ScrollWheelEvent.Source` (`ScrollSource.Touch` for recognized pans);
+  `TouchGestureRecognizer` turns touches into taps (synthesized left mouse down/up with multi-tap counts), pans (slop held
+  back from the first step, axis locking, predicted positions without false reversals), flings (closed-form
+  `ScrollPhysics.Ios` exponential decay or `ScrollPhysics.Android` OverScroller spline, frame-rate independent, caught by
+  a new touch), long presses (`LongPressEvent`, offered after `GestureTuning.LongPressDuration` on the dispatcher clock,
+  claimed with `PreventDefault`, `Window.CaptureLongPress`) and touch drags (`TouchDragEvent`, offered at touch start);
+  `BackGestureEvent` with `Div.OnBackGesture` (innermost claims); `IPlatform.Gestures` supplies tuning;
+  `Window.TouchPredictionEnabled`, `LastInputWasTouch`. Tests: `TouchGestureRecognizerTests` (ports of the recognizer
+  tests), `WindowTouchTests` (taps click, back-gesture claims, long-press timer, a fling scrolling a container),
+  mutation-checked. Not ported: `OngoingScroll` axis filtering of scroll containers. Other touches are ignored while one
+  is tracked, as in Rust, unless the port-only `Window.TouchPinchEnabled` turns them into pinches (see "Port-only
+  extensions"). ✅ Upstream #1258 (past the reference revision): `Div.OnPinch` checks hover ignoring the last input, so a
+  pinch after a key press isn't dropped (`PinchListenerTests`, Rust's
+  `on_pinch_fires_after_keyboard_input_and_respects_occlusion`).
+- ✅ Mobile window and app services (`Platform/Platform.Mobile.cs`, `Window/Window.Mobile.cs`, `App/App.Lifecycle.cs`):
+  `AppLifecyclePhase` + `App.OnAppLifecycle`/`OnMemoryWarning` (`IPlatform.OnAppLifecycle`/`OnMemoryWarning`);
+  `PlatformWindowCallbacks.InsetsChanged`/`VisualViewportChanged` (the window redraws), `Window.VisualViewportBounds`,
+  `FullyVisibleBounds`; `Window.RequestVirtualKeyboard`/`DismissVirtualKeyboard`; `TextInputConfiguration`
+  (`Autocapitalize`, `TextInputAction`) forwarded after each frame when it changes, `TextInputStateChange` FocusGained/
+  FocusLost after each frame and `Window.NotifyTextInputChanged`/`NotifyTextSelectionChanged`; input handler members
+  (default interface methods): `SetSelectedTextRange`, `SelectionBoundsForRange`, `TextLengthUtf16`, `AcceptsTextInput`,
+  `TextInputEditableRange`, `TextInputConfiguration`, and `IPlatformInputHandler.FocusId`/`QueryAcceptsFocusedTextInput`.
+  The test platform records and simulates all of it (`MobilePlatformTests`, mutation-checked). Not ported: Android's back
+  handler (`set_back_handler`/`set_back_enabled`), `prepare_frame`.
 - ✅ Platform settings and shell hooks (`App.PlatformSettings.cs`): `App.OnKeyboardLayoutChange` (`IPlatform.OnKeyboardLayoutChange`),
   `TextScaleFactor`/`OnTextScaleFactorChange`, `ButtonLayout`/`OnButtonLayoutChange` (`WindowButtonLayout.TryParse`, GNOME
   syntax, ported tests), `RevealPath`/`OpenWithSystem`, `Window.SetInputRegion`/`PlaySystemBell`, `ClipboardItem.Image`.
@@ -1375,7 +1603,7 @@ default output stays Rust GPUI's.
   are the defaults on their OS (as in Rust) but untested there; `GPUI_TEXT_SYSTEM=harfbuzz` forces HarfBuzz.Net, and a
   native system that fails to start falls back to it (`Application.CreateTextSystem`). Linux stays HarfBuzz.Net only.
   They live in the platform projects, as Rust's live in `gpui_platform_windows` and `gpui_platform_apple`, so neither
-  depends on HarfBuzz.Net: `src/Gpui.Platform.Windows/DirectWrite`, `src/Gpui.Platform.MacOS/CoreText`. Shared, in core:
+  depends on HarfBuzz.Net: `src/Gpui.Platform.Windows/DirectWrite`, `src/Gpui.Platform.Apple/CoreText` (macOS and iOS). Shared, in core:
   `FontFaceInfo` (Rust's `font_face_info.rs`: which glyphs the rasterizer draws in color, from COLR/CPAL, sbix,
   CBDT/CBLC) and `NativeTextSupport` (paragraph direction, line separators, by-value font keys). Checklists: "Next
   session on Windows" and "Next session on macOS". Tested on Linux: the pure logic (`DirectWriteLayoutTests`,
@@ -1482,10 +1710,13 @@ default output stays Rust GPUI's.
   - ✅ Fixed: untransformed monochrome sprites whose tile size differs from their bounds (2× SVG masks) were drawn
     1:1 instead of scaled (`UntransformedSpritesWithLargerTilesScaleDown`, found by the visual tests).
   - ⬜ Not validated on a real GPU yet (only lavapipe in this container); try a discrete GPU + validation layer.
-- 🧪 **Metal** (`src/Gpui.Renderer.Metal`, macOS; written in the Linux container, never run): a port of
+- 🧪 **Metal** (`src/Gpui.Renderer.Metal`, macOS and iOS; written in the Linux container, never run): a port of
   `gpui_renderer_metal` over the objc runtime (`Interop/Objc.cs`: typed `objc_msgSend` function pointers, selectors
   registered once, autorelease pools around each frame). The default renderer of macOS windows, as in Rust;
   `GPUI_RENDERER=software` keeps the CPU path, and so does a Mac without a Metal device.
+  - 🧪 iOS (Rust's `target_os = "ios"` cfgs): the system default device (no `MTLCopyAllDevices`), shared storage for
+    every CPU-written buffer and texture (`MetalDeviceSelection.UsesSharedStorage`; iOS has no managed storage),
+    `MetalLayerRenderer.TryCreateForLayer` for the `CAMetalLayer` backing a `UIView`, no layer autoresizing mask.
   - Device selection as Rust's `create_device` (`MetalDeviceSelection`: built-in before removable, then low power;
     `MTLCreateSystemDefaultDevice` when `MTLCopyAllDevices` is empty); one shared device per process (`MetalDevice.Shared`),
     so pipelines compile once. `GpuSpecs`: device name, "Metal", the OS version (Rust's `gpu_specs`).
@@ -1799,6 +2030,188 @@ default output stays Rust GPUI's.
   closing disconnects every provider and calls `UiaReturnRawElementProvider(hwnd, 0, 0, null)`. Not done: the Scroll
   pattern (GPUI's nodes carry no scroll offsets or ranges) and the Text pattern (GPUI builds no text runs; Value covers
   text fields), multi-select `Selection` (`CanSelectMultiple` is false), `LabeledBy`/`ControlledBy` (GPUI sets no relations).
+- Apple shared (`src/Gpui.Platform.Apple`, Rust's `gpui_platform_apple`): 🧪 the objc runtime helpers (`ObjC`,
+  `ObjCBlocks`, CoreGraphics/CoreFoundation shapes; AppKit's own shapes stayed in the macOS backend as `AppKit`) and the
+  CoreText text system moved here from `Gpui.Platform.MacOS`, unchanged but for namespaces and macOS-only dilation. New,
+  from Rust: `AppleDispatcher` (a `MainThreadDispatcher` draining on GCD's main queue, one coalesced drain at a time with
+  an 8 ms budget), `Keychain` (internet passwords keyed by server, Rust's status handling), `ProcessInfo` (thermal state,
+  Low Power Mode, deferred change observers), `NotificationObserver` (NSNotificationCenter without heap blocks). Tested
+  on Linux: keychain statuses (ported), drain coalescing and budget, process-info mapping (`Gpui.Platform.Apple.Tests`).
+- iOS (`src/Gpui.Platform.iOS`, Rust's `gpui_platform_ios`): 🧪 written on Linux, never launched; see "Next session on
+  macOS: iOS simulator". A plain net11.0 library over the objc runtime (no Microsoft.iOS bindings), picked by
+  `Application.Create()` when `OperatingSystem.IsIOS()`. `IosPlatform`/`IosApplication`: `UIApplicationMain` with
+  `GPUIIosAppDelegate`/`GPUIIosSceneDelegate`, one window scene, a `CADisplayLink` (paused in the background) asking
+  every window for a frame, lifecycle phases, memory warnings, URL contexts and universal links, displays (`UIScreen`),
+  clipboard (text), Safari for web links, keychain credentials, thermal state and Low Power Mode, App Nap prevention
+  (`AppleActivity`, as Rust), status bar style; file pickers fail as Rust's do. `IosWindow`: full-screen `UIWindow` + `GPUIViewController` + `GPUIMetalView` (`+layerClass` = `CAMetalLayer`, drawn by
+  `MetalLayerRenderer.TryCreateForLayer`); touches (force, sample timestamps; every finger, so the core's port-only pinch
+  works when an app turns it on) into GPUI's recognizer, each touch's newest sample only as in Rust unless the port-only
+  `Window.TouchSampleReplay` asks for UIKit's coalesced and predicted samples (`IosEvents.AppendTouchSamples`); trackpad/wheel
+  scrolling through a scroll-type pan recognizer; the leading-edge back gesture, which begins only when an element claims
+  it; safe-area, keyboard and (iOS 26) display-corner insets; rotation; appearance changes; swipe-down keyboard
+  dismissal. `IosTextInputView` + `TextInputSession`: `UIKeyInput`, `UITextInputTraits` and `UITextInput` over GPUI's
+  input handler in UTF-16, positions and ranges stamped with a session (indexed ivars) so stale ones are rejected,
+  deferred first-responder reconciliation and input-delegate notifications. UIKit callbacks record native state and
+  defer GPUI's part to the main queue (the back gesture's begin decision and the display link's frame are synchronous).
+  Deviation: composed character sequences come from .NET's UAX #29 segmentation, not `NSString`. Tested on Linux: event
+  mapping, coalesced/predicted sample replay, back-gesture commit rules, keyboard insets and dismissal, the text input
+  session (Rust's text-input tests and the UIKit-free half of its protocol smoke test), application state (Rust's
+  tests), `CallbackSlot`, struct layouts; `NSActivityOptions` values (`Gpui.Platform.Apple.Tests`).
+- Android (`src/Gpui.Platform.Android`, `src/Gpui.Platform.Android.Host`; Rust has no Android backend, so this follows
+  the iOS backend's model): 🟡 ran in the emulator, not on a device; see "Next session on an Android device".
+  - Design: .NET for Android (`net11.0-android`) for the Java side, because input methods need a real `View` with
+    `onCreateInputConnection` (NativeActivity has no IME, GameActivity needs its C glue and the NDK). That side is thin
+    (`GpuiActivity`, `GpuiSurfaceView`, `GpuiInputConnection`, `ActivityHost`), outside `Gpui.slnx`; everything else is
+    plain net11.0 behind `IAndroidHost` and tested on Linux with a fake activity. The UI thread is GPUI's foreground
+    thread and the looper its run loop (`IPlatform.Run` launches and returns, as on iOS); Java callbacks queue their work
+    for a looper message of their own (`AndroidPlatform.Defer`); the dispatcher drains in coalesced `Handler.post`s with
+    an 8 ms budget; `Choreographer` frame callbacks are the vsync, requested only while a window wants a frame. The app
+    outlives activities: a destroyed-not-finishing activity hands it to the next (`AttachHost`), and the activity handles
+    rotation, density, dark mode and keyboard changes itself (`GpuiActivity.HandledConfigurationChanges`). GPUI windows
+    form a stack on the one activity window (the newest has the surface).
+  - Rendering: Vulkan through `VK_KHR_android_surface` (`VulkanSurfacePresenter.CreateAndroid`) by default from API 29
+    (Android 10's CDD requires Vulkan 1.1 of 64-bit devices; below it Vulkan is optional and often buggy), else the
+    software renderer copied into `ANativeWindow_lock` buffers (RGBA_8888, red/blue swizzled with SIMD), which Android
+    guarantees everywhere. A Vulkan presenter that can't be created or fails later falls back to software with a full
+    re-render. `GPUI_RENDERER` or `adb shell setprop debug.gpui.renderer vulkan|software` forces one;
+    `debug.gpui.trace 1` logs frame timings.
+  - Text: HarfBuzz.Net over `/system/fonts` (`/product/fonts`), with `system-ui`, the generic families and the fallback
+    order from `/system/etc/fonts.xml` (`font_fallback.xml` on 15+; `AndroidFontConfig`, `SystemFontSettings` in
+    `Gpui.Text`). Symbolic links (`DroidSans.ttf` → `Roboto-Regular.ttf`) are skipped: HarfBuzz.Net indexes them but
+    fails to load them on Android, so "Roboto" matched the link and fell back to `AndroidClock.ttf`. ⬜ report upstream
+    (curiosity-ai/harfbuzz): loading a symlinked font fails on Android, and `MatchFace` returns null instead of trying
+    the next candidate when the best match fails to load.
+  - Input: touches as raw `TouchEvent`s (fresh `TouchId`s, sample times dated by age onto the dispatcher's clock) for the
+    core's recognizer, one per finger, tuned from `ViewConfiguration` with `ScrollPhysics.Android` (`AndroidGestures`);
+    pinches come from the core's port-only pinch, which Android turns on (`AndroidGestures.TouchPinchEnabledByDefault`;
+    it recognized them natively, `GestureKinds.Pinch`, until the core could; same feel: a second finger on an unclaimed
+    touch cancels what it began, then `PinchEvent`s by distance ratio at the midpoint); mouse and
+    touchpad (`MouseTranslator`: buttons, click counts, wheel lines); hardware keys (`AndroidKeyMap`, the other backends'
+    key names, modifiers as `ModifiersChangedEvent`); the back gesture as `BackGestureEvent`s (API 34+ predictive back
+    with start position and progress, API 33 `OnBackInvokedCallback`, `onBackPressed` below; unclaimed back moves the task
+    to the background as Android does for a root activity).
+  - Text input: `ImeSession` mirrors the text around the selection for the `InputConnection` (its queries need answers at
+    once, GPUI's edits must not run inside the Java callback): edits change the mirror and are replayed on the input
+    handler from a looper message, then `InputMethodManager.updateSelection`/`restartInput` report what changed.
+    `TextInputStateChanged` focus changes start and end the session and show or hide the keyboard; selection and content
+    changes the app reports are synced; `SetSelectedTextRange`, `TextInputEditableRange` and
+    `QueryAcceptsFocusedTextInput` are honoured; `TextInputConfiguration` becomes `EditorInfo.inputType`/`imeOptions`
+    (`EditorAttributes`). Committed text with no focused input is typed as key presses. Tapping the focused input brings
+    back a dismissed keyboard. The input method's select-all/cut/copy/paste become the ctrl shortcuts.
+    `getExtractedText` with `GET_EXTRACTED_TEXT_MONITOR` makes every later text or selection change (the input method's
+    own edits included) reach it through `updateExtractedText`. `requestCursorUpdates` (both forms; API 33's filters are
+    ignored, everything is sent) answers with `CursorAnchorInfo` at once and, while monitored, whenever it changes after
+    input or a frame: selection, composing text and each composing character's bounds (`BoundsForRange`, at most 64),
+    the caret as the insertion marker, the selection's lines from `SelectionBoundsForRange` (API 34
+    `addVisibleLineBounds`; the caret's line when the handler gives none) and the view's place on screen as the matrix
+    (`ImeCursorAnchor`). Not sent: `EditorBoundsInfo` (API 33; the input handler doesn't know its element's bounds), so
+    stylus handwriting into GPUI fields isn't started (it would also need `View.setAutoHandwritingEnabled`).
+  - Window services: insets (system bars ∪ display cutout as the safe area, the IME) through `InsetsChanged`; edge to edge
+    with `adjustNothing`; the display's rounded corners (`WindowInsets.getRoundedCorner`, API 31) as
+    `WindowInsets.CornerRadii`, as the iOS backend reports UIKit's; `ShowSoftKeyboard`/`HideSoftKeyboard`; lifecycle
+    (`onStart`/`onResume`/`onPause`/`onStop`, and `Disconnected` for an activity destroyed without finishing) and
+    `onTrimMemory`/`onLowMemory` as memory warnings; `OpenUrl` (`ACTION_VIEW`), dark mode, density and font scale.
+    `VisualViewportBounds` keeps the default (the layout size): native views have no visual viewport apart from the
+    layout (no page zoom; `adjustNothing` keeps the layout), and the keyboard is already an inset, which
+    `FullyVisibleBounds` and `KeepFocusedInputVisible` subtract; a smaller viewport would count it twice.
+  - Displays: `cx.Displays` is the activity's display first (the activity's size, the safe area as `VisibleBounds`), then
+    the others `DisplayManager` lists (real metrics, density, refresh rate; each at the origin, as iOS's screens are); a
+    `DisplayListener` calls `OnDisplaysChanged`, and the activity moving to another display raises `DisplayChanged`.
+  - Clipboard: text, and images both ways. A clip whose item URI offers an image type (the provider's
+    `ContentResolver.getType` first, then the description's types, ranked by `ClipboardImagePreferences`) is read through
+    `ContentResolver` (64 MiB at most) into `ClipboardItem.Image`, with the item's text. An image written is kept in the
+    app's cache (`cache/gpui-clipboard`, the previous one deleted) and served by `GpuiClipboardProvider` (read-only, not
+    exported, `grantUriPermissions`, authority `<app id>.gpui.clipboard`; its manifest entry comes from its
+    `[ContentProvider]` attribute), the clip carrying the item's text too.
+  - File prompts (Storage Access Framework, `AndroidDocuments`): `PromptForPaths` starts `ACTION_OPEN_DOCUMENT`
+    (`EXTRA_ALLOW_MULTIPLE`), `PromptForNewPath` `ACTION_CREATE_DOCUMENT` (`EXTRA_TITLE`, a MIME type from the extension),
+    with `startActivityForResult`; `GpuiActivity.onActivityResult` hands GPUI's request codes (from 0x6770) to the platform
+    and others to the base class, also after the activity was recreated. Rust's iOS and web backends fail both prompts,
+    so this is the port's choice: GPUI hands apps paths, so picked documents are copied off the UI thread into
+    `cache/gpui-documents/<n>/<display name>` (made safe; copies from earlier runs are deleted) and those paths returned
+    (read-only snapshots); a new document is an empty cache file of its name, copied back into the document whenever it
+    changed: right after the awaiting code's synchronous part runs, on pause, stop and quit, and on
+    `AndroidPlatform.FlushSavedDocuments`. Directory prompts (`ACTION_OPEN_DOCUMENT_TREE`) are refused with
+    `NotSupportedException`: a tree URI is no path, and copying one could be arbitrarily large. `directory` is ignored.
+  - Accessibility (`Accessibility/`): `AndroidA11yAdapter` mirrors the window's tree (`A11yMirror`, like the UI Automation
+    and NSAccessibility bridges) for the view's `AccessibilityNodeProvider` (`GpuiAccessibilityNodeProvider`, which only
+    copies `AndroidA11yNodeInfo` into `AccessibilityNodeInfo`): the root is the GPUI view, every other node a virtual view
+    with an id assigned on first use (plain containers lifted, as on macOS). Node infos carry an Android widget class per
+    role (`AndroidA11yMapping.ClassName`, after Chromium's `BrowserAccessibilityAndroid`), text for text roles and fields
+    (passwords masked), the name as content description otherwise, a field's label and placeholder as hint (API 26), the
+    description as tooltip (API 28), heading (API 28), "partially checked" as state description (API 30), the author id
+    as view id, checkable/checked, enabled, focusable/focused, selected, clickable, long-clickable, editable, password,
+    multi-line, scrollable, collection and collection-item info (row/column counts and indices, else the set position),
+    range info, and bounds in screen pixels (`getLocationOnScreen`) and in the parent, visible-to-user when on screen.
+    Actions: click, long click and context click (ShowContextMenu), focus and clear focus (Focus/Blur), set text and set
+    progress (SetValue), expand/collapse (or a click that toggles, as on macOS), scroll forward/backward (increment or
+    decrement, else down/up, else right/left) and up/down/left/right, show on screen (ScrollIntoView), show/hide
+    tooltip; each goes to the core's accessibility actions from a looper message of its own. Accessibility focus and
+    TalkBack's explore by touch (hover events while touch exploration is on: `TYPE_VIEW_HOVER_ENTER`/`EXIT` under the
+    finger, as `ExploreByTouchHelper` does) belong to the adapter. Tree updates send `TYPE_VIEW_FOCUSED` for input focus,
+    `TYPE_VIEW_SELECTED` for a newly selected item, `TYPE_VIEW_TEXT_CHANGED` for text fields, and
+    `TYPE_WINDOW_CONTENT_CHANGED` (text, content description, state description or subtree; more than 16 structure
+    changes collapse to one subtree change on the view), only while a service listens. The tree activates on the first
+    query, as on Windows and macOS: the first answer has only the root, the full tree follows a frame later.
+  - Touch samples: a one-finger move's `MotionEvent` history becomes moves of their own, dated by each sample's age, so
+    velocity and pans see every sample (120 Hz+ digitizers batch several per frame); `MotionPredictor` (API 34, where
+    `isPredictionAvailable`) gives the move's `TouchEvent.PredictedPosition` one refresh interval ahead. Pinches are
+    untouched (no history or prediction while two fingers are down).
+  - ⬜ Not done: haptics (the core has no haptics API to feed); stylus handwriting (above); directory prompts (above).
+  - NativeAOT: `dotnet publish examples/HelloWorld.Android -c Release -p:RuntimeIdentifier=android-x64 -p:PublishAot=true`
+    builds with no trimming or AOT warnings from GPUI (only .NET for Android's XA1040 "experimental" warning), an 11 MB
+    APK. It starts in the emulator (below): the demo opens its window, draws (software, after Vulkan fails as with the
+    default runtime), takes taps, answers `uiautomator dump` through the node provider and round-trips a clipboard image.
+    Its console lines go to logcat under the tag `NativeAotFromAndroid`, not `DOTNET`, so the emulator script (which
+    reads `DOTNET`) can't drive a NativeAOT build as it is. Not checked on a device (checklist item 8).
+  - **Checked in the Android emulator** (2027-01-01, same emulator and AVD, started `-read-only -port 5558`): the script's
+    15 steps all passed, including the new one (`uiautomator dump` lists the demo's heading as a `TextView`, its
+    buttons, check box, `EditText` with the typed text, the list and its rows with screen bounds; rows a scroll moved
+    out of the list are clipped or not visible). By hand: Copy image then Paste logged `pasted image image/png 82 bytes`
+    (through `GpuiClipboardProvider` and `ContentResolver`); Open… showed DocumentsUI's picker, and picking a pushed
+    `Download/gpui-test.txt` logged `opened gpui-test.txt (24 bytes)` (DocumentsUI ignored `input tap` on its items under
+    TCG; D-pad and Enter picked it); Save… showed the create dialog with `gpui-note.txt`, and after SAVE the document in
+    `Download/` held what the app wrote to its path (`Saved by GPUI: Hi`). The NativeAOT APK ran as described above.
+    TalkBack isn't on the image, so explore by touch and actions from a screen reader weren't exercised (checklist 9);
+    IME monitors, predicted touches, corner radii and displays weren't either (LatinIME doesn't monitor; no
+    `MotionPredictor` on API 30; no rounded corners; one display).
+  - **Checked in the Android emulator** (2026-12-27, this container, no `/dev/kvm`; the script passed all 14 steps: emulator 37.3.10 with
+    `ANDROID_I_WANT_MY_TCG=yes -accel off -gpu swiftshader_indirect -feature -GLDirectMem`, `system-images;android-30;default;x86_64`
+    at 720x1280/280 dpi; boots in about 5 minutes; `scripts/android-emulator-test.sh`): the APK installs and starts;
+    the HarfBuzz.Net text system finds Roboto through fonts.xml; frames draw with the software renderer (2 to 15 s each
+    under TCG, so Android shows "isn't responding" dialogs; the script answers Wait); a tap clicks a button (the core's
+    recognizer); tapping the text input focuses it, shows LatinIME with sentence caps and a Done key, and the IME's
+    insets reach the window (`keyboard 343`); typing on the soft keyboard composes and commits ("Hi "), its backspace
+    deletes; back hides the keyboard, then a claimed `BackGestureEvent` leaves the field, then unclaimed back sends the
+    app to the background (lifecycle Inactive → Background), and launching it again resumes it (Foreground → Active, a
+    new surface, a full redraw); a swipe scrolls the list; rotation relayouts at 1280x720 keeping state, with the
+    navigation bar's inset on the right.
+    Vulkan: gfxstream's guest Vulkan (host SwiftShader) is found and its surface and swapchain created, but with direct
+    memory (the default) mapping host memory fails without KVM and `vkMapMemory`'s pointer faults (an emulator limit:
+    the app crashes in the first upload); with `-feature -GLDirectMem` no memory type is host-visible, presenting fails
+    and the window falls back to software as designed. So the Vulkan renderer has not drawn on Android yet.
+    Port bugs found by running: symlinked fonts (above); `TimeSpan.MinValue` arithmetic overflowed on the first tap
+    (caught by the Linux tests first).
+  - **Checked in the Android emulator with a real app** (2026-12-27, same emulator and AVD): Tesserae's samples gallery
+    (curiosity-ai/tesserae-gpui, `samples/Tesserae.Samples.Android`, on the `0.1.0-local.9` packages of this branch, including
+    `Gpui.Platform.Android.Host`) ran in mobile mode: `PlatformInfo.Os` is Android, the window's insets (status bar 30, navigation
+    bar 48 at 280 dpi) reach the app, frames draw with the software renderer (Vulkan falls back as above), taps through the core
+    recognizer press buttons and sidebar rows, a slow drag scrolls (with a fling), tapping a Tesserae text field shows LatinIME,
+    back (`BackGestureEvent` claimed by the app's layers and shell; unclaimed on its sidebar, to the background, then resumed)
+    and rotation (the window relays out at 1280x720 with the navigation bar's inset at the side) behave as with the demo. Its
+    script (tesserae-gpui's `scripts/android-emulator-test.sh`) follows this one's approach, 21 of 23 steps passing on its last
+    full run (two script mistakes, fixed); see its TODO.md, "Mobile". Not a GPUI defect but worth knowing: a tap leaves the
+    synthesized pointer where it was (as in Rust GPUI), so `:hover` styles stay on whatever is under the last tap. GPUI didn't
+    scroll a focused field the soft keyboard covers into view (Rust GPUI leaves it to apps; Chrome does it for a page): the
+    port-only `Window.KeepFocusedInputVisible` (Port-only extensions) does now. Rerun on `0.1.0-local.10` (2026-12-28, same
+    emulator, Tesserae's script 24 of 24 steps): a text box tapped at y≈940 of 1280, under LatinIME's frame (from y=680),
+    ends at y=666 once the keyboard is up, and typing into it keeps it there; on `0.1.0-local.9` the keyboard covered it.
+    No GPUI library bug was found by it. The emulator script answered "isn't responding" with keys (down, down, Enter), which
+    could close the app: with "Close app" focused, keys sent as the dialog went away reached the busy app, timed out, and the
+    next dialog took the Enter (`am_kill … user request after error`). It now taps the dialog's Wait button, found with
+    `uiautomator dump` (which works on the dialog's window though not on the busy app's), and checks for the dialog before
+    every tap, key and swipe (`tap`/`key`/`swipe`); the skill says why. Rerun on the demo after that change: all 15 steps
+    passed (2026-12-27, same emulator).
 - macOS: 🧪 see checklist above (and its "Checked under Darling" note). 🧪 CoreText text system, the default (checklist item 13). 🧪 Metal by default (`MacWindow.Metal.cs`): the view's backing layer is the renderer's
   CAMetalLayer (`makeBackingLayer`, as Rust; NSView's own otherwise), with Rust's top-left contents placement and
   redraw-during-resize policy; `GPUI_RENDERER=software`, no Metal device, or a view that doesn't take the layer keep the

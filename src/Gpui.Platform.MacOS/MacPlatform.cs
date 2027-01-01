@@ -23,7 +23,7 @@ public sealed unsafe partial class MacPlatform : IPlatform
     {
         // Nothing else loads AppKit into a .NET process (Rust links it): without this, objc_getClass("NSApplication") and
         // every other AppKit class are nil, and GPUI's view and window classes would be root classes.
-        ObjC.LoadAppKit();
+        AppKit.LoadAppKit();
         TextSystem = textSystem;
         _dispatcher.Wake += PostWakeEvent;
         Displays = [new MacDisplay()];
@@ -74,7 +74,7 @@ public sealed unsafe partial class MacPlatform : IPlatform
                 until = ((delegate* unmanaged<nint, nint, double, nint>)NativeLibrary.GetExport(NativeLibrary.Load("/usr/lib/libobjc.A.dylib"), "objc_msgSend"))(
                     ObjC.Class("NSDate"), ObjC.Sel("dateWithTimeIntervalSinceNow:"), 1.0 / 60.0);
             }
-            nint evt = ObjC.SendNextEvent(_app, ulong.MaxValue, until, mode, true);
+            nint evt = AppKit.SendNextEvent(_app, ulong.MaxValue, until, mode, true);
             if (evt != 0)
             {
                 ObjC.Send(_app, "sendEvent:", evt);
@@ -97,6 +97,9 @@ public sealed unsafe partial class MacPlatform : IPlatform
 
     /// <summary>Mac apps keep running without windows until asked to quit.</summary>
     public bool QuitsAfterLastWindowByDefault => false;
+
+    /// <summary>An <c>NSProcessInfo</c> user-initiated activity that allows idle system sleep (Rust's <c>AppleActivity::prevent_app_nap</c>).</summary>
+    public ActivityGuard PreventAppNap(string reason) => AppleActivity.PreventAppNap(reason);
 
     public void Quit()
     {
@@ -168,7 +171,7 @@ public sealed unsafe partial class MacPlatform : IPlatform
         ClipboardKind.Standard => TestPasteboardName is { } testName
             ? ObjC.Send(ObjC.Class("NSPasteboard"), "pasteboardWithName:", ObjC.NSString(testName))
             : ObjC.Send(ObjC.Class("NSPasteboard"), "generalPasteboard"),
-        ClipboardKind.Find => ObjC.AppKitString("NSPasteboardNameFind") is not 0 and var name
+        ClipboardKind.Find => AppKit.AppKitString("NSPasteboardNameFind") is not 0 and var name
             ? ObjC.Send(ObjC.Class("NSPasteboard"), "pasteboardWithName:", name)
             : null,
         ClipboardKind.Primary => null,

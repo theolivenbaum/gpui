@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Android backend for GPUI for .NET: the platform, window, input, IME and rendering logic, driven by an Android host (Gpui.Platform.Android.Host). Plain net11.0, so it builds and is tested without the Android workload.</Description>
+    <RootNamespace>Gpui.Platform.Android</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Gpui/Gpui.csproj" />
+    <ProjectReference Include="../Gpui.Text/Gpui.Text.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../Gpui.Renderer.Vulkan/Gpui.Renderer.Vulkan.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gpui.Platform.Android.Tests" />
+    <InternalsVisibleTo Include="Gpui.Platform.Android.Host" />
+  </ItemGroup>
+</Project>

@@ -16,6 +16,9 @@ public sealed partial class Window
         PlatformWindowCallbacks callbacks = PlatformWindow.Callbacks;
         callbacks.VisibilityChange = _ => RefreshVisibility();
         callbacks.DisplayChanged = NotifyDisplayObservers;
+        // Rust redraws on both: views read the new geometry while drawing.
+        callbacks.InsetsChanged = _ => Refresh();
+        callbacks.VisualViewportChanged = Refresh;
     }
 
     /// <summary>Rereads the platform's visibility and tells the observers when it changed (Rust's <c>refresh_visibility</c>).</summary>
@@ -310,6 +313,7 @@ public sealed partial class Window
         }
         frame.Hitboxes.RemoveRange(hitboxes, frame.Hitboxes.Count - hitboxes);
         frame.HitboxOwners.RemoveRange(hitboxes, frame.HitboxOwners.Count - hitboxes);
+        frame.HitboxKeys.RemoveRange(hitboxes, frame.HitboxKeys.Count - hitboxes);
         frame.DeferredDraws.RemoveRange(deferredDraws, frame.DeferredDraws.Count - deferredDraws);
         if (_a11yActiveThisFrame)
         {

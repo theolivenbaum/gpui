@@ -68,7 +68,7 @@ public static class SceneRenderer
         }
         if (OperatingSystem.IsMacOS())
         {
-            return new Gpui.Platform.MacOS.CoreText.CoreTextTextSystem();
+            return new Gpui.Platform.Apple.CoreText.CoreTextTextSystem();
         }
         throw new PlatformNotSupportedException("No native text system on this OS.");
     }

@@ -2,7 +2,8 @@
 
 This repository is a port of [GPUI](https://github.com/zed-industries/gpui), Zed's
 GPU-accelerated UI framework, from Rust to pure C# on **.NET 11**, targeting
-**Windows, Linux and macOS**.
+**Windows, Linux and macOS**, with an experimental **iOS** backend (as Rust's) and an experimental **Android**
+backend (port-only: Rust has none; it follows the iOS backend).
 
 The original Rust sources live in [`.references/gpui`](.references/gpui) and are the
 specification. When behavior is unclear, read the Rust code there, not memory.
@@ -24,15 +25,21 @@ src/Gpui.Text                   IPlatformTextSystem over HarfBuzz.Net (font matc
 src/Gpui                        core: geometry, color, style, scene, elements, app, window, input
 src/Gpui.Renderer.Software      SIMD CPU renderer for Scenes (headless, tests, fallback)
 src/Gpui.Renderer.Vulkan        Vulkan renderer (P/Invoke, GLSL→SPIR-V committed; Shaders/compile.sh regenerates)
-src/Gpui.Renderer.Metal         Metal renderer for macOS (objc_msgSend; MSL compiled at runtime from Shaders/shaders.metal)
+src/Gpui.Renderer.Metal         Metal renderer for macOS and iOS (objc_msgSend; MSL compiled at runtime from Shaders/shaders.metal)
 src/Gpui.Renderer.D3D11         Direct3D 11 renderer for Windows (COM vtables; HLSL compiled at runtime with D3DCompile)
 src/Gpui.Platform.Linux         X11 and Wayland backends (Application picks Wayland when WAYLAND_DISPLAY is set)
 src/Gpui.Platform.Windows       Win32 backend; DirectWrite text system (DirectWrite/, the default on Windows)
-src/Gpui.Platform.MacOS         AppKit backend; CoreText text system (CoreText/, the default on macOS)
+src/Gpui.Platform.Apple         shared by macOS and iOS: objc runtime helpers, CoreText text system (CoreText/, the default
+                                on both), GCD dispatcher, keychain, process info (Rust's gpui_platform_apple)
+src/Gpui.Platform.MacOS         AppKit backend
+src/Gpui.Platform.iOS           UIKit backend (Rust's gpui_platform_ios); plain net11.0 over the objc runtime
+src/Gpui.Platform.Android       Android platform logic behind IAndroidHost (plain net11.0: window, touch, keys, IME, fonts.xml)
+src/Gpui.Platform.Android.Host  the activity, SurfaceView and InputConnection (.NET for Android workload; not in Gpui.slnx)
 src/Gpui.Platform               Application facade (picks the OS backend) and the headless platform
 scripts/GenerateStyled.cs       generates src/Gpui/Styling/Styled.Generated.cs (dotnet run scripts/GenerateStyled.cs)
 tests/*                         xUnit v3 test projects (Microsoft Testing Platform)
-examples/*                      runnable samples (HelloWorld, ...)
+examples/*                      runnable samples (HelloWorld, ...); examples/HelloWorld.iOS needs the iOS workload (Mac only, not in Gpui.slnx),
+                                examples/HelloWorld.Android the Android workload (an APK; not in Gpui.slnx)
 benchmarks/                     C# port vs original Rust GPUI, same workloads and harness (./run.sh)
 ```
 
@@ -49,7 +56,7 @@ in `Directory.Packages.props`. To try unreleased harfbuzz changes locally, run i
 and restore from its `artifacts/packages` folder (`dotnet restore --source`); don't commit
 `.nupkg` files here. Shaping bugs are fixed there, not here.
 
-On Windows and macOS the default text system is the OS's (DirectWrite, CoreText), as in Rust;
+On Windows, macOS and iOS the default text system is the OS's (DirectWrite, CoreText), as in Rust;
 `GPUI_TEXT_SYSTEM=harfbuzz` forces HarfBuzz.Net there, which is also the fallback and Linux's only text system.
 
 `OpenTypeTextSystem.LayoutLine` itemizes each line with `HarfBuzz.Unicode.TextItemizer`
@@ -117,8 +124,22 @@ other apps, `dotnet publish <project> -c Release -r osx-x64 --self-contained` an
 `darling shell /Volumes/SystemRoot/<host path>/<app>` (Darling sees the host's `/` there) with `DISPLAY` set and
 `DOTNET_EnableWriteXorExecute=0`; start `openbox` in the Xvfb for title bars and window closing. Darling is evidence,
 not macOS: what it lacks is listed under "Checked under Darling" in TODO.md.
-The `wine-darling-testing` skill (`.claude/skills/wine-darling-testing/SKILL.md`) walks through both, and how to
-tell a port bug from a Wine or Darling gap.
+iOS code can't run here: the simulator needs Xcode on macOS and Darling has no UIKit. `Gpui.Platform.iOS` stays a plain
+`net11.0` library (raw objc interop, no Microsoft.iOS bindings) so it builds everywhere; keep its logic in UIKit-free
+classes (`TextInputSession`, `IosEvents`, `KeyboardInsets`, `IosApplicationState`) tested by `tests/Gpui.Platform.iOS.Tests`.
+UIKit callbacks record native state and defer GPUI's part with `IosPlatform.Defer`. How to run it in the simulator is
+in `examples/HelloWorld.iOS/README.md` and TODO.md ("Next session on macOS: iOS simulator").
+Android code runs in the Android emulator here, without KVM: `scripts/android-emulator-test.sh --setup` downloads the
+SDK command-line tools, emulator, platform tools and an x86_64 API 30 image into `GPUI_ANDROID_DIR` (default
+`/tmp/gpui-android`, about 6 GB) and creates the AVD; `scripts/android-emulator-test.sh` boots it on QEMU's TCG
+(`ANDROID_I_WANT_MY_TCG=yes -accel off`, 5–10 minutes), builds `examples/HelloWorld.Android` (needs
+`dotnet workload install android` and a JDK), installs it and drives it with adb (tap, soft keyboard and IME typing,
+back, scroll, rotation, background/resume), checking its logcat lines and saving screenshots. Frames take seconds under
+TCG and Vulkan can't present there (it falls back to software), so it is evidence, not a device: see "Checked in the
+Android emulator" in TODO.md. Keep Android logic in `Gpui.Platform.Android` (tested by `tests/Gpui.Platform.Android.Tests`
+with a fake `IAndroidHost`) and the Java-facing host thin; Java callbacks defer GPUI's part with `AndroidPlatform.Defer`.
+The `wine-darling-testing` skill (`.claude/skills/wine-darling-testing/SKILL.md`) walks through Wine and Darling, and how
+to tell a port bug from a Wine or Darling gap; the `android-emulator-testing` skill does the same for the emulator.
 
 Validate on Linux first (this container: build, unit tests, headless rendering,
 X11 under `xvfb-run`). macOS and Windows are validated in separate sessions; when

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
-namespace Gpui.Platform.MacOS;
+namespace Gpui.Platform.Apple;
 
 /// <summary>
 /// Objective-C blocks without a compiler: global blocks (no captures, never copied or freed) whose invoke function is an
@@ -9,6 +9,7 @@ namespace Gpui.Platform.MacOS;
 /// Block ABI's <c>Block_literal_1</c> and <c>Block_descriptor_1</c>.
 /// </summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal static unsafe class ObjCBlocks
 {
     private const int BlockIsGlobal = 1 << 28;

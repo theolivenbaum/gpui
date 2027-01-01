@@ -71,7 +71,7 @@ internal sealed unsafe partial class MacWindow
         ObjC.SendBool(container, "setClipsToBounds:", true);
         ObjC.SendBool(container, "setHidden:", true);
         ObjC.Send(container, "addSubview:", view);
-        ObjC.SendAddSubview(_contentView, container, NSWindowBelow, _view);
+        AppKit.SendAddSubview(_contentView, container, NSWindowBelow, _view);
         _attachedViews.Add(new AttachedView(id, view, container));
         return new Attachment(this, id);
     }
@@ -237,7 +237,7 @@ internal sealed unsafe partial class MacWindow
         {
             // SAFETY: the comparison only reads the context, which the handle keeps alive for the call; sorting reorders the
             // subviews in place, so none of them leaves the window.
-            ObjC.SendSortSubviews(_contentView, &CompareStacking, GCHandle.ToIntPtr(handle));
+            AppKit.SendSortSubviews(_contentView, &CompareStacking, GCHandle.ToIntPtr(handle));
         }
         finally
         {
@@ -282,7 +282,7 @@ internal sealed unsafe partial class MacWindow
         }
         _nativeViewBackground = background;
         Rgba c = background ?? default;
-        ObjC.Send(_window, "setBackgroundColor:", ObjC.SendColor(c.R, c.G, c.B, 1));
+        ObjC.Send(_window, "setBackgroundColor:", AppKit.SendColor(c.R, c.G, c.B, 1));
     }
 
     /// <summary>

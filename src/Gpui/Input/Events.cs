@@ -142,11 +142,29 @@ public enum MouseButton : byte
     Forward,
 }
 
+/// <summary>The phase of a touch, or of a gesture or scroll that reports one (Rust's <c>TouchPhase</c>).</summary>
 public enum TouchPhase : byte
 {
+    /// <summary>The touch started.</summary>
     Started,
+    /// <summary>The touch is moving.</summary>
     Moved,
+    /// <summary>The touch ended.</summary>
     Ended,
+    /// <summary>
+    /// The system took the touch and it will not end normally. Consumers must fully unwind any in-progress interaction,
+    /// treating the touch as if it never committed.
+    /// </summary>
+    Cancelled,
+}
+
+/// <summary>The kind of input that produced a <see cref="ScrollWheelEvent"/> (Rust's <c>ScrollSource</c>).</summary>
+public enum ScrollSource : byte
+{
+    /// <summary>A pointing device: a mouse wheel or a trackpad.</summary>
+    Pointer,
+    /// <summary>A finger panning on a touchscreen, recognized by GPUI, including the momentum it synthesizes after the finger lifts.</summary>
+    Touch,
 }
 
 public enum ScrollDeltaKind : byte
@@ -195,7 +213,7 @@ public sealed record MouseMoveEvent(Point<Pixels> Position, MouseButton? Pressed
 
 public sealed record MouseExitEvent(Point<Pixels> Position, MouseButton? PressedButton, Modifiers Modifiers) : MouseEvent(Position, Modifiers);
 
-public sealed record ScrollWheelEvent(Point<Pixels> Position, ScrollDelta Delta, Modifiers Modifiers, TouchPhase TouchPhase = TouchPhase.Moved) : MouseEvent(Position, Modifiers);
+public sealed record ScrollWheelEvent(Point<Pixels> Position, ScrollDelta Delta, Modifiers Modifiers, TouchPhase TouchPhase = TouchPhase.Moved, ScrollSource Source = ScrollSource.Pointer) : MouseEvent(Position, Modifiers);
 
 /// <summary>
 /// A pinch-to-zoom gesture (Rust's <c>PinchEvent</c>): <see cref="Delta"/> is the zoom change of this step,

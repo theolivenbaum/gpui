@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui/Gpui.csproj" />
+    <ProjectReference Include="../../src/Gpui.Platform.Android/Gpui.Platform.Android.csproj" />
+    <ProjectReference Include="../../src/Gpui.Renderer.Software/Gpui.Renderer.Software.csproj" />
+    <ProjectReference Include="../../src/Gpui.Text/Gpui.Text.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- A real GPUI text input for the IME tests. -->
+    <Compile Include="../../examples/Input/TextInput.cs" Link="Examples/TextInput.cs" />
+    <Using Include="Gpui" />
+    <Using Include="Gpui.ColorFunctions" Static="true" />
+    <Using Include="Gpui.Elements" Static="true" />
+    <Using Include="Gpui.Units" Static="true" />
+  </ItemGroup>
+</Project>

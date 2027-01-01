@@ -265,7 +265,7 @@ public sealed unsafe class VulkanDevice : IDisposable
 
         HashSet<string> available = EnumerateInstanceExtensions(api);
         var extensions = new HashSet<string>();
-        foreach (string wanted in (ReadOnlySpan<string>)["VK_KHR_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface", "VK_KHR_win32_surface", "VK_EXT_metal_surface", "VK_KHR_portability_enumeration"])
+        foreach (string wanted in (ReadOnlySpan<string>)["VK_KHR_surface", "VK_KHR_xlib_surface", "VK_KHR_wayland_surface", "VK_KHR_android_surface", "VK_KHR_win32_surface", "VK_EXT_metal_surface", "VK_KHR_portability_enumeration"])
         {
             if (available.Contains(wanted))
             {

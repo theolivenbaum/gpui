@@ -237,6 +237,7 @@ public sealed partial class Window
         {
             next.Hitboxes.Add(previous.Hitboxes[i]);
             next.HitboxOwners.Add(previous.HitboxOwners[i]);
+            next.HitboxKeys.Add(previous.HitboxKeys[i]);
         }
         for (int i = start.DeferredDraws; i < end.DeferredDraws; i++)
         {

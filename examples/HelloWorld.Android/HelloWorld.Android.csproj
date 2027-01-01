@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    GPUI on Android: an APK whose activity runs a GPUI app (touch, scrolling, text input with the soft keyboard).
+    Needs the .NET for Android workload and an Android SDK, so it is not part of Gpui.slnx:
+      dotnet build examples/HelloWorld.Android -c Release -p:AndroidSdkDirectory=<sdk>
+    scripts/android-emulator-test.sh builds it, installs it in an emulator and drives it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <ApplicationId>dev.gpui.helloworld</ApplicationId>
+    <ApplicationTitle>GPUI Hello</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <RuntimeIdentifiers>android-x64;android-arm64</RuntimeIdentifiers>
+    <RootNamespace>Gpui.Examples.Android</RootNamespace>
+    <TrimMode>full</TrimMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Gpui.Platform.Android.Host/Gpui.Platform.Android.Host.csproj" />
+    <!-- The desktop examples' launcher isn't for Android (and its Application clashes with Android.App's). -->
+    <Compile Remove="$(MSBuildThisFileDirectory)../Shared/*.cs" />
+    <!-- The input example's text field. -->
+    <Compile Include="../Input/TextInput.cs" Link="Input/TextInput.cs" />
+  </ItemGroup>
+</Project>

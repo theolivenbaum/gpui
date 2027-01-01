@@ -117,14 +117,40 @@ public sealed partial class Window
             // Files dragged in from another application arrive as these events instead of mouse events, so
             // without this a drop after a key press would find nothing hovered.
             FileDropEvent { Phase: FileDropPhase.Entered or FileDropPhase.Pending or FileDropPhase.Submit } => InputModality.Mouse,
+            TouchEvent => InputModality.Touch,
             _ => _lastInputModality,
         };
         if (_lastInputModality != oldModality)
         {
             Refresh();
         }
+        // Port-only KeepFocusedInputVisible: keys and taps may move the caret (scrolls and moves don't).
+        if (input is KeyDownEvent or MouseDownEvent or MouseUpEvent or TouchEvent { Phase: TouchPhase.Started or TouchPhase.Ended })
+        {
+            NoteTextInputActivity();
+        }
         switch (input)
         {
+            case TouchEvent touch:
+                DispatchTouchEvent(touch);
+                break;
+            case LongPressEvent longPress:
+                // Gestures a platform recognizes itself: hit-tested at their position, without changing the modifiers.
+                MousePosition = longPress.Position;
+                if (longPress.Phase == TouchPhase.Started)
+                {
+                    _longPressCapture = null;
+                }
+                DispatchMouseEvent(longPress);
+                if ((longPress.Phase == TouchPhase.Started && !_defaultPrevented) || longPress.Phase is TouchPhase.Ended or TouchPhase.Cancelled)
+                {
+                    _longPressCapture = null;
+                }
+                break;
+            case TouchDragEvent or BackGestureEvent:
+                MousePosition = ((MouseEvent)input).Position;
+                DispatchMouseEvent(input);
+                break;
             case MousePressureEvent pressure:
                 // As in Rust, pressure changes don't move the mouse or change the modifiers.
                 DispatchMouseEvent(pressure);
@@ -226,7 +252,7 @@ public sealed partial class Window
     private void DispatchMouseEvent(PlatformInput input)
     {
         _previousHitTest.CopyFrom(_renderedFrame.HitTest);
-        _renderedFrame.ComputeHitTest(MousePosition);
+        _renderedFrame.ComputeHitTest(MousePosition, TouchHoveredElements);
         // While the inspector picks, it gets the mouse and the app's handlers are skipped (as in GPUI).
         if (HandleInspectorMouseEvent(input))
         {
@@ -600,6 +626,10 @@ public sealed partial class Window
         if (focus.IsFocused(this))
         {
             _nextFrame.InputHandlers.Add(handler);
+            if (_revealTracking)
+            {
+                RecordRevealInput(handler);
+            }
         }
     }
 
@@ -612,12 +642,12 @@ public sealed partial class Window
     internal void SyncPlatformInputHandler()
     {
         IInputHandler? handler = _renderedFrame.InputHandler;
-        if (ReferenceEquals(handler, _platformInputHandler))
+        if (!ReferenceEquals(handler, _platformInputHandler))
         {
-            return;
+            _platformInputHandler = handler;
+            PlatformWindow.SetInputHandler(handler is null ? null : new PlatformInputHandlerAdapter(this, handler, _focusedId));
         }
-        _platformInputHandler = handler;
-        PlatformWindow.SetInputHandler(handler is null ? null : new PlatformInputHandlerAdapter(this, handler));
+        SyncTextInputState(handler);
     }
 
     /// <summary>

@@ -27,6 +27,7 @@ public partial class Div
     private WindowControlArea? _windowControlArea;
     private List<(DispatchPhase Phase, Action<PinchEvent, Window, App> Handler)>? _pinchListeners;
     private List<(DispatchPhase Phase, Action<MousePressureEvent, Window, App> Handler)>? _pressureListeners;
+    private List<Action<BackGestureEvent, Window, App>>? _backGestureListeners;
 
     private sealed record DragListener(object Value, Func<Point<Pixels>, Window, App, IIntoElement> Render)
     {
@@ -52,12 +53,13 @@ public partial class Div
         _windowControlArea = null;
         _pinchListeners = null;
         _pressureListeners = null;
+        _backGestureListeners = null;
     }
 
     private bool HasExtendedInteractivity =>
         _group is not null || _tooltip is not null || _dragListener is not null || _dropListeners is not null
         || _dragOverStyles is not null || _groupDragOverStyles is not null || _groupActiveStyle is not null || _tabIndex is not null || _windowControlArea is not null
-        || _pinchListeners is not null || _pressureListeners is not null;
+        || _pinchListeners is not null || _pressureListeners is not null || _backGestureListeners is not null;
 
     /// <summary>Whether this div's paint-time style depends on hit testing (and must be recomputed in paint).</summary>
     private bool HasPaintTimeStyles =>
@@ -282,8 +284,33 @@ public partial class Div
         return this;
     }
 
+    /// <summary>
+    /// Runs <paramref name="handler"/> for back gestures (iOS's swipe from the leading edge) that start over this element
+    /// (Rust's <c>on_back_gesture</c>). The innermost such element claims the gesture: the listener prevents the default
+    /// and stops propagation, so the platform runs the gesture and delivers its later phases at the same position.
+    /// </summary>
+    public Div OnBackGesture(Action<BackGestureEvent, Window, App> handler)
+    {
+        (_backGestureListeners ??= []).Add(handler);
+        return this;
+    }
+
     private void RegisterExtendedMouseListeners(Hitbox hitbox, Window window)
     {
+        if (_backGestureListeners is { } backGestures)
+        {
+            window.OnMouseEvent<BackGestureEvent>((e, phase, w, cx) =>
+            {
+                if (phase != DispatchPhase.Bubble || !hitbox.IsHovered(w))
+                {
+                    return;
+                }
+                // The first listener claims it and stops propagation, so later ones (as separate listeners in Rust) don't run.
+                backGestures[0](e, w, cx);
+                w.PreventDefault();
+                cx.StopPropagation();
+            });
+        }
         if (_pressureListeners is { } pressures)
         {
             window.OnMouseEvent<MousePressureEvent>((e, phase, w, cx) =>
@@ -303,7 +330,8 @@ public partial class Div
             {
                 foreach (var (listenerPhase, handler) in pinches)
                 {
-                    if (phase == listenerPhase && (phase == DispatchPhase.Capture || hitbox.IsHovered(w)))
+                    // Keyboard input suppresses hover until the pointer moves, but not pinches (Rust's #1258).
+                    if (phase == listenerPhase && (phase == DispatchPhase.Capture || hitbox.IsHoveredIgnoringLastInput(w)))
                     {
                         handler(e, w, cx);
                     }
@@ -420,6 +448,11 @@ public partial class Div
                 return;
             }
             bool visible = ReferenceEquals(w.TooltipOwner, state);
+            // A tooltip a long press showed stays until the touch ends (Rust's check_visible_and_update).
+            if (visible && state.LongPressTooltipActive)
+            {
+                return;
+            }
             bool hovered = hitbox.IsHovered(w) && e.PressedButton is null && !cx.HasActiveDrag;
             if (!hovered && visible && hoverable)
             {
@@ -467,6 +500,34 @@ public partial class Div
             if (phase == DispatchPhase.Capture)
             {
                 CancelTooltipUnlessHoverable(state, hoverable, w);
+            }
+        });
+        // A touch long press shows the tooltip at once and claims the press; it hides when the touch ends (Rust's
+        // LongPressEvent handler in register_tooltip_mouse_handlers).
+        window.OnMouseEvent<LongPressEvent>((e, phase, w, cx) =>
+        {
+            if (phase != DispatchPhase.Bubble)
+            {
+                return;
+            }
+            switch (e.Phase)
+            {
+                case TouchPhase.Started when !w.DefaultPrevented && hitbox.IsHovered(w):
+                    CancelTooltipHide(state);
+                    state.TooltipPending = false;
+                    state.TooltipGeneration++;
+                    w.ShowTooltip(build, state, hoverable);
+                    state.LongPressTooltipActive = true;
+                    w.PreventDefault();
+                    cx.StopPropagation();
+                    break;
+                case TouchPhase.Ended or TouchPhase.Cancelled when state.LongPressTooltipActive:
+                    state.LongPressTooltipActive = false;
+                    CancelTooltip(state, w);
+                    cx.StopPropagation();
+                    break;
+                case TouchPhase.Started or TouchPhase.Moved or TouchPhase.Ended or TouchPhase.Cancelled:
+                    break;
             }
         });
     }

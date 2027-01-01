@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    GPUI on iOS (port of crates/gpui_platform_ios/examples/ios.rs). Needs the .NET iOS workload and Xcode, so it builds
+    only on a Mac (`dotnet workload install ios`) and is not in Gpui.slnx. See README.md for running it in the simulator.
+    GPUI's iOS backend talks to UIKit through the Objective-C runtime itself; this project uses the workload only to
+    package and sign the app bundle.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-ios</TargetFramework>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <ApplicationId>dev.gpui.helloworld-ios</ApplicationId>
+    <ApplicationTitle>GPUI</ApplicationTitle>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <RootNamespace>Gpui.Examples.HelloWorldIos</RootNamespace>
+  </PropertyGroup>
+</Project>

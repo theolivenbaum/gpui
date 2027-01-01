@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
 
-namespace Gpui.Platform.MacOS;
+namespace Gpui.Platform.Apple;
 
 [StructLayout(LayoutKind.Sequential)]
 internal struct CGPoint(double x, double y)
@@ -26,10 +26,11 @@ internal struct CGRect(double x, double y, double width, double height)
 }
 
 /// <summary>
-/// The Objective-C runtime and the typed <c>objc_msgSend</c> shapes the backend needs. Each shape
+/// The Objective-C runtime and the typed <c>objc_msgSend</c> shapes the AppKit and UIKit backends share. Each shape
 /// is a function pointer cast of <c>objc_msgSend</c>, the documented way to call it from C.
 /// </summary>
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal static unsafe partial class ObjC
 {
     private const string Lib = "/usr/lib/libobjc.A.dylib";
@@ -42,6 +43,12 @@ internal static unsafe partial class ObjC
 
     private static readonly nint s_lib = NativeLibrary.Load(Lib);
     private static readonly nint s_msgSend = NativeLibrary.GetExport(s_lib, "objc_msgSend");
+    /// <summary>The address of <c>objc_msgSend</c>, for shapes defined next to their framework (AppKit, UIKit).</summary>
+    public static nint MsgSend => s_msgSend;
+
+    /// <summary><c>objc_msgSend_stret</c> on x86-64 (the iOS simulator on Intel Macs too), for structs over 16 bytes; 0 on arm64.</summary>
+    public static nint MsgSendStret => s_msgSendStret;
+
     private static readonly nint s_msgSendStret = RuntimeInformation.ProcessArchitecture == Architecture.X64 ? NativeLibrary.GetExport(s_lib, "objc_msgSend_stret") : 0;
 
     public static nint Class(string name)
@@ -78,9 +85,6 @@ internal static unsafe partial class ObjC
     public static nint Send(nint receiver, string selector, nint a, nint b) =>
         ((delegate* unmanaged<nint, nint, nint, nint, nint>)s_msgSend)(receiver, Sel(selector), a, b);
 
-    public static nint SendNextEvent(nint app, ulong mask, nint untilDate, nint mode, bool dequeue) =>
-        ((delegate* unmanaged<nint, nint, ulong, nint, nint, byte, nint>)s_msgSend)(app, Sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), mask, untilDate, mode, dequeue ? (byte)1 : (byte)0);
-
     public static void SendBool(nint receiver, string selector, bool value) =>
         ((delegate* unmanaged<nint, nint, byte, void>)s_msgSend)(receiver, Sel(selector), value ? (byte)1 : (byte)0);
 
@@ -92,9 +96,6 @@ internal static unsafe partial class ObjC
 
     public static void SendSize(nint receiver, string selector, CGSize value) =>
         ((delegate* unmanaged<nint, nint, CGSize, void>)s_msgSend)(receiver, Sel(selector), value);
-
-    public static nint SendInitWindow(nint window, CGRect rect, ulong styleMask, ulong backing, bool defer) =>
-        ((delegate* unmanaged<nint, nint, CGRect, ulong, ulong, byte, nint>)s_msgSend)(window, Sel("initWithContentRect:styleMask:backing:defer:"), rect, styleMask, backing, defer ? (byte)1 : (byte)0);
 
     public static bool SendReturnBool(nint receiver, string selector) =>
         ((delegate* unmanaged<nint, nint, byte>)s_msgSend)(receiver, Sel(selector)) != 0;
@@ -139,22 +140,6 @@ internal static unsafe partial class ObjC
         }
     }
 
-    private static readonly Lazy<nint> s_appKit = new(() => NativeLibrary.Load("/System/Library/Frameworks/AppKit.framework/AppKit"));
-
-    /// <summary>Loads AppKit, so that its classes (NSApplication, NSWindow, NSView, …) exist for <see cref="Class"/>.</summary>
-    public static void LoadAppKit() => _ = s_appKit.Value;
-
-    /// <summary>The value of an AppKit <c>NSString *</c> constant such as <c>NSPasteboardNameFind</c>, or 0 if AppKit doesn't export it.</summary>
-    public static nint AppKitString(string symbol)
-    {
-        if (!NativeLibrary.TryGetExport(s_appKit.Value, symbol, out nint address))
-        {
-            return 0;
-        }
-        // SAFETY: the export is a global `NSString *const`, valid for the life of the process.
-        return *(nint*)address;
-    }
-
     public static string? ToManagedString(nint nsString)
     {
         if (nsString == 0)
@@ -191,6 +176,7 @@ internal static unsafe partial class ObjC
 }
 
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal static unsafe partial class CoreGraphics
 {
     private const string Lib = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
@@ -207,6 +193,7 @@ internal static unsafe partial class CoreGraphics
 }
 
 [SupportedOSPlatform("macos")]
+[SupportedOSPlatform("ios")]
 internal static partial class CoreFoundation
 {
     private const string Lib = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
