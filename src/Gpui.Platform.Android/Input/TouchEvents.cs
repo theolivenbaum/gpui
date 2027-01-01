@@ -21,6 +21,12 @@ public enum TouchAction : byte
 public readonly record struct TouchPointer(int Id, Point<Pixels> Position);
 
 /// <summary>
+/// An older sample a <c>MotionEvent</c> batched with a move (<c>getHistoricalX</c>/<c>Y</c>), of its only finger, in
+/// physical pixels, with how long ago it was sampled.
+/// </summary>
+public readonly record struct TouchHistorySample(Point<Pixels> Position, TimeSpan Age);
+
+/// <summary>
 /// Turns touch-screen <c>MotionEvent</c>s into GPUI's raw <see cref="TouchEvent"/>s, one touch per finger, which the
 /// window's portable gesture recognizer turns into taps, pans with momentum, long presses, touch drags and (with
 /// <see cref="Window.TouchPinchEnabled"/>, on by default here: <see cref="AndroidGestures.TouchPinchEnabledByDefault"/>)

@@ -19,6 +19,9 @@ namespace Gpui.Platform.Android.Host;
 public sealed class GpuiSurfaceView : SurfaceView, ISurfaceHolderCallback, View.IOnApplyWindowInsetsListener
 {
     private TouchPointer[] _pointers = new TouchPointer[4];
+    private TouchHistorySample[] _history = new TouchHistorySample[8];
+    private MotionPredictor? _predictor;
+    private GpuiAccessibilityNodeProvider? _accessibility;
 
     public GpuiSurfaceView(Context context)
         : base(context)
@@ -69,7 +72,8 @@ public sealed class GpuiSurfaceView : SurfaceView, ISurfaceHolderCallback, View.
                 platform.OnInsetsChanged(
                     Convert(insets.GetInsets(AWindowInsets.Type.SystemBars())),
                     Convert(insets.GetInsets(AWindowInsets.Type.DisplayCutout())),
-                    Convert(insets.GetInsets(AWindowInsets.Type.Ime())));
+                    Convert(insets.GetInsets(AWindowInsets.Type.Ime())),
+                    CornerRadii(insets));
             }
             else
             {
@@ -86,6 +90,18 @@ public sealed class GpuiSurfaceView : SurfaceView, ISurfaceHolderCallback, View.
     }
 
     private static AndroidInsets Convert(global::Android.Graphics.Insets insets) => new(insets.Left, insets.Top, insets.Right, insets.Bottom);
+
+    /// <summary>The display's rounded corners the window touches (API 31+).</summary>
+    private static AndroidCornerRadii CornerRadii(AWindowInsets insets)
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(31))
+        {
+            return default;
+        }
+        int Radius(RoundedCornerPosition position) => insets.GetRoundedCorner((int)position)?.Radius ?? 0;
+        return new AndroidCornerRadii(Radius(RoundedCornerPosition.TopLeft), Radius(RoundedCornerPosition.TopRight),
+            Radius(RoundedCornerPosition.BottomRight), Radius(RoundedCornerPosition.BottomLeft));
+    }
 
     // ---- Pointer input ------------------------------------------------------------------------------------------
 
@@ -123,9 +139,52 @@ public sealed class GpuiSurfaceView : SurfaceView, ISurfaceHolderCallback, View.
             _pointers[i] = new TouchPointer(e.GetPointerId(i), new Point<Pixels>(e.GetX(i), e.GetY(i)));
         }
         // Dated by age: event times count from boot (uptimeMillis), GPUI's clock from the app's start.
-        TimeSpan age = TimeSpan.FromMilliseconds(global::Android.OS.SystemClock.UptimeMillis() - e.EventTime);
-        platform.OnTouch(touch, e.GetPointerId(e.ActionIndex), _pointers.AsSpan(0, count), age, (AndroidMetaState)(int)e.MetaState);
+        long uptime = global::Android.OS.SystemClock.UptimeMillis();
+        TimeSpan age = TimeSpan.FromMilliseconds(uptime - e.EventTime);
+        int history = 0;
+        Point<Pixels>? predicted = null;
+        if (touch == TouchAction.Move && count == 1)
+        {
+            // Samples the system batched into this move, oldest first.
+            history = e.HistorySize;
+            if (_history.Length < history)
+            {
+                _history = new TouchHistorySample[history];
+            }
+            for (int h = 0; h < history; h++)
+            {
+                _history[h] = new TouchHistorySample(new Point<Pixels>(e.GetHistoricalX(0, h), e.GetHistoricalY(0, h)),
+                    TimeSpan.FromMilliseconds(uptime - e.GetHistoricalEventTime(h)));
+            }
+        }
+        if (OperatingSystem.IsAndroidVersionAtLeast(34))
+        {
+            predicted = Predict(e, touch, count);
+        }
+        platform.OnTouch(touch, e.GetPointerId(e.ActionIndex), _pointers.AsSpan(0, count), age, (AndroidMetaState)(int)e.MetaState,
+            _history.AsSpan(0, history), predicted);
         return true;
+    }
+
+    /// <summary>Where <see cref="MotionPredictor"/> expects a single finger a frame after this move (API 34, where the device supports it).</summary>
+    [global::System.Runtime.Versioning.SupportedOSPlatform("android34.0")]
+    private Point<Pixels>? Predict(MotionEvent e, TouchAction action, int count)
+    {
+        _predictor ??= new MotionPredictor(Context!);
+        // The predictor learns from the whole gesture, downs and ups included.
+        _predictor.Record(e);
+        if (action != TouchAction.Move || count != 1 || !_predictor.IsPredictionAvailable(e.DeviceId, InputSourceType.Touchscreen))
+        {
+            return null;
+        }
+        float refresh = Display?.RefreshRate is > 0 and var hz ? hz : 60;
+        using MotionEvent? prediction = _predictor.Predict(e.EventTimeNanos + (long)(1e9 / refresh));
+        if (prediction is null || prediction.PointerCount == 0)
+        {
+            return null;
+        }
+        int index = prediction.FindPointerIndex(e.GetPointerId(0));
+        return index < 0 ? null : new Point<Pixels>(prediction.GetX(index), prediction.GetY(index));
     }
 
     public override bool OnGenericMotionEvent(MotionEvent? e)
@@ -158,6 +217,32 @@ public sealed class GpuiSurfaceView : SurfaceView, ISurfaceHolderCallback, View.
         platform.OnMouse(mouse, actionButton, (AndroidButtons)(int)e.ButtonState, e.GetX(), e.GetY(),
             e.GetAxisValue(AAxis.Hscroll), e.GetAxisValue(AAxis.Vscroll), TimeSpan.FromMilliseconds(e.EventTime), (AndroidMetaState)(int)e.MetaState);
         return true;
+    }
+
+    // ---- Accessibility ------------------------------------------------------------------------------------------
+
+    /// <summary>GPUI's accessibility tree as virtual views; the first query activates it (<c>AndroidA11yAdapter</c>).</summary>
+    public override global::Android.Views.Accessibility.AccessibilityNodeProvider? AccessibilityNodeProvider =>
+        _accessibility ??= new GpuiAccessibilityNodeProvider(this);
+
+    /// <summary>With touch exploration on (TalkBack), touches arrive as hover events: they move TalkBack's cursor over GPUI's nodes.</summary>
+    protected override bool DispatchHoverEvent(MotionEvent? e)
+    {
+        if (e is not null && e.IsFromSource(InputSourceType.Touchscreen) && Platform?.Accessibility is { } adapter
+            && Context?.GetSystemService(Context.AccessibilityService) is global::Android.Views.Accessibility.AccessibilityManager { IsTouchExplorationEnabled: true })
+        {
+            switch (e.ActionMasked)
+            {
+                case MotionEventActions.HoverEnter:
+                case MotionEventActions.HoverMove:
+                    return adapter.OnHover(exit: false, e.GetX(), e.GetY());
+                case MotionEventActions.HoverExit:
+                    return adapter.OnHover(exit: true, e.GetX(), e.GetY());
+                default:
+                    break;
+            }
+        }
+        return base.DispatchHoverEvent(e);
     }
 
     // ---- Keys ---------------------------------------------------------------------------------------------------

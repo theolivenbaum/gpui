@@ -3,6 +3,7 @@ using System.Text;
 using Gpui.Platform.Android.Ime;
 using Gpui.Platform.Android.Input;
 using Gpui.Platform.Android.Rendering;
+using Gpui.Platform.Android.Storage;
 using Gpui.Scheduler;
 
 namespace Gpui.Platform.Android;
@@ -32,6 +33,9 @@ public sealed class AndroidPlatform : IPlatform
     // Posted every frame: one delegate each, so the host can reuse its Java runnable.
     private readonly Action _drainDispatcher;
     private readonly Action _drainDeferred;
+    private readonly Action _reportCursor;
+    private ImeCursorAnchor? _lastCursorAnchor;
+    private bool _cursorReportQueued;
     private int _wakePosted;
     private bool _deferredPosted;
     private bool _vsyncRequested;
@@ -43,6 +47,7 @@ public sealed class AndroidPlatform : IPlatform
     private bool _resumed = true;
     private Edges<Pixels> _safeArea;
     private Edges<Pixels> _ime;
+    private Corners<Pixels> _cornerRadii;
     private bool _nightMode;
     private IPlatformInputHandler? _inputHandler;
     private bool _textInputFocused;
@@ -88,8 +93,16 @@ public sealed class AndroidPlatform : IPlatform
         _dispatcher.Wake += OnWake;
         _display = new AndroidDisplay(this);
         _nightMode = host.IsNightMode;
+        _displayId = host.DisplayId;
         Ime = new ImeSession();
         Ime.EditsQueued += () => Defer(ApplyImeEdits);
+        _reportCursor = () =>
+        {
+            _cursorReportQueued = false;
+            ReportCursorAnchor(force: false);
+        };
+        Ime.CursorUpdateRequested += () => Defer(() => ReportCursorAnchor(force: true));
+        Documents = new AndroidDocuments(this);
         Touch = new TouchEventMapper();
         Gestures = new AndroidGestures(AndroidGestures.DefaultTuning);
         Mouse = new MouseTranslator(Gestures.Tuning);
@@ -114,6 +127,8 @@ public sealed class AndroidPlatform : IPlatform
     public ImeSession Ime { get; }
 
     internal TouchEventMapper Touch { get; }
+
+    internal AndroidDocuments Documents { get; }
 
     internal MouseTranslator Mouse { get; private set; }
 
@@ -142,6 +157,9 @@ public sealed class AndroidPlatform : IPlatform
 
     internal AndroidWindow? Top => _windows.Count > 0 ? _windows[^1] : null;
 
+    /// <summary>The accessibility tree of the window on screen, for the view's <c>AccessibilityNodeProvider</c>.</summary>
+    public Accessibility.AndroidA11yAdapter? Accessibility => Top?.Accessibility;
+
     internal bool IsVisible => _started;
 
     internal bool IsResumed => _resumed;
@@ -149,6 +167,8 @@ public sealed class AndroidPlatform : IPlatform
     internal Edges<Pixels> SafeArea => _safeArea;
 
     internal Edges<Pixels> ImeInset => _ime;
+
+    internal Corners<Pixels> CornerRadii => _cornerRadii;
 
     internal float Density => Host.DisplayMetrics.Density is > 0 and var d ? d : 1;
 
@@ -172,6 +192,7 @@ public sealed class AndroidPlatform : IPlatform
             return;
         }
         _quit = true;
+        Documents.FlushSavedDocuments();
         if (ReferenceEquals(Current, this))
         {
             Current = null;
@@ -189,7 +210,54 @@ public sealed class AndroidPlatform : IPlatform
     {
     }
 
-    public IReadOnlyList<IPlatformDisplay> Displays => [_display];
+    /// <summary>
+    /// The activity's display first (sized by the activity, with the safe area as its visible bounds), then the others
+    /// <c>DisplayManager</c> lists (external screens, casting, virtual displays). Android has no global arrangement, so
+    /// each is at the origin, as iOS's screens are.
+    /// </summary>
+    public IReadOnlyList<IPlatformDisplay> Displays
+    {
+        get
+        {
+            var displays = new List<IPlatformDisplay> { _display };
+            int current = Host.DisplayId;
+            foreach (AndroidDisplayInfo info in Host.Displays)
+            {
+                if (info.Id != current)
+                {
+                    displays.Add(new OtherDisplay(info));
+                }
+            }
+            return displays;
+        }
+    }
+
+    private Action? _displaysChanged;
+    private int _displayId;
+
+    public void OnDisplaysChanged(Action callback) => _displaysChanged = callback;
+
+    /// <summary><c>DisplayManager.DisplayListener</c>: a display was added, removed or changed.</summary>
+    public void OnDisplaysChanged() => Defer(() =>
+    {
+        _displaysChanged?.Invoke();
+        CheckDisplay();
+    });
+
+    /// <summary>The activity moved to another display (a configuration change tells): its windows' display changed.</summary>
+    private void CheckDisplay()
+    {
+        int id = Host.DisplayId;
+        if (id == _displayId)
+        {
+            return;
+        }
+        _displayId = id;
+        foreach (AndroidWindow window in _windows)
+        {
+            window.Callbacks.DisplayChanged?.Invoke();
+        }
+    }
 
     public IPlatformDisplay? PrimaryDisplay => _display;
 
@@ -225,18 +293,78 @@ public sealed class AndroidPlatform : IPlatform
 
     public WindowAppearance WindowAppearance => _nightMode ? WindowAppearance.Dark : WindowAppearance.Light;
 
+    /// <summary>The largest clipboard image read (a content URI can stream anything).</summary>
+    internal const int MaxClipboardImageBytes = 64 << 20;
+
+    private ClipboardImagePreferences _imagePreferences = ClipboardImagePreferences.Default;
+
+    public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => _imagePreferences = preferences;
+
+    /// <summary>
+    /// The clipboard: an image when the clip's URI offers an image type (read through <c>ContentResolver</c>), with the
+    /// item's text if it has some, else the text.
+    /// </summary>
     public ClipboardItem? ReadClipboard(ClipboardKind kind) => kind switch
     {
-        ClipboardKind.Standard => Host.ReadClipboardText() is { } text ? new ClipboardItem(text) : null,
+        ClipboardKind.Standard => ReadStandardClipboard(),
         ClipboardKind.Primary or ClipboardKind.Find => null,
     };
+
+    private ClipboardItem? ReadStandardClipboard()
+    {
+        if (Host.ReadClipboard() is not { } clip)
+        {
+            return null;
+        }
+        if (clip.Uri is { } uri && _imagePreferences.Candidates(clip.MimeTypes) is [var (format, _), ..] && ReadImageBytes(uri) is { } bytes)
+        {
+            return new ClipboardItem(clip.Text ?? "") { Image = new Image(format, bytes) };
+        }
+        return clip.Text is { } text ? new ClipboardItem(text) : null;
+    }
+
+    private byte[]? ReadImageBytes(string uri)
+    {
+        try
+        {
+            using Stream? stream = Host.OpenDocument(uri, write: false);
+            if (stream is null)
+            {
+                return null;
+            }
+            using var buffer = new MemoryStream();
+            Span<byte> chunk = stackalloc byte[16384];
+            int read;
+            while ((read = stream.Read(chunk)) > 0)
+            {
+                if (buffer.Length + read > MaxClipboardImageBytes)
+                {
+                    return null;
+                }
+                buffer.Write(chunk[..read]);
+            }
+            return buffer.ToArray();
+        }
+        catch (IOException e)
+        {
+            Console.Error.WriteLine($"gpui: reading the clipboard image failed: {e.Message}");
+            return null;
+        }
+    }
 
     public void WriteClipboard(ClipboardKind kind, ClipboardItem item)
     {
         switch (kind)
         {
             case ClipboardKind.Standard:
-                Host.WriteClipboardText(item.Text);
+                if (item.Image is { } image)
+                {
+                    Host.WriteClipboardImage(image.Bytes, image.Format.MimeType, item.Text.Length > 0 ? item.Text : null);
+                }
+                else
+                {
+                    Host.WriteClipboardText(item.Text);
+                }
                 break;
             case ClipboardKind.Primary:
             case ClipboardKind.Find:
@@ -246,10 +374,26 @@ public sealed class AndroidPlatform : IPlatform
 
     public void OpenUrl(string url) => Host.OpenUrl(url);
 
-    /// <summary>The Storage Access Framework needs an activity result round trip: not ported yet (TODO.md, Android).</summary>
-    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Task.FromResult<IReadOnlyList<string>?>(null);
+    /// <summary>
+    /// The system's document picker (Storage Access Framework); the picked documents are copied into the app's cache and
+    /// their copies' paths returned (<see cref="AndroidDocuments"/>). Directory prompts fail with <see cref="NotSupportedException"/>.
+    /// </summary>
+    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Documents.PromptForPaths(options);
 
-    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Task.FromResult<string?>(null);
+    /// <summary>
+    /// The system's "save as" (<c>ACTION_CREATE_DOCUMENT</c>): answers with a cache file that is copied into the new
+    /// document when it changes (<see cref="AndroidDocuments"/>); <paramref name="directory"/> can't be honoured.
+    /// </summary>
+    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Documents.PromptForNewPath(suggestedName);
+
+    /// <summary>
+    /// The activity's <c>onActivityResult</c>: true if it answered one of GPUI's document prompts (the activity passes
+    /// other results on). <paramref name="uris"/> are the picked documents, empty if the user cancelled.
+    /// </summary>
+    public bool OnActivityResult(int requestCode, bool ok, IReadOnlyList<string> uris) => Documents.OnActivityResult(requestCode, ok, uris);
+
+    /// <summary>Copies files returned by <see cref="PromptForNewPath"/> that changed into their documents now (also done on pause, stop and quit).</summary>
+    public void FlushSavedDocuments() => Documents.FlushSavedDocuments();
 
     public float TextScaleFactor => Host.FontScale;
 
@@ -342,6 +486,10 @@ public sealed class AndroidPlatform : IPlatform
     public void OnVisibilityChanged(bool visible)
     {
         _started = visible;
+        if (!visible)
+        {
+            Documents.FlushSavedDocuments();
+        }
         Defer(() =>
         {
             _lifecycle?.Invoke(visible ? AppLifecyclePhase.Foreground : AppLifecyclePhase.Background);
@@ -360,6 +508,10 @@ public sealed class AndroidPlatform : IPlatform
     public void OnResumed(bool resumed)
     {
         _resumed = resumed;
+        if (!resumed)
+        {
+            Documents.FlushSavedDocuments();
+        }
         Defer(() =>
         {
             Top?.SetActive(resumed);
@@ -396,6 +548,7 @@ public sealed class AndroidPlatform : IPlatform
 
     private void ApplyConfiguration()
     {
+        CheckDisplay();
         bool night = Host.IsNightMode;
         if (night != _nightMode)
         {
@@ -410,20 +563,22 @@ public sealed class AndroidPlatform : IPlatform
 
     /// <summary>
     /// The window's insets changed (<c>OnApplyWindowInsetsListener</c>), in physical pixels: the system bars and display
-    /// cutout (the safe area) and the soft keyboard.
+    /// cutout (the safe area), the soft keyboard, and the display's rounded corners (<see cref="WindowInsets.CornerRadii"/>,
+    /// as the iOS backend reports them).
     /// </summary>
-    public void OnInsetsChanged(AndroidInsets systemBars, AndroidInsets cutout, AndroidInsets ime)
+    public void OnInsetsChanged(AndroidInsets systemBars, AndroidInsets cutout, AndroidInsets ime, AndroidCornerRadii corners = default)
     {
         float density = Density;
         Edges<Pixels> bars = systemBars.ToLogical(density);
         Edges<Pixels> cut = cutout.ToLogical(density);
         Edges<Pixels> safe = new(Pixels.Max(bars.Top, cut.Top), Pixels.Max(bars.Right, cut.Right), Pixels.Max(bars.Bottom, cut.Bottom), Pixels.Max(bars.Left, cut.Left));
         Edges<Pixels> keyboard = ime.ToLogical(density);
-        if (safe == _safeArea && keyboard == _ime)
+        Corners<Pixels> radii = corners.ToLogical(density);
+        if (safe == _safeArea && keyboard == _ime && radii == _cornerRadii)
         {
             return;
         }
-        (_safeArea, _ime) = (safe, keyboard);
+        (_safeArea, _ime, _cornerRadii) = (safe, keyboard, radii);
         Defer(() => Top?.NotifyInsetsChanged());
     }
 
@@ -475,7 +630,17 @@ public sealed class AndroidPlatform : IPlatform
     /// A touch-screen <c>MotionEvent</c>: <paramref name="pointers"/> in physical pixels, <paramref name="age"/> how long
     /// ago it was sampled (<c>SystemClock.uptimeMillis() - getEventTime()</c>), which dates it on GPUI's clock.
     /// </summary>
-    public void OnTouch(TouchAction action, int actionPointer, ReadOnlySpan<TouchPointer> pointers, TimeSpan age, AndroidMetaState meta)
+    public void OnTouch(TouchAction action, int actionPointer, ReadOnlySpan<TouchPointer> pointers, TimeSpan age, AndroidMetaState meta) =>
+        OnTouch(action, actionPointer, pointers, age, meta, [], null);
+
+    /// <summary>
+    /// A touch-screen <c>MotionEvent</c> with what Android adds to a one-finger move: <paramref name="history"/>, the
+    /// samples it batched since the last event (oldest first), which become moves of their own so velocity and pans see
+    /// every sample, and <paramref name="predicted"/>, where <c>MotionPredictor</c> (API 34) expects the finger a frame
+    /// from now (physical pixels), which becomes the move's <see cref="TouchEvent.PredictedPosition"/>.
+    /// </summary>
+    public void OnTouch(TouchAction action, int actionPointer, ReadOnlySpan<TouchPointer> pointers, TimeSpan age, AndroidMetaState meta,
+        ReadOnlySpan<TouchHistorySample> history, Point<Pixels>? predicted)
     {
         float scale = 1 / Density;
         Span<TouchPointer> logical = pointers.Length <= 16 ? stackalloc TouchPointer[pointers.Length] : new TouchPointer[pointers.Length];
@@ -484,8 +649,25 @@ public sealed class AndroidPlatform : IPlatform
             logical[i] = pointers[i] with { Position = pointers[i].Position * scale };
         }
         _modifiers = AndroidKeyMap.Modifiers(meta);
-        TimeSpan timestamp = _dispatcher.Now - (age > TimeSpan.Zero ? age : TimeSpan.Zero);
+        TimeSpan now = _dispatcher.Now;
+        bool oneFingerMove = action == TouchAction.Move && pointers.Length == 1;
+        if (oneFingerMove)
+        {
+            Span<TouchPointer> sample = stackalloc TouchPointer[1];
+            foreach (TouchHistorySample past in history)
+            {
+                sample[0] = new TouchPointer(pointers[0].Id, past.Position * scale);
+                Touch.Handle(TouchAction.Move, actionPointer, sample, now - (past.Age > TimeSpan.Zero ? past.Age : TimeSpan.Zero), _modifiers, _scratch);
+            }
+        }
+        TimeSpan timestamp = now - (age > TimeSpan.Zero ? age : TimeSpan.Zero);
+        int before = _scratch.Count;
         Touch.Handle(action, actionPointer, logical, timestamp, _modifiers, _scratch);
+        if (oneFingerMove && predicted is { } ahead && _scratch.Count == before + 1
+            && _scratch[^1] is TouchEvent { Phase: TouchPhase.Moved } moved)
+        {
+            _scratch[^1] = moved with { PredictedPosition = ahead * scale };
+        }
         bool tapped = action == TouchAction.Up && Touch.LastTouchWasTap;
         DeferInputs();
         if (tapped)
@@ -666,6 +848,7 @@ public sealed class AndroidPlatform : IPlatform
                         return;
                     }
                     Ime.Reset(focused ? _inputHandler : null);
+                    _lastCursorAnchor = null;
                     Host.RestartInput();
                     Host.SetSoftKeyboardVisible(focused);
                 });
@@ -730,11 +913,69 @@ public sealed class AndroidPlatform : IPlatform
                 Host.RestartInput();
                 break;
         }
+        // Monitoring input methods hear every change, their own edits included (as EditText reports them).
+        if (Ime.TryTakeExtractedTextUpdate(out int token, out ImeExtractedText extracted))
+        {
+            Host.UpdateExtractedText(token, extracted);
+        }
+        ReportCursorAnchor(force: false);
+    }
+
+    /// <summary>
+    /// Tells the input method where the caret and composition are (<c>updateCursorAnchorInfo</c>): when it asks
+    /// (<paramref name="force"/>), and, while it monitors, whenever that changed (after input and after frames, which can
+    /// move the text without editing it).
+    /// </summary>
+    private void ReportCursorAnchor(bool force)
+    {
+        if (!force && !Ime.MonitorsCursor)
+        {
+            return;
+        }
+        if (!_textInputFocused || _inputHandler is null || Ime.HasPendingEdits || !Ime.IsActive)
+        {
+            return;
+        }
+        ImeCursorAnchor anchor = ImeCursorAnchor.Compute(Ime, _inputHandler, Density, Host.ViewLocationOnScreen);
+        if (!force && anchor.SameAs(_lastCursorAnchor))
+        {
+            return;
+        }
+        _lastCursorAnchor = anchor;
+        Host.UpdateCursorAnchorInfo(anchor);
+    }
+
+    /// <summary>A frame was drawn: a monitored cursor may have moved (scrolling, layout), checked outside the frame.</summary>
+    internal void AfterFrame(AndroidWindow window)
+    {
+        if (Ime.MonitorsCursor && _textInputFocused && ReferenceEquals(window, Top) && !_cursorReportQueued)
+        {
+            _cursorReportQueued = true;
+            Defer(_reportCursor);
+        }
+    }
+
+    /// <summary>A display the activity isn't on.</summary>
+    private sealed class OtherDisplay(AndroidDisplayInfo info) : IPlatformDisplay
+    {
+        private float Density => info.Density > 0 ? info.Density : 1;
+
+        public DisplayId Id => new((uint)info.Id);
+
+        public Bounds<Pixels> Bounds => new(default, new Size<Pixels>(info.WidthPixels / Density, info.HeightPixels / Density));
+
+        public Bounds<Pixels> VisibleBounds => Bounds;
+
+        public float ScaleFactor => Density;
+
+        public TimeSpan? RefreshInterval => info.RefreshRate > 0 ? TimeSpan.FromSeconds(1 / info.RefreshRate) : null;
+
+        public override string ToString() => info.Name ?? $"display {info.Id}";
     }
 
     private sealed class AndroidDisplay(AndroidPlatform platform) : IPlatformDisplay
     {
-        public DisplayId Id => new(0);
+        public DisplayId Id => new((uint)platform.Host.DisplayId);
 
         public Bounds<Pixels> Bounds
         {

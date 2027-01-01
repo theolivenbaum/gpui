@@ -38,6 +38,7 @@ public abstract class GpuiActivity : Activity
     private static ApplicationHandle? s_application;
 
     private IOnBackInvokedCallback? _backCallback;
+    private ActivityHost? _host;
 
     /// <summary>The running app, if any.</summary>
     protected static ApplicationHandle? RunningApplication => s_application;
@@ -58,7 +59,7 @@ public abstract class GpuiActivity : Activity
         View = new GpuiSurfaceView(this);
         SetContentView(View);
         View.RequestFocus();
-        var host = new ActivityHost(this, View);
+        var host = _host = new ActivityHost(this, View);
 
         if (AndroidPlatform.Current is { HasQuit: false } running)
         {
@@ -132,6 +133,7 @@ public abstract class GpuiActivity : Activity
         {
             OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(_backCallback);
         }
+        _host?.Detach();
         AndroidPlatform.Current?.OnDestroyed(IsFinishing);
         if (IsFinishing && AndroidPlatform.Current is null)
         {
@@ -161,6 +163,30 @@ public abstract class GpuiActivity : Activity
     {
         base.OnConfigurationChanged(newConfig);
         AndroidPlatform.Current?.OnConfigurationChanged();
+    }
+
+    /// <summary>Answers GPUI's document prompts; other results go to the base class (override and call it for your own).</summary>
+    protected override void OnActivityResult(int requestCode, [global::Android.Runtime.GeneratedEnum] Result resultCode, global::Android.Content.Intent? data)
+    {
+        var uris = new List<string>();
+        if (data?.ClipData is { } clip)
+        {
+            for (int i = 0; i < clip.ItemCount; i++)
+            {
+                if (clip.GetItemAt(i)?.Uri?.ToString() is { } uri)
+                {
+                    uris.Add(uri);
+                }
+            }
+        }
+        else if (data?.Data?.ToString() is { } single)
+        {
+            uris.Add(single);
+        }
+        if (AndroidPlatform.Current?.OnActivityResult(requestCode, resultCode == Result.Ok, uris) != true)
+        {
+            base.OnActivityResult(requestCode, resultCode, data);
+        }
     }
 
 #pragma warning disable CA1422, CS0672 // Below API 33 (and without the back callback) back still arrives here.

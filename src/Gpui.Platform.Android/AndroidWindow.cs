@@ -1,3 +1,4 @@
+using Gpui.Platform.Android.Accessibility;
 using Gpui.Platform.Android.Rendering;
 using Gpui.Renderer.Software;
 
@@ -64,7 +65,7 @@ public sealed class AndroidWindow : IPlatformWindow
 
     public WindowVisibility Visibility => _visible && _surface != 0 ? WindowVisibility.Visible : WindowVisibility.Hidden;
 
-    public WindowInsets Insets => new(_platform.SafeArea, _platform.ImeInset, default);
+    public WindowInsets Insets => new(_platform.SafeArea, _platform.ImeInset, _platform.CornerRadii);
 
     public GpuSpecs? GpuSpecs => _presenter?.GpuSpecs;
 
@@ -77,6 +78,12 @@ public sealed class AndroidWindow : IPlatformWindow
     public int FramesPresented { get; private set; }
 
     internal IPlatformInputHandler? InputHandler { get; private set; }
+
+    /// <summary>The window's accessibility tree for the view's <c>AccessibilityNodeProvider</c> (null until GPUI connects it).</summary>
+    public AndroidA11yAdapter? Accessibility { get; private set; }
+
+    /// <summary>The surface's size in physical pixels.</summary>
+    internal (int Width, int Height) DeviceSize => (_deviceWidth, _deviceHeight);
 
     public void SetTitle(string title) => Title = title;
 
@@ -122,6 +129,10 @@ public sealed class AndroidWindow : IPlatformWindow
 
     public void HideSoftKeyboard() => _platform.SetSoftKeyboardVisible(this, false);
 
+    public void A11yInit(A11yCallbacks callbacks) => Accessibility = new AndroidA11yAdapter(_platform, this, callbacks);
+
+    public void A11yTreeUpdate(A11yTreeUpdate update) => Accessibility?.Update(update);
+
     public void SetTextInputConfiguration(TextInputConfiguration configuration) => _platform.SetTextInputConfiguration(this, configuration);
 
     public void TextInputStateChanged(TextInputStateChange change) => _platform.TextInputStateChanged(this, change);
@@ -161,6 +172,7 @@ public sealed class AndroidWindow : IPlatformWindow
         {
             case PresentResult.Presented:
                 FramesPresented++;
+                _platform.AfterFrame(this);
                 break;
             case PresentResult.Repaint:
                 // A new atlas: render cached views again too, whose replayed sprites point at the old one.
@@ -311,6 +323,7 @@ public sealed class AndroidWindow : IPlatformWindow
             return;
         }
         _disposed = true;
+        Accessibility?.Close();
         Detach();
         _platform.Remove(this);
     }
