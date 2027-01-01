@@ -47,6 +47,7 @@ public sealed class AndroidPlatform : IPlatform
     private bool _resumed = true;
     private Edges<Pixels> _safeArea;
     private Edges<Pixels> _ime;
+    private Corners<Pixels> _cornerRadii;
     private bool _nightMode;
     private IPlatformInputHandler? _inputHandler;
     private bool _textInputFocused;
@@ -165,6 +166,8 @@ public sealed class AndroidPlatform : IPlatform
     internal Edges<Pixels> SafeArea => _safeArea;
 
     internal Edges<Pixels> ImeInset => _ime;
+
+    internal Corners<Pixels> CornerRadii => _cornerRadii;
 
     internal float Density => Host.DisplayMetrics.Density is > 0 and var d ? d : 1;
 
@@ -511,20 +514,22 @@ public sealed class AndroidPlatform : IPlatform
 
     /// <summary>
     /// The window's insets changed (<c>OnApplyWindowInsetsListener</c>), in physical pixels: the system bars and display
-    /// cutout (the safe area) and the soft keyboard.
+    /// cutout (the safe area), the soft keyboard, and the display's rounded corners (<see cref="WindowInsets.CornerRadii"/>,
+    /// as the iOS backend reports them).
     /// </summary>
-    public void OnInsetsChanged(AndroidInsets systemBars, AndroidInsets cutout, AndroidInsets ime)
+    public void OnInsetsChanged(AndroidInsets systemBars, AndroidInsets cutout, AndroidInsets ime, AndroidCornerRadii corners = default)
     {
         float density = Density;
         Edges<Pixels> bars = systemBars.ToLogical(density);
         Edges<Pixels> cut = cutout.ToLogical(density);
         Edges<Pixels> safe = new(Pixels.Max(bars.Top, cut.Top), Pixels.Max(bars.Right, cut.Right), Pixels.Max(bars.Bottom, cut.Bottom), Pixels.Max(bars.Left, cut.Left));
         Edges<Pixels> keyboard = ime.ToLogical(density);
-        if (safe == _safeArea && keyboard == _ime)
+        Corners<Pixels> radii = corners.ToLogical(density);
+        if (safe == _safeArea && keyboard == _ime && radii == _cornerRadii)
         {
             return;
         }
-        (_safeArea, _ime) = (safe, keyboard);
+        (_safeArea, _ime, _cornerRadii) = (safe, keyboard, radii);
         Defer(() => Top?.NotifyInsetsChanged());
     }
 
@@ -576,7 +581,17 @@ public sealed class AndroidPlatform : IPlatform
     /// A touch-screen <c>MotionEvent</c>: <paramref name="pointers"/> in physical pixels, <paramref name="age"/> how long
     /// ago it was sampled (<c>SystemClock.uptimeMillis() - getEventTime()</c>), which dates it on GPUI's clock.
     /// </summary>
-    public void OnTouch(TouchAction action, int actionPointer, ReadOnlySpan<TouchPointer> pointers, TimeSpan age, AndroidMetaState meta)
+    public void OnTouch(TouchAction action, int actionPointer, ReadOnlySpan<TouchPointer> pointers, TimeSpan age, AndroidMetaState meta) =>
+        OnTouch(action, actionPointer, pointers, age, meta, [], null);
+
+    /// <summary>
+    /// A touch-screen <c>MotionEvent</c> with what Android adds to a one-finger move: <paramref name="history"/>, the
+    /// samples it batched since the last event (oldest first), which become moves of their own so velocity and pans see
+    /// every sample, and <paramref name="predicted"/>, where <c>MotionPredictor</c> (API 34) expects the finger a frame
+    /// from now (physical pixels), which becomes the move's <see cref="TouchEvent.PredictedPosition"/>.
+    /// </summary>
+    public void OnTouch(TouchAction action, int actionPointer, ReadOnlySpan<TouchPointer> pointers, TimeSpan age, AndroidMetaState meta,
+        ReadOnlySpan<TouchHistorySample> history, Point<Pixels>? predicted)
     {
         float scale = 1 / Density;
         Span<TouchPointer> logical = pointers.Length <= 16 ? stackalloc TouchPointer[pointers.Length] : new TouchPointer[pointers.Length];
@@ -585,8 +600,25 @@ public sealed class AndroidPlatform : IPlatform
             logical[i] = pointers[i] with { Position = pointers[i].Position * scale };
         }
         _modifiers = AndroidKeyMap.Modifiers(meta);
-        TimeSpan timestamp = _dispatcher.Now - (age > TimeSpan.Zero ? age : TimeSpan.Zero);
+        TimeSpan now = _dispatcher.Now;
+        bool oneFingerMove = action == TouchAction.Move && pointers.Length == 1;
+        if (oneFingerMove)
+        {
+            Span<TouchPointer> sample = stackalloc TouchPointer[1];
+            foreach (TouchHistorySample past in history)
+            {
+                sample[0] = new TouchPointer(pointers[0].Id, past.Position * scale);
+                Touch.Handle(TouchAction.Move, actionPointer, sample, now - (past.Age > TimeSpan.Zero ? past.Age : TimeSpan.Zero), _modifiers, _scratch);
+            }
+        }
+        TimeSpan timestamp = now - (age > TimeSpan.Zero ? age : TimeSpan.Zero);
+        int before = _scratch.Count;
         Touch.Handle(action, actionPointer, logical, timestamp, _modifiers, _scratch);
+        if (oneFingerMove && predicted is { } ahead && _scratch.Count == before + 1
+            && _scratch[^1] is TouchEvent { Phase: TouchPhase.Moved } moved)
+        {
+            _scratch[^1] = moved with { PredictedPosition = ahead * scale };
+        }
         bool tapped = action == TouchAction.Up && Touch.LastTouchWasTap;
         DeferInputs();
         if (tapped)

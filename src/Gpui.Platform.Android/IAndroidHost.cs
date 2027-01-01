@@ -22,6 +22,20 @@ public readonly record struct AndroidInsets(int Left, int Top, int Right, int Bo
     }
 }
 
+/// <summary>
+/// The display's rounded corners where they touch the window, as radii in physical pixels
+/// (<c>WindowInsets.getRoundedCorner</c>, API 31; 0 for a square corner or one the window doesn't reach).
+/// </summary>
+public readonly record struct AndroidCornerRadii(int TopLeft, int TopRight, int BottomRight, int BottomLeft)
+{
+    /// <summary>In logical pixels for a window of <paramref name="density"/>.</summary>
+    public Corners<Pixels> ToLogical(float density)
+    {
+        float scale = density > 0 ? 1 / density : 1;
+        return new Corners<Pixels>(TopLeft * scale, TopRight * scale, BottomRight * scale, BottomLeft * scale);
+    }
+}
+
 /// <summary>The primary clip (<c>ClipboardManager.getPrimaryClip</c>): its first item's text and URI, and the description's MIME types.</summary>
 public sealed record AndroidClip(string? Text, string? Uri, IReadOnlyList<string> MimeTypes);
 
@@ -78,7 +92,21 @@ public interface IAndroidHost
 
     void WriteClipboardText(string text);
 
-    /// <summary>The primary clip with its URI and MIME types, for images (a <c>content://</c> URI another app offers).</summary>
+    /// <summary>
+/// The display's rounded corners where they touch the window, as radii in physical pixels
+/// (<c>WindowInsets.getRoundedCorner</c>, API 31; 0 for a square corner or one the window doesn't reach).
+/// </summary>
+public readonly record struct AndroidCornerRadii(int TopLeft, int TopRight, int BottomRight, int BottomLeft)
+{
+    /// <summary>In logical pixels for a window of <paramref name="density"/>.</summary>
+    public Corners<Pixels> ToLogical(float density)
+    {
+        float scale = density > 0 ? 1 / density : 1;
+        return new Corners<Pixels>(TopLeft * scale, TopRight * scale, BottomRight * scale, BottomLeft * scale);
+    }
+}
+
+/// <summary>The primary clip with its URI and MIME types, for images (a <c>content://</c> URI another app offers).</summary>
     AndroidClip? ReadClipboard() => ReadClipboardText() is { } text ? new AndroidClip(text, null, ["text/plain"]) : null;
 
     /// <summary>

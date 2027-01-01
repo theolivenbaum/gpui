@@ -65,7 +65,7 @@ public sealed class AndroidWindow : IPlatformWindow
 
     public WindowVisibility Visibility => _visible && _surface != 0 ? WindowVisibility.Visible : WindowVisibility.Hidden;
 
-    public WindowInsets Insets => new(_platform.SafeArea, _platform.ImeInset, default);
+    public WindowInsets Insets => new(_platform.SafeArea, _platform.ImeInset, _platform.CornerRadii);
 
     public GpuSpecs? GpuSpecs => _presenter?.GpuSpecs;
 

@@ -387,6 +387,41 @@ public sealed class AndroidPlatformTests
     }
 
     [Fact]
+    public void BatchedSamplesBecomeMovesAndPredictionsRideOnTheLast()
+    {
+        ShowSurface();
+        var touches = new List<TouchEvent>();
+        Func<PlatformInput, DispatchEventResult> dispatch = Window.Callbacks.Input!;
+        Window.Callbacks.Input = input =>
+        {
+            if (input is TouchEvent touch)
+            {
+                touches.Add(touch);
+            }
+            return dispatch(input);
+        };
+        _platform.OnTouch(TouchAction.Down, 0, [new TouchPointer(0, new Point<Pixels>(500, 1500))], TimeSpan.FromMilliseconds(30), AndroidMetaState.None);
+        _platform.OnTouch(TouchAction.Move, 0, [new TouchPointer(0, new Point<Pixels>(500, 1200))], TimeSpan.Zero, AndroidMetaState.None,
+            [new TouchHistorySample(new Point<Pixels>(500, 1400), TimeSpan.FromMilliseconds(20)), new TouchHistorySample(new Point<Pixels>(500, 1300), TimeSpan.FromMilliseconds(10))],
+            new Point<Pixels>(500, 1100));
+        _host.Pump();
+        Assert.Equal([TouchPhase.Started, TouchPhase.Moved, TouchPhase.Moved, TouchPhase.Moved], touches.Select(t => t.Phase));
+        // Logical pixels (density 2), dated oldest first, one touch.
+        Assert.Equal([750f, 700f, 650f, 600f], touches.Select(t => t.Position.Y.Value));
+        Assert.True(touches[1].Timestamp < touches[2].Timestamp && touches[2].Timestamp < touches[3].Timestamp);
+        Assert.Single(touches.Select(t => t.Id).Distinct());
+        Assert.Equal([null, null, null, new Point<Pixels>(250, 550)], touches.Select(t => t.PredictedPosition));
+
+        // Two fingers pinch: no history or prediction reaches the touches.
+        touches.Clear();
+        _platform.OnTouch(TouchAction.PointerDown, 1, [new TouchPointer(0, new Point<Pixels>(500, 1200)), new TouchPointer(1, new Point<Pixels>(700, 1200))], TimeSpan.Zero, AndroidMetaState.None);
+        _platform.OnTouch(TouchAction.Move, 0, [new TouchPointer(0, new Point<Pixels>(400, 1200)), new TouchPointer(1, new Point<Pixels>(800, 1200))], TimeSpan.Zero, AndroidMetaState.None,
+            [new TouchHistorySample(new Point<Pixels>(450, 1200), TimeSpan.FromMilliseconds(5))], new Point<Pixels>(300, 1200));
+        _host.Pump();
+        Assert.Equal([TouchPhase.Cancelled], touches.Select(t => t.Phase));
+    }
+
+    [Fact]
     public void HardwareKeysReachGpuiButSystemKeysStayWithAndroid()
     {
         ShowSurface();
@@ -436,6 +471,7 @@ public sealed class AndroidPlatformTests
         Assert.Equal(new Edges<Pixels>(30, 0, 48, 0), Window.Insets.SafeArea);
         Assert.Equal(new Edges<Pixels>(0, 0, 300, 0), Window.Insets.Ime);
         Assert.Equal(new Edges<Pixels>(30, 0, 300, 0), Window.Insets.Effective);
+        Assert.Equal(default, Window.Insets.CornerRadii);
         Assert.Equal(new Bounds<Pixels>(new(0, 30), new(540, 960 - 30 - 48)), _platform.PrimaryDisplay!.VisibleBounds);
         Assert.True(_host.VsyncRequested);
     }
@@ -592,6 +628,18 @@ public sealed class AndroidPlatformTests
         _host.Pump();
         Assert.Equal([AppLifecyclePhase.Inactive, AppLifecyclePhase.Background, AppLifecyclePhase.Foreground, AppLifecyclePhase.Active, AppLifecyclePhase.Disconnected], phases);
         Assert.Equal(1, warnings);
+    }
+
+    [Fact]
+    public void DisplayCornerRadiiAreLogical()
+    {
+        ShowSurface();
+        WindowInsets? announced = null;
+        Window.Callbacks.InsetsChanged += insets => announced = insets;
+        _platform.OnInsetsChanged(default, default, default, new AndroidCornerRadii(96, 96, 80, 0));
+        _host.Pump();
+        Assert.Equal(new Corners<Pixels>(48, 48, 40, 0), Window.Insets.CornerRadii);
+        Assert.Equal(new Corners<Pixels>(48, 48, 40, 0), announced?.CornerRadii);
     }
 
     [Fact]

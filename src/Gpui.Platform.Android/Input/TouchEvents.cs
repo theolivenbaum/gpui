@@ -21,6 +21,12 @@ public enum TouchAction : byte
 public readonly record struct TouchPointer(int Id, Point<Pixels> Position);
 
 /// <summary>
+/// An older sample a <c>MotionEvent</c> batched with a move (<c>getHistoricalX</c>/<c>Y</c>), of its only finger, in
+/// physical pixels, with how long ago it was sampled.
+/// </summary>
+public readonly record struct TouchHistorySample(Point<Pixels> Position, TimeSpan Age);
+
+/// <summary>
 /// Turns touch-screen <c>MotionEvent</c>s into GPUI's raw <see cref="TouchEvent"/>s, which the window's portable gesture
 /// recognizer turns into taps, pans with momentum, long presses and touch drags. Android reuses pointer ids, GPUI's
 /// <see cref="TouchId"/>s must not be reused, so each touch gets a fresh one. GPUI recognizes one touch at a time and no
