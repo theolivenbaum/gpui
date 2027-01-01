@@ -11,15 +11,48 @@ internal interface IFocusedInputElementBounds
 // on_insets_changed/on_visual_viewport_changed) and leaves the rest to apps.
 //
 // While a keyboard covers part of the window (an IME inset, or a visual viewport smaller than the content), scrollable
-// divs record themselves during paint as a tree of scroll containers, and HandleInput records which one the focused input
-// is in. After a frame, when the keyboard opened or moved, focus moved to another input, or input moved the caret, the
+// divs, uniform lists and lists record themselves during paint as a tree of scroll containers, with the paint transform
+// they were painted under, and HandleInput records which one the focused input is in (and its own transform). After a frame, when the keyboard opened or moved, focus moved to another input, or input moved the caret, the
 // input (its element when it fits, else its caret) is scrolled into Window.FullyVisibleBounds less a margin through the
 // recorded containers, innermost first, each by as little as needed. Nothing else scrolls it, so a user scroll that
 // leaves the field under the keyboard stays, and closing the keyboard scrolls nothing back.
 public sealed partial class Window
 {
+    /// <summary>
+    /// A recorded scroll container: a scrollable div (<see cref="State"/> and its tracked <see cref="Handle"/>), a
+    /// <see cref="UniformList"/> (<see cref="Uniform"/>) or a <see cref="List"/> (<see cref="List"/>, which scrolls by item
+    /// and offset into it). <see cref="Transform"/> is the logical paint transform its bounds were painted under.
+    /// </summary>
     private readonly record struct RevealScrollContainer(
-        InteractiveState State, ScrollHandle? Handle, Bounds<Pixels> Bounds, Point<Pixels> MaxScroll, bool ScrollX, bool ScrollY, int Parent);
+        InteractiveState? State, ScrollHandle? Handle, UniformListScrollHandle? Uniform, ListState? List, TransformationMatrix Transform,
+        Bounds<Pixels> Bounds, Point<Pixels> MaxScroll, bool ScrollX, bool ScrollY, int Parent)
+    {
+        /// <summary>The scroll offset, negative as content scrolls toward its end (as <see cref="ScrollHandle.Offset"/>).</summary>
+        public Point<Pixels> Offset =>
+            State is { } state ? state.ScrollOffset
+            : Uniform is { } uniform ? new Point<Pixels>(Pixels.Zero, -uniform.ScrollTop)
+            : List is { } list ? new Point<Pixels>(Pixels.Zero, new Pixels(-list.ClampedScrollTop()))
+            : default;
+
+        public void ScrollTo(Point<Pixels> offset)
+        {
+            if (State is { } state)
+            {
+                state.ScrollOffset = offset;
+                Handle?.Update(offset);
+            }
+            else if (Uniform is { } uniform)
+            {
+                uniform.ScrollTop = -offset.Y;
+                uniform.Clamp();
+            }
+            else if (List is { } list)
+            {
+                // Kept as an item and an offset into it, like a wheel scroll.
+                list.ScrollBy(new Pixels(Offset.Y.Value - offset.Y.Value));
+            }
+        }
+    }
 
     private enum RevealTarget : byte
     {
@@ -40,6 +73,7 @@ public sealed partial class Window
     private int _revealInputContainer = -1;
     private bool _revealInputPainted;
     private Bounds<Pixels>? _revealInputElement;
+    private TransformationMatrix _revealInputTransform;
     // What the last check saw.
     private Bounds<Pixels> _revealVisible;
     private FocusId? _revealFocus;
@@ -93,6 +127,7 @@ public sealed partial class Window
         _revealInputContainer = -1;
         _revealInputPainted = false;
         _revealInputElement = null;
+        _revealInputTransform = TransformationMatrix.Unit;
         _revealTracking = _keepFocusedInputVisible && IsPartlyCovered();
     }
 
@@ -112,12 +147,37 @@ public sealed partial class Window
     /// Called by a scrollable div's paint while <see cref="TracksRevealScrollContainers"/>: its children are inside it
     /// until <see cref="PopRevealScrollContainer"/> with the returned value.
     /// </summary>
-    internal int PushRevealScrollContainer(InteractiveState state, ScrollHandle? handle, Bounds<Pixels> bounds, Point<Pixels> maxScroll, bool scrollX, bool scrollY)
+    internal int PushRevealScrollContainer(InteractiveState state, ScrollHandle? handle, Bounds<Pixels> bounds, Point<Pixels> maxScroll, bool scrollX, bool scrollY) =>
+        PushRevealScrollContainer(new RevealScrollContainer(state, handle, null, null, LogicalPaintTransform(), bounds, maxScroll, scrollX, scrollY, _revealCurrent));
+
+    /// <summary>Like the div overload, for a <see cref="UniformList"/>'s rows (vertical only).</summary>
+    internal int PushRevealScrollContainer(UniformListScrollHandle uniform, Bounds<Pixels> bounds) =>
+        PushRevealScrollContainer(new RevealScrollContainer(null, null, uniform, null, LogicalPaintTransform(), bounds,
+            new Point<Pixels>(Pixels.Zero, Pixels.Max(Pixels.Zero, (uniform.ItemHeight * uniform.ItemCount) - uniform.ViewportHeight)), false, true, _revealCurrent));
+
+    /// <summary>Like the div overload, for a <see cref="List"/>'s items (vertical only).</summary>
+    internal int PushRevealScrollContainer(ListState list, Bounds<Pixels> bounds) =>
+        PushRevealScrollContainer(new RevealScrollContainer(null, null, null, list, LogicalPaintTransform(), bounds,
+            list.MaxOffsetForScrollbar, false, true, _revealCurrent));
+
+    private int PushRevealScrollContainer(RevealScrollContainer container)
     {
         int parent = _revealCurrent;
-        _revealContainers.Add(new RevealScrollContainer(state, handle, bounds, maxScroll, scrollX, scrollY, parent));
+        _revealContainers.Add(container);
         _revealCurrent = _revealContainers.Count - 1;
         return parent;
+    }
+
+    /// <summary>The paint transform in logical window coordinates (the stack's is in device pixels).</summary>
+    private TransformationMatrix LogicalPaintTransform()
+    {
+        if (!HasPaintTransform)
+        {
+            return TransformationMatrix.Unit;
+        }
+        TransformationMatrix device = PaintTransform;
+        float scale = ScaleFactor;
+        return device with { Tx = device.Tx / scale, Ty = device.Ty / scale };
     }
 
     internal void PopRevealScrollContainer(int parent) => _revealCurrent = parent;
@@ -128,6 +188,7 @@ public sealed partial class Window
         _revealInputPainted = true;
         _revealInputContainer = _revealCurrent;
         _revealInputElement = handler is IFocusedInputElementBounds element ? element.ElementBounds : null;
+        _revealInputTransform = LogicalPaintTransform();
     }
 
     /// <summary>Input that may move the caret: checked after the next frame.</summary>
@@ -199,12 +260,13 @@ public sealed partial class Window
         if (selection is { } s)
         {
             int active = s.Reversed ? s.Range.Start.Value : s.Range.End.Value;
-            caret = handler.BoundsForRange(new Range(active, active), this, _app);
+            caret = handler.BoundsForRange(new Range(active, active), this, _app) is { } untransformed ? Transformed(_revealInputTransform, untransformed) : null;
         }
-        Bounds<Pixels>? goal = target == RevealTarget.Element && _revealInputElement is { } element
+        Bounds<Pixels>? painted = _revealInputElement is { } layout ? Transformed(_revealInputTransform, layout) : null;
+        Bounds<Pixels>? goal = target == RevealTarget.Element && painted is { } element
             && (element.Size.Height.Value <= area.Size.Height.Value || caret is null)
             ? element
-            : caret ?? _revealInputElement;
+            : caret ?? painted;
         if (goal is not { } rect || Inside(rect, area))
         {
             return;
@@ -223,22 +285,30 @@ public sealed partial class Window
         for (int i = _revealInputContainer; i >= 0; i = _revealContainers[i].Parent)
         {
             RevealScrollContainer container = _revealContainers[i];
-            Bounds<Pixels> region = container.Bounds.Intersect(area);
+            TransformationMatrix m = container.Transform;
+            // Everything is compared where it was painted. A scroll moves the content along the container's own axes,
+            // scaled by its transform; a rotated container can't scroll along the window's axes, so it is left alone.
+            if (MathF.Abs(m.M01) > 1e-6f || MathF.Abs(m.M10) > 1e-6f || MathF.Abs(m.M00) < 1e-6f || MathF.Abs(m.M11) < 1e-6f)
+            {
+                continue;
+            }
+            Bounds<Pixels> containerBounds = Transformed(m, container.Bounds);
+            Bounds<Pixels> region = containerBounds.Intersect(area);
             if (region.Size.Width.Value <= 0 || region.Size.Height.Value <= 0)
             {
                 // Entirely covered: bring the input inside the container, and let its ancestors bring the container up.
-                region = container.Bounds;
+                region = containerBounds;
             }
-            Point<Pixels> offset = container.State.ScrollOffset;
+            Point<Pixels> offset = container.Offset;
             float x = offset.X.Value, y = offset.Y.Value;
             if (container.ScrollY)
             {
-                float dy = Needed(rect.Top.Value, rect.Bottom.Value, region.Top.Value, region.Bottom.Value);
+                float dy = Needed(rect.Top.Value, rect.Bottom.Value, region.Top.Value, region.Bottom.Value) / m.M11;
                 y = Math.Clamp(y - dy, -container.MaxScroll.Y.Value, 0);
             }
             if (container.ScrollX)
             {
-                float dx = Needed(rect.Left.Value, rect.Right.Value, region.Left.Value, region.Right.Value);
+                float dx = Needed(rect.Left.Value, rect.Right.Value, region.Left.Value, region.Right.Value) / m.M00;
                 x = Math.Clamp(x - dx, -container.MaxScroll.X.Value, 0);
             }
             float movedX = x - offset.X.Value, movedY = y - offset.Y.Value;
@@ -246,10 +316,8 @@ public sealed partial class Window
             {
                 continue;
             }
-            var next = new Point<Pixels>(x, y);
-            container.State.ScrollOffset = next;
-            container.Handle?.Update(next);
-            rect = new Bounds<Pixels>(new Point<Pixels>(rect.Origin.X.Value + movedX, rect.Origin.Y.Value + movedY), rect.Size);
+            container.ScrollTo(new Point<Pixels>(x, y));
+            rect = new Bounds<Pixels>(new Point<Pixels>(rect.Origin.X.Value + (movedX * m.M00), rect.Origin.Y.Value + (movedY * m.M11)), rect.Size);
             scrolled = true;
             if (Inside(rect, area))
             {
@@ -270,6 +338,22 @@ public sealed partial class Window
             return start - regionStart;
         }
         return end > regionEnd ? end - regionEnd : 0;
+    }
+
+    /// <summary>The box around <paramref name="bounds"/> mapped by <paramref name="m"/> (logical coordinates).</summary>
+    private static Bounds<Pixels> Transformed(TransformationMatrix m, Bounds<Pixels> bounds)
+    {
+        if (m.IsUnit)
+        {
+            return bounds;
+        }
+        (float x0, float y0) = m.Apply(bounds.Left.Value, bounds.Top.Value);
+        (float x1, float y1) = m.Apply(bounds.Right.Value, bounds.Top.Value);
+        (float x2, float y2) = m.Apply(bounds.Left.Value, bounds.Bottom.Value);
+        (float x3, float y3) = m.Apply(bounds.Right.Value, bounds.Bottom.Value);
+        float left = MathF.Min(MathF.Min(x0, x1), MathF.Min(x2, x3)), right = MathF.Max(MathF.Max(x0, x1), MathF.Max(x2, x3));
+        float top = MathF.Min(MathF.Min(y0, y1), MathF.Min(y2, y3)), bottom = MathF.Max(MathF.Max(y0, y1), MathF.Max(y2, y3));
+        return new Bounds<Pixels>(new Point<Pixels>(left, top), new Size<Pixels>(right - left, bottom - top));
     }
 
     private static bool Inside(Bounds<Pixels> rect, Bounds<Pixels> area) =>

@@ -253,4 +253,159 @@ public sealed class FocusedInputRevealTests
         long on = Measure(keepVisible: true);
         Assert.True(on <= off, $"A frame allocates {on} bytes with KeepFocusedInputVisible and {off} without.");
     }
+
+    // ---- Virtualized lists and painted transforms ---------------------------------------------------------------------
+
+    public enum ListKind : byte
+    {
+        Uniform,
+        Variable,
+    }
+
+    /// <summary>A full-window list of 30 rows of 50 px with the field in row <see cref="FieldRow"/>.</summary>
+    private sealed class ListPage(Entity<Field> field, ListKind kind, UniformListScrollHandle uniform, ListState list) : IRender<ListPage>
+    {
+        public const int FieldRow = 9;
+
+        private IIntoElement Row(int index) =>
+            Div().WFull().H(Px(50)).Child(index == FieldRow ? field.AsView() : Div().H(Px(40)));
+
+        public IIntoElement Render(Window window, Context<ListPage> cx) => kind switch
+        {
+            ListKind.Uniform => new UniformList("rows", 30, (range, _, _) => Enumerable.Range(range.Start.Value, range.End.Value - range.Start.Value).Select(Row))
+                .TrackScroll(uniform).SizeFull(),
+            ListKind.Variable => new List(list, (index, _, _) => Row(index)).SizeFull(),
+        };
+    }
+
+    private static (TestWindowHandle<ListPage> Window, Field Field) OpenList(ListKind kind, UniformListScrollHandle uniform, ListState list, bool keepVisible = true)
+    {
+        var cx = new TestAppContext(0);
+        Entity<Field> fieldEntity = default;
+        var window = cx.OpenWindow((w, app) =>
+        {
+            w.KeepFocusedInputVisible = keepVisible;
+            fieldEntity = app.New(() => new Field());
+            return app.New(() => new ListPage(fieldEntity, kind, uniform, list));
+        }, new Size<Pixels>(400, 600));
+        Field field = fieldEntity.Read(cx.App);
+        window.Window.Focus(field.Focus);
+        Settle(window);
+        return (window, field);
+    }
+
+    private static void Settle<T>(TestWindowHandle<T> window) where T : class
+    {
+        for (int i = 0; i < 10 && window.Window.IsDirty; i++)
+        {
+            window.DrawIfDirty();
+        }
+        Assert.False(window.Window.IsDirty);
+    }
+
+    [Theory]
+    [InlineData(ListKind.Uniform)]
+    [InlineData(ListKind.Variable)]
+    public void AFieldInAListRowScrollsTheListJustAboveTheKeyboard(ListKind kind)
+    {
+        var uniform = new UniformListScrollHandle();
+        var list = new ListState(30);
+        (TestWindowHandle<ListPage> window, Field field) = OpenList(kind, uniform, list);
+        // Row 9 spans 450..500; its field 450..490.
+        Assert.Equal(450, field.Painted.Top.Value);
+        window.PlatformWindow.SimulateInsetsChange(Keyboard);
+        Settle(window);
+        Assert.Equal(292, field.Painted.Bottom.Value, 2);
+        float scrollTop = kind switch
+        {
+            ListKind.Uniform => uniform.ScrollOffset.Value,
+            ListKind.Variable => -list.ScrollPxOffsetForScrollbar.Y.Value,
+        };
+        Assert.Equal(198, scrollTop, 2);
+        if (kind == ListKind.Variable)
+        {
+            // A list keeps its position as an item and an offset into it.
+            Assert.Equal(new ListOffset(3, new Pixels(48)), list.LogicalScrollTop);
+        }
+    }
+
+    [Theory]
+    [InlineData(ListKind.Uniform)]
+    [InlineData(ListKind.Variable)]
+    public void ListsDoNotScrollWhenItIsOff(ListKind kind)
+    {
+        var uniform = new UniformListScrollHandle();
+        var list = new ListState(30);
+        (TestWindowHandle<ListPage> window, Field field) = OpenList(kind, uniform, list, keepVisible: false);
+        window.PlatformWindow.SimulateInsetsChange(Keyboard);
+        Settle(window);
+        Assert.Equal(450, field.Painted.Top.Value);
+        Assert.Equal(0, uniform.ScrollOffset.Value);
+        Assert.Equal(0, list.ScrollPxOffsetForScrollbar.Y.Value);
+    }
+
+    /// <summary>A scrolling page whose field sits at <paramref name="above"/> in layout but is painted moved by <paramref name="transform"/>.</summary>
+    private sealed class TransformedPage(Entity<Field> field, float above, ElementTransform transform, ScrollHandle page) : IRender<TransformedPage>
+    {
+        public IIntoElement Render(Window window, Context<TransformedPage> cx) =>
+            Div().WithId("page").SizeFull().Flex().FlexCol().OverflowYScroll().TrackScroll(page)
+                .Child(Div().H(Px(above)).FlexShrink0())
+                .Child(Div().FlexShrink0().Transform(transform).Child(field.AsView()))
+                .Child(Div().H(Px(800)).FlexShrink0());
+    }
+
+    [Fact]
+    public void AFieldPaintedUnderTheKeyboardByATransformScrollsByWhereItIsPainted()
+    {
+        var cx = new TestAppContext(0);
+        var scroll = new ScrollHandle();
+        Entity<Field> fieldEntity = default;
+        // Laid out at 200..240, above the keyboard, but painted 150 px lower, under it.
+        var window = cx.OpenWindow((w, app) =>
+        {
+            w.KeepFocusedInputVisible = true;
+            fieldEntity = app.New(() => new Field());
+            return app.New(() => new TransformedPage(fieldEntity, 200, ElementTransform.Identity with { Translation = new Point<Pixels>(0, 150) }, scroll));
+        }, new Size<Pixels>(400, 600));
+        Field field = fieldEntity.Read(cx.App);
+        window.Window.Focus(field.Focus);
+        Settle(window);
+        window.PlatformWindow.SimulateInsetsChange(Keyboard);
+        Settle(window);
+        // Painted bottom 390 → 292.
+        Assert.Equal(-98, scroll.Offset.Y.Value, 2);
+        Assert.Equal(142, field.Painted.Bottom.Value, 2);
+    }
+
+    [Fact]
+    public void AScaledScrollContainerScrollsByTheUnscaledDistance()
+    {
+        var cx = new TestAppContext(0);
+        var scroll = new ScrollHandle();
+        Entity<Field> fieldEntity = default;
+        var window = cx.OpenWindow((w, app) =>
+        {
+            w.KeepFocusedInputVisible = true;
+            fieldEntity = app.New(() => new Field());
+            return app.New(() => new ScaledPage(fieldEntity, scroll));
+        }, new Size<Pixels>(400, 600));
+        Field field = fieldEntity.Read(cx.App);
+        window.Window.Focus(field.Focus);
+        Settle(window);
+        window.PlatformWindow.SimulateInsetsChange(Keyboard);
+        Settle(window);
+        // The page is drawn at twice its size from the top left: the field, laid out at 250..290, is painted at
+        // 500..580 and must end at 292, 288 px higher on screen: 144 px of the page's own scrolling.
+        Assert.Equal(-144, scroll.Offset.Y.Value, 2);
+    }
+
+    private sealed class ScaledPage(Entity<Field> field, ScrollHandle page) : IRender<ScaledPage>
+    {
+        public IIntoElement Render(Window window, Context<ScaledPage> cx) =>
+            Div().WithId("page").SizeFull().Flex().FlexCol().OverflowYScroll().TrackScroll(page)
+                .Transform(ElementTransform.Identity with { ScaleX = 2, ScaleY = 2, OriginX = 0, OriginY = 0 })
+                .Child(Div().H(Px(250)).FlexShrink0())
+                .Child(Div().FlexShrink0().Child(field.AsView()))
+                .Child(Div().H(Px(800)).FlexShrink0());
+    }
 }

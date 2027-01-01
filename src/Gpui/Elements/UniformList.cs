@@ -264,6 +264,9 @@ public sealed class UniformList : Element, IStyled
 
     protected override void Paint(GlobalElementId? id, Bounds<Pixels> bounds, Window window, App cx)
     {
+        // Port-only Window.KeepFocusedInputVisible: a focused input in a row knows this list scrolls it.
+        bool pushedReveal = window.TracksRevealScrollContainers;
+        int revealParent = pushedReveal ? window.PushRevealScrollContainer(_state!, bounds) : -1;
         bool pushed = window.PushContentMask(new ContentMask<Pixels>(bounds));
         try
         {
@@ -277,6 +280,10 @@ public sealed class UniformList : Element, IStyled
             if (pushed)
             {
                 window.PopContentMask();
+            }
+            if (pushedReveal)
+            {
+                window.PopRevealScrollContainer(revealParent);
             }
         }
         if (_hitbox is { } hitbox)
