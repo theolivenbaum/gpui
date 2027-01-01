@@ -233,18 +233,78 @@ public sealed class AndroidPlatform : IPlatform
 
     public WindowAppearance WindowAppearance => _nightMode ? WindowAppearance.Dark : WindowAppearance.Light;
 
+    /// <summary>The largest clipboard image read (a content URI can stream anything).</summary>
+    internal const int MaxClipboardImageBytes = 64 << 20;
+
+    private ClipboardImagePreferences _imagePreferences = ClipboardImagePreferences.Default;
+
+    public void SetClipboardImagePreferences(ClipboardImagePreferences preferences) => _imagePreferences = preferences;
+
+    /// <summary>
+    /// The clipboard: an image when the clip's URI offers an image type (read through <c>ContentResolver</c>), with the
+    /// item's text if it has some, else the text.
+    /// </summary>
     public ClipboardItem? ReadClipboard(ClipboardKind kind) => kind switch
     {
-        ClipboardKind.Standard => Host.ReadClipboardText() is { } text ? new ClipboardItem(text) : null,
+        ClipboardKind.Standard => ReadStandardClipboard(),
         ClipboardKind.Primary or ClipboardKind.Find => null,
     };
+
+    private ClipboardItem? ReadStandardClipboard()
+    {
+        if (Host.ReadClipboard() is not { } clip)
+        {
+            return null;
+        }
+        if (clip.Uri is { } uri && _imagePreferences.Candidates(clip.MimeTypes) is [var (format, _), ..] && ReadImageBytes(uri) is { } bytes)
+        {
+            return new ClipboardItem(clip.Text ?? "") { Image = new Image(format, bytes) };
+        }
+        return clip.Text is { } text ? new ClipboardItem(text) : null;
+    }
+
+    private byte[]? ReadImageBytes(string uri)
+    {
+        try
+        {
+            using Stream? stream = Host.OpenDocument(uri, write: false);
+            if (stream is null)
+            {
+                return null;
+            }
+            using var buffer = new MemoryStream();
+            Span<byte> chunk = stackalloc byte[16384];
+            int read;
+            while ((read = stream.Read(chunk)) > 0)
+            {
+                if (buffer.Length + read > MaxClipboardImageBytes)
+                {
+                    return null;
+                }
+                buffer.Write(chunk[..read]);
+            }
+            return buffer.ToArray();
+        }
+        catch (IOException e)
+        {
+            Console.Error.WriteLine($"gpui: reading the clipboard image failed: {e.Message}");
+            return null;
+        }
+    }
 
     public void WriteClipboard(ClipboardKind kind, ClipboardItem item)
     {
         switch (kind)
         {
             case ClipboardKind.Standard:
-                Host.WriteClipboardText(item.Text);
+                if (item.Image is { } image)
+                {
+                    Host.WriteClipboardImage(image.Bytes, image.Format.MimeType, item.Text.Length > 0 ? item.Text : null);
+                }
+                else
+                {
+                    Host.WriteClipboardText(item.Text);
+                }
                 break;
             case ClipboardKind.Primary:
             case ClipboardKind.Find:

@@ -21,6 +21,9 @@ public readonly record struct AndroidInsets(int Left, int Top, int Right, int Bo
     }
 }
 
+/// <summary>The primary clip (<c>ClipboardManager.getPrimaryClip</c>): its first item's text and URI, and the description's MIME types.</summary>
+public sealed record AndroidClip(string? Text, string? Uri, IReadOnlyList<string> MimeTypes);
+
 /// <summary>
 /// What the backend needs from the Android activity that hosts it: the Java side, implemented by
 /// <c>Gpui.Platform.Android.Host</c> (the .NET for Android workload) and by a fake in tests. Every member is called on the
@@ -63,6 +66,21 @@ public interface IAndroidHost
     string? ReadClipboardText();
 
     void WriteClipboardText(string text);
+
+    /// <summary>The primary clip with its URI and MIME types, for images (a <c>content://</c> URI another app offers).</summary>
+    AndroidClip? ReadClipboard() => ReadClipboardText() is { } text ? new AndroidClip(text, null, ["text/plain"]) : null;
+
+    /// <summary>
+    /// Puts an image on the clipboard: the host keeps <paramref name="bytes"/> in a file its content provider serves and
+    /// sets a clip with that URI (and <paramref name="text"/> as the same item's text, if any).
+    /// </summary>
+    void WriteClipboardImage(byte[] bytes, string mimeType, string? text)
+    {
+        if (text is not null)
+        {
+            WriteClipboardText(text);
+        }
+    }
 
     /// <summary>Opens a URL with an <c>ACTION_VIEW</c> intent.</summary>
     void OpenUrl(string url);

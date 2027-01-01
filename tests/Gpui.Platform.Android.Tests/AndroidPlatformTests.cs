@@ -51,7 +51,27 @@ internal sealed class FakeHost : IAndroidHost
 
     public string? ReadClipboardText() => Clipboard;
 
-    public void WriteClipboardText(string text) => Clipboard = text;
+    /// <summary>An image clip: its URI's bytes (in <see cref="Documents"/>) and MIME types.</summary>
+    public AndroidClip? Clip { get; set; }
+
+    public AndroidClip? ReadClipboard() => Clip ?? (Clipboard is { } text ? new AndroidClip(text, null, ["text/plain"]) : null);
+
+    public (byte[] Bytes, string MimeType, string? Text)? ClipboardImage { get; private set; }
+
+    public void WriteClipboardImage(byte[] bytes, string mimeType, string? text)
+    {
+        ClipboardImage = (bytes, mimeType, text);
+        string file = Path.Combine(CacheDirectory, $"clip-{Guid.NewGuid():N}");
+        File.WriteAllBytes(file, bytes);
+        Documents["content://gpui.clipboard/clip"] = ("clip", file);
+        Clip = new AndroidClip(text, "content://gpui.clipboard/clip", [mimeType, .. text is null ? Array.Empty<string>() : ["text/plain"]]);
+    }
+
+    public void WriteClipboardText(string text)
+    {
+        Clipboard = text;
+        Clip = null;
+    }
 
     public void OpenUrl(string url)
     {

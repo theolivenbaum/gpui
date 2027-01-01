@@ -115,3 +115,62 @@ public sealed class DocumentTests : IDisposable
         Assert.Equal("application/octet-stream", AndroidDocuments.MimeTypeFor("data.bin"));
     }
 }
+
+/// <summary>Clipboard images: a content URI with an image type, read through the resolver; written through the host's provider.</summary>
+public sealed class ClipboardImageTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("gpui-android-clip").FullName;
+    private readonly FakeHost _host;
+    private readonly AndroidPlatform _platform;
+
+    public ClipboardImageTests()
+    {
+        _host = new FakeHost { CacheDirectory = _root };
+        _platform = new AndroidPlatform(new Gpui.Testing.TestTextSystem(), _host, new FakeSurfaces(), AndroidRendererKind.Software);
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private static readonly byte[] Png = [0x89, (byte)'P', (byte)'N', (byte)'G', 1, 2, 3];
+
+    [Fact]
+    public void AnImageUriOnTheClipboardIsReadAsAnImage()
+    {
+        string file = Path.Combine(_root, "shot");
+        File.WriteAllBytes(file, Png);
+        _host.Documents["content://media/1"] = ("shot.png", file);
+        // Another app copied a screenshot.
+        _host.Clip = new AndroidClip(null, "content://media/1", ["image/png"]);
+        ClipboardItem item = _platform.ReadClipboard(ClipboardKind.Standard)!;
+        Assert.Equal(ImageFormat.Png, item.Image?.Format);
+        Assert.Equal(Png, item.Image!.Bytes);
+        Assert.Equal("", item.Text);
+
+        // A URI that isn't an image is text (its own, if the item has some).
+        _host.Clip = new AndroidClip("a link", "content://media/1", ["text/uri-list"]);
+        Assert.Null(_platform.ReadClipboard(ClipboardKind.Standard)!.Image);
+        Assert.Equal("a link", _platform.ReadClipboard(ClipboardKind.Standard)!.Text);
+
+        // An unreadable URI falls back to the text.
+        _host.Clip = new AndroidClip("caption", "content://gone", ["image/png"]);
+        Assert.Equal(new ClipboardItem("caption"), _platform.ReadClipboard(ClipboardKind.Standard));
+    }
+
+    [Fact]
+    public void WrittenImagesRoundTrip()
+    {
+        _platform.WriteClipboard(ClipboardKind.Standard, ClipboardItem.FromImage(new Image(ImageFormat.Png, Png)));
+        Assert.Equal("image/png", _host.ClipboardImage?.MimeType);
+        Assert.Null(_host.ClipboardImage?.Text);
+        ClipboardItem read = _platform.ReadClipboard(ClipboardKind.Standard)!;
+        Assert.Equal(new Image(ImageFormat.Png, Png), read.Image);
+
+        _platform.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("alt") { Image = new Image(ImageFormat.Jpeg, Png) });
+        Assert.Equal(("image/jpeg", "alt"), (_host.ClipboardImage?.MimeType, _host.ClipboardImage?.Text));
+        Assert.Equal(("alt", ImageFormat.Jpeg), (_platform.ReadClipboard(ClipboardKind.Standard)!.Text, _platform.ReadClipboard(ClipboardKind.Standard)!.Image?.Format));
+
+        // Text replaces the image.
+        _platform.WriteClipboard(ClipboardKind.Standard, new ClipboardItem("plain"));
+        Assert.Null(_platform.ReadClipboard(ClipboardKind.Standard)!.Image);
+    }
+}

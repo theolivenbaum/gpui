@@ -100,14 +100,36 @@ internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreograph
 
     private ClipboardManager? Clipboard => (ClipboardManager?)_activity.GetSystemService(Context.ClipboardService);
 
-    public string? ReadClipboardText()
+    public string? ReadClipboardText() => ReadClipboard()?.Text;
+
+    public AndroidClip? ReadClipboard()
     {
         ClipData? clip = Clipboard?.PrimaryClip;
-        if (clip is null || clip.ItemCount == 0)
+        if (clip is null || clip.ItemCount == 0 || clip.GetItemAt(0) is not { } item)
         {
             return null;
         }
-        return clip.GetItemAt(0)?.CoerceToText(_activity)?.ToString();
+        var mimeTypes = new List<string>();
+        if (clip.Description is { } description)
+        {
+            for (int i = 0; i < description.MimeTypeCount; i++)
+            {
+                if (description.GetMimeType(i) is { } mime)
+                {
+                    mimeTypes.Add(mime);
+                }
+            }
+        }
+        string? uri = item.Uri?.ToString();
+        if (item.Uri is { } contentUri && _activity.ContentResolver?.GetType(contentUri) is { } resolved && !mimeTypes.Contains(resolved))
+        {
+            // The provider's own type is the most precise (descriptions may say image/*).
+            mimeTypes.Insert(0, resolved);
+        }
+        bool image = mimeTypes.Any(m => m.StartsWith("image/", StringComparison.OrdinalIgnoreCase));
+        // A URI-only item that isn't an image reads as the URI (as TextView pastes it).
+        string? text = item.Text?.ToString() ?? (image ? null : item.CoerceToText(_activity)?.ToString());
+        return new AndroidClip(text, uri, mimeTypes);
     }
 
     public void WriteClipboardText(string text)
@@ -116,6 +138,29 @@ internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreograph
         {
             clipboard.PrimaryClip = ClipData.NewPlainText("text", text);
         }
+    }
+
+    private int _clipboardImages;
+
+    public void WriteClipboardImage(byte[] bytes, string mimeType, string? text)
+    {
+        if (Clipboard is not { } clipboard)
+        {
+            return;
+        }
+        string directory = GpuiClipboardProvider.Directory(_activity);
+        System.IO.Directory.CreateDirectory(directory);
+        foreach (string old in System.IO.Directory.EnumerateFiles(directory))
+        {
+            File.Delete(old);
+        }
+        // A new name each time: apps that read the previous clip see it gone, not replaced.
+        string name = $"clip-{System.Environment.ProcessId}-{++_clipboardImages}.{GpuiClipboardProvider.ExtensionFor(mimeType)}";
+        File.WriteAllBytes(Path.Combine(directory, name), bytes);
+        global::Android.Net.Uri uri = global::Android.Net.Uri.Parse($"content://{GpuiClipboardProvider.Authority(_activity)}/{name}")!;
+        string[] types = text is null ? [mimeType] : [mimeType, ClipDescription.MimetypeTextPlain];
+        var item = new ClipData.Item(text is null ? null : new Java.Lang.String(text), null, uri);
+        clipboard.PrimaryClip = new ClipData(new ClipDescription("image", types), item);
     }
 
     public void OpenUrl(string url)
