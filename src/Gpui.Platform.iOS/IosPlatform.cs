@@ -224,6 +224,9 @@ public sealed class IosPlatform : IPlatform
 
     public Task DeleteCredentials(string key) => _background.Spawn(() => { Keychain.DeleteCredentials(key); return Task.CompletedTask; });
 
+    /// <summary>An <c>NSProcessInfo</c> user-initiated activity that allows idle system sleep (Rust's <c>AppleActivity::prevent_app_nap</c>).</summary>
+    public ActivityGuard PreventAppNap(string reason) => AppleActivity.PreventAppNap(reason);
+
     public ThermalState ThermalState => ProcessInfo.ThermalState;
 
     public void OnThermalStateChange(Action callback)

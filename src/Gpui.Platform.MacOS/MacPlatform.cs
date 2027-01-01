@@ -98,6 +98,9 @@ public sealed unsafe partial class MacPlatform : IPlatform
     /// <summary>Mac apps keep running without windows until asked to quit.</summary>
     public bool QuitsAfterLastWindowByDefault => false;
 
+    /// <summary>An <c>NSProcessInfo</c> user-initiated activity that allows idle system sleep (Rust's <c>AppleActivity::prevent_app_nap</c>).</summary>
+    public ActivityGuard PreventAppNap(string reason) => AppleActivity.PreventAppNap(reason);
+
     public void Quit()
     {
         _quit = true;

@@ -18,3 +18,14 @@ public sealed class ProcessInfoTests
         Assert.Equal(PowerMode.Unknown, ProcessInfo.PowerModeFromNative(false));
     }
 }
+
+public sealed class AppleActivityTests
+{
+    [Fact]
+    public void AppNapPreventionIsUserInitiatedWorkThatAllowsIdleSleep()
+    {
+        // Foundation's NSActivityOptions values (NSProcessInfo.h).
+        Assert.Equal(0x00FF_FFFFUL, AppleActivity.UserInitiated);
+        Assert.Equal(0x00EF_FFFFUL, AppleActivity.UserInitiatedAllowingIdleSystemSleep);
+    }
+}
