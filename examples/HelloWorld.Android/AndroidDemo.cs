@@ -110,42 +110,20 @@ public sealed class AndroidDemo : IRender<AndroidDemo>
                 $"{window.ViewportSize.Width.Value:0}×{window.ViewportSize.Height.Value:0} @ {window.ScaleFactor:0.##}x · safe area {insets.SafeArea.Top.Value:0}/{insets.SafeArea.Bottom.Value:0} · keyboard {insets.Ime.Bottom.Value:0}"))
             .Child(
                 Div()
-                    .Flex()
-                    .Gap2()
-                    .Child(
-                        Div()
-                            .WithId("tap")
-                            .Role(Role.Button)
-                            .AriaLabel($"Tapped {Taps} times")
-                            .Bg(Rgb(0x2f6fdf))
-                            .Px3()
-                            .Py2()
-                            .RoundedMd()
-                            .Child($"Tapped {Taps} times")
-                            .OnClick(cx.Listener<ClickEvent>((view, _, _, vcx) =>
-                            {
-                                view.Taps++;
-                                Console.WriteLine($"gpui-demo: tapped {view.Taps}");
-                                vcx.Notify();
-                            })))
-                    .Child(
-                        Div()
-                            .WithId("check")
-                            .Role(Role.CheckBox)
-                            .AriaLabel("Check me")
-                            .AriaToggled(Checked ? Toggled.True : Toggled.False)
-                            .Px3()
-                            .Py2()
-                            .RoundedMd()
-                            .Border1()
-                            .BorderColor(White())
-                            .Child(Checked ? "☑ Check me" : "☐ Check me")
-                            .OnClick(cx.Listener<ClickEvent>((view, _, _, vcx) =>
-                            {
-                                view.Checked = !view.Checked;
-                                Console.WriteLine($"gpui-demo: checked {view.Checked}");
-                                vcx.Notify();
-                            }))))
+                    .WithId("tap")
+                    .Role(Role.Button)
+                    .AriaLabel($"Tapped {Taps} times")
+                    .Bg(Rgb(0x2f6fdf))
+                    .Px3()
+                    .Py2()
+                    .RoundedMd()
+                    .Child($"Tapped {Taps} times")
+                    .OnClick(cx.Listener<ClickEvent>((view, _, _, vcx) =>
+                    {
+                        view.Taps++;
+                        Console.WriteLine($"gpui-demo: tapped {view.Taps}");
+                        vcx.Notify();
+                    })))
             .Child(
                 Div()
                     .WithId("field")
@@ -168,8 +146,26 @@ public sealed class AndroidDemo : IRender<AndroidDemo>
             .Child(
                 Div()
                     .Flex()
+                    .FlexWrap()
                     .Gap2()
                     .TextSm()
+                    .Child(
+                        Div()
+                            .WithId("check")
+                            .Role(Role.CheckBox)
+                            .AriaLabel("Check me")
+                            .AriaToggled(Checked ? Toggled.True : Toggled.False)
+                            .Px2()
+                            .Py1()
+                            .RoundedMd()
+                            .Bg(Rgb(0x3a3a3a))
+                            .Child(Checked ? "☑ Check" : "☐ Check")
+                            .OnClick(cx.Listener<ClickEvent>((view, _, _, vcx) =>
+                            {
+                                view.Checked = !view.Checked;
+                                Console.WriteLine($"gpui-demo: checked {view.Checked}");
+                                vcx.Notify();
+                            })))
                     .Child(DemoButton("copy-image", "Copy image", cx, (view, window, vcx) =>
                     {
                         vcx.App.WriteClipboard(ClipboardKind.Standard, ClipboardItem.FromImage(new Image(ImageFormat.Png, s_png)));

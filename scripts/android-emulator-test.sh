@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs GPUI's Android backend in the Android emulator: builds examples/HelloWorld.Android, installs it in an emulator
 # (booted here, without KVM if need be) and drives it with adb: startup and drawing, a tap, the soft keyboard and an input
-# method typing into a GPUI text field, backspace, the back gesture, a touch scroll, rotation, and leaving and resuming.
+# method typing into a GPUI text field, backspace, the back gesture, a touch scroll, rotation, the accessibility tree
+# (uiautomator), and leaving and resuming.
 # Each step checks the app's logcat lines (tag DOTNET, "gpui-demo: ...") and saves a screenshot.
 #
 #   scripts/android-emulator-test.sh --setup     download the SDK, emulator and system image, create the AVD (once)
@@ -197,6 +198,19 @@ wait_log "gpui: frame [0-9]* [A-Za-z]* 1280x720" 180; check "rotate to landscape
 sleep 10; dismiss_anr; shot 05-landscape
 "$adb" shell settings put system user_rotation 0
 wait_log "gpui: frame [0-9]* [A-Za-z]* 720x1280 .*" 180
+
+# Accessibility: uiautomator reads GPUI's nodes through the view's AccessibilityNodeProvider. Its first query activates
+# the tree (the answer has only the root) and the next frame sends the full tree, so the second dump sees the nodes.
+a11y_dump() { "$adb" shell "uiautomator dump /sdcard/a11y.xml >/dev/null 2>&1 && cat /sdcard/a11y.xml" 2>/dev/null; }
+dismiss_anr; a11y_dump >/dev/null
+deadline=$((SECONDS + 240)); found=1
+while [ $SECONDS -lt $deadline ]; do
+    sleep 20; dismiss_anr
+    a11y_dump >"$out/logs/a11y.xml"
+    grep -q 'class="android.widget.Button" package="'$package'" content-desc="Tapped 1 times"' "$out/logs/a11y.xml" \
+        && grep -q 'class="android.widget.EditText"' "$out/logs/a11y.xml" && { found=0; break; }
+done
+check "accessibility: uiautomator sees GPUI's button and text field (logs/a11y.xml)" $found
 
 # Unclaimed back sends the app to the background; launching it again resumes the same app.
 key KEYCODE_BACK
