@@ -252,7 +252,7 @@ public sealed partial class Window
     private void DispatchMouseEvent(PlatformInput input)
     {
         _previousHitTest.CopyFrom(_renderedFrame.HitTest);
-        _renderedFrame.ComputeHitTest(MousePosition);
+        _renderedFrame.ComputeHitTest(MousePosition, TouchHoveredElements);
         // While the inspector picks, it gets the mouse and the app's handlers are skipped (as in GPUI).
         if (HandleInspectorMouseEvent(input))
         {

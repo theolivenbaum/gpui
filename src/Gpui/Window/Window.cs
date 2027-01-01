@@ -378,7 +378,7 @@ public sealed partial class Window : IDisposable
         PrepaintDeferredDraws(overlayDeferredStart);
 
         // Hover state for this frame's paint comes from the new hitboxes.
-        _nextFrame.ComputeHitTest(MousePosition);
+        _nextFrame.ComputeHitTest(MousePosition, TouchHoveredElements);
 
         TimeSpan paintStart = profiler.Now;
         _phase = DrawPhase.Paint;
@@ -723,13 +723,14 @@ public sealed partial class Window : IDisposable
     // ---- Hitboxes and mouse ---------------------------------------------------------------
 
     /// <summary>Registers a hitbox during prepaint. Its bounds are clipped to the current content mask.</summary>
-    public Hitbox InsertHitbox(Bounds<Pixels> bounds, HitboxBehavior behavior) => InsertHitbox(bounds, behavior, HitboxHoverRedraw.Owner);
+    public Hitbox InsertHitbox(Bounds<Pixels> bounds, HitboxBehavior behavior) => InsertHitbox(bounds, behavior, HitboxHoverRedraw.Owner, null);
 
     /// <summary>
     /// <see cref="InsertHitbox(Bounds{Pixels}, HitboxBehavior)"/>, saying whether entering or leaving the hitbox renders
     /// the view that inserted it again.
     /// </summary>
-    internal Hitbox InsertHitbox(Bounds<Pixels> bounds, HitboxBehavior behavior, HitboxHoverRedraw redraw)
+    /// <paramref name="element"/> is the inserting element's id, if it has one (port-only <see cref="TouchHover"/>).
+    internal Hitbox InsertHitbox(Bounds<Pixels> bounds, HitboxBehavior behavior, HitboxHoverRedraw redraw, GlobalElementId? element)
     {
         AssertPhase(DrawPhase.Prepaint, nameof(InsertHitbox));
         ContentMask<Pixels> mask = ContentMask;
@@ -740,6 +741,7 @@ public sealed partial class Window : IDisposable
             HitboxHoverRedraw.Owner => CurrentView,
             HitboxHoverRedraw.None => null,
         });
+        _nextFrame.HitboxKeys.Add(element ?? default);
         return hitbox;
     }
 
@@ -750,7 +752,7 @@ public sealed partial class Window : IDisposable
         _capturedHitbox == id || (!LastInputWasKeyboard && CurrentFrameForQueries.HitTest.Hovered(id));
 
     /// <summary>Whether <paramref name="id"/> is hovered regardless of the input modality (GPUI's <c>is_hovered_ignoring_last_input</c>).</summary>
-    internal bool IsHitboxHoveredIgnoringLastInput(HitboxId id) => _capturedHitbox == id || CurrentFrameForQueries.HitTest.Hovered(id);
+    internal bool IsHitboxHoveredIgnoringLastInput(HitboxId id) => _capturedHitbox == id || CurrentFrameForQueries.HitTest.UnderPointer(id);
 
     internal bool IsHitboxHoveredForScroll(HitboxId id) => CurrentFrameForQueries.HitTest.HoveredForScroll(id);
 

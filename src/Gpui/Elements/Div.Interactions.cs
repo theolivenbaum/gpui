@@ -330,7 +330,8 @@ public partial class Div
             {
                 foreach (var (listenerPhase, handler) in pinches)
                 {
-                    if (phase == listenerPhase && (phase == DispatchPhase.Capture || hitbox.IsHovered(w)))
+                    // Keyboard input suppresses hover until the pointer moves, but not pinches (Rust's #1258).
+                    if (phase == listenerPhase && (phase == DispatchPhase.Capture || hitbox.IsHoveredIgnoringLastInput(w)))
                     {
                         handler(e, w, cx);
                     }

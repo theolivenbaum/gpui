@@ -106,3 +106,20 @@ public enum TouchSampleReplay : byte
     /// <summary>Both.</summary>
     All = Coalesced | Predicted,
 }
+
+/// <summary>Port-only: what stays hovered after a touch (<see cref="Window.TouchHover"/>).</summary>
+public enum TouchHover : byte
+{
+    /// <summary>
+    /// Rust GPUI's behaviour: a tap leaves GPUI's synthesized pointer where it landed, so whatever is under it is hovered,
+    /// including content that scrolls or appears there later, until the pointer moves again.
+    /// </summary>
+    FollowsPointer,
+    /// <summary>
+    /// Chromium's on a phone: only the elements a tap (or long press, or claimed touch drag) landed on stay hovered,
+    /// wherever they move, until the next touch begins; elements are told apart by their element ids (those without one
+    /// follow the pointer as with <see cref="FollowsPointer"/>). Mouse input brings back <see cref="FollowsPointer"/>'s
+    /// behaviour until the next touch.
+    /// </summary>
+    TappedElements,
+}

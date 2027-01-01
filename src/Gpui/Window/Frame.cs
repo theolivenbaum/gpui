@@ -7,13 +7,27 @@ internal sealed class HitTest
 {
     private readonly List<HitboxId> _hovered = [];
     private readonly List<HitboxId> _hoveredForScroll = [];
+    // With a touch-hover filter: the hitboxes under the pointer, which _hovered then differs from.
+    private readonly List<HitboxId> _pointer = [];
+    private bool _filtered;
 
     public IReadOnlyList<HitboxId> Ids => _hovered;
 
-    public void Compute(List<Hitbox> hitboxes, Point<Pixels> position)
+    public void Compute(List<Hitbox> hitboxes, Point<Pixels> position) => Compute(hitboxes, null, position, null);
+
+    /// <summary>
+    /// Hit-tests <paramref name="position"/>. With <paramref name="touchHovered"/> (the port-only
+    /// <see cref="Window.TouchHover"/>'s <see cref="Gpui.TouchHover.TappedElements"/>), a hitbox whose element has an id
+    /// (<paramref name="keys"/>, parallel to <paramref name="hitboxes"/>) is hovered only if that id is in the set,
+    /// wherever the pointer is; hitboxes of elements without an id follow the pointer. Scroll targets always do.
+    /// </summary>
+    public void Compute(List<Hitbox> hitboxes, List<GlobalElementId>? keys, Point<Pixels> position, HashSet<GlobalElementId>? touchHovered)
     {
         _hovered.Clear();
         _hoveredForScroll.Clear();
+        _pointer.Clear();
+        _filtered = touchHovered is not null;
+        List<HitboxId> pointer = _filtered ? _pointer : _hovered;
         bool blockedExceptScroll = false;
         for (int i = hitboxes.Count - 1; i >= 0; i--)
         {
@@ -25,20 +39,34 @@ internal sealed class HitTest
             _hoveredForScroll.Add(hitbox.Id);
             if (!blockedExceptScroll)
             {
-                _hovered.Add(hitbox.Id);
+                pointer.Add(hitbox.Id);
             }
-            switch (hitbox.Behavior)
+            if (hitbox.Behavior == HitboxBehavior.BlockMouse)
             {
-                case HitboxBehavior.Normal:
-                    break;
-                case HitboxBehavior.BlockMouse:
-                    return;
-                case HitboxBehavior.BlockMouseExceptScroll:
-                    blockedExceptScroll = true;
-                    break;
+                break;
+            }
+            blockedExceptScroll |= hitbox.Behavior == HitboxBehavior.BlockMouseExceptScroll;
+        }
+        if (touchHovered is null)
+        {
+            return;
+        }
+        for (int i = hitboxes.Count - 1; i >= 0; i--)
+        {
+            GlobalElementId key = keys![i];
+            HitboxId id = hitboxes[i].Id;
+            if (key != default ? touchHovered.Contains(key) : _pointer.Contains(id))
+            {
+                _hovered.Add(id);
             }
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="id"/> is under the pointer, even where <see cref="Window.TouchHover"/> keeps hover on tapped
+    /// elements instead (GPUI's <c>is_hovered_ignoring_last_input</c> queries this).
+    /// </summary>
+    public bool UnderPointer(HitboxId id) => (_filtered ? _pointer : _hovered).Contains(id);
 
     public bool Hovered(HitboxId id) => _hovered.Contains(id);
 
@@ -66,12 +94,17 @@ internal sealed class HitTest
         _hovered.AddRange(other._hovered);
         _hoveredForScroll.Clear();
         _hoveredForScroll.AddRange(other._hoveredForScroll);
+        _pointer.Clear();
+        _pointer.AddRange(other._pointer);
+        _filtered = other._filtered;
     }
 
     public void Clear()
     {
         _hovered.Clear();
         _hoveredForScroll.Clear();
+        _pointer.Clear();
+        _filtered = false;
     }
 }
 
@@ -138,6 +171,12 @@ internal sealed class Frame : IDisposable
 
     /// <summary>The view that inserted each hitbox (parallel to <see cref="Hitboxes"/>), redrawn when its hover changes.</summary>
     public List<EntityId?> HitboxOwners { get; } = [];
+
+    /// <summary>
+    /// The id of the element that inserted each hitbox (parallel to <see cref="Hitboxes"/>; default when it had none), for
+    /// the port-only <see cref="Window.TouchHover"/>, which tells tapped elements apart across frames by it.
+    /// </summary>
+    public List<GlobalElementId> HitboxKeys { get; } = [];
     public List<MouseListener> MouseListeners { get; } = [];
     public List<(HitboxId Hitbox, CursorStyle Style)> CursorStyles { get; } = [];
     public Dictionary<(GlobalElementId, Type), object> ElementStates { get; } = [];
@@ -195,6 +234,7 @@ internal sealed class Frame : IDisposable
         Scene.Clear();
         Hitboxes.Clear();
         HitboxOwners.Clear();
+        HitboxKeys.Clear();
         ViewEdges.Clear();
         ViewEdgeHeads.Clear();
         AccessedElementStates.Clear();
@@ -225,7 +265,29 @@ internal sealed class Frame : IDisposable
         RenderedViews.Add(view);
     }
 
-    public void ComputeHitTest(Point<Pixels> position) => HitTest.Compute(Hitboxes, position);
+    public void ComputeHitTest(Point<Pixels> position, HashSet<GlobalElementId>? touchHovered = null) =>
+        HitTest.Compute(Hitboxes, HitboxKeys, position, touchHovered);
+
+    /// <summary>Adds the ids of the elements hovered at <paramref name="position"/> (those with one) to <paramref name="keys"/>.</summary>
+    public void CollectHoveredKeys(Point<Pixels> position, HashSet<GlobalElementId> keys)
+    {
+        for (int i = Hitboxes.Count - 1; i >= 0; i--)
+        {
+            Hitbox hitbox = Hitboxes[i];
+            if (!hitbox.Bounds.Contains(position))
+            {
+                continue;
+            }
+            if (HitboxKeys[i] != default)
+            {
+                keys.Add(HitboxKeys[i]);
+            }
+            if (hitbox.Behavior is HitboxBehavior.BlockMouse or HitboxBehavior.BlockMouseExceptScroll)
+            {
+                return;
+            }
+        }
+    }
 
     public DispatchNode RentNode()
     {

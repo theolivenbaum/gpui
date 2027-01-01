@@ -22,6 +22,78 @@ public sealed partial class Window
     /// </summary>
     public bool TouchPredictionEnabled { get; set; } = true;
 
+    private readonly HashSet<GlobalElementId> _touchHoverKeys = [];
+    // Whether a touch began since the last mouse input under TouchHover.TappedElements: hover then follows _touchHoverKeys.
+    private bool _touchHoverFrozen;
+
+    /// <summary>
+    /// Port-only: what stays hovered after a touch. <see cref="Gpui.TouchHover.FollowsPointer"/> (the default) is Rust's
+    /// behaviour: a tap moves GPUI's pointer there and leaves it, so whatever ends up under it is hovered, including a
+    /// row that scrolls or appears there later. <see cref="Gpui.TouchHover.TappedElements"/> is Chromium's on a phone:
+    /// when a touch begins nothing stays hovered; a tap (or a long press, or a claimed touch drag) hovers the elements it
+    /// landed on, wherever they move, until the next touch begins or the mouse is used.
+    /// </summary>
+    public TouchHover TouchHover
+    {
+        get => _touchHover;
+        set
+        {
+            if (_touchHover != value)
+            {
+                _touchHover = value;
+                _touchHoverFrozen = false;
+                _touchHoverKeys.Clear();
+                Refresh();
+            }
+        }
+    }
+
+    private TouchHover _touchHover;
+
+    /// <summary>The elements that alone may be hovered under <see cref="TouchHover"/>'s tapped-elements mode, or null.</summary>
+    private HashSet<GlobalElementId>? TouchHoveredElements =>
+        _touchHover == TouchHover.TappedElements && _touchHoverFrozen && LastInputWasTouch ? _touchHoverKeys : null;
+
+    /// <summary>A touch began (tapped-elements mode): nothing stays hovered until it taps.</summary>
+    private void ClearTouchHover()
+    {
+        if (_touchHover != TouchHover.TappedElements)
+        {
+            return;
+        }
+        _touchHoverFrozen = true;
+        _touchHoverKeys.Clear();
+        RefreshTouchHover();
+    }
+
+    /// <summary>
+    /// A tap, or a long press or touch drag being offered, at <paramref name="position"/> (tapped-elements mode): what it
+    /// landed on is hovered, so listeners that check hover see it; an offer nobody claims clears it again.
+    /// </summary>
+    private void HoverTouchedElements(Point<Pixels> position)
+    {
+        if (_touchHover != TouchHover.TappedElements)
+        {
+            return;
+        }
+        _touchHoverFrozen = true;
+        _touchHoverKeys.Clear();
+        _renderedFrame.CollectHoveredKeys(position, _touchHoverKeys);
+        RefreshTouchHover();
+    }
+
+    /// <summary>Recomputes hover on the presented frame, redrawing the views whose hover changed (as a mouse move does).</summary>
+    private void RefreshTouchHover()
+    {
+        _previousHitTest.CopyFrom(_renderedFrame.HitTest);
+        _renderedFrame.ComputeHitTest(MousePosition, TouchHoveredElements);
+        if (!_previousHitTest.SameAs(_renderedFrame.HitTest))
+        {
+            MarkHoverChangedViews(_previousHitTest, _renderedFrame.HitTest);
+            Invalidate();
+        }
+    }
+
     private TouchSampleReplay _touchSampleReplay;
 
     /// <summary>
@@ -83,6 +155,10 @@ public sealed partial class Window
         gestures.PinchEnabled = TouchPinchEnabled
             && ((_app.PlatformCore.Gestures?.NativeRecognizers ?? GestureKinds.None) & GestureKinds.Pinch) == GestureKinds.None;
         TimeSpan now = GestureClock;
+        if (touch.Phase == TouchPhase.Started)
+        {
+            ClearTouchHover();
+        }
         _recognizedGestures.Clear();
         gestures.HandleEvent(touch, now, _recognizedGestures);
         if (touch.Phase == TouchPhase.Started && gestures.OfferTouchDrag(touch.Id) is { } touchDrag)
@@ -133,6 +209,7 @@ public sealed partial class Window
                 break;
             case RecognizedTouchGesture.Tap tap:
                 MousePosition = tap.Up.Position;
+                HoverTouchedElements(tap.Down.Position);
                 _app.Propagate();
                 DispatchMouseEvent(tap.Down);
                 _app.Propagate();
@@ -141,6 +218,10 @@ public sealed partial class Window
             case RecognizedTouchGesture.TouchDrag drag:
             {
                 MousePosition = drag.Event.StartPosition;
+                if (drag.Event.Phase == TouchPhase.Started)
+                {
+                    HoverTouchedElements(drag.Event.StartPosition);
+                }
                 _app.Propagate();
                 _defaultPrevented = false;
                 bool started = drag.Event.Phase == TouchPhase.Started;
@@ -148,6 +229,10 @@ public sealed partial class Window
                 if (started)
                 {
                     TouchGestures.ResolveTouchDrag(_defaultPrevented);
+                    if (!_defaultPrevented)
+                    {
+                        ClearTouchHover();
+                    }
                 }
                 break;
             }
@@ -160,6 +245,10 @@ public sealed partial class Window
             case RecognizedTouchGesture.LongPress press:
             {
                 MousePosition = press.Event.Position;
+                if (press.Event.Phase == TouchPhase.Started)
+                {
+                    HoverTouchedElements(press.Event.StartPosition);
+                }
                 _app.Propagate();
                 _defaultPrevented = false;
                 TouchPhase phase = press.Event.Phase;
@@ -171,6 +260,7 @@ public sealed partial class Window
                     if (!claimed)
                     {
                         _longPressCapture = null;
+                        ClearTouchHover();
                     }
                 }
                 if (phase is TouchPhase.Ended or TouchPhase.Cancelled)

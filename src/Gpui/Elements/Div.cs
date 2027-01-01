@@ -476,7 +476,7 @@ public partial class Div : Element, IStyled
         _hitbox = ownHoverMatters || _groupHoverStyle is not null
             ? window.InsertHitbox(bounds, _occlude ? HitboxBehavior.BlockMouse : _blockMouseExceptScroll ? HitboxBehavior.BlockMouseExceptScroll : HitboxBehavior.Normal,
                 // A group hover style follows the group's hitbox, not this one: entering or leaving it redraws nothing.
-                ownHoverMatters ? HitboxHoverRedraw.Owner : HitboxHoverRedraw.None)
+                ownHoverMatters ? HitboxHoverRedraw.Owner : HitboxHoverRedraw.None, id)
             : null;
         if (_hitbox is { } inserted)
         {

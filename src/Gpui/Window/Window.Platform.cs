@@ -313,6 +313,7 @@ public sealed partial class Window
         }
         frame.Hitboxes.RemoveRange(hitboxes, frame.Hitboxes.Count - hitboxes);
         frame.HitboxOwners.RemoveRange(hitboxes, frame.HitboxOwners.Count - hitboxes);
+        frame.HitboxKeys.RemoveRange(hitboxes, frame.HitboxKeys.Count - hitboxes);
         frame.DeferredDraws.RemoveRange(deferredDraws, frame.DeferredDraws.Count - deferredDraws);
         if (_a11yActiveThisFrame)
         {

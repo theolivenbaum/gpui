@@ -756,6 +756,21 @@ public sealed class WindowTouchTests
         Assert.Equal(["pinch Started 0 150,100", "pinch Moved 1 200,100", "pinch Ended 0 200,100"], view.Log);
     }
 
+    [Fact]
+    public void PinchesReachTheirElementWhenTouchHoverKeepsHoverOnTappedElements()
+    {
+        var cx = new TestAppContext(0);
+        PinchView? view = null;
+        var window = cx.OpenWindow((_, app) => app.New(() => view = new PinchView()));
+        window.Window.TouchPinchEnabled = true;
+        window.Window.TouchHover = TouchHover.TappedElements;
+        window.SimulateInput(Touch(1, TouchPhase.Started, 100, 100));
+        window.SimulateInput(Touch(2, TouchPhase.Started, 200, 100));
+        window.SimulateInput(Touch(2, TouchPhase.Moved, 300, 100));
+        window.SimulateInput(Touch(1, TouchPhase.Ended, 100, 100));
+        Assert.Equal(["pinch Started 0 150,100", "pinch Moved 1 200,100", "pinch Ended 0 200,100"], view!.Log);
+    }
+
     private sealed class ScrollView : IRender<ScrollView>
     {
         public readonly ScrollHandle Handle = new();
