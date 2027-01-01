@@ -142,6 +142,9 @@ public sealed class AndroidPlatform : IPlatform
 
     internal AndroidWindow? Top => _windows.Count > 0 ? _windows[^1] : null;
 
+    /// <summary>The accessibility tree of the window on screen, for the view's <c>AccessibilityNodeProvider</c>.</summary>
+    public Accessibility.AndroidA11yAdapter? Accessibility => Top?.Accessibility;
+
     internal bool IsVisible => _started;
 
     internal bool IsResumed => _resumed;

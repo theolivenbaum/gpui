@@ -1,3 +1,5 @@
+using Gpui.Platform.Android.Accessibility;
+
 namespace Gpui.Platform.Android;
 
 /// <summary>The device's display as the activity sees it.</summary>
@@ -69,4 +71,15 @@ public interface IAndroidHost
 
     /// <summary>Ends the activity (<c>finish</c>): the app quit.</summary>
     void Finish();
+
+    /// <summary>The GPUI view's top-left corner on the screen in physical pixels (<c>View.getLocationOnScreen</c>).</summary>
+    (int X, int Y) ViewLocationOnScreen => (0, 0);
+
+    /// <summary>
+    /// Sends an accessibility event sourced at a virtual view of the GPUI view (<c>ViewParent.requestSendAccessibilityEvent</c>),
+    /// if an accessibility service is listening.
+    /// </summary>
+    void SendAccessibilityEvent(AndroidA11yEvent e)
+    {
+    }
 }

@@ -134,6 +134,19 @@ internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreograph
 
     public void Finish() => _activity.Finish();
 
+    private readonly int[] _location = new int[2];
+
+    public (int X, int Y) ViewLocationOnScreen
+    {
+        get
+        {
+            _view.GetLocationOnScreen(_location);
+            return (_location[0], _location[1]);
+        }
+    }
+
+    public void SendAccessibilityEvent(Accessibility.AndroidA11yEvent e) => GpuiAccessibilityNodeProvider.Send(_view, e);
+
     private Java.Lang.IRunnable Runnable(Action callback)
     {
         lock (_runnablesLock)

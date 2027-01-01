@@ -19,6 +19,7 @@ namespace Gpui.Platform.Android.Host;
 public sealed class GpuiSurfaceView : SurfaceView, ISurfaceHolderCallback, View.IOnApplyWindowInsetsListener
 {
     private TouchPointer[] _pointers = new TouchPointer[4];
+    private GpuiAccessibilityNodeProvider? _accessibility;
 
     public GpuiSurfaceView(Context context)
         : base(context)
@@ -158,6 +159,32 @@ public sealed class GpuiSurfaceView : SurfaceView, ISurfaceHolderCallback, View.
         platform.OnMouse(mouse, actionButton, (AndroidButtons)(int)e.ButtonState, e.GetX(), e.GetY(),
             e.GetAxisValue(AAxis.Hscroll), e.GetAxisValue(AAxis.Vscroll), TimeSpan.FromMilliseconds(e.EventTime), (AndroidMetaState)(int)e.MetaState);
         return true;
+    }
+
+    // ---- Accessibility ------------------------------------------------------------------------------------------
+
+    /// <summary>GPUI's accessibility tree as virtual views; the first query activates it (<c>AndroidA11yAdapter</c>).</summary>
+    public override global::Android.Views.Accessibility.AccessibilityNodeProvider? AccessibilityNodeProvider =>
+        _accessibility ??= new GpuiAccessibilityNodeProvider(this);
+
+    /// <summary>With touch exploration on (TalkBack), touches arrive as hover events: they move TalkBack's cursor over GPUI's nodes.</summary>
+    protected override bool DispatchHoverEvent(MotionEvent? e)
+    {
+        if (e is not null && e.IsFromSource(InputSourceType.Touchscreen) && Platform?.Accessibility is { } adapter
+            && Context?.GetSystemService(Context.AccessibilityService) is global::Android.Views.Accessibility.AccessibilityManager { IsTouchExplorationEnabled: true })
+        {
+            switch (e.ActionMasked)
+            {
+                case MotionEventActions.HoverEnter:
+                case MotionEventActions.HoverMove:
+                    return adapter.OnHover(exit: false, e.GetX(), e.GetY());
+                case MotionEventActions.HoverExit:
+                    return adapter.OnHover(exit: true, e.GetX(), e.GetY());
+                default:
+                    break;
+            }
+        }
+        return base.DispatchHoverEvent(e);
     }
 
     // ---- Keys ---------------------------------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 using Gpui.Examples.Input;
+using Gpui.Platform.Android.Accessibility;
 using Gpui.Platform.Android.Ime;
 using Gpui.Platform.Android.Input;
 using Gpui.Platform.Android.Rendering;
@@ -58,6 +59,12 @@ internal sealed class FakeHost : IAndroidHost
     public void MoveToBack() => MovedToBack = true;
 
     public void Finish() => Finished = true;
+
+    public (int X, int Y) ViewLocationOnScreen { get; set; }
+
+    public List<AndroidA11yEvent> A11yEvents { get; } = [];
+
+    public void SendAccessibilityEvent(AndroidA11yEvent e) => A11yEvents.Add(e);
 
     /// <summary>Runs posted callbacks (the looper) until none are left.</summary>
     public void Pump()

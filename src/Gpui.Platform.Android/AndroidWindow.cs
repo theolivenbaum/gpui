@@ -1,3 +1,4 @@
+using Gpui.Platform.Android.Accessibility;
 using Gpui.Platform.Android.Rendering;
 using Gpui.Renderer.Software;
 
@@ -78,6 +79,12 @@ public sealed class AndroidWindow : IPlatformWindow
 
     internal IPlatformInputHandler? InputHandler { get; private set; }
 
+    /// <summary>The window's accessibility tree for the view's <c>AccessibilityNodeProvider</c> (null until GPUI connects it).</summary>
+    public AndroidA11yAdapter? Accessibility { get; private set; }
+
+    /// <summary>The surface's size in physical pixels.</summary>
+    internal (int Width, int Height) DeviceSize => (_deviceWidth, _deviceHeight);
+
     public void SetTitle(string title) => Title = title;
 
     public void Activate()
@@ -121,6 +128,10 @@ public sealed class AndroidWindow : IPlatformWindow
     public void ShowSoftKeyboard() => _platform.SetSoftKeyboardVisible(this, true);
 
     public void HideSoftKeyboard() => _platform.SetSoftKeyboardVisible(this, false);
+
+    public void A11yInit(A11yCallbacks callbacks) => Accessibility = new AndroidA11yAdapter(_platform, this, callbacks);
+
+    public void A11yTreeUpdate(A11yTreeUpdate update) => Accessibility?.Update(update);
 
     public void SetTextInputConfiguration(TextInputConfiguration configuration) => _platform.SetTextInputConfiguration(this, configuration);
 
@@ -311,6 +322,7 @@ public sealed class AndroidWindow : IPlatformWindow
             return;
         }
         _disposed = true;
+        Accessibility?.Close();
         Detach();
         _platform.Remove(this);
     }
