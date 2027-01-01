@@ -22,6 +22,28 @@ public sealed partial class Window
     /// </summary>
     public bool TouchPredictionEnabled { get; set; } = true;
 
+    private TouchSampleReplay _touchSampleReplay;
+
+    /// <summary>
+    /// Port-only: which extra touch samples the platform delivers: <see cref="TouchSampleReplay.Coalesced"/> replays the
+    /// samples the hardware took between events, <see cref="TouchSampleReplay.Predicted"/> sets
+    /// <see cref="TouchEvent.PredictedPosition"/> (used while <see cref="TouchPredictionEnabled"/>). Defaults to
+    /// <see cref="TouchSampleReplay.None"/>: Rust's iOS backend delivers each touch's newest sample only. iOS implements
+    /// both; other platforms ignore it.
+    /// </summary>
+    public TouchSampleReplay TouchSampleReplay
+    {
+        get => _touchSampleReplay;
+        set
+        {
+            if (_touchSampleReplay != value)
+            {
+                _touchSampleReplay = value;
+                PlatformWindow.SetTouchSampleReplay(value);
+            }
+        }
+    }
+
     private bool? _touchPinchEnabled;
 
     /// <summary>

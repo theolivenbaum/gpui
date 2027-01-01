@@ -83,3 +83,26 @@ public enum BackGesturePhase : byte
 /// <param name="Progress">How far the gesture has travelled toward going back, from 0 to 1.</param>
 public sealed record BackGestureEvent(BackGesturePhase Phase, Point<Pixels> StartPosition, float Progress)
     : MouseEvent(StartPosition, Modifiers.None);
+
+/// <summary>
+/// Port-only: which of a platform's extra touch samples reach GPUI as <see cref="TouchEvent"/>s
+/// (<see cref="Window.TouchSampleReplay"/>). Rust delivers only each touch's newest sample, so by default nothing more.
+/// </summary>
+[Flags]
+public enum TouchSampleReplay : byte
+{
+    /// <summary>Only each touch's newest sample, as in Rust.</summary>
+    None = 0,
+    /// <summary>
+    /// Every sample the hardware took since the last event (UIKit's <c>coalescedTouchesForTouch:</c>), in order, each as
+    /// a <see cref="TouchPhase.Moved"/> event with its own time, before the newest: finer pans and fling velocities.
+    /// </summary>
+    Coalesced = 1 << 0,
+    /// <summary>
+    /// Where the platform predicts a moving touch is going (UIKit's <c>predictedTouchesForTouch:</c>), as the newest
+    /// sample's <see cref="TouchEvent.PredictedPosition"/>; pans use it while <see cref="Window.TouchPredictionEnabled"/>.
+    /// </summary>
+    Predicted = 1 << 1,
+    /// <summary>Both.</summary>
+    All = Coalesced | Predicted,
+}

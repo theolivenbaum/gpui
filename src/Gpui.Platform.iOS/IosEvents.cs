@@ -1,5 +1,8 @@
 namespace Gpui.Platform.iOS;
 
+/// <summary>One sample of a <c>UITouch</c>: where it was in the view, when (on the dispatcher's clock) and how hard.</summary>
+internal readonly record struct TouchSample(Point<Pixels> Position, TimeSpan Timestamp, float? Force);
+
 /// <summary>
 /// Conversions from UIKit's events to GPUI's (Rust's <c>events.rs</c>), on plain values so they are tested without
 /// UIKit; <see cref="IosWindow"/> reads the values from the touches and recognizers.
@@ -33,6 +36,38 @@ internal static class IosEvents
     {
         TimeSpan age = TimeSpan.FromSeconds(Math.Max(systemUptime - touchTimestamp, 0));
         return age < now ? now - age : TimeSpan.Zero;
+    }
+
+    /// <summary>
+    /// Appends the events for one <c>UITouch</c> in a touches callback to <paramref name="output"/>. As in Rust, only its
+    /// newest sample (<paramref name="latest"/>, in <paramref name="phase"/>) by default. Port-only
+    /// <see cref="TouchSampleReplay"/>: with <see cref="TouchSampleReplay.Coalesced"/>, a moving or lifting touch's
+    /// earlier coalesced samples (<paramref name="coalesced"/>, oldest first and ending with the newest, as
+    /// <c>coalescedTouchesForTouch:</c> lists them) come first, each a <see cref="TouchPhase.Moved"/> with its own time;
+    /// with <see cref="TouchSampleReplay.Predicted"/>, a moving touch's newest sample carries the furthest of
+    /// <paramref name="predicted"/> (<c>predictedTouchesForTouch:</c>) as its <see cref="TouchEvent.PredictedPosition"/>.
+    /// </summary>
+    public static void AppendTouchSamples(
+        TouchId id,
+        TouchPhase phase,
+        TouchSample latest,
+        ReadOnlySpan<TouchSample> coalesced,
+        ReadOnlySpan<TouchSample> predicted,
+        TouchSampleReplay replay,
+        List<TouchEvent> output)
+    {
+        if ((replay & TouchSampleReplay.Coalesced) != 0 && phase is TouchPhase.Moved or TouchPhase.Ended)
+        {
+            // The last coalesced sample is the touch's newest state, delivered below in its own phase.
+            for (int i = 0; i < coalesced.Length - 1; i++)
+            {
+                output.Add(new TouchEvent(id, TouchPhase.Moved, coalesced[i].Position, Force: coalesced[i].Force, Timestamp: coalesced[i].Timestamp));
+            }
+        }
+        Point<Pixels>? prediction = (replay & TouchSampleReplay.Predicted) != 0 && phase == TouchPhase.Moved && predicted.Length > 0
+            ? predicted[^1].Position
+            : null;
+        output.Add(new TouchEvent(id, phase, latest.Position, prediction, latest.Force, latest.Timestamp));
     }
 
     /// <summary>GPUI's modifiers for <c>UIKeyModifierFlags</c> (Rust's <c>modifiers</c>).</summary>

@@ -140,4 +140,12 @@ public partial interface IPlatformWindow
     void TextInputStateChanged(TextInputStateChange change)
     {
     }
+
+    /// <summary>
+    /// Port-only: which extra touch samples the platform should deliver (<see cref="Window.TouchSampleReplay"/>). Platforms
+    /// without coalesced or predicted touches ignore it.
+    /// </summary>
+    void SetTouchSampleReplay(TouchSampleReplay replay)
+    {
+    }
 }

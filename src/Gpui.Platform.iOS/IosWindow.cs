@@ -29,6 +29,10 @@ internal sealed unsafe class IosWindow : IPlatformWindow, IIosSceneWindow
     private readonly IosTextInputView _textInput;
     private readonly MetalLayerRenderer _renderer;
     private readonly KeyboardInsets _keyboard = new();
+    private TouchSampleReplay _touchSampleReplay;
+    private readonly List<TouchEvent> _touchEvents = [];
+    private TouchSample[] _coalescedSamples = new TouchSample[8];
+    private TouchSample[] _predictedSamples = new TouchSample[4];
     private readonly List<NotificationObserver> _keyboardObservers = [];
     private IPlatformInputHandler? _inputHandler;
     private Bounds<Pixels> _bounds;
@@ -324,30 +328,67 @@ internal sealed unsafe class IosWindow : IPlatformWindow, IIosSceneWindow
         });
     }
 
-    private void HandleTouches(nint touches)
+    /// <summary>Port-only <see cref="Window.TouchSampleReplay"/>: read on the main thread by the touch callbacks.</summary>
+    public void SetTouchSampleReplay(TouchSampleReplay replay) => _touchSampleReplay = replay;
+
+    private void HandleTouches(nint touches, nint uiEvent)
     {
         nint all = ObjC.Send(touches, "allObjects");
         int count = (int)UIKit.SendReturnUInt(all, "count");
         double uptime = ObjC.SendReturnDouble(ObjC.Send(ObjC.Class("NSProcessInfo"), "processInfo"), "systemUptime");
         TimeSpan now = _platform.Dispatcher.Now;
+        TouchSampleReplay replay = uiEvent == 0 ? TouchSampleReplay.None : _touchSampleReplay;
         for (int i = 0; i < count; i++)
         {
-            // Only the newest sample of each touch is delivered; UIKit's coalesced samples are not replayed.
+            // By default only the newest sample of each touch is delivered, as in Rust; the port-only replay adds UIKit's
+            // coalesced samples before it and its predicted position.
             nint touch = UIKit.SendReturnObject(all, "objectAtIndex:", (nuint)i);
-            CGPoint location = UIKit.SendReturnPoint(touch, "locationInView:", _view);
-            var touchEvent = new TouchEvent(
-                IosEvents.TouchIdFromNative(touch),
-                IosEvents.TouchPhaseFromNative(ObjC.SendReturnLong(touch, "phase")),
-                new Point<Pixels>((float)location.X, (float)location.Y),
-                Force: IosEvents.TouchForce(ObjC.SendReturnDouble(touch, "force"), ObjC.SendReturnDouble(touch, "maximumPossibleForce")),
-                Timestamp: IosEvents.TouchTimestamp(uptime, ObjC.SendReturnDouble(touch, "timestamp"), now));
-            MousePosition = touchEvent.Position;
-            if (_keyboard.HandleDismissTouch(touchEvent))
+            TouchPhase phase = IosEvents.TouchPhaseFromNative(ObjC.SendReturnLong(touch, "phase"));
+            int coalesced = (replay & TouchSampleReplay.Coalesced) != 0 && phase is TouchPhase.Moved or TouchPhase.Ended
+                ? ReadSamples(ObjC.Send(uiEvent, "coalescedTouchesForTouch:", touch), ref _coalescedSamples, uptime, now)
+                : 0;
+            int predicted = (replay & TouchSampleReplay.Predicted) != 0 && phase == TouchPhase.Moved
+                ? ReadSamples(ObjC.Send(uiEvent, "predictedTouchesForTouch:", touch), ref _predictedSamples, uptime, now)
+                : 0;
+            _touchEvents.Clear();
+            IosEvents.AppendTouchSamples(
+                IosEvents.TouchIdFromNative(touch), phase, Sample(touch, uptime, now),
+                _coalescedSamples.AsSpan(0, coalesced), _predictedSamples.AsSpan(0, predicted), replay, _touchEvents);
+            foreach (TouchEvent touchEvent in _touchEvents)
             {
-                HideSoftKeyboard();
+                MousePosition = touchEvent.Position;
+                if (_keyboard.HandleDismissTouch(touchEvent))
+                {
+                    HideSoftKeyboard();
+                }
+                DeliverInput(touchEvent);
             }
-            DeliverInput(touchEvent);
         }
+        _touchEvents.Clear();
+    }
+
+    private TouchSample Sample(nint touch, double uptime, TimeSpan now)
+    {
+        CGPoint location = UIKit.SendReturnPoint(touch, "locationInView:", _view);
+        return new TouchSample(
+            new Point<Pixels>((float)location.X, (float)location.Y),
+            IosEvents.TouchTimestamp(uptime, ObjC.SendReturnDouble(touch, "timestamp"), now),
+            IosEvents.TouchForce(ObjC.SendReturnDouble(touch, "force"), ObjC.SendReturnDouble(touch, "maximumPossibleForce")));
+    }
+
+    /// <summary>Reads an <c>NSArray</c> of <c>UITouch</c> samples (nil reads as none) into a buffer grown as needed.</summary>
+    private int ReadSamples(nint array, ref TouchSample[] buffer, double uptime, TimeSpan now)
+    {
+        int length = array == 0 ? 0 : (int)UIKit.SendReturnUInt(array, "count");
+        if (length > buffer.Length)
+        {
+            buffer = new TouchSample[Math.Max(length, buffer.Length * 2)];
+        }
+        for (int i = 0; i < length; i++)
+        {
+            buffer[i] = Sample(UIKit.SendReturnObject(array, "objectAtIndex:", (nuint)i), uptime, now);
+        }
+        return length;
     }
 
     private void HandleScroll(nint recognizer)
@@ -514,7 +555,7 @@ internal sealed unsafe class IosWindow : IPlatformWindow, IIosSceneWindow
     }
 
     [UnmanagedCallersOnly]
-    private static void Touches(nint self, nint sel, nint touches, nint uiEvent) => Of(self)?.HandleTouches(touches);
+    private static void Touches(nint self, nint sel, nint touches, nint uiEvent) => Of(self)?.HandleTouches(touches, uiEvent);
 
     [UnmanagedCallersOnly]
     private static void HandleScrollImpl(nint self, nint sel, nint recognizer) => Of(self)?.HandleScroll(recognizer);

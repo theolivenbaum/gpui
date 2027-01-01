@@ -711,6 +711,16 @@ public sealed class WindowTouchTests
         Assert.Equal(["mouse up"], view.Log);
     }
 
+    [Fact]
+    public void TouchSampleReplayIsOffByDefaultAndForwardedToThePlatform()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new TouchView()));
+        Assert.Equal(TouchSampleReplay.None, window.Window.TouchSampleReplay);
+        window.Window.TouchSampleReplay = TouchSampleReplay.All;
+        Assert.Equal(TouchSampleReplay.All, window.PlatformWindow.TouchSampleReplay);
+    }
+
     private sealed class PinchView : IRender<PinchView>
     {
         public readonly List<string> Log = [];

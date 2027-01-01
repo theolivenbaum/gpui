@@ -26,6 +26,11 @@ public sealed partial class TestWindow
 
     public void TextInputStateChanged(TextInputStateChange change) => TextInputStateChanges.Add(change);
 
+    /// <summary>The extra touch samples GPUI last asked for (port-only <see cref="Window.TouchSampleReplay"/>).</summary>
+    public TouchSampleReplay TouchSampleReplay { get; private set; }
+
+    public void SetTouchSampleReplay(TouchSampleReplay replay) => TouchSampleReplay = replay;
+
     /// <summary>Changes the insets and tells GPUI, as a mobile platform does when the keyboard or safe area moves.</summary>
     public void SimulateInsetsChange(WindowInsets insets)
     {

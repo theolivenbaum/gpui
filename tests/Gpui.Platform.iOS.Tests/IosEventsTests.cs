@@ -33,6 +33,47 @@ public sealed class IosEventsTests
         Assert.Equal(TimeSpan.Zero, IosEvents.TouchTimestamp(5000, 4000, now));
     }
 
+    private static TouchSample S(float y, double ms) => new(new Point<Pixels>(10, y), TimeSpan.FromMilliseconds(ms), null);
+
+    private static List<TouchEvent> Samples(TouchPhase phase, TouchSampleReplay replay)
+    {
+        var output = new List<TouchEvent>();
+        // UIKit lists coalesced samples oldest first, ending with the touch's newest state.
+        TouchSample[] coalesced = [S(20, 4), S(30, 8), S(40, 12)];
+        TouchSample[] predicted = [S(45, 16), S(50, 20)];
+        IosEvents.AppendTouchSamples(new TouchId(7), phase, coalesced[^1], coalesced, predicted, replay, output);
+        return output;
+    }
+
+    [Fact]
+    public void OnlyTheNewestSampleIsDeliveredByDefaultAsInRust()
+    {
+        TouchEvent only = Assert.Single(Samples(TouchPhase.Moved, TouchSampleReplay.None));
+        Assert.Equal(new TouchEvent(new TouchId(7), TouchPhase.Moved, new Point<Pixels>(10, 40), Timestamp: TimeSpan.FromMilliseconds(12)), only);
+    }
+
+    [Fact]
+    public void CoalescedSamplesComeFirstAsMovesWithTheirOwnTimes()
+    {
+        List<TouchEvent> moved = Samples(TouchPhase.Moved, TouchSampleReplay.Coalesced);
+        Assert.Equal([(TouchPhase.Moved, 20f, 4.0), (TouchPhase.Moved, 30f, 8.0), (TouchPhase.Moved, 40f, 12.0)],
+            moved.Select(e => (e.Phase, e.Position.Y.Value, e.Timestamp!.Value.TotalMilliseconds)));
+        Assert.All(moved, e => Assert.Null(e.PredictedPosition));
+        // A lifting touch replays its last moves before it ends; a new one has nothing to replay.
+        Assert.Equal([TouchPhase.Moved, TouchPhase.Moved, TouchPhase.Ended], Samples(TouchPhase.Ended, TouchSampleReplay.Coalesced).Select(e => e.Phase));
+        Assert.Single(Samples(TouchPhase.Started, TouchSampleReplay.All));
+    }
+
+    [Fact]
+    public void TheNewestSampleOfAMovingTouchCarriesTheFurthestPrediction()
+    {
+        List<TouchEvent> all = Samples(TouchPhase.Moved, TouchSampleReplay.All);
+        Assert.Equal(3, all.Count);
+        Assert.Equal(new Point<Pixels>(10, 50), all[^1].PredictedPosition);
+        Assert.Equal(new Point<Pixels>(10, 50), Assert.Single(Samples(TouchPhase.Moved, TouchSampleReplay.Predicted)).PredictedPosition);
+        Assert.Null(Assert.Single(Samples(TouchPhase.Ended, TouchSampleReplay.Predicted)).PredictedPosition);
+    }
+
     [Fact]
     public void ModifierFlagsMapToGpuiModifiers()
     {
