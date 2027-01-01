@@ -172,6 +172,7 @@ public sealed class AndroidWindow : IPlatformWindow
         {
             case PresentResult.Presented:
                 FramesPresented++;
+                _platform.AfterFrame(this);
                 break;
             case PresentResult.Repaint:
                 // A new atlas: render cached views again too, whose replayed sprites point at the old one.

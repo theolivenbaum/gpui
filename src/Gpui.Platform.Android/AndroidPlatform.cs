@@ -33,6 +33,9 @@ public sealed class AndroidPlatform : IPlatform
     // Posted every frame: one delegate each, so the host can reuse its Java runnable.
     private readonly Action _drainDispatcher;
     private readonly Action _drainDeferred;
+    private readonly Action _reportCursor;
+    private ImeCursorAnchor? _lastCursorAnchor;
+    private bool _cursorReportQueued;
     private int _wakePosted;
     private bool _deferredPosted;
     private bool _vsyncRequested;
@@ -91,6 +94,12 @@ public sealed class AndroidPlatform : IPlatform
         _nightMode = host.IsNightMode;
         Ime = new ImeSession();
         Ime.EditsQueued += () => Defer(ApplyImeEdits);
+        _reportCursor = () =>
+        {
+            _cursorReportQueued = false;
+            ReportCursorAnchor(force: false);
+        };
+        Ime.CursorUpdateRequested += () => Defer(() => ReportCursorAnchor(force: true));
         Documents = new AndroidDocuments(this);
         Touch = new TouchEventMapper();
         Gestures = new AndroidGestures(AndroidGestures.DefaultTuning);
@@ -758,6 +767,7 @@ public sealed class AndroidPlatform : IPlatform
                         return;
                     }
                     Ime.Reset(focused ? _inputHandler : null);
+                    _lastCursorAnchor = null;
                     Host.RestartInput();
                     Host.SetSoftKeyboardVisible(focused);
                 });
@@ -821,6 +831,46 @@ public sealed class AndroidPlatform : IPlatform
             case ImeSyncResult.TextChanged:
                 Host.RestartInput();
                 break;
+        }
+        // Monitoring input methods hear every change, their own edits included (as EditText reports them).
+        if (Ime.TryTakeExtractedTextUpdate(out int token, out ImeExtractedText extracted))
+        {
+            Host.UpdateExtractedText(token, extracted);
+        }
+        ReportCursorAnchor(force: false);
+    }
+
+    /// <summary>
+    /// Tells the input method where the caret and composition are (<c>updateCursorAnchorInfo</c>): when it asks
+    /// (<paramref name="force"/>), and, while it monitors, whenever that changed (after input and after frames, which can
+    /// move the text without editing it).
+    /// </summary>
+    private void ReportCursorAnchor(bool force)
+    {
+        if (!force && !Ime.MonitorsCursor)
+        {
+            return;
+        }
+        if (!_textInputFocused || _inputHandler is null || Ime.HasPendingEdits || !Ime.IsActive)
+        {
+            return;
+        }
+        ImeCursorAnchor anchor = ImeCursorAnchor.Compute(Ime, _inputHandler, Density, Host.ViewLocationOnScreen);
+        if (!force && anchor.SameAs(_lastCursorAnchor))
+        {
+            return;
+        }
+        _lastCursorAnchor = anchor;
+        Host.UpdateCursorAnchorInfo(anchor);
+    }
+
+    /// <summary>A frame was drawn: a monitored cursor may have moved (scrolling, layout), checked outside the frame.</summary>
+    internal void AfterFrame(AndroidWindow window)
+    {
+        if (Ime.MonitorsCursor && _textInputFocused && ReferenceEquals(window, Top) && !_cursorReportQueued)
+        {
+            _cursorReportQueued = true;
+            Defer(_reportCursor);
         }
     }
 

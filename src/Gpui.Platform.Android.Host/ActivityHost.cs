@@ -98,6 +98,43 @@ internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreograph
     public void UpdateSelection(int selectionStart, int selectionEnd, int composingStart, int composingEnd) =>
         InputMethods?.UpdateSelection(_view, selectionStart, selectionEnd, composingStart, composingEnd);
 
+    public void UpdateExtractedText(int token, Gpui.Platform.Android.Ime.ImeExtractedText text) =>
+        InputMethods?.UpdateExtractedText(_view, token, GpuiInputConnection.ToJava(text, GpuiInputConnection.IsMultiLine));
+
+    private readonly global::Android.Graphics.Matrix _anchorMatrix = new();
+
+    public void UpdateCursorAnchorInfo(Gpui.Platform.Android.Ime.ImeCursorAnchor anchor)
+    {
+        if (InputMethods is not { } inputMethods)
+        {
+            return;
+        }
+        var builder = new CursorAnchorInfo.Builder();
+        builder.SetSelectionRange(anchor.SelectionStart, anchor.SelectionEnd);
+        if (anchor.ComposingText is { } composing)
+        {
+            builder.SetComposingText(anchor.ComposingStart, composing);
+        }
+        if (anchor.InsertionMarker is { } marker)
+        {
+            builder.SetInsertionMarkerLocation(marker.X, marker.Top, marker.Baseline, marker.Bottom, CursorAnchorFlags.HasVisibleRegion);
+        }
+        foreach ((int index, Gpui.Platform.Android.Ime.AndroidRectF bounds) in anchor.Characters)
+        {
+            builder.AddCharacterBounds(index, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, CursorAnchorFlags.HasVisibleRegion);
+        }
+        if (OperatingSystem.IsAndroidVersionAtLeast(34))
+        {
+            foreach (Gpui.Platform.Android.Ime.AndroidRectF line in anchor.VisibleLines)
+            {
+                builder.AddVisibleLineBounds(line.Left, line.Top, line.Right, line.Bottom);
+            }
+        }
+        _anchorMatrix.SetTranslate(anchor.ViewOrigin.X, anchor.ViewOrigin.Y);
+        builder.SetMatrix(_anchorMatrix);
+        inputMethods.UpdateCursorAnchorInfo(_view, builder.Build());
+    }
+
     private ClipboardManager? Clipboard => (ClipboardManager?)_activity.GetSystemService(Context.ClipboardService);
 
     public string? ReadClipboardText() => ReadClipboard()?.Text;

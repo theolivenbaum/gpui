@@ -28,6 +28,18 @@ public enum ImeSyncResult : byte
     TextChanged,
 }
 
+/// <summary>What <c>getExtractedText</c> and <c>updateExtractedText</c> report: the mirrored text and the selection relative to it.</summary>
+public readonly record struct ImeExtractedText(string Text, int StartOffset, int SelectionStart, int SelectionEnd);
+
+/// <summary><c>InputConnection.requestCursorUpdates</c> modes (<c>CURSOR_UPDATE_IMMEDIATE</c>, <c>CURSOR_UPDATE_MONITOR</c>).</summary>
+[Flags]
+public enum ImeCursorUpdates
+{
+    None = 0,
+    Immediate = 1,
+    Monitor = 2,
+}
+
 /// <summary>
 /// The editor state an Android <c>InputConnection</c> works on, mirrored from GPUI's input handler. The input method's
 /// calls arrive on the UI thread and many expect an answer at once (<c>getTextBeforeCursor</c> right after
@@ -60,6 +72,64 @@ public sealed class ImeSession
 
     /// <summary>Raised when edits are queued outside a batch edit: schedule <see cref="Apply"/> on the foreground executor.</summary>
     public event Action? EditsQueued;
+
+    /// <summary>Raised when the input method asks for the cursor's position now (<see cref="ImeCursorUpdates.Immediate"/>).</summary>
+    public event Action? CursorUpdateRequested;
+
+    private ImeExtractedText _reportedExtracted;
+
+    /// <summary>
+    /// The token of the input method's <c>getExtractedText</c> request with <c>GET_EXTRACTED_TEXT_MONITOR</c>: while set,
+    /// every change to the text or selection is reported with <c>updateExtractedText</c> (full-screen editors use it).
+    /// </summary>
+    public int? ExtractedTextMonitor { get; private set; }
+
+    /// <summary>Whether the input method monitors the cursor (<c>CURSOR_UPDATE_MONITOR</c>): report its position after every change.</summary>
+    public bool MonitorsCursor { get; private set; }
+
+    /// <summary>The mirror as <c>ExtractedText</c>: the text around the selection, where it starts, and the selection in it.</summary>
+    public ImeExtractedText ExtractedText => new(_text, _offset, _selectionStart - _offset, _selectionEnd - _offset);
+
+    /// <summary><c>getExtractedText</c>: with <c>GET_EXTRACTED_TEXT_MONITOR</c>, later changes are reported for <paramref name="token"/>.</summary>
+    public ImeExtractedText GetExtractedText(int token, bool monitor)
+    {
+        ImeExtractedText extracted = ExtractedText;
+        if (monitor)
+        {
+            ExtractedTextMonitor = token;
+            _reportedExtracted = extracted;
+        }
+        return extracted;
+    }
+
+    /// <summary>The extracted text to report to a monitoring input method, if it changed since it was last reported.</summary>
+    public bool TryTakeExtractedTextUpdate(out int token, out ImeExtractedText text)
+    {
+        text = ExtractedText;
+        if (ExtractedTextMonitor is not { } monitor || HasPendingEdits || text == _reportedExtracted)
+        {
+            token = 0;
+            return false;
+        }
+        token = monitor;
+        _reportedExtracted = text;
+        return true;
+    }
+
+    /// <summary><c>requestCursorUpdates</c>: an immediate report, a monitor, both, or (none) stop monitoring. Filters are ignored: everything is sent.</summary>
+    public bool RequestCursorUpdates(ImeCursorUpdates mode)
+    {
+        if (!IsActive)
+        {
+            return false;
+        }
+        MonitorsCursor = (mode & ImeCursorUpdates.Monitor) != 0;
+        if ((mode & ImeCursorUpdates.Immediate) != 0)
+        {
+            CursorUpdateRequested?.Invoke();
+        }
+        return true;
+    }
 
     /// <summary>Whether a GPUI text input is focused (the window has an input handler).</summary>
     public bool IsActive { get; private set; }
@@ -289,6 +359,9 @@ public sealed class ImeSession
         _ops.Clear();
         _batchDepth = 0;
         IsActive = handler is not null;
+        // A new input session: its input method asks again for what it monitors.
+        ExtractedTextMonitor = null;
+        MonitorsCursor = false;
         Load(handler);
         _reported = (_selectionStart, _selectionEnd, _composingStart, _composingEnd);
     }

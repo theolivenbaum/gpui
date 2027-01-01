@@ -51,6 +51,14 @@ internal sealed class FakeHost : IAndroidHost
 
     public string? ReadClipboardText() => Clipboard;
 
+    public List<(int Token, ImeExtractedText Text)> ExtractedUpdates { get; } = [];
+
+    public void UpdateExtractedText(int token, ImeExtractedText text) => ExtractedUpdates.Add((token, text));
+
+    public List<ImeCursorAnchor> CursorAnchors { get; } = [];
+
+    public void UpdateCursorAnchorInfo(ImeCursorAnchor anchor) => CursorAnchors.Add(anchor);
+
     /// <summary>An image clip: its URI's bytes (in <see cref="Documents"/>) and MIME types.</summary>
     public AndroidClip? Clip { get; set; }
 
@@ -474,6 +482,86 @@ public sealed class AndroidPlatformTests
         Frame();
         Assert.False(_host.KeyboardVisible);
         Assert.False(_platform.Ime.IsActive);
+    }
+
+    private void FocusInput()
+    {
+        ShowSurface();
+        _handle.Update(AppOf(), (window, app) => window.Focus(_view!.Input.Read(app).FocusHandle));
+        Frame();
+        Assert.True(_platform.Ime.IsActive);
+    }
+
+    [Fact]
+    public void MonitoringInputMethodsHearExtractedTextChanges()
+    {
+        FocusInput();
+        _platform.Ime.CommitText("ab", 1);
+        _host.Pump();
+        ImeExtractedText first = _platform.Ime.GetExtractedText(token: 7, monitor: true);
+        Assert.Equal(new ImeExtractedText("ab", 0, 2, 2), first);
+        Assert.Empty(_host.ExtractedUpdates);
+
+        // The input method's own edit, then one it didn't make (a hardware key): both are reported.
+        _platform.Ime.CommitText("c", 1);
+        _host.Pump();
+        Assert.Equal((7, new ImeExtractedText("abc", 0, 3, 3)), _host.ExtractedUpdates[^1]);
+        _platform.OnKey(true, AndroidKeyCode.A + 3, AndroidMetaState.None, 'd', 'd', 0);
+        _host.Pump();
+        Assert.Equal((7, new ImeExtractedText("abcd", 0, 4, 4)), _host.ExtractedUpdates[^1]);
+        int reports = _host.ExtractedUpdates.Count;
+        // Nothing changed: nothing reported.
+        _platform.OnTouch(TouchAction.Down, 0, [new TouchPointer(0, new Point<Pixels>(1000, 1800))], TimeSpan.Zero, AndroidMetaState.None);
+        _host.Pump();
+        Assert.Equal(reports, _host.ExtractedUpdates.Count);
+
+        // A new input session forgets the monitor.
+        _handle.Update(AppOf(), (window, _) => window.Focus(_view!.Focus));
+        Frame();
+        Assert.Null(_platform.Ime.ExtractedTextMonitor);
+    }
+
+    [Fact]
+    public void CursorAnchorsFollowTheCaretForMonitoringInputMethods()
+    {
+        FocusInput();
+        Assert.True(_platform.Ime.RequestCursorUpdates(ImeCursorUpdates.Immediate | ImeCursorUpdates.Monitor));
+        _host.Pump();
+        ImeCursorAnchor empty = Assert.Single(_host.CursorAnchors);
+        Assert.Equal((0, 0, -1), (empty.SelectionStart, empty.SelectionEnd, empty.ComposingStart));
+
+        _host.ViewLocationOnScreen = (0, 48);
+        _platform.Ime.SetComposingText("hel", 1);
+        _host.Pump();
+        Frame();
+        ImeCursorAnchor composing = _host.CursorAnchors[^1];
+        Assert.Equal((3, 3, 0, "hel"), (composing.SelectionStart, composing.SelectionEnd, composing.ComposingStart, composing.ComposingText));
+        Assert.Equal([0, 1, 2], composing.Characters.Select(c => c.Index));
+        Assert.Equal((0, 48), composing.ViewOrigin);
+        // In physical pixels (density 2), left to right, the caret after the composition.
+        Bounds<Pixels> caret = Window.InputHandler!.BoundsForRange(new Range(3, 3))!.Value;
+        Assert.Equal(caret.Left.Value * 2, composing.InsertionMarker!.Value.X);
+        Assert.True(composing.Characters[0].Bounds.Left < composing.Characters[2].Bounds.Left);
+        Assert.Single(composing.VisibleLines);
+
+        // Unchanged: no new report.
+        int reports = _host.CursorAnchors.Count;
+        Frame();
+        Assert.Equal(reports, _host.CursorAnchors.Count);
+
+        // A frame that moves the text without editing it (here: the view moved on screen) reports it.
+        _host.ViewLocationOnScreen = (0, 100);
+        _handle.Update(AppOf(), (window, _) => window.Refresh());
+        Frame();
+        Assert.Equal((0, 100), _host.CursorAnchors[^1].ViewOrigin);
+
+        // Stopping the monitor stops the reports.
+        reports = _host.CursorAnchors.Count;
+        _platform.Ime.RequestCursorUpdates(ImeCursorUpdates.None);
+        _platform.Ime.CommitText("hello", 1);
+        _host.Pump();
+        Frame();
+        Assert.Equal(reports, _host.CursorAnchors.Count);
     }
 
     [Fact]

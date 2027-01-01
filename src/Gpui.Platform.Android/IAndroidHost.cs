@@ -1,4 +1,5 @@
 using Gpui.Platform.Android.Accessibility;
+using Gpui.Platform.Android.Ime;
 using Gpui.Platform.Android.Storage;
 
 namespace Gpui.Platform.Android;
@@ -62,6 +63,16 @@ public interface IAndroidHost
 
     /// <summary><c>InputMethodManager.updateSelection</c>; -1 composing offsets for none.</summary>
     void UpdateSelection(int selectionStart, int selectionEnd, int composingStart, int composingEnd);
+
+    /// <summary><c>InputMethodManager.updateExtractedText</c> for a monitoring input method's request <paramref name="token"/>.</summary>
+    void UpdateExtractedText(int token, ImeExtractedText text)
+    {
+    }
+
+    /// <summary><c>InputMethodManager.updateCursorAnchorInfo</c>: where the caret, composition and selected lines are.</summary>
+    void UpdateCursorAnchorInfo(ImeCursorAnchor anchor)
+    {
+    }
 
     string? ReadClipboardText();
 

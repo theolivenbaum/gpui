@@ -11,7 +11,7 @@ namespace Gpui.Platform.Android.Host;
 /// <see cref="ImeSession"/>: queries read its mirror of the text around the selection, edits change the mirror at once and
 /// are queued for GPUI's input handler (see <see cref="ImeSession"/> for why).
 /// </summary>
-internal sealed class GpuiInputConnection(GpuiSurfaceView view, ImeSession session) : BaseInputConnection(view, true)
+internal sealed class GpuiInputConnection(GpuiSurfaceView view, ImeSession session) : BaseInputConnection(view, true), IInputConnection
 {
     public override bool BeginBatchEdit()
     {
@@ -78,17 +78,33 @@ internal sealed class GpuiInputConnection(GpuiSurfaceView view, ImeSession sessi
 
     public override ExtractedText? GetExtractedText(ExtractedTextRequest? request, [global::Android.Runtime.GeneratedEnum] GetTextFlags flags)
     {
-        (string text, int offset) = session.Window;
-        return new ExtractedText
-        {
-            Text = new Java.Lang.String(text),
-            StartOffset = offset,
-            SelectionStart = session.SelectionStart - offset,
-            SelectionEnd = session.SelectionEnd - offset,
-            PartialStartOffset = -1,
-            PartialEndOffset = -1,
-        };
+        // GET_EXTRACTED_TEXT_MONITOR shares its bit with GET_TEXT_WITH_STYLES, which the binding's enum names.
+        bool monitor = ((int)flags & (int)TextExtractFlags.Monitor) != 0;
+        return ToJava(session.GetExtractedText(request?.Token ?? 0, monitor), IsMultiLine);
     }
+
+    /// <summary>Whether the focused field takes several lines (its <c>EditorInfo</c> says so).</summary>
+    internal static bool IsMultiLine => AndroidPlatform.Current is { } platform
+        && (EditorAttributes.For(platform.TextInputConfiguration).InputType & EditorAttributes.FlagMultiLine) != 0;
+
+    internal static ExtractedText ToJava(ImeExtractedText text, bool multiLine) => new()
+    {
+        Text = new Java.Lang.String(text.Text),
+        StartOffset = text.StartOffset,
+        SelectionStart = text.SelectionStart,
+        SelectionEnd = text.SelectionEnd,
+        PartialStartOffset = -1,
+        PartialEndOffset = -1,
+        Flags = multiLine ? 0 : ExtractedTextFlags.SingleLine,
+    };
+
+    /// <summary>Immediate and monitored cursor anchors (<c>updateCursorAnchorInfo</c>) for floating keyboards and handwriting.</summary>
+    public override bool RequestCursorUpdates(int cursorUpdateMode) =>
+        session.RequestCursorUpdates((ImeCursorUpdates)(cursorUpdateMode & (int)(ImeCursorUpdates.Immediate | ImeCursorUpdates.Monitor)));
+
+    /// <summary>API 33's form with filters (whose interface default answers false): every part is sent whatever the filter.</summary>
+    [global::System.Runtime.Versioning.SupportedOSPlatform("android33.0")]
+    public bool RequestCursorUpdates(int cursorUpdateMode, int cursorUpdateFilter) => RequestCursorUpdates(cursorUpdateMode);
 
     public override CapitalizationMode GetCursorCapsMode([global::Android.Runtime.GeneratedEnum] CapitalizationMode reqModes)
     {
