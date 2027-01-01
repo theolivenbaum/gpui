@@ -3,6 +3,7 @@ using System.Text;
 using Gpui.Platform.Android.Ime;
 using Gpui.Platform.Android.Input;
 using Gpui.Platform.Android.Rendering;
+using Gpui.Platform.Android.Storage;
 using Gpui.Scheduler;
 
 namespace Gpui.Platform.Android;
@@ -90,6 +91,7 @@ public sealed class AndroidPlatform : IPlatform
         _nightMode = host.IsNightMode;
         Ime = new ImeSession();
         Ime.EditsQueued += () => Defer(ApplyImeEdits);
+        Documents = new AndroidDocuments(this);
         Touch = new TouchEventMapper();
         Gestures = new AndroidGestures(AndroidGestures.DefaultTuning);
         Mouse = new MouseTranslator(Gestures.Tuning);
@@ -114,6 +116,8 @@ public sealed class AndroidPlatform : IPlatform
     public ImeSession Ime { get; }
 
     internal TouchEventMapper Touch { get; }
+
+    internal AndroidDocuments Documents { get; }
 
     internal MouseTranslator Mouse { get; private set; }
 
@@ -175,6 +179,7 @@ public sealed class AndroidPlatform : IPlatform
             return;
         }
         _quit = true;
+        Documents.FlushSavedDocuments();
         if (ReferenceEquals(Current, this))
         {
             Current = null;
@@ -249,10 +254,26 @@ public sealed class AndroidPlatform : IPlatform
 
     public void OpenUrl(string url) => Host.OpenUrl(url);
 
-    /// <summary>The Storage Access Framework needs an activity result round trip: not ported yet (TODO.md, Android).</summary>
-    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Task.FromResult<IReadOnlyList<string>?>(null);
+    /// <summary>
+    /// The system's document picker (Storage Access Framework); the picked documents are copied into the app's cache and
+    /// their copies' paths returned (<see cref="AndroidDocuments"/>). Directory prompts fail with <see cref="NotSupportedException"/>.
+    /// </summary>
+    public Task<IReadOnlyList<string>?> PromptForPaths(PathPromptOptions options) => Documents.PromptForPaths(options);
 
-    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Task.FromResult<string?>(null);
+    /// <summary>
+    /// The system's "save as" (<c>ACTION_CREATE_DOCUMENT</c>): answers with a cache file that is copied into the new
+    /// document when it changes (<see cref="AndroidDocuments"/>); <paramref name="directory"/> can't be honoured.
+    /// </summary>
+    public Task<string?> PromptForNewPath(string directory, string? suggestedName) => Documents.PromptForNewPath(suggestedName);
+
+    /// <summary>
+    /// The activity's <c>onActivityResult</c>: true if it answered one of GPUI's document prompts (the activity passes
+    /// other results on). <paramref name="uris"/> are the picked documents, empty if the user cancelled.
+    /// </summary>
+    public bool OnActivityResult(int requestCode, bool ok, IReadOnlyList<string> uris) => Documents.OnActivityResult(requestCode, ok, uris);
+
+    /// <summary>Copies files returned by <see cref="PromptForNewPath"/> that changed into their documents now (also done on pause, stop and quit).</summary>
+    public void FlushSavedDocuments() => Documents.FlushSavedDocuments();
 
     public float TextScaleFactor => Host.FontScale;
 
@@ -345,6 +366,10 @@ public sealed class AndroidPlatform : IPlatform
     public void OnVisibilityChanged(bool visible)
     {
         _started = visible;
+        if (!visible)
+        {
+            Documents.FlushSavedDocuments();
+        }
         Defer(() =>
         {
             _lifecycle?.Invoke(visible ? AppLifecyclePhase.Foreground : AppLifecyclePhase.Background);
@@ -363,6 +388,10 @@ public sealed class AndroidPlatform : IPlatform
     public void OnResumed(bool resumed)
     {
         _resumed = resumed;
+        if (!resumed)
+        {
+            Documents.FlushSavedDocuments();
+        }
         Defer(() =>
         {
             Top?.SetActive(resumed);

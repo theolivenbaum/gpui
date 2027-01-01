@@ -1,5 +1,6 @@
 using Gpui.Examples.Input;
 using Gpui.Platform.Android.Accessibility;
+using Gpui.Platform.Android.Storage;
 using Gpui.Platform.Android.Ime;
 using Gpui.Platform.Android.Input;
 using Gpui.Platform.Android.Rendering;
@@ -65,6 +66,27 @@ internal sealed class FakeHost : IAndroidHost
     public List<AndroidA11yEvent> A11yEvents { get; } = [];
 
     public void SendAccessibilityEvent(AndroidA11yEvent e) => A11yEvents.Add(e);
+
+    public List<AndroidDocumentRequest> DocumentRequests { get; } = [];
+
+    public bool PickerAvailable { get; set; } = true;
+
+    /// <summary>content:// URIs and the files behind them.</summary>
+    public Dictionary<string, (string Name, string File)> Documents { get; } = [];
+
+    public string CacheDirectory { get; set; } = Path.GetTempPath();
+
+    public bool StartDocumentRequest(AndroidDocumentRequest request)
+    {
+        DocumentRequests.Add(request);
+        return PickerAvailable;
+    }
+
+    public Stream? OpenDocument(string uri, bool write) => Documents.TryGetValue(uri, out var document)
+        ? write ? File.Create(document.File) : File.OpenRead(document.File)
+        : null;
+
+    public string? DocumentName(string uri) => Documents.TryGetValue(uri, out var document) ? document.Name : null;
 
     /// <summary>Runs posted callbacks (the looper) until none are left.</summary>
     public void Pump()

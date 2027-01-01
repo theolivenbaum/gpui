@@ -147,6 +147,70 @@ internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreograph
 
     public void SendAccessibilityEvent(Accessibility.AndroidA11yEvent e) => GpuiAccessibilityNodeProvider.Send(_view, e);
 
+    // ---- Documents (Storage Access Framework) -------------------------------------------------------------------
+
+    public bool StartDocumentRequest(Storage.AndroidDocumentRequest request)
+    {
+        var intent = new Intent(request.Create ? Intent.ActionCreateDocument : Intent.ActionOpenDocument);
+        intent.AddCategory(Intent.CategoryOpenable);
+        intent.SetType(request.MimeType);
+        if (request.Create && request.SuggestedName is { } name)
+        {
+            intent.PutExtra(Intent.ExtraTitle, name);
+        }
+        if (request.Multiple)
+        {
+            intent.PutExtra(Intent.ExtraAllowMultiple, true);
+        }
+        try
+        {
+            _activity.StartActivityForResult(intent, request.RequestCode);
+            return true;
+        }
+        catch (ActivityNotFoundException e)
+        {
+            Console.Error.WriteLine($"gpui: no document picker: {e.Message}");
+            return false;
+        }
+    }
+
+    public Stream? OpenDocument(string uri, bool write)
+    {
+        ContentResolver resolver = _activity.ContentResolver!;
+        global::Android.Net.Uri parsed = global::Android.Net.Uri.Parse(uri)!;
+        try
+        {
+            return write ? resolver.OpenOutputStream(parsed, "wt") : resolver.OpenInputStream(parsed);
+        }
+        catch (Java.IO.FileNotFoundException e)
+        {
+            Console.Error.WriteLine($"gpui: can't open {uri}: {e.Message}");
+            return null;
+        }
+        catch (Java.Lang.SecurityException e)
+        {
+            Console.Error.WriteLine($"gpui: not allowed to open {uri}: {e.Message}");
+            return null;
+        }
+    }
+
+    public string? DocumentName(string uri)
+    {
+        try
+        {
+            using global::Android.Database.ICursor? cursor = _activity.ContentResolver!.Query(global::Android.Net.Uri.Parse(uri)!,
+                [global::Android.Provider.IOpenableColumns.DisplayName], null, null, null);
+            return cursor is not null && cursor.MoveToFirst() && !cursor.IsNull(0) ? cursor.GetString(0) : null;
+        }
+        catch (Java.Lang.Exception e)
+        {
+            Console.Error.WriteLine($"gpui: no name for {uri}: {e.Message}");
+            return null;
+        }
+    }
+
+    public string CacheDirectory => _activity.CacheDir!.AbsolutePath;
+
     private Java.Lang.IRunnable Runnable(Action callback)
     {
         lock (_runnablesLock)

@@ -1,4 +1,5 @@
 using Gpui.Platform.Android.Accessibility;
+using Gpui.Platform.Android.Storage;
 
 namespace Gpui.Platform.Android;
 
@@ -82,4 +83,20 @@ public interface IAndroidHost
     void SendAccessibilityEvent(AndroidA11yEvent e)
     {
     }
+
+    /// <summary>
+    /// Starts the system's document picker for <paramref name="request"/> (<c>startActivityForResult</c> with
+    /// <c>ACTION_OPEN_DOCUMENT</c> or <c>ACTION_CREATE_DOCUMENT</c>); the activity hands the result to
+    /// <see cref="AndroidPlatform.OnActivityResult"/>. False if nothing handles the intent.
+    /// </summary>
+    bool StartDocumentRequest(AndroidDocumentRequest request) => false;
+
+    /// <summary>Opens a <c>content://</c> URI for reading, or for writing from the start (<c>ContentResolver</c>, mode <c>"wt"</c>); callable from any thread.</summary>
+    Stream? OpenDocument(string uri, bool write) => null;
+
+    /// <summary>A document's display name (<c>OpenableColumns.DISPLAY_NAME</c>); callable from any thread.</summary>
+    string? DocumentName(string uri) => null;
+
+    /// <summary>The app's cache directory (<c>Context.getCacheDir</c>).</summary>
+    string CacheDirectory => Path.GetTempPath();
 }
