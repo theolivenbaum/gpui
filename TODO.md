@@ -2,7 +2,7 @@
 
 Status legend: ✅ done · 🟡 partial · ⬜ not started · 🧪 written but untested (needs the target OS)
 
-Last updated: 2026-12-27 (Linux container session; Windows backends run under Wine 9.0; iOS backend written, untested;
+Last updated: 2027-01-01 (Linux container session; iOS follow-ups and port-only touch options; Windows backends run under Wine 9.0; iOS backend written, untested;
 Android backend run in the Android emulator without KVM).
 
 
@@ -376,9 +376,18 @@ through this on a Mac with Xcode and an iOS 15+ simulator runtime (and a device 
    `GPUI_TEXT_SYSTEM=harfbuzz` (set it in the scheme's environment or `SIMCTL_CHILD_GPUI_TEXT_SYSTEM`).
 5. **Touch.** A tap on "Taps" increments the counter once (a synthesized left click; `click 1`, then `click 2` for a
    quick double tap). Dragging the log scrolls it with the 8 px slop held back; a flick keeps scrolling with momentum and
-   a touch stops it. Long press: nothing claims it in the example, so a long touch still taps. Check the touch
-   timestamps (`UITouch.timestamp` vs `systemUptime`) give flings the finger's speed, and that coalesced samples aren't
-   needed. With a hardware trackpad/mouse (Simulator → I/O → Pointer, or an iPad with a trackpad), two-finger scrolling
+   a touch stops it. Long press on the log rows: nothing claims it, so a long touch still taps. Long press on "Taps":
+   its tooltip appears at once where the finger is (no 500 ms hover delay), stays while the finger slides off, hides
+   when it lifts, and the button is not tapped. Check the touch timestamps (`UITouch.timestamp` vs `systemUptime`) give
+   flings the finger's speed. Then tap "Port-only options" (it turns on `TouchPinchEnabled`, `TouchSampleReplay.All`,
+   `TouchHover.TappedElements` and `KeepFocusedInputVisible`): pinching the log with two fingers updates "pinch scale"
+   (spread: above 1, together: below 1) and logs `pinch Started`/`Ended`, and a pan that gets a second finger stops
+   scrolling; with the options off the second finger is ignored (Rust). With them on, drags should feel closer to the
+   finger (predicted touches) and fast flicks as fast as before or faster (coalesced samples at 120/240 Hz on a ProMotion
+   device or an Apple Pencil); in a debugger, `coalescedTouchesForTouch:` should return several touches per callback and
+   `predictedTouchesForTouch:` one or more. Tapping a log row highlights it; with the options on the highlight stays
+   on that row when the log scrolls under the finger or new rows push it down, and goes away as the next touch begins;
+   with them off it stays on whatever row is under the last tap (Rust). With a hardware trackpad/mouse (Simulator → I/O → Pointer, or an iPad with a trackpad), two-finger scrolling
    arrives through the scroll-type `UIPanGestureRecognizer`.
 6. **Back gesture.** Swipe from the left edge: the root div claims it (`back Started`, `Progressed` values, then
    `Committed` past halfway or after a flick, else `Cancelled`), and the touches it took over are cancelled
@@ -401,7 +410,8 @@ through this on a Mac with Xcode and an iOS 15+ simulator runtime (and a device 
    With the port-only `Window.KeepFocusedInputVisible` on (Tesserae turns it on), a field low on the page must scroll just
    above the keyboard as it slides up (one scroll on `UIKeyboardWillChangeFrameNotification`'s final frame), typing a new
    line under it must keep the caret above it, and hiding the keyboard must not scroll back (checked in the Android
-   emulator only).
+   emulator only). Also with a field in a `UniformList` or `List` row and inside a translated or scaled div (Tesserae's
+   gallery has both): the list scrolls, not its parent, and the field ends where it is drawn, above the keyboard.
 9. **Lifecycle.** Home (⇧⌘H) and back: `lifecycle Inactive`, `Background` (the display link pauses, windows hidden),
    `Foreground`, `Active`; Simulator → Debug → Simulate Memory Warning: `memory warning`. Open a universal link or a URL
    scheme registered in `Info.plist` with `xcrun simctl openurl booted <url>`: `App.OnOpenUrls` gets it, also when the app
@@ -409,14 +419,26 @@ through this on a Mac with Xcode and an iOS 15+ simulator runtime (and a device 
 10. **Everything else.** `cx.OpenUrl("https://…")` presents an `SFSafariViewController`, `Activate` dismisses it; the
     clipboard round-trips text; keychain credentials write/read/delete (the simulator has a keychain; a device needs no
     entitlement for the app's own items); `App.ThermalState` and `PowerMode` (Low Power Mode on a device); a second
-    `UIScreen` (Simulator → I/O → External Displays) appears in `cx.Displays`.
+    `UIScreen` (Simulator → I/O → External Displays) appears in `cx.Displays`. `cx.PreventAppNap("…")` returns a guard
+    without errors (`beginActivityWithOptions:reason:`; Instruments' activity tracing shows the activity until the guard
+    is disposed); the file pickers fail with "not yet implemented for iOS", as in Rust.
 
-Not ported from Rust's iOS crate (follow-ups): replaying UIKit's coalesced and predicted touches
-(`TouchEvent.PredictedPosition` is never set), pinch recognition, `prevent_app_nap` (Rust's `AppleActivity`), the iOS
-tooltip-on-long-press, file pickers (Rust errors too), more than one scene, `raw-window-handle`. Rust's
+Rust's iOS crate, beyond the above: ✅ `prevent_app_nap` (`AppleActivity` in `Gpui.Platform.Apple`, also used by macOS
+now). ✅ The tooltip shown on a long press: it is core's (Rust's `register_tooltip_mouse_handlers`), so every touch
+platform has it. Same as Rust: file pickers fail with "not yet implemented for iOS"; one connected window scene (a
+second logs an error and is ignored, as Rust's `scene:willConnectToSession:options:`). Rust doesn't replay UIKit's
+coalesced or predicted touches and has no pinch recognition, so those are port-only opt-ins here, off by default
+(`Window.TouchSampleReplay`, `Window.TouchPinchEnabled`; see "Port-only extensions"). Skipped: `raw-window-handle`
+(Rust's `HasWindowHandle`/`HasDisplayHandle` for wgpu and other Rust graphics crates; .NET has no such ecosystem
+interface, and `IPlatformWindow` already hands renderers the native view). Newer upstream iOS commits, past the
+reference revision (to port with the next refresh): the key window as `active_window` (#1234), 120 Hz display links
+(#1213), keyboard insets limited to the covered part of the window (#1214), back-gesture claims answered only for the
+back recognizer (#852). Rust's
 `AppleDispatcher` and `display_link.rs` (macOS's CVDisplayLink replacement) have no C# macOS counterpart to share: macOS
 keeps its own event loop; iOS uses `AppleDispatcher` (GCD) and a `CADisplayLink` as Rust does. The macOS backend could
-adopt `Keychain` and `ProcessInfo` from `Gpui.Platform.Apple` (it still answers with `IPlatform`'s defaults).
+adopt `Keychain` and `ProcessInfo` from `Gpui.Platform.Apple` (it still answers with `IPlatform`'s defaults); it uses
+`AppleActivity` for `PreventAppNap` now (🧪 on a Mac: `cx.PreventAppNap("…")` shows the app as "Preventing App Nap: Yes"
+in Activity Monitor's Energy tab until the guard is disposed).
 
 ### Next session on an Android device
 The Android backend ran only in an emulator without KVM (software rendering, very slow frames; see "Checked in the Android
@@ -429,7 +451,8 @@ workload installed (`dotnet workload install android`) and the device on `adb`:
    `adb logcat -s DOTNET` should be a few ms. Check the swapchain survives rotation and background/resume (surface
    destroyed and recreated) without leaks or validation errors.
 3. **Touch.** Tap, double tap, long press (nothing should click), drag-scroll with fling momentum (Android's spline),
-   pinch (`PinchEvent`), tapping during a fling stops it, a system edge swipe cancels touches cleanly.
+   pinch (`PinchEvent`s from the core's recognizer now: spreading two fingers zooms in smoothly, a pan that gets a second
+   finger stops and pinches), tapping during a fling stops it, a system edge swipe cancels touches cleanly.
 4. **Keyboard and IME.** Gboard and Samsung Keyboard: autocorrect replacing a word (`setComposingRegion` + commit),
    suggestions, gesture typing, voice input, emoji, backspace held down, moving the cursor with the space-bar drag
    (`setSelection`), select-all/cut/copy/paste from the IME toolbar; a CJK IME (composition with candidates); a hardware
@@ -643,10 +666,47 @@ default output stays Rust GPUI's.
   repaints once with every view to learn its containers. No work while it's off or nothing covers the window; steady
   frames with the keyboard open neither allocate more nor query the input (`FocusedInputRevealTests`: a covered field,
   default off, an already visible field, nested scroll containers, focus moving to a covered field, a tall input's caret
-  while typing and the user's scroll, steady frames; mutation-checked). Not covered: `UniformList`/`List` scrollers and
-  painted transforms around the input. Tesserae turns it on in `Theme.FollowViewport`. Platform-neutral (it reads
+  while typing and the user's scroll, steady frames; mutation-checked). `UniformList` and `List` record themselves as
+  containers too and scroll through their own state (`UniformListScrollHandle`'s offset; a `ListState` keeps its
+  item-and-offset position, as a wheel scroll does), so a field in a row scrolls the list, not its parent. The input
+  and every container remember the paint transform (`Window.PushPaintTransform`, `Style.Transform`) they were painted
+  under: the input is compared where it is drawn, and a translated or scaled container scrolls by the distance in its
+  own space; a rotated container isn't scrolled (its axes aren't the window's). (`FocusedInputRevealTests`: a field in a
+  uniform list's and a list's row, both off by default; a field drawn under the keyboard by a translation; a container
+  drawn at twice its size; mutation-checked.) Tesserae turns it on in `Theme.FollowViewport`. Platform-neutral (it reads
   `WindowInsets.Ime`, which the Android and iOS backends report): checked in the Android emulator with Tesserae's gallery
-  (see Android, "Checked in the Android emulator with a real app"); 🧪 not run on iOS (see the iOS checklist, item 8).
+  (see Android, "Checked in the Android emulator with a real app"), lists and transforms not yet; 🧪 not run on iOS (see
+  the iOS checklist, item 8).
+- ✅ Two-finger pinch from touches: `Window.TouchPinchEnabled` (off by default; `IPlatformGestures.TouchPinchEnabledByDefault`
+  lets a platform turn it on, and Android does). Rust's recognizer has no pinch and ignores other fingers while one is
+  tracked, which stays the default. With it on, a second finger that lands while the first touch is unclaimed (pending,
+  panning or catching a fling; a claimed long press or touch drag keeps its touch) cancels what the first began (a pan
+  ends `Cancelled`, no tap, no long press) and the two pinch until either lifts: `PinchEvent`s at their midpoint, whose
+  `Delta` is the scale change since the last step (`distance / previous - 1`, like a trackpad's magnification), `Started`
+  with 0, `Ended` when a finger lifts (the other is then ignored until it lifts), the keyboard's modifiers; a third
+  finger is ignored. It defers to a platform that lists `GestureKinds.Pinch` in `NativeRecognizers`. iOS delivers every
+  finger already, so apps turn it on there (🧪 see the iOS checklist, item 5) (`TouchGestureRecognizerTests`: ignored
+  when off, scale and midpoint, a cancelled pan, a claimed long press; `WindowTouchTests`; Android's
+  `DraggingScrollsAndTwoFingersPinch`; mutation-checked).
+- ✅ Coalesced and predicted touches: `Window.TouchSampleReplay` (`TouchSampleReplay.None` by default, as Rust's iOS
+  backend, which delivers each touch's newest sample only; `Coalesced`, `Predicted`, `All`), forwarded to the platform by
+  `IPlatformWindow.SetTouchSampleReplay`. iOS: `Coalesced` replays `coalescedTouchesForTouch:`'s earlier samples of a
+  moving or lifting touch as `Moved` events with their own times before the newest (finer pans, better fling
+  velocities); `Predicted` sets the newest sample's `TouchEvent.PredictedPosition` to the furthest of
+  `predictedTouchesForTouch:`, which pans use while `Window.TouchPredictionEnabled` (Rust's default). Other platforms
+  ignore it (Android's historical samples aren't replayed either). (`IosEventsTests`: the sample logic, UIKit-free in
+  `IosEvents.AppendTouchSamples`; `WindowTouchTests`: off by default, forwarded; mutation-checked; 🧪 not run on iOS, see
+  the iOS checklist, item 5.)
+- ✅ Chromium-like touch hover: `Window.TouchHover` (`TouchHover.FollowsPointer` by default: Rust's, where a tap leaves
+  GPUI's pointer where it landed, so whatever ends up under it is hovered, a row that appears there later included).
+  `TouchHover.TappedElements` is Chromium's on a phone: when a touch begins nothing stays hovered; a tap, or a long press
+  or touch drag while it's offered (kept if claimed), hovers the elements it landed on, wherever they move, until the
+  next touch or mouse input. Hitboxes record the id of the element that inserted them (`Frame.HitboxKeys`, replayed by
+  cached views), which tells tapped elements apart across frames; element-less hitboxes follow the pointer as by
+  default, and scroll targets and `IsHoveredIgnoringLastInput` (pinch listeners, file-drop exit) always do. Tesserae
+  will turn it on (`TouchHoverTests`: Rust's default with a row inserted under the tap, the tapped row keeping hover as
+  it moves and losing it at the next touch, a pan hovering nothing, the mouse bringing pointer hover back;
+  `WindowTouchTests`: pinches still reach their element; mutation-checked).
 - ✅ Full CSS grid on `Style` (the Taffy port already had it): `GridTrackList` (`GridTrackList.Of(Px(200), GridTrack.Fr(1))`,
   `GridTrackList.Repeat(GridRepetition.AutoFill, GridTrack.MinMax(Px(100), GridTrackBreadth.Fr(1)))`), tracks `GridTrack`
   (px/rems, `Percent`, `Fr`, `Auto`, `MinContent`, `MaxContent`, `MinMax`, `FitContent`), `GridTrackEntry.Repeat(n | AutoFill |
@@ -1017,7 +1077,12 @@ default output stays Rust GPUI's.
   tooltip stays while the mouse is over its drawn bounds, survives clicks and scrolls, and hides
   `HoverableTooltipHideDelay` (500 ms) after the mouse leaves both it and its element; returning cancels the hide.
   Tests in `InteractionTests`. Not ported: GPUI's prepaint-time visibility check for tooltips whose owner stops
-  being painted, and long-press tooltips (no touch input).
+  being painted.
+- ✅ Long-press tooltips (Rust's `LongPressEvent` handler in `register_tooltip_mouse_handlers`): a recognized long press
+  over an element with a tooltip shows it at once at the finger, claims the press (`PreventDefault`, stops propagation)
+  unless a listener claimed it first, keeps it while the finger moves and hides it when the touch ends or is cancelled
+  (`InteractionTests.LongPressShowsTheTooltipUntilTheTouchEnds`, Rust's `long_press_shows_tooltip_until_touch_ends`;
+  `ALongPressClaimedByAnotherListenerShowsNoTooltip`).
 - n/a `Surface`: GPUI's surface element only exists on macOS/iOS (`CVPixelBuffer`); revisit with the Metal renderer.
 - ✅ Elements: external (OS) drag payloads and drag cursor styles (see App/Window API gaps), `focus_visible`/`in_focus`
   styles (`Div.FocusVisible/InFocus`).
@@ -1192,7 +1257,8 @@ default output stays Rust GPUI's.
   case skips) and `WestonPopupTests` (placement and reposition), X11 `WindowPropertyTests.AnchoredPopupsAreNotSupportedOnX11`.
   ✅ Power, thermal and sleep (`Platform.Power.cs`, `App.Power.cs`): `PowerMode`/`App.PowerMode` (updated from the
   platform's change callback, as Rust), `ThermalState`/`OnThermalStateChange`, `OnSystemSleep`/`OnSystemWake`,
-  `ActivityGuard`, `PreventAppNap` (no-op off macOS), `PreventIdleSleep`; the test platform simulates them and counts
+  `ActivityGuard`, `PreventAppNap` (an `NSProcessInfo` activity on macOS and iOS, `AppleActivity` as in Rust; a no-op
+  elsewhere), `PreventIdleSleep`; the test platform simulates them and counts
   idle-sleep guards. Linux (`LinuxPlatform`, session-independent as `LinuxCommon`): logind's `PrepareForSleep` on the
   system bus, power-profiles-daemon's `ActiveProfile` under both names (UPower first; property and owner changes
   re-read it, only changes reported, unknown once the daemons leave; `SystemPower.cs`, Rust's `power.rs`), idle-sleep
@@ -1220,8 +1286,7 @@ default output stays Rust GPUI's.
   `ImageReadsFollowTheClipboardImagePreferences` against a fake multi-format owner, mutation-checked). ⬜ Windows/macOS
   clipboards ignore them (`IPlatform` default).
   ✅ `Window.DropImage`, `TextEllipsisMiddle` (`TextOverflow.TruncateMiddle`), action JSON schemas (above). ⬜ still
-  missing, core: native tabs (macOS); elements: the tooltip shown on a long press (touch, back gestures
-  and the virtual keyboard are in, below). ✅ Uniform child bounds for `UniformList`
+  missing, core: native tabs (macOS). ✅ The tooltip shown on a long press (above). ✅ Uniform child bounds for `UniformList`
   scroll handles (Rust's `ScrollHandle::set_uniform_children`): `UniformListScrollHandle.BaseHandle` is a `ScrollHandle`
   holding the list's offset, bounds and max offset, whose `BoundsForItem`/`ChildrenCount`/`LogicalScrollTop`/`Bottom`
   answer for every row (rendered or not) from the first row's bounds, and whose `ScrollToItem`/`ScrollToTopOfItem`
@@ -1279,8 +1344,11 @@ default output stays Rust GPUI's.
   `BackGestureEvent` with `Div.OnBackGesture` (innermost claims); `IPlatform.Gestures` supplies tuning;
   `Window.TouchPredictionEnabled`, `LastInputWasTouch`. Tests: `TouchGestureRecognizerTests` (ports of the recognizer
   tests), `WindowTouchTests` (taps click, back-gesture claims, long-press timer, a fling scrolling a container),
-  mutation-checked. Not ported: pinch recognition from touches, `OngoingScroll` axis filtering of scroll containers,
-  multi-touch (other touches are ignored while one is tracked, as in Rust).
+  mutation-checked. Not ported: `OngoingScroll` axis filtering of scroll containers. Other touches are ignored while one
+  is tracked, as in Rust, unless the port-only `Window.TouchPinchEnabled` turns them into pinches (see "Port-only
+  extensions"). ✅ Upstream #1258 (past the reference revision): `Div.OnPinch` checks hover ignoring the last input, so a
+  pinch after a key press isn't dropped (`PinchListenerTests`, Rust's
+  `on_pinch_fires_after_keyboard_input_and_respects_occlusion`).
 - ✅ Mobile window and app services (`Platform/Platform.Mobile.cs`, `Window/Window.Mobile.cs`, `App/App.Lifecycle.cs`):
   `AppLifecyclePhase` + `App.OnAppLifecycle`/`OnMemoryWarning` (`IPlatform.OnAppLifecycle`/`OnMemoryWarning`);
   `PlatformWindowCallbacks.InsetsChanged`/`VisualViewportChanged` (the window redraws), `Window.VisualViewportBounds`,
@@ -1959,9 +2027,11 @@ default output stays Rust GPUI's.
   `Application.Create()` when `OperatingSystem.IsIOS()`. `IosPlatform`/`IosApplication`: `UIApplicationMain` with
   `GPUIIosAppDelegate`/`GPUIIosSceneDelegate`, one window scene, a `CADisplayLink` (paused in the background) asking
   every window for a frame, lifecycle phases, memory warnings, URL contexts and universal links, displays (`UIScreen`),
-  clipboard (text), Safari for web links, keychain credentials, thermal state and Low Power Mode, status bar style.
-  `IosWindow`: full-screen `UIWindow` + `GPUIViewController` + `GPUIMetalView` (`+layerClass` = `CAMetalLayer`, drawn by
-  `MetalLayerRenderer.TryCreateForLayer`); touches (force, sample timestamps) into GPUI's recognizer; trackpad/wheel
+  clipboard (text), Safari for web links, keychain credentials, thermal state and Low Power Mode, App Nap prevention
+  (`AppleActivity`, as Rust), status bar style; file pickers fail as Rust's do. `IosWindow`: full-screen `UIWindow` + `GPUIViewController` + `GPUIMetalView` (`+layerClass` = `CAMetalLayer`, drawn by
+  `MetalLayerRenderer.TryCreateForLayer`); touches (force, sample timestamps; every finger, so the core's port-only pinch
+  works when an app turns it on) into GPUI's recognizer, each touch's newest sample only as in Rust unless the port-only
+  `Window.TouchSampleReplay` asks for UIKit's coalesced and predicted samples (`IosEvents.AppendTouchSamples`); trackpad/wheel
   scrolling through a scroll-type pan recognizer; the leading-edge back gesture, which begins only when an element claims
   it; safe-area, keyboard and (iOS 26) display-corner insets; rotation; appearance changes; swipe-down keyboard
   dismissal. `IosTextInputView` + `TextInputSession`: `UIKeyInput`, `UITextInputTraits` and `UITextInput` over GPUI's
@@ -1969,8 +2039,9 @@ default output stays Rust GPUI's.
   deferred first-responder reconciliation and input-delegate notifications. UIKit callbacks record native state and
   defer GPUI's part to the main queue (the back gesture's begin decision and the display link's frame are synchronous).
   Deviation: composed character sequences come from .NET's UAX #29 segmentation, not `NSString`. Tested on Linux: event
-  mapping, back-gesture commit rules, keyboard insets and dismissal, the text input session (Rust's text-input tests and
-  the UIKit-free half of its protocol smoke test), application state (Rust's tests), `CallbackSlot`, struct layouts.
+  mapping, coalesced/predicted sample replay, back-gesture commit rules, keyboard insets and dismissal, the text input
+  session (Rust's text-input tests and the UIKit-free half of its protocol smoke test), application state (Rust's
+  tests), `CallbackSlot`, struct layouts; `NSActivityOptions` values (`Gpui.Platform.Apple.Tests`).
 - Android (`src/Gpui.Platform.Android`, `src/Gpui.Platform.Android.Host`; Rust has no Android backend, so this follows
   the iOS backend's model): 🟡 ran in the emulator, not on a device; see "Next session on an Android device".
   - Design: .NET for Android (`net11.0-android`) for the Java side, because input methods need a real `View` with
@@ -1996,8 +2067,10 @@ default output stays Rust GPUI's.
     (curiosity-ai/harfbuzz): loading a symlinked font fails on Android, and `MatchFace` returns null instead of trying
     the next candidate when the best match fails to load.
   - Input: touches as raw `TouchEvent`s (fresh `TouchId`s, sample times dated by age onto the dispatcher's clock) for the
-    core's recognizer, tuned from `ViewConfiguration` with `ScrollPhysics.Android` (`AndroidGestures`); pinches
-    recognized natively (`GestureKinds.Pinch`: a second finger cancels the first touch, then `PinchEvent`s); mouse and
+    core's recognizer, one per finger, tuned from `ViewConfiguration` with `ScrollPhysics.Android` (`AndroidGestures`);
+    pinches come from the core's port-only pinch, which Android turns on (`AndroidGestures.TouchPinchEnabledByDefault`;
+    it recognized them natively, `GestureKinds.Pinch`, until the core could; same feel: a second finger on an unclaimed
+    touch cancels what it began, then `PinchEvent`s by distance ratio at the midpoint); mouse and
     touchpad (`MouseTranslator`: buttons, click counts, wheel lines); hardware keys (`AndroidKeyMap`, the other backends'
     key names, modifiers as `ModifiersChangedEvent`); the back gesture as `BackGestureEvent`s (API 34+ predictive back
     with start position and progress, API 33 `OnBackInvokedCallback`, `onBackPressed` below; unclaimed back moves the task
