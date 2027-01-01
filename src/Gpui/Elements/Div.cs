@@ -19,6 +19,8 @@ internal sealed class InteractiveState
     public int TooltipGeneration;
     public bool TooltipHidePending;
     public int TooltipHideGeneration;
+    // A long press showed the tooltip: it stays until the touch ends (Rust's long_press_tooltip_active).
+    public bool LongPressTooltipActive;
 }
 
 /// <summary>

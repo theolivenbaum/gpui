@@ -447,6 +447,11 @@ public partial class Div
                 return;
             }
             bool visible = ReferenceEquals(w.TooltipOwner, state);
+            // A tooltip a long press showed stays until the touch ends (Rust's check_visible_and_update).
+            if (visible && state.LongPressTooltipActive)
+            {
+                return;
+            }
             bool hovered = hitbox.IsHovered(w) && e.PressedButton is null && !cx.HasActiveDrag;
             if (!hovered && visible && hoverable)
             {
@@ -494,6 +499,34 @@ public partial class Div
             if (phase == DispatchPhase.Capture)
             {
                 CancelTooltipUnlessHoverable(state, hoverable, w);
+            }
+        });
+        // A touch long press shows the tooltip at once and claims the press; it hides when the touch ends (Rust's
+        // LongPressEvent handler in register_tooltip_mouse_handlers).
+        window.OnMouseEvent<LongPressEvent>((e, phase, w, cx) =>
+        {
+            if (phase != DispatchPhase.Bubble)
+            {
+                return;
+            }
+            switch (e.Phase)
+            {
+                case TouchPhase.Started when !w.DefaultPrevented && hitbox.IsHovered(w):
+                    CancelTooltipHide(state);
+                    state.TooltipPending = false;
+                    state.TooltipGeneration++;
+                    w.ShowTooltip(build, state, hoverable);
+                    state.LongPressTooltipActive = true;
+                    w.PreventDefault();
+                    cx.StopPropagation();
+                    break;
+                case TouchPhase.Ended or TouchPhase.Cancelled when state.LongPressTooltipActive:
+                    state.LongPressTooltipActive = false;
+                    CancelTooltip(state, w);
+                    cx.StopPropagation();
+                    break;
+                case TouchPhase.Started or TouchPhase.Moved or TouchPhase.Ended or TouchPhase.Cancelled:
+                    break;
             }
         });
     }

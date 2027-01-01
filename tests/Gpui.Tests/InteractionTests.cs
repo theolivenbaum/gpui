@@ -145,6 +145,59 @@ public class InteractionTests
     }
 
     [Fact]
+    public void LongPressShowsTheTooltipUntilTheTouchEnds()
+    {
+        // Rust's long_press_shows_tooltip_until_touch_ends.
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new TooltipView()));
+        window.SimulateInput(new TouchEvent(new TouchId(1), TouchPhase.Started, new Point<Pixels>(49, 10)));
+        cx.AdvanceClock(GestureTuning.Default.LongPressDuration - TimeSpan.FromMilliseconds(1));
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+        // Shown at once when the long press is recognized, without the hover delay, where the finger is.
+        cx.AdvanceClock(TimeSpan.FromMilliseconds(2));
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        Quad tip = Assert.Single(QuadsWithColor(window, 0x00ff00));
+        Assert.Equal((50f, 11f), (tip.Bounds.Origin.X.Value, tip.Bounds.Origin.Y.Value));
+        // It stays while the finger moves off the element: the tooltip claimed the press.
+        window.SimulateInput(new TouchEvent(new TouchId(1), TouchPhase.Moved, new Point<Pixels>(120, 10)));
+        window.DrawIfDirty();
+        Assert.Single(QuadsWithColor(window, 0x00ff00));
+        window.SimulateInput(new TouchEvent(new TouchId(1), TouchPhase.Ended, new Point<Pixels>(120, 10)));
+        window.DrawIfDirty();
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+    }
+
+    [Fact]
+    public void ALongPressClaimedByAnotherListenerShowsNoTooltip()
+    {
+        var cx = new TestAppContext(0);
+        var window = cx.OpenWindow((_, app) => app.New(() => new ClaimingTooltipView()));
+        window.SimulateInput(new TouchEvent(new TouchId(1), TouchPhase.Started, new Point<Pixels>(10, 10)));
+        cx.AdvanceClock(GestureTuning.Default.LongPressDuration);
+        cx.RunUntilParked();
+        window.DrawIfDirty();
+        Assert.Empty(QuadsWithColor(window, 0x00ff00));
+    }
+
+    private sealed class ClaimingTooltipView : IRender<ClaimingTooltipView>
+    {
+        public IIntoElement Render(Window window, Context<ClaimingTooltipView> cx) =>
+            Div().Size(Px(400))
+                .Child(Div().WithId("button").Size(Px(50)).Bg(Rgb(0x0000ff)).Tooltip((_, _) => Div().W(Px(80)).H(Px(20)).Bg(Rgb(0x00ff00))))
+                // Capture runs before the tooltip's bubble listener: a claim there wins, as in Rust.
+                .Child(new Canvas((_, w, _) => w.OnMouseEvent<LongPressEvent>((_, phase, w2, _) =>
+                {
+                    if (phase == DispatchPhase.Capture)
+                    {
+                        w2.PreventDefault();
+                    }
+                })).Size(Px(1)));
+    }
+
+    [Fact]
     public void LeavingBeforeTheDelayCancelsTheTooltip()
     {
         var cx = new TestAppContext(0);
