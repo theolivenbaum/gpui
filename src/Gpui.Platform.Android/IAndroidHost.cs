@@ -11,6 +11,10 @@ namespace Gpui.Platform.Android;
 /// <param name="RefreshRate">Frames per second (<c>Display.getRefreshRate</c>).</param>
 public readonly record struct AndroidDisplayMetrics(int WidthPixels, int HeightPixels, float Density, float RefreshRate);
 
+/// <summary>A display Android knows (<c>DisplayManager.getDisplays</c>), in physical pixels.</summary>
+/// <param name="Id">The display's id (<c>Display.getDisplayId</c>; 0 is the built-in screen).</param>
+public readonly record struct AndroidDisplayInfo(int Id, string? Name, int WidthPixels, int HeightPixels, float Density, float RefreshRate);
+
 /// <summary>Insets in physical pixels, as <c>android.graphics.Insets</c> reports them.</summary>
 public readonly record struct AndroidInsets(int Left, int Top, int Right, int Bottom)
 {
@@ -50,6 +54,12 @@ public interface IAndroidHost
     int ApiLevel { get; }
 
     AndroidDisplayMetrics DisplayMetrics { get; }
+
+    /// <summary>The id of the display the activity is on (<c>Activity.getDisplay</c>).</summary>
+    int DisplayId => 0;
+
+    /// <summary>Every connected display, the activity's included (<c>DisplayManager.getDisplays</c>).</summary>
+    IReadOnlyList<AndroidDisplayInfo> Displays => [];
 
     /// <summary>Whether the system is in dark mode (<c>Configuration.uiMode</c>).</summary>
     bool IsNightMode { get; }

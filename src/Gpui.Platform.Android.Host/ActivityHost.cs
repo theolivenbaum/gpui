@@ -11,7 +11,7 @@ namespace Gpui.Platform.Android.Host;
 /// <see cref="IAndroidHost"/> for a <see cref="GpuiActivity"/>: its looper (a <see cref="Handler"/>), the
 /// <see cref="Choreographer"/>, the input method manager, the clipboard and intents.
 /// </summary>
-internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreographer.IFrameCallback
+internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreographer.IFrameCallback, global::Android.Hardware.Display.DisplayManager.IDisplayListener
 {
     private readonly Activity _activity;
     private readonly GpuiSurfaceView _view;
@@ -25,7 +25,48 @@ internal sealed class ActivityHost : Java.Lang.Object, IAndroidHost, Choreograph
     {
         _activity = activity;
         _view = view;
+        DisplayManager?.RegisterDisplayListener(this, _handler);
     }
+
+    /// <summary>The activity is being destroyed: stop listening.</summary>
+    public void Detach() => DisplayManager?.UnregisterDisplayListener(this);
+
+    // ---- Displays -----------------------------------------------------------------------------------------------
+
+    private global::Android.Hardware.Display.DisplayManager? DisplayManager =>
+        (global::Android.Hardware.Display.DisplayManager?)_activity.GetSystemService(Context.DisplayService);
+
+    private global::Android.Views.Display? ActivityDisplay => OperatingSystem.IsAndroidVersionAtLeast(30)
+        ? _activity.Display
+#pragma warning disable CA1422 // The pre-API 30 way, used only there.
+        : _activity.WindowManager?.DefaultDisplay;
+#pragma warning restore CA1422
+
+    public int DisplayId => ActivityDisplay?.DisplayId ?? 0;
+
+    public IReadOnlyList<AndroidDisplayInfo> Displays
+    {
+        get
+        {
+            global::Android.Views.Display[] displays = DisplayManager?.GetDisplays() ?? [];
+            var infos = new List<AndroidDisplayInfo>(displays.Length);
+            foreach (global::Android.Views.Display display in displays)
+            {
+                var metrics = new global::Android.Util.DisplayMetrics();
+#pragma warning disable CA1422 // getRealMetrics is deprecated on API 31+ for the activity's own display; other displays have no window metrics.
+                display.GetRealMetrics(metrics);
+#pragma warning restore CA1422
+                infos.Add(new AndroidDisplayInfo(display.DisplayId, display.Name, metrics.WidthPixels, metrics.HeightPixels, metrics.Density, display.RefreshRate));
+            }
+            return infos;
+        }
+    }
+
+    public void OnDisplayAdded(int displayId) => AndroidPlatform.Current?.OnDisplaysChanged();
+
+    public void OnDisplayChanged(int displayId) => AndroidPlatform.Current?.OnDisplaysChanged();
+
+    public void OnDisplayRemoved(int displayId) => AndroidPlatform.Current?.OnDisplaysChanged();
 
     public int ApiLevel => (int)Build.VERSION.SdkInt;
 

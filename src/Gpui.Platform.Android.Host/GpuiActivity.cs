@@ -38,6 +38,7 @@ public abstract class GpuiActivity : Activity
     private static ApplicationHandle? s_application;
 
     private IOnBackInvokedCallback? _backCallback;
+    private ActivityHost? _host;
 
     /// <summary>The running app, if any.</summary>
     protected static ApplicationHandle? RunningApplication => s_application;
@@ -58,7 +59,7 @@ public abstract class GpuiActivity : Activity
         View = new GpuiSurfaceView(this);
         SetContentView(View);
         View.RequestFocus();
-        var host = new ActivityHost(this, View);
+        var host = _host = new ActivityHost(this, View);
 
         if (AndroidPlatform.Current is { HasQuit: false } running)
         {
@@ -132,6 +133,7 @@ public abstract class GpuiActivity : Activity
         {
             OnBackInvokedDispatcher.UnregisterOnBackInvokedCallback(_backCallback);
         }
+        _host?.Detach();
         AndroidPlatform.Current?.OnDestroyed(IsFinishing);
         if (IsFinishing && AndroidPlatform.Current is null)
         {

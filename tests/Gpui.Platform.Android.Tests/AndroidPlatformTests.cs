@@ -20,6 +20,10 @@ internal sealed class FakeHost : IAndroidHost
 
     public bool IsNightMode { get; set; }
 
+    public int DisplayId { get; set; }
+
+    public IReadOnlyList<AndroidDisplayInfo> Displays { get; set; } = [];
+
     public float FontScale => 1;
 
     public GestureTuning GestureTuning => AndroidGestures.DefaultTuning;
@@ -276,6 +280,35 @@ public sealed class AndroidPlatformTests
         Assert.Equal(2f, Window.ScaleFactor);
         Assert.Equal(WindowVisibility.Hidden, Window.Visibility);
         Assert.Equal(new Size<Pixels>(540, 960), _platform.PrimaryDisplay!.Bounds.Size);
+    }
+
+    [Fact]
+    public void ExternalDisplaysAreListedAfterTheActivitysOwn()
+    {
+        Assert.Single(_platform.Displays);
+        int changes = 0;
+        int windowDisplayChanges = 0;
+        _platform.OnDisplaysChanged(() => changes++);
+        Window.Callbacks.DisplayChanged += () => windowDisplayChanges++;
+        _host.Displays = [new(0, "Built-in", 1080, 1920, 2, 60), new(2, "HDMI", 3840, 2160, 1.5f, 30)];
+        _platform.OnDisplaysChanged();
+        Assert.Equal(0, changes);
+        _host.Pump();
+        Assert.Equal(1, changes);
+        IReadOnlyList<IPlatformDisplay> displays = _platform.Displays;
+        Assert.Equal([new DisplayId(0), new DisplayId(2)], displays.Select(d => d.Id));
+        Assert.Same(_platform.PrimaryDisplay, displays[0]);
+        Assert.Equal(new Size<Pixels>(2560, 1440), displays[1].Bounds.Size);
+        Assert.Equal(1.5f, displays[1].ScaleFactor);
+        Assert.Equal(TimeSpan.FromSeconds(1 / 30f), displays[1].RefreshInterval);
+        Assert.Equal(0, windowDisplayChanges);
+
+        // The activity moved to the external display: it is listed first, and the window's display changed.
+        _host.DisplayId = 2;
+        _platform.OnConfigurationChanged();
+        _host.Pump();
+        Assert.Equal(1, windowDisplayChanges);
+        Assert.Equal([new DisplayId(2), new DisplayId(0)], _platform.Displays.Select(d => d.Id));
     }
 
     [Fact]

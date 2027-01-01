@@ -93,6 +93,7 @@ public sealed class AndroidPlatform : IPlatform
         _dispatcher.Wake += OnWake;
         _display = new AndroidDisplay(this);
         _nightMode = host.IsNightMode;
+        _displayId = host.DisplayId;
         Ime = new ImeSession();
         Ime.EditsQueued += () => Defer(ApplyImeEdits);
         _reportCursor = () =>
@@ -209,7 +210,54 @@ public sealed class AndroidPlatform : IPlatform
     {
     }
 
-    public IReadOnlyList<IPlatformDisplay> Displays => [_display];
+    /// <summary>
+    /// The activity's display first (sized by the activity, with the safe area as its visible bounds), then the others
+    /// <c>DisplayManager</c> lists (external screens, casting, virtual displays). Android has no global arrangement, so
+    /// each is at the origin, as iOS's screens are.
+    /// </summary>
+    public IReadOnlyList<IPlatformDisplay> Displays
+    {
+        get
+        {
+            var displays = new List<IPlatformDisplay> { _display };
+            int current = Host.DisplayId;
+            foreach (AndroidDisplayInfo info in Host.Displays)
+            {
+                if (info.Id != current)
+                {
+                    displays.Add(new OtherDisplay(info));
+                }
+            }
+            return displays;
+        }
+    }
+
+    private Action? _displaysChanged;
+    private int _displayId;
+
+    public void OnDisplaysChanged(Action callback) => _displaysChanged = callback;
+
+    /// <summary><c>DisplayManager.DisplayListener</c>: a display was added, removed or changed.</summary>
+    public void OnDisplaysChanged() => Defer(() =>
+    {
+        _displaysChanged?.Invoke();
+        CheckDisplay();
+    });
+
+    /// <summary>The activity moved to another display (a configuration change tells): its windows' display changed.</summary>
+    private void CheckDisplay()
+    {
+        int id = Host.DisplayId;
+        if (id == _displayId)
+        {
+            return;
+        }
+        _displayId = id;
+        foreach (AndroidWindow window in _windows)
+        {
+            window.Callbacks.DisplayChanged?.Invoke();
+        }
+    }
 
     public IPlatformDisplay? PrimaryDisplay => _display;
 
@@ -500,6 +548,7 @@ public sealed class AndroidPlatform : IPlatform
 
     private void ApplyConfiguration()
     {
+        CheckDisplay();
         bool night = Host.IsNightMode;
         if (night != _nightMode)
         {
@@ -906,9 +955,27 @@ public sealed class AndroidPlatform : IPlatform
         }
     }
 
+    /// <summary>A display the activity isn't on.</summary>
+    private sealed class OtherDisplay(AndroidDisplayInfo info) : IPlatformDisplay
+    {
+        private float Density => info.Density > 0 ? info.Density : 1;
+
+        public DisplayId Id => new((uint)info.Id);
+
+        public Bounds<Pixels> Bounds => new(default, new Size<Pixels>(info.WidthPixels / Density, info.HeightPixels / Density));
+
+        public Bounds<Pixels> VisibleBounds => Bounds;
+
+        public float ScaleFactor => Density;
+
+        public TimeSpan? RefreshInterval => info.RefreshRate > 0 ? TimeSpan.FromSeconds(1 / info.RefreshRate) : null;
+
+        public override string ToString() => info.Name ?? $"display {info.Id}";
+    }
+
     private sealed class AndroidDisplay(AndroidPlatform platform) : IPlatformDisplay
     {
-        public DisplayId Id => new(0);
+        public DisplayId Id => new((uint)platform.Host.DisplayId);
 
         public Bounds<Pixels> Bounds
         {
