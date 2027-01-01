@@ -1,6 +1,8 @@
 // Port of crates/gpui_platform_ios/examples/ios.rs: the same entry point as desktop GPUI apps, on UIKit. Also exercises
 // what the iOS backend adds: taps (synthesized clicks), touch scrolling with momentum, a text field with the soft
-// keyboard, safe-area and keyboard insets, the back gesture, lifecycle and memory warnings.
+// keyboard, safe-area and keyboard insets, the back gesture, lifecycle and memory warnings, a tooltip on long press.
+// "Port-only options" turns on what GPUI for .NET adds beyond Rust: two-finger pinch, coalesced and predicted touches,
+// Chromium-like touch hover and keeping the focused field above the keyboard.
 using Gpui.Platform;
 using Gpui.Platform.iOS;
 
@@ -21,6 +23,8 @@ sealed class IosExample : IRender<IosExample>, IEntityInputHandler<IosExample>
     private string _text = "";
     private Range? _marked;
     private float _backProgress;
+    private float _pinchScale = 1;
+    private bool _portOnly;
 
     public IIntoElement Render(Window window, Context<IosExample> cx)
     {
@@ -51,7 +55,22 @@ sealed class IosExample : IRender<IosExample>, IEntityInputHandler<IosExample>
                         _taps++;
                         Log(app, $"tap {e.ClickCount}");
                     })
+                    // A long press shows the tooltip at once and claims the press (Rust's tooltip long-press handler).
+                    .Tooltip((_, _) => Div().P(Px(8)).Rounded(Px(6)).Bg(Rgb(0x2a3550)).Child("Long press shows this"))
                     .Child($"Taps: {_taps}"))
+                .Child(Div()
+                    .WithId("port-only")
+                    .Px(Px(16)).Py(Px(8)).RoundedLg().Bg(_portOnly ? Rgb(0x2e7d32) : Rgb(0x3a4a6b))
+                    .OnClick((_, w, app) =>
+                    {
+                        _portOnly = !_portOnly;
+                        w.TouchPinchEnabled = _portOnly;
+                        w.TouchSampleReplay = _portOnly ? TouchSampleReplay.All : TouchSampleReplay.None;
+                        w.TouchHover = _portOnly ? TouchHover.TappedElements : TouchHover.FollowsPointer;
+                        w.KeepFocusedInputVisible = _portOnly;
+                        Log(app, $"port-only options {(_portOnly ? "on" : "off")}");
+                    })
+                    .Child($"Port-only options: {(_portOnly ? "on" : "off")}"))
                 .Child(Div()
                     .WithId("field")
                     .TrackFocus(_focus)
@@ -64,16 +83,28 @@ sealed class IosExample : IRender<IosExample>, IEntityInputHandler<IosExample>
                     .Child(_text.Length == 0 ? "Tap to type" : _text)
                     .Child(Canvas((bounds, w, _) => w.HandleInput(_focus, new ElementInputHandler<IosExample>(cx.Entity, bounds))).Absolute().SizeFull()))
                 .Child(Div().Child($"Safe area {insets.SafeArea.Top.Value:0}/{insets.SafeArea.Bottom.Value:0}, keyboard {insets.Ime.Bottom.Value:0}"))
-                .Child(Div().Child($"Back gesture {_backProgress:0.00}")))
+                .Child(Div().Child($"Back gesture {_backProgress:0.00}, pinch scale {_pinchScale:0.00}")))
             .Child(Div()
                 .WithId("log")
+                .OnPinch((e, _, app) =>
+                {
+                    _pinchScale *= 1 + e.Delta;
+                    if (e.Phase != TouchPhase.Moved)
+                    {
+                        Log(app, $"pinch {e.Phase} {_pinchScale:0.00}");
+                    }
+                    app.Refresh();
+                })
                 .FlexGrow()
                 .OverflowYScroll()
                 .P(Px(16))
                 .Flex()
                 .FlexCol()
                 .Gap(Px(4))
-                .Children(Enumerable.Range(0, 60).Select(i => Div().H(Px(28)).Child(i < _log.Count ? _log[^(i + 1)] : $"row {i}"))));
+                // Tapped rows show hover: with the port-only TouchHover it stays on the tapped row as the log scrolls.
+                .Children(Enumerable.Range(0, 60).Select(i => Div().WithId($"row{i}").H(Px(28)).Px(Px(4)).Hover(st => st.Background = Rgb(0x2a3550))
+                    .OnClick((_, _, _) => { })
+                    .Child(i < _log.Count ? _log[^(i + 1)] : $"row {i}"))));
     }
 
     private void Log(App app, string message)
