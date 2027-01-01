@@ -173,10 +173,13 @@ public sealed class AndroidA11yAdapter
         info.TooltipText = node.Description;
         info.StateDescription = AndroidA11yMapping.StateDescription(node);
         info.ViewIdResourceName = node.AuthorId;
-        info.BoundsInScreen = AndroidA11yMapping.ToScreen(node.Bounds, viewX, viewY);
+        // What scrolling containers above it leave visible, as a View's bounds on screen are clipped by its parents.
+        A11yRect visible = AndroidA11yMapping.Clip(_mirror, node);
+        bool shown = _window.Visibility == WindowVisibility.Visible && AndroidA11yMapping.IsVisible(visible, width, height);
+        info.BoundsInScreen = AndroidA11yMapping.ToScreen(shown ? visible : node.Bounds, viewX, viewY);
         A11yRect parentBounds = parent?.Bounds ?? default;
         info.BoundsInParent = AndroidA11yMapping.ToScreen(node.Bounds, -(int)Math.Floor(parentBounds.X0), -(int)Math.Floor(parentBounds.Y0));
-        info.VisibleToUser = _window.Visibility == WindowVisibility.Visible && AndroidA11yMapping.IsVisible(node.Bounds, width, height);
+        info.VisibleToUser = shown;
         info.Enabled = !node.Disabled;
         bool focused = _window.IsActive && _mirror.Focus == node.Id;
         info.Focusable = node.SupportsAction(AccessibleAction.Focus) || focused;

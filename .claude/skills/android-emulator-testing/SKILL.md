@@ -56,6 +56,14 @@ The emulator must be told it may use TCG: `ANDROID_I_WANT_MY_TCG=yes emulator -a
 - `adb shell dumpsys input_method | grep mInputShown` tells whether the soft keyboard is up;
   `dumpsys window | grep mCurrentFocus` shows ANR dialogs.
 - `adb root` then `adb shell cat /data/anr/<file>` for where the UI thread was during an ANR.
+- `adb shell uiautomator dump` reads GPUI's accessibility tree through the view's `AccessibilityNodeProvider` once the
+  app is idle (between frames): the first dump activates the tree and sees only the view, a dump after the next frame
+  sees the nodes. The script checks it. TalkBack isn't on the `default` image.
+- Document prompts open DocumentsUI; under TCG it ignored `input tap` on file items (chips and buttons worked): move to
+  the item with `KEYCODE_DPAD_DOWN` and pick it with `KEYCODE_ENTER`. Push files to `/sdcard/Download` first.
+- Another agent may run its own emulator: start yours with `-read-only -port <n>` and set `ANDROID_SERIAL=emulator-<n>`
+  for adb and the script (which then reuses it, `--keep`), and kill only yours (`adb emu kill`).
+- A NativeAOT build (`dotnet publish … -p:PublishAot=true`) logs under the tag `NativeAotFromAndroid`, not `DOTNET`.
 
 ## Telling port bugs from emulator gaps
 

@@ -397,6 +397,28 @@ public sealed class AccessibilityMappingTests
     }
 
     [Fact]
+    public void ScrollingContainersClipWhatTheyHide()
+    {
+        var mirror = new A11yMirror();
+        A11yNode root = Node(0, Role.Window, 1, 4);
+        A11yNode list = Node(1, Role.List, 2, 3);
+        list.Bounds = new A11yRect(0, 100, 500, 300);
+        A11yNode partly = Node(2, Role.ListItem);
+        partly.Bounds = new A11yRect(0, 50, 500, 150);
+        A11yNode hidden = Node(3, Role.ListItem);
+        hidden.Bounds = new A11yRect(0, 0, 500, 50);
+        // A plain group doesn't clip what overflows it.
+        A11yNode group = Node(4, Role.Group, 5);
+        group.Bounds = new A11yRect(0, 0, 10, 10);
+        A11yNode overflowing = Node(5, Role.Button);
+        overflowing.Bounds = new A11yRect(0, 0, 100, 100);
+        mirror.Apply([root, list, partly, hidden, group, overflowing], [], A11yNodeId.Root, focusChanged: true, isFullTree: true);
+        Assert.Equal(new A11yRect(0, 100, 500, 150), AndroidA11yMapping.Clip(mirror, partly));
+        Assert.False(AndroidA11yMapping.IsVisible(AndroidA11yMapping.Clip(mirror, hidden), 1000, 1000));
+        Assert.Equal(overflowing.Bounds, AndroidA11yMapping.Clip(mirror, overflowing));
+    }
+
+    [Fact]
     public void ManyStructureChangesBecomeOneSubtreeChangeOnTheView()
     {
         var mirror = new A11yMirror();

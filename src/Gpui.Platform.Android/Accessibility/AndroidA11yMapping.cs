@@ -637,6 +637,32 @@ public static class AndroidA11yMapping
     public static AndroidRect ToScreen(A11yRect rect, int viewX, int viewY) => new(
         viewX + (int)Math.Floor(rect.X0), viewY + (int)Math.Floor(rect.Y0), viewX + (int)Math.Ceiling(rect.X1), viewY + (int)Math.Ceiling(rect.Y1));
 
+    /// <summary>
+    /// The part of a node that its scrolling ancestors (scroll views, lists, grids, trees, anything with a scroll action)
+    /// leave visible; empty when they hide all of it. Other containers don't clip: GPUI content may overflow them.
+    /// </summary>
+    public static A11yRect Clip(A11yMirror mirror, A11yNode node)
+    {
+        A11yRect rect = node.Bounds;
+        for (A11yNode? ancestor = mirror.Parent(node.Id); ancestor is not null && ancestor.Id != A11yNodeId.Root; ancestor = mirror.Parent(ancestor.Id))
+        {
+            if (!Clips(ancestor))
+            {
+                continue;
+            }
+            A11yRect clip = ancestor.Bounds;
+            rect = new A11yRect(Math.Max(rect.X0, clip.X0), Math.Max(rect.Y0, clip.Y0), Math.Min(rect.X1, clip.X1), Math.Min(rect.Y1, clip.Y1));
+            if (rect.Width <= 0 || rect.Height <= 0)
+            {
+                return new A11yRect(rect.X0, rect.Y0, rect.X0, rect.Y0);
+            }
+        }
+        return rect;
+    }
+
+    private static bool Clips(A11yNode node) =>
+        IsScrollable(node) || node.Role is Role.List or Role.ListBox or Role.Tree or Role.Grid or Role.Table;
+
     /// <summary>Whether any of the rectangle is inside the view (<c>isVisibleToUser</c>).</summary>
     public static bool IsVisible(A11yRect rect, int viewWidth, int viewHeight) =>
         rect.Width > 0 && rect.Height > 0 && rect.X1 > 0 && rect.Y1 > 0 && rect.X0 < viewWidth && rect.Y0 < viewHeight;

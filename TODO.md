@@ -444,7 +444,22 @@ workload installed (`dotnet workload install android`) and the device on `adb`:
    activities" in developer options (the app should reattach to the new activity), low memory (`am send-trim-memory
    dev.gpui.helloworld RUNNING_LOW` logs a memory warning).
 8. **Performance.** Software rendering at 1080p+ on a real CPU, startup time (fonts.xml parsing and font indexing on the
-   UI thread), and whether NativeAOT (`-p:PublishAot=true`) works.
+   UI thread), and whether NativeAOT (`dotnet publish … -p:PublishAot=true`, android-arm64) starts and runs as the default
+   runtime does (the emulator result is under "Checked in the Android emulator").
+9. **Accessibility.** TalkBack on: explore by touch over the demo (heading, buttons, check box, text field, list rows
+   are read with their roles), swipe navigation, double tap clicks the button and toggles the check box (TalkBack says
+   "checked"), typing into the field with TalkBack's keyboard and "set text" from Switch Access, two-finger scroll of the
+   list (scroll forward/backward), the focus ring following input focus; Accessibility Scanner finds no unlabeled
+   controls; `uiautomator dump` lists the nodes with their bounds.
+10. **Clipboard and documents.** Copy image, then paste into Gboard's clipboard, Messages or Keep (the image arrives), and
+   copy an image from Photos/Chrome and Paste in the demo (`pasted image image/…`); Open… with Files, Drive and Photos
+   (single and multiple), Save… into Downloads and Drive, then open the saved file elsewhere; both also after "Don't keep
+   activities" (the result reaches the recreated activity).
+11. **Input methods and touch.** Gboard's floating keyboard and handwriting mode follow the caret
+   (`CursorAnchorInfo`); a landscape full-screen extract editor (`ExtractedText` monitoring) shows the field's text and
+   stays in sync while typing; on a 120 Hz+ device with `MotionPredictor` (Pixel 8+), pans look tighter with
+   `Window.TouchPredictionEnabled` on than off; rounded display corners reach `Window.Insets.CornerRadii`; an external
+   display or `adb shell settings put global overlay_display_devices 1920x1080/320` appears in `cx.Displays`.
 
 ## Rust crate → C# project map
 
@@ -2010,15 +2025,83 @@ default output stays Rust GPUI's.
     `QueryAcceptsFocusedTextInput` are honoured; `TextInputConfiguration` becomes `EditorInfo.inputType`/`imeOptions`
     (`EditorAttributes`). Committed text with no focused input is typed as key presses. Tapping the focused input brings
     back a dismissed keyboard. The input method's select-all/cut/copy/paste become the ctrl shortcuts.
+    `getExtractedText` with `GET_EXTRACTED_TEXT_MONITOR` makes every later text or selection change (the input method's
+    own edits included) reach it through `updateExtractedText`. `requestCursorUpdates` (both forms; API 33's filters are
+    ignored, everything is sent) answers with `CursorAnchorInfo` at once and, while monitored, whenever it changes after
+    input or a frame: selection, composing text and each composing character's bounds (`BoundsForRange`, at most 64),
+    the caret as the insertion marker, the selection's lines from `SelectionBoundsForRange` (API 34
+    `addVisibleLineBounds`; the caret's line when the handler gives none) and the view's place on screen as the matrix
+    (`ImeCursorAnchor`). Not sent: `EditorBoundsInfo` (API 33; the input handler doesn't know its element's bounds), so
+    stylus handwriting into GPUI fields isn't started (it would also need `View.setAutoHandwritingEnabled`).
   - Window services: insets (system bars ∪ display cutout as the safe area, the IME) through `InsetsChanged`; edge to edge
-    with `adjustNothing`; `ShowSoftKeyboard`/`HideSoftKeyboard`; lifecycle (`onStart`/`onResume`/`onPause`/`onStop`, and
-    `Disconnected` for an activity destroyed without finishing) and `onTrimMemory`/`onLowMemory` as memory warnings;
-    clipboard (text), `OpenUrl` (`ACTION_VIEW`), dark mode, density and font scale.
-  - ⬜ Not done: file pickers (Storage Access Framework needs an activity-result round trip; `PromptForPaths` returns
-    null), clipboard images, `ExtractedText` monitoring (`GET_EXTRACTED_TEXT_MONITOR`), `requestCursorUpdates`/cursor
-    anchors for floating keyboards, `VisualViewportBounds` (the default: insets carry the keyboard), predicted touch
-    positions (`MotionEvent` history), display corner radii (`WindowInsets.getRoundedCorner`, API 31), haptics,
-    accessibility (no AccessibilityNodeProvider), multiple displays, NativeAOT (the default runtime was used).
+    with `adjustNothing`; the display's rounded corners (`WindowInsets.getRoundedCorner`, API 31) as
+    `WindowInsets.CornerRadii`, as the iOS backend reports UIKit's; `ShowSoftKeyboard`/`HideSoftKeyboard`; lifecycle
+    (`onStart`/`onResume`/`onPause`/`onStop`, and `Disconnected` for an activity destroyed without finishing) and
+    `onTrimMemory`/`onLowMemory` as memory warnings; `OpenUrl` (`ACTION_VIEW`), dark mode, density and font scale.
+    `VisualViewportBounds` keeps the default (the layout size): native views have no visual viewport apart from the
+    layout (no page zoom; `adjustNothing` keeps the layout), and the keyboard is already an inset, which
+    `FullyVisibleBounds` and `KeepFocusedInputVisible` subtract; a smaller viewport would count it twice.
+  - Displays: `cx.Displays` is the activity's display first (the activity's size, the safe area as `VisibleBounds`), then
+    the others `DisplayManager` lists (real metrics, density, refresh rate; each at the origin, as iOS's screens are); a
+    `DisplayListener` calls `OnDisplaysChanged`, and the activity moving to another display raises `DisplayChanged`.
+  - Clipboard: text, and images both ways. A clip whose item URI offers an image type (the provider's
+    `ContentResolver.getType` first, then the description's types, ranked by `ClipboardImagePreferences`) is read through
+    `ContentResolver` (64 MiB at most) into `ClipboardItem.Image`, with the item's text. An image written is kept in the
+    app's cache (`cache/gpui-clipboard`, the previous one deleted) and served by `GpuiClipboardProvider` (read-only, not
+    exported, `grantUriPermissions`, authority `<app id>.gpui.clipboard`; its manifest entry comes from its
+    `[ContentProvider]` attribute), the clip carrying the item's text too.
+  - File prompts (Storage Access Framework, `AndroidDocuments`): `PromptForPaths` starts `ACTION_OPEN_DOCUMENT`
+    (`EXTRA_ALLOW_MULTIPLE`), `PromptForNewPath` `ACTION_CREATE_DOCUMENT` (`EXTRA_TITLE`, a MIME type from the extension),
+    with `startActivityForResult`; `GpuiActivity.onActivityResult` hands GPUI's request codes (from 0x6770) to the platform
+    and others to the base class, also after the activity was recreated. Rust's iOS and web backends fail both prompts,
+    so this is the port's choice: GPUI hands apps paths, so picked documents are copied off the UI thread into
+    `cache/gpui-documents/<n>/<display name>` (made safe; copies from earlier runs are deleted) and those paths returned
+    (read-only snapshots); a new document is an empty cache file of its name, copied back into the document whenever it
+    changed: right after the awaiting code's synchronous part runs, on pause, stop and quit, and on
+    `AndroidPlatform.FlushSavedDocuments`. Directory prompts (`ACTION_OPEN_DOCUMENT_TREE`) are refused with
+    `NotSupportedException`: a tree URI is no path, and copying one could be arbitrarily large. `directory` is ignored.
+  - Accessibility (`Accessibility/`): `AndroidA11yAdapter` mirrors the window's tree (`A11yMirror`, like the UI Automation
+    and NSAccessibility bridges) for the view's `AccessibilityNodeProvider` (`GpuiAccessibilityNodeProvider`, which only
+    copies `AndroidA11yNodeInfo` into `AccessibilityNodeInfo`): the root is the GPUI view, every other node a virtual view
+    with an id assigned on first use (plain containers lifted, as on macOS). Node infos carry an Android widget class per
+    role (`AndroidA11yMapping.ClassName`, after Chromium's `BrowserAccessibilityAndroid`), text for text roles and fields
+    (passwords masked), the name as content description otherwise, a field's label and placeholder as hint (API 26), the
+    description as tooltip (API 28), heading (API 28), "partially checked" as state description (API 30), the author id
+    as view id, checkable/checked, enabled, focusable/focused, selected, clickable, long-clickable, editable, password,
+    multi-line, scrollable, collection and collection-item info (row/column counts and indices, else the set position),
+    range info, and bounds in screen pixels (`getLocationOnScreen`) and in the parent, visible-to-user when on screen.
+    Actions: click, long click and context click (ShowContextMenu), focus and clear focus (Focus/Blur), set text and set
+    progress (SetValue), expand/collapse (or a click that toggles, as on macOS), scroll forward/backward (increment or
+    decrement, else down/up, else right/left) and up/down/left/right, show on screen (ScrollIntoView), show/hide
+    tooltip; each goes to the core's accessibility actions from a looper message of its own. Accessibility focus and
+    TalkBack's explore by touch (hover events while touch exploration is on: `TYPE_VIEW_HOVER_ENTER`/`EXIT` under the
+    finger, as `ExploreByTouchHelper` does) belong to the adapter. Tree updates send `TYPE_VIEW_FOCUSED` for input focus,
+    `TYPE_VIEW_SELECTED` for a newly selected item, `TYPE_VIEW_TEXT_CHANGED` for text fields, and
+    `TYPE_WINDOW_CONTENT_CHANGED` (text, content description, state description or subtree; more than 16 structure
+    changes collapse to one subtree change on the view), only while a service listens. The tree activates on the first
+    query, as on Windows and macOS: the first answer has only the root, the full tree follows a frame later.
+  - Touch samples: a one-finger move's `MotionEvent` history becomes moves of their own, dated by each sample's age, so
+    velocity and pans see every sample (120 Hz+ digitizers batch several per frame); `MotionPredictor` (API 34, where
+    `isPredictionAvailable`) gives the move's `TouchEvent.PredictedPosition` one refresh interval ahead. Pinches are
+    untouched (no history or prediction while two fingers are down).
+  - ⬜ Not done: haptics (the core has no haptics API to feed); stylus handwriting (above); directory prompts (above).
+  - NativeAOT: `dotnet publish examples/HelloWorld.Android -c Release -p:RuntimeIdentifier=android-x64 -p:PublishAot=true`
+    builds with no trimming or AOT warnings from GPUI (only .NET for Android's XA1040 "experimental" warning), an 11 MB
+    APK. It starts in the emulator (below): the demo opens its window, draws (software, after Vulkan fails as with the
+    default runtime), takes taps, answers `uiautomator dump` through the node provider and round-trips a clipboard image.
+    Its console lines go to logcat under the tag `NativeAotFromAndroid`, not `DOTNET`, so the emulator script (which
+    reads `DOTNET`) can't drive a NativeAOT build as it is. Not checked on a device (checklist item 8).
+  - **Checked in the Android emulator** (2027-01-01, same emulator and AVD, started `-read-only -port 5558`): the script's
+    15 steps all passed, including the new one (`uiautomator dump` lists the demo's heading as a `TextView`, its
+    buttons, check box, `EditText` with the typed text, the list and its rows with screen bounds; rows a scroll moved
+    out of the list are clipped or not visible). By hand: Copy image then Paste logged `pasted image image/png 82 bytes`
+    (through `GpuiClipboardProvider` and `ContentResolver`); Open… showed DocumentsUI's picker, and picking a pushed
+    `Download/gpui-test.txt` logged `opened gpui-test.txt (24 bytes)` (DocumentsUI ignored `input tap` on its items under
+    TCG; D-pad and Enter picked it); Save… showed the create dialog with `gpui-note.txt`, and after SAVE the document in
+    `Download/` held what the app wrote to its path (`Saved by GPUI: Hi`). The NativeAOT APK ran as described above.
+    TalkBack isn't on the image, so explore by touch and actions from a screen reader weren't exercised (checklist 9);
+    IME monitors, predicted touches, corner radii and displays weren't either (LatinIME doesn't monitor; no
+    `MotionPredictor` on API 30; no rounded corners; one display).
   - **Checked in the Android emulator** (2026-12-27, this container, no `/dev/kvm`; the script passed all 14 steps: emulator 37.3.10 with
     `ANDROID_I_WANT_MY_TCG=yes -accel off -gpu swiftshader_indirect -feature -GLDirectMem`, `system-images;android-30;default;x86_64`
     at 720x1280/280 dpi; boots in about 5 minutes; `scripts/android-emulator-test.sh`): the APK installs and starts;
